@@ -133,7 +133,7 @@ export function InstanceActions({
         okButtonProps={{ danger: copy?.danger, loading: busy }}
         cancelButtonProps={{ disabled: busy }}
         maskClosable={!busy}
-        destroyOnClose
+        destroyOnHidden
       >
         <p>{copy?.body}</p>
         {action && action !== 'resume' && (

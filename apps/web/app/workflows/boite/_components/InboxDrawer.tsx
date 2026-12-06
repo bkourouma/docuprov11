@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Grid, Skeleton } from 'antd';
+import { useConfirm } from '../../../components/feedback';
 import { workflowsApi, workflowErrorMessage } from '../../../lib/workflows-api';
 import type { WfInboxEntry, WfInstanceDetail } from '../../../lib/workflows-api';
 import { icons, iconDefaults } from '../../../theme/icons';
 import type { WfAccess } from '../../_lib/access';
 import { formatDateTime } from '../../_lib/format';
 import { allowedActions, entryDueAt, isOpenEntry, noActionReason, proposalAsResult } from '../../_lib/inbox-logic';
+import { ABANDON_CONTENT, ABANDON_OK, ABANDON_TITLE, shouldConfirmDrawerClose } from '../../_lib/inbox-dirty';
 import { stepTypeLabel } from '../../_lib/labels';
 import { DueTag, InboxStatusTag, PriorityTag } from '../../_components/StatusTags';
 import { WF_TASK_TYPE_KEYS } from '@archivage/types';
@@ -55,6 +57,7 @@ export function InboxDrawer({
   const screens = Grid.useBreakpoint();
   const wide = screens.md === true;
   const canDesign = access?.canDesign === true;
+  const { confirm } = useConfirm();
 
   const itemId = entry?.item.wfInboxItemId ?? null;
   const updatedAt = entry?.item.updatedAt ?? null;
@@ -70,6 +73,8 @@ export function InboxDrawer({
   const [formError, setFormError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [modal, setModal] = useState<'reject' | 'delegate' | null>(null);
+  // Le formulaire de clôture a été modifié : fermer le tiroir ferait perdre la saisie.
+  const [formDirty, setFormDirty] = useState(false);
 
   // Configuration d'étape déjà lue (clé : définition + version) : évite de relire à chaque actualisation.
   const versionCache = useRef(new Map<string, unknown>());
@@ -81,6 +86,7 @@ export function InboxDrawer({
     setFormError(null);
     setActionError(null);
     setModal(null);
+    setFormDirty(false);
     setDetail(null);
     setDetailError(null);
     setConfig(null);
@@ -92,6 +98,7 @@ export function InboxDrawer({
   useEffect(() => {
     if (open) return;
     setMode('closed');
+    setFormDirty(false);
     setFormError(null);
     setActionError(null);
   }, [open]);
@@ -166,6 +173,15 @@ export function InboxDrawer({
   const genericConfigNote = !configKnown && (task.taskType === 0 || task.taskType === 2 || task.taskType === 5);
   const completeBlocked = rowVersion === null;
 
+  /** Fermeture du tiroir (Échap, masque, croix) : confirmation seulement si une saisie modifiée serait perdue. */
+  const requestClose = () => {
+    if (!shouldConfirmDrawerClose(mode !== 'closed', formDirty)) {
+      onClose();
+      return;
+    }
+    confirm({ title: ABANDON_TITLE, content: ABANDON_CONTENT, kind: 'confirm', okText: ABANDON_OK, onOk: onClose });
+  };
+
   const submitForm = async (result: Record<string, unknown>) => {
     if (rowVersion === null) return;
     setFormError(null);
@@ -176,7 +192,7 @@ export function InboxDrawer({
     <>
       <Drawer
         open={open}
-        onClose={busy ? undefined : onClose}
+        onClose={busy ? undefined : requestClose}
         afterOpenChange={(isOpen) => {
           if (!isOpen) onAfterClose();
         }}
@@ -256,14 +272,8 @@ export function InboxDrawer({
               <dd>{entry.definitionName}</dd>
             </div>
             <div>
-              <dt>Étape</dt>
-              <dd>
-                {task.stepKey} <span className="wf-muted">({stepTypeLabel(stepType)})</span>
-              </dd>
-            </div>
-            <div>
-              <dt>Tentative</dt>
-              <dd>n° {task.attempt}</dd>
+              <dt>Type d’étape</dt>
+              <dd>{stepTypeLabel(stepType)}</dd>
             </div>
             <div>
               <dt>Échéance</dt>
@@ -273,6 +283,13 @@ export function InboxDrawer({
               </dd>
             </div>
           </dl>
+
+          <details className="wfb-tech">
+            <summary>Détails techniques</summary>
+            <p>
+              Clé de l’étape : {task.stepKey} · Tentative n° {task.attempt}
+            </p>
+          </details>
 
           <section aria-labelledby="wfb-instr-title" className="wfb-section">
             <h3 id="wfb-instr-title" className="wfb-sub">
@@ -305,7 +322,13 @@ export function InboxDrawer({
           {actionError && <Alert type="error" showIcon message={actionError} />}
 
           {mode !== 'closed' && allowed.complete && (
-            <section aria-labelledby="wfb-form-title" className="wfb-section wf-card">
+            <section
+              aria-labelledby="wfb-form-title"
+              className="wfb-section wf-card"
+              // Les saisies (champs, cases, boutons radio) remontent jusqu'ici : le formulaire est « modifié ».
+              onChange={() => setFormDirty(true)}
+              onInput={() => setFormDirty(true)}
+            >
               <h3 id="wfb-form-title" className="wfb-sub">
                 {mode === 'modify' ? 'Modifier puis valider' : 'Terminer la tâche'}
               </h3>
@@ -327,6 +350,7 @@ export function InboxDrawer({
                 onCancel={() => {
                   setMode('closed');
                   setFormError(null);
+                  setFormDirty(false);
                 }}
               />
             </section>

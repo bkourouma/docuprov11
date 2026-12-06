@@ -34,34 +34,34 @@ export function EmergencyStopConfirm(p: EmergencyStopConfirmProps) {
   const scope = emergencyStopScopeLabel(p.definitionId, p.workflowName);
 
   return (
-    <div className="wfp-confirm">
-      <p className="wfp-confirm-scope">
+    <div className="wfq-confirm">
+      <p className="wfq-confirm-scope">
         <strong>Portée :</strong> {scope}
       </p>
-      <p className="wfp-confirm-warning">{emergencyStopWarning(p.definitionId, p.active)}</p>
+      <p className="wfq-confirm-warning">{emergencyStopWarning(p.definitionId, p.active)}</p>
 
       {p.active && (
         <>
-          <div className="wfp-field">
-            <label htmlFor="wfp-stop-reason">Motif (recommandé, {STOP_REASON_MAX} caractères au plus)</label>
+          <div className="wfq-field">
+            <label htmlFor="wfq-stop-reason">Motif (recommandé, {STOP_REASON_MAX} caractères au plus)</label>
             <Input.TextArea
-              id="wfp-stop-reason"
+              id="wfq-stop-reason"
               value={p.reason}
               rows={3}
               onChange={(e) => p.onReasonChange(e.target.value)}
-              aria-describedby="wfp-stop-reason-msg"
+              aria-describedby="wfq-stop-reason-msg"
               status={reason.error ? 'error' : undefined}
             />
-            <p id="wfp-stop-reason-msg" className={reason.error ? 'wfp-error' : 'wf-muted'}>
+            <p id="wfq-stop-reason-msg" className={reason.error ? 'wfq-error' : 'wf-muted'}>
               {reason.error ?? reason.warning ?? `${p.reason.trim().length} / ${STOP_REASON_MAX}`}
             </p>
           </div>
-          <div className="wfp-field">
-            <label htmlFor="wfp-stop-word">
+          <div className="wfq-field">
+            <label htmlFor="wfq-stop-word">
               Pour confirmer, saisissez le mot « {EMERGENCY_STOP_CONFIRM_WORD} »
             </label>
             <Input
-              id="wfp-stop-word"
+              id="wfq-stop-word"
               value={p.typed}
               autoComplete="off"
               onChange={(e) => p.onTypedChange(e.target.value)}
@@ -74,12 +74,12 @@ export function EmergencyStopConfirm(p: EmergencyStopConfirmProps) {
       )}
 
       {p.error && (
-        <p className="wfp-error" role="alert">
+        <p className="wfq-error" role="alert">
           {p.error}
         </p>
       )}
 
-      <div className="wfp-confirm-buttons">
+      <div className="wfq-confirm-buttons">
         <Button autoFocus onClick={p.onCancel} disabled={p.busy}>
           Annuler
         </Button>

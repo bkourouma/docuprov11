@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card } from 'antd';
-import Link from 'next/link';
+import { Button, Card } from 'antd';
 import { useParams } from 'next/navigation';
 import { PageHeader } from '../../../components/PageHeader';
 import { EmptyState } from '../../../components/EmptyState';
+import { LoadFailure } from '../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../components/skeletons';
 import { icons, iconDefaults } from '../../../theme/icons';
 import {
@@ -31,7 +31,7 @@ export default function InstanceDetailPage() {
   // Identifiant d'URL : seul un entier décimal (comme l'API) part au réseau ; sinon page « introuvable ».
   const validId = isWorkflowBigintId(rawId);
   const instanceId = validId ? rawId : '';
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
 
   const [detail, setDetail] = useState<WfInstanceDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,7 +44,10 @@ export default function InstanceDetailPage() {
     async (silent = false) => {
       if (!instanceId) return;
       const mySeq = ++seq.current;
-      if (!silent) setLoading(true);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const d = await workflowsApi.getInstance(instanceId);
         if (mySeq !== seq.current) return;
@@ -87,9 +90,9 @@ export default function InstanceDetailPage() {
                 icon="search"
                 title="Instance introuvable ou hors de votre périmètre."
                 action={
-                  <Link href="/workflows/instances">
-                    <Button type="primary">Retour au suivi</Button>
-                  </Link>
+                  <Button type="primary" href="/workflows/instances">
+                    Retour au suivi
+                  </Button>
                 }
               />
             </div>
@@ -117,24 +120,23 @@ export default function InstanceDetailPage() {
         }
       />
 
-      <div aria-live="polite">
-        {error && (
-          <Alert
-            type="error"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message={error}
-            action={
-              <Button size="small" onClick={() => void load()}>
-                Réessayer
-              </Button>
-            }
-          />
-        )}
-      </div>
+      {accessError ? (
+        <LoadFailure
+          variant="inline"
+          title="Vos droits d’accès n’ont pas pu être vérifiés : les actions sur l’instance sont masquées."
+          onRetry={retryAccess}
+        />
+      ) : null}
+      {error && detail && <LoadFailure variant="inline" title={error} onRetry={() => load()} />}
 
       {!detail ? (
-        loading ? <CardsSkeleton count={3} /> : null
+        loading ? (
+          <CardsSkeleton count={3} />
+        ) : error ? (
+          <Card>
+            <LoadFailure title={error} onRetry={() => load()} />
+          </Card>
+        ) : null
       ) : (
         <>
           <InstanceHeader detail={detail} />

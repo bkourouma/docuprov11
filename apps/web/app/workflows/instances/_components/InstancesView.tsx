@@ -1,19 +1,27 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Grid, Pagination, Select, Table } from 'antd';
+import { Button, Card, Checkbox, Grid, Pagination, Select, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import Link from 'next/link';
 import { WF_INSTANCE_STATUS_LABELS, type WfInstanceDto, type WfInstanceStatus } from '@archivage/types';
 import { PageHeader } from '../../../components/PageHeader';
 import { EmptyState } from '../../../components/EmptyState';
+import { LoadFailure } from '../../../components/LoadFailure';
 import { CardsSkeleton, TableSkeleton } from '../../../components/skeletons';
 import { icons, iconDefaults } from '../../../theme/icons';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../../lib/workflows-api';
 import { canTrackInstances } from '../../_lib/access';
 import { formatDateTime } from '../../_lib/format';
 import { definitionName } from '../../_lib/instances-logic';
+import {
+  INSTANCES_FILTERS_KEY,
+  isDefaultInstancesFilters,
+  parseInstancesFilters,
+  serializeInstancesFilters,
+} from '../../_lib/instances-persist';
 import { useWorkflowAccess } from '../../_lib/useWorkflowAccess';
+import { AccessCheckFailed } from '../../_components/AccessCheckFailed';
 import { DueTag, InstanceStatusTag } from '../../_components/StatusTags';
 import { AccessDenied } from './AccessDenied';
 import { InstanceActions } from './InstanceActions';
@@ -34,7 +42,7 @@ const STATUS_OPTIONS = (Object.keys(WF_INSTANCE_STATUS_LABELS) as string[]).map(
  * (`scope="all"`, avec case « Mes instances seulement » et actions rapides).
  */
 export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const screens = Grid.useBreakpoint();
   const isDesktop = Boolean(screens.md);
 
@@ -42,6 +50,8 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   const [definitionId, setDefinitionId] = useState<number | undefined>();
   const [mineOnly, setMineOnly] = useState(false);
   const [page, setPage] = useState(1);
+  // Filtres relus du stockage de session (effet client : pas d'écart d'hydratation) avant le premier chargement.
+  const [restored, setRestored] = useState(false);
 
   const [items, setItems] = useState<WfInstanceDto[]>([]);
   const [total, setTotal] = useState(0);
@@ -52,7 +62,34 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   const [names, setNames] = useState<Map<number, string>>(new Map());
   const seq = useRef(0);
 
-  const allowed = access ? (scope === 'all' ? access.canAdminister : canTrackInstances(access)) : null;
+  const allowed = access && !accessError ? (scope === 'all' ? access.canAdminister : canTrackInstances(access)) : null;
+
+  // Retour d'un détail : on retrouve statut, workflow, case « mes instances » et page.
+  useEffect(() => {
+    try {
+      const saved = parseInstancesFilters(window.sessionStorage.getItem(INSTANCES_FILTERS_KEY), scope);
+      if (saved) {
+        setStatus(saved.status);
+        setDefinitionId(saved.definitionId);
+        setMineOnly(saved.mineOnly);
+        setPage(saved.page);
+      }
+    } catch {
+      // Stockage indisponible : l'écran démarre sans filtre.
+    }
+    setRestored(true);
+  }, [scope]);
+
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      const filters = { status, definitionId, mineOnly, page };
+      if (isDefaultInstancesFilters(filters)) window.sessionStorage.removeItem(INSTANCES_FILTERS_KEY);
+      else window.sessionStorage.setItem(INSTANCES_FILTERS_KEY, serializeInstancesFilters(scope, filters));
+    } catch {
+      // Stockage indisponible ou plein : les filtres ne sont simplement pas conservés.
+    }
+  }, [restored, scope, status, definitionId, mineOnly, page]);
 
   // Noms des workflows : l'instance ne porte que `definitionId`. Un échec (403 notamment) est toléré :
   // repli « Workflow n° X ».
@@ -75,11 +112,14 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
 
   const load = useCallback(
     async (silent = false) => {
-      if (!allowed) return;
+      if (!allowed || !restored) return;
       const mine = scope === 'mine' || mineOnly;
       // Numéro de requête : seule la plus récente met à jour l'écran (filtres changés pendant un chargement).
       const mySeq = ++seq.current;
-      if (!silent) setLoading(true);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const res = await workflowsApi.listInstances({
           status,
@@ -89,6 +129,11 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
           offset: (page - 1) * PAGE_SIZE,
         });
         if (mySeq !== seq.current) return;
+        // Page conservée au-delà de la fin (liste raccourcie entre-temps) : retour à la dernière page.
+        if (res.items.length === 0 && res.total > 0 && page > 1) {
+          setPage(Math.max(1, Math.ceil(res.total / PAGE_SIZE)));
+          return;
+        }
         setItems(res.items);
         setTotal(res.total);
         setError(null);
@@ -102,7 +147,7 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
         if (mySeq === seq.current) setLoading(false);
       }
     },
-    [allowed, scope, mineOnly, status, definitionId, page],
+    [allowed, restored, scope, mineOnly, status, definitionId, page],
   );
 
   useEffect(() => {
@@ -135,6 +180,15 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
     );
   }
 
+  if (accessError) {
+    return (
+      <div>
+        <PageHeader title={title} icon="pending" />
+        <AccessCheckFailed onRetry={retryAccess} />
+      </div>
+    );
+  }
+
   if (!allowed || forbidden) {
     return (
       <div>
@@ -153,9 +207,9 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   const actions = (
     <>
       {access.canLaunch && (
-        <Link href="/workflows/lancer">
-          <Button type="primary">Lancer un workflow</Button>
-        </Link>
+        <Button type="primary" href="/workflows/lancer">
+          Lancer un workflow
+        </Button>
       )}
       <Button onClick={() => void load()} loading={loading} icon={<RefreshGlyph size={16} strokeWidth={iconDefaults.strokeWidth} />}>
         Actualiser
@@ -192,168 +246,152 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
       key: 'actions',
       render: (_: unknown, row) => (
         <div className="wfi-actions">
-          <Link href={detailHref(row.wfInstanceId)}>
-            <Button size="small">Détail</Button>
-          </Link>
+          <Button size="small" href={detailHref(row.wfInstanceId)}>
+            Détail
+          </Button>
           {scope === 'all' && <InstanceActions instance={row} access={access} onChanged={refreshAfterAction} size="small" />}
         </div>
       ),
     },
   ];
 
+  const resetFilters = () => {
+    setStatus(undefined);
+    setDefinitionId(undefined);
+    setMineOnly(false);
+    setPage(1);
+  };
+  const noRows = items.length === 0;
+
   return (
     <div>
       <PageHeader title={title} icon="pending" actions={actions} />
 
-      <div className="wf-toolbar wfi-toolbar" role="search" aria-label="Filtres des instances">
-        <div className="wf-field">
-          <label htmlFor={`wfi-status-${scope}`}>Statut</label>
-          <Select
-            id={`wfi-status-${scope}`}
-            allowClear
-            placeholder="Tous les statuts"
-            value={status}
-            options={STATUS_OPTIONS}
-            onChange={(v: number | undefined) => {
-              setStatus(v);
-              setPage(1);
-            }}
-          />
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
+        <div className="wf-toolbar wfi-toolbar" role="search" aria-label="Filtres des instances">
+          <div className="wf-field">
+            <label htmlFor={`wfi-status-${scope}`}>Statut</label>
+            <Select
+              id={`wfi-status-${scope}`}
+              allowClear
+              placeholder="Tous les statuts"
+              value={status}
+              options={STATUS_OPTIONS}
+              onChange={(v: number | undefined) => {
+                setStatus(v);
+                setPage(1);
+              }}
+            />
+          </div>
+          <div className="wf-field">
+            <label htmlFor={`wfi-def-${scope}`}>Workflow</label>
+            <Select
+              id={`wfi-def-${scope}`}
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Tous les workflows"
+              value={definitionId}
+              options={definitionOptions}
+              onChange={(v: number | undefined) => {
+                setDefinitionId(v);
+                setPage(1);
+              }}
+            />
+          </div>
+          {scope === 'all' && (
+            <Checkbox
+              checked={mineOnly}
+              onChange={(e) => {
+                setMineOnly(e.target.checked);
+                setPage(1);
+              }}
+            >
+              Mes instances seulement
+            </Checkbox>
+          )}
+          <div className="wfi-toolbar-end wf-muted" aria-live="polite">
+            {updatedAt ? `Actualisé à ${updatedAt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}
+          </div>
         </div>
-        <div className="wf-field">
-          <label htmlFor={`wfi-def-${scope}`}>Workflow</label>
-          <Select
-            id={`wfi-def-${scope}`}
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            placeholder="Tous les workflows"
-            value={definitionId}
-            options={definitionOptions}
-            onChange={(v: number | undefined) => {
-              setDefinitionId(v);
-              setPage(1);
-            }}
-          />
-        </div>
-        {scope === 'all' && (
-          <Checkbox
-            checked={mineOnly}
-            onChange={(e) => {
-              setMineOnly(e.target.checked);
-              setPage(1);
-            }}
-          >
-            Mes instances seulement
-          </Checkbox>
-        )}
-        <div className="wfi-toolbar-end wf-muted" aria-live="polite">
-          {updatedAt ? `Actualisé à ${updatedAt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : ''}
-        </div>
-      </div>
 
-      <div aria-live="polite">
-        {error && (
-          <Alert
-            type="error"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message={error}
-            action={
-              <Button size="small" onClick={() => void load()}>
-                Réessayer
-              </Button>
-            }
-          />
-        )}
-      </div>
+        {error && !noRows && <LoadFailure variant="inline" title={error} onRetry={() => load()} />}
 
-      {loading && items.length === 0 ? (
-        isDesktop ? (
-          <TableSkeleton rows={5} columns={6} />
-        ) : (
-          <CardsSkeleton count={3} />
-        )
-      ) : items.length === 0 && !error ? (
-        <Card>
+        {(loading || !restored) && noRows && !error ? (
+          isDesktop ? (
+            <TableSkeleton rows={5} columns={6} />
+          ) : (
+            <CardsSkeleton count={3} />
+          )
+        ) : error && noRows ? (
+          <LoadFailure title={error} onRetry={() => load()} />
+        ) : noRows ? (
           <EmptyState
             icon="pending"
             title={filtered ? 'Aucune instance ne correspond à ces filtres.' : 'Aucune instance pour le moment.'}
             action={
               filtered ? (
-                <Button
-                  onClick={() => {
-                    setStatus(undefined);
-                    setDefinitionId(undefined);
-                    setMineOnly(false);
-                    setPage(1);
-                  }}
-                >
-                  Effacer les filtres
-                </Button>
+                <Button onClick={resetFilters}>Effacer les filtres</Button>
               ) : access.canLaunch ? (
-                <Link href="/workflows/lancer">
-                  <Button type="primary">Lancer un workflow</Button>
-                </Link>
+                <Button type="primary" href="/workflows/lancer">
+                  Lancer un workflow
+                </Button>
               ) : undefined
             }
           />
-        </Card>
-      ) : isDesktop ? (
-        <Table<WfInstanceDto>
-          className="wfi-table"
-          rowKey="wfInstanceId"
-          columns={columns}
-          dataSource={items}
-          pagination={false}
-          loading={loading}
-          size="middle"
-        />
-      ) : (
-        <ul className="wfi-cards" style={{ listStyle: 'none', padding: 0 }}>
-          {items.map((row) => (
-            <li key={row.wfInstanceId}>
-              <article className="wf-card wfi-card" aria-label={`Instance n° ${row.wfInstanceId}`}>
-                <div className="wfi-card-head">
-                  <Link className="wfi-card-title" href={detailHref(row.wfInstanceId)}>
-                    {nameOf(row.definitionId)} — n° {row.wfInstanceId}
-                  </Link>
-                  <InstanceStatusTag status={row.status} />
-                </div>
-                <div className="wfi-meta">
-                  <span>Démarrée : {formatDateTime(row.startedAt)}</span>
-                  {TERMINAL.includes(row.status) ? (
-                    <span>Terminée : {formatDateTime(row.finishedAt)}</span>
-                  ) : (
-                    <span>
-                      Échéance : <DueTag dueAt={row.dueAt} />
-                    </span>
-                  )}
-                </div>
-                <div className="wfi-actions wf-touch">
-                  <Link href={detailHref(row.wfInstanceId)}>
-                    <Button>Voir le détail</Button>
-                  </Link>
-                  {scope === 'all' && <InstanceActions instance={row} access={access} onChanged={refreshAfterAction} />}
-                </div>
-              </article>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {total > PAGE_SIZE && (
-        <div className="wfi-pager">
-          <Pagination
-            current={page}
-            pageSize={PAGE_SIZE}
-            total={total}
-            showSizeChanger={false}
-            onChange={setPage}
-            showTotal={(t) => `${t} instances`}
+        ) : isDesktop ? (
+          <Table<WfInstanceDto>
+            className="wfi-table"
+            rowKey="wfInstanceId"
+            columns={columns}
+            dataSource={items}
+            pagination={false}
+            size="middle"
           />
-        </div>
-      )}
+        ) : (
+          <ul className="wfi-cards" style={{ listStyle: 'none', padding: 0 }}>
+            {items.map((row) => (
+              <li key={row.wfInstanceId}>
+                <article className="wf-card wfi-card" aria-label={`Instance n° ${row.wfInstanceId}`}>
+                  <div className="wfi-card-head">
+                    <Link className="wfi-card-title" href={detailHref(row.wfInstanceId)}>
+                      {nameOf(row.definitionId)} — n° {row.wfInstanceId}
+                    </Link>
+                    <InstanceStatusTag status={row.status} />
+                  </div>
+                  <div className="wfi-meta">
+                    <span>Démarrée : {formatDateTime(row.startedAt)}</span>
+                    {TERMINAL.includes(row.status) ? (
+                      <span>Terminée : {formatDateTime(row.finishedAt)}</span>
+                    ) : (
+                      <span>
+                        Échéance : <DueTag dueAt={row.dueAt} />
+                      </span>
+                    )}
+                  </div>
+                  <div className="wfi-actions wf-touch">
+                    <Button href={detailHref(row.wfInstanceId)}>Voir le détail</Button>
+                    {scope === 'all' && <InstanceActions instance={row} access={access} onChanged={refreshAfterAction} />}
+                  </div>
+                </article>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {total > PAGE_SIZE && (
+          <div className="wfi-pager">
+            <Pagination
+              current={page}
+              pageSize={PAGE_SIZE}
+              total={total}
+              showSizeChanger={false}
+              onChange={setPage}
+              showTotal={(t) => `${t} instances`}
+            />
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

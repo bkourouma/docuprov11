@@ -1,6 +1,7 @@
 'use client';
 
-import { Popconfirm, Switch, Tag } from 'antd';
+import { Popconfirm, Switch } from 'antd';
+import { StateMark } from '../../../../components/StateMark';
 
 export interface LowRiskToggleProps {
   isLowRisk: boolean;
@@ -17,7 +18,7 @@ export function LowRiskToggle({ isLowRisk, canMark, busy, hasAutonomousStep, onC
   if (!canMark) {
     return (
       <div className="wfp-lowrisk">
-        <Tag>{`Faible risque : ${isLowRisk ? 'oui' : 'non'}`}</Tag>
+        <StateMark tone={isLowRisk ? 'success' : 'neutral'}>{`Faible risque : ${isLowRisk ? 'oui' : 'non'}`}</StateMark>
         <span className="wfp-hint">Réservé aux administrateurs.</span>
       </div>
     );
@@ -53,7 +54,7 @@ export function LowRiskToggle({ isLowRisk, canMark, busy, hasAutonomousStep, onC
       </div>
       <div id="wfp-lowrisk-help" className="wfp-hint">
         {blocked
-          ? "Impossible à retirer tant qu'une étape agent est autonome : changez d'abord son niveau d'autonomie."
+          ? "Impossible à retirer tant qu’une étape agent est autonome : changez d’abord son niveau d’autonomie."
           : 'Un workflow à faible risque peut contenir des étapes agent autonomes. Seul un administrateur peut le décider.'}
       </div>
     </div>

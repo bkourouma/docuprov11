@@ -24,15 +24,15 @@ export function StatusBanner({ status, overview }: { status: StatusLike | null; 
   const g = overview?.global;
 
   return (
-    <section className="wfp-status" aria-labelledby="wfp-status-title">
-      <h2 id="wfp-status-title" className="wfp-h2">
+    <section className="wfq-status" aria-labelledby="wfq-status-title">
+      <h2 id="wfq-status-title" className="wfq-h2">
         État des agents
       </h2>
       {globalStop && (
-        <div className="wfp-alert-stop" role="alert">
+        <div className="wfq-alert-stop" role="alert">
           <AlertGlyph size={22} strokeWidth={iconDefaults.strokeWidth} aria-hidden="true" />
           <div>
-            <p className="wfp-alert-title">Arrêt d’urgence global actif : aucun agent ne fonctionne.</p>
+            <p className="wfq-alert-title">Arrêt d’urgence global actif : aucun agent ne fonctionne.</p>
             <p>
               Activé par {stopAuthorText(g?.emergencyStopBy)}, le {formatDateTime(g?.emergencyStopAt)}.{' '}
               {g?.emergencyStopReason ? `Motif : ${g.emergencyStopReason}` : 'Aucun motif indiqué.'}
@@ -40,11 +40,11 @@ export function StatusBanner({ status, overview }: { status: StatusLike | null; 
           </div>
         </div>
       )}
-      <p className="wfp-summary">
+      <p className="wfq-summary">
         <InfoGlyph size={16} strokeWidth={iconDefaults.strokeWidth} aria-hidden="true" /> {summary}
       </p>
       {status && (
-        <ul className="wfp-chips">
+        <ul className="wfq-chips">
           <li>
             {status.aiEnabled ? 'IA active' : 'IA désactivée'} (mode : {GED_AI_MODE_LABELS[status.aiMode as GedAiMode] ?? 'inconnu'})
           </li>

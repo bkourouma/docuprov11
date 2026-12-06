@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Button, Checkbox, Input, InputNumber, Popconfirm, Select, Tag } from 'antd';
+import { Button, Checkbox, Input, InputNumber, Popconfirm, Select } from 'antd';
 import {
   WF_TASK_TYPE_KEYS,
   type WfAgentStepSpec,
@@ -139,16 +139,16 @@ export function StepPropertiesPanel({
   return (
     <section className="wfp-panel" aria-labelledby="wfp-step-title" aria-disabled={readOnly || undefined}>
       <h3 id="wfp-step-title" className="wfp-title">
-        Propriétés de l&apos;étape
+        Propriétés de l’étape
       </h3>
-      {readOnly ? <div className="wfp-hint">Cette version n&apos;est plus modifiable : lecture seule.</div> : null}
+      {readOnly ? <div className="wfp-hint">Cette version n’est plus modifiable : lecture seule.</div> : null}
       {issues.length > 0 ? (
-        <Tag color="warning" role="status">{`${issues.length} problème${issues.length > 1 ? 's' : ''} sur cette étape`}</Tag>
+        <strong className="wfp-issues-count" role="status">{`${issues.length} problème${issues.length > 1 ? 's' : ''} sur cette étape`}</strong>
       ) : null}
 
       <PanelField
-        label="Nom de l'étape"
-        error={step.name.trim() === '' ? "Le nom de l'étape est obligatoire." : null}
+        label="Nom de l’étape"
+        error={step.name.trim() === '' ? "Le nom de l’étape est obligatoire." : null}
       >
         {({ controlId, describedBy }) => (
           <Input
@@ -162,6 +162,8 @@ export function StepPropertiesPanel({
         )}
       </PanelField>
 
+      <details className="wfp-details" open={keyError !== null ? true : undefined}>
+      <summary>Détails techniques</summary>
       <PanelField
         label="Clé technique"
         hint="Identifiant interne, minuscules/chiffres/_ (commence par une lettre). Les transitions suivent le renommage."
@@ -187,11 +189,12 @@ export function StepPropertiesPanel({
           </div>
         )}
       </PanelField>
+      </details>
 
       <PanelField
-        label="Type d'étape"
+        label="Type d’étape"
         hint={
-          "Passer vers ou depuis « Agent » ajoute ou retire la configuration d'agent de l'étape."
+          "Passer vers ou depuis « Agent » ajoute ou retire la configuration d’agent de l’étape."
         }
       >
         {({ controlId, describedBy }) => (
@@ -222,7 +225,7 @@ export function StepPropertiesPanel({
 
       <div className="wfp-field">
         {isStart ? (
-          <Tag color="processing">Étape de départ</Tag>
+          <strong>Étape de départ</strong>
         ) : (
           <Button disabled={readOnly} onClick={onSetStart}>
             Définir comme étape de départ
@@ -245,8 +248,8 @@ export function StepPropertiesPanel({
         label="Relance (heures)"
         value={step.reminderAfterHours}
         disabled={readOnly}
-        hint="Rappel envoyé à la personne assignée. Doit arriver avant l'échéance."
-        warning={dueBeforeReminder ? "La relance devrait arriver avant l'échéance." : null}
+        hint="Rappel envoyé à la personne assignée. Doit arriver avant l’échéance."
+        warning={dueBeforeReminder ? "La relance devrait arriver avant l’échéance." : null}
         onCommit={(reminderAfterHours) => onChange({ reminderAfterHours })}
       />
 
@@ -327,7 +330,7 @@ export function StepPropertiesPanel({
             Décision manuelle
           </Checkbox>
           <div className="wfp-hint">
-            Sans décision manuelle, le moteur choisit seul la transition d&apos;après les conditions.
+            Sans décision manuelle, le moteur choisit seul la transition d’après les conditions.
           </div>
           {manual ? (
             <PanelField
@@ -378,7 +381,7 @@ export function StepPropertiesPanel({
         title="Supprimer cette étape ?"
         description={
           isStart
-            ? "C'est l'étape de départ : il faudra en désigner une autre. Ses transitions seront retirées."
+            ? "C’est l’étape de départ : il faudra en désigner une autre. Ses transitions seront retirées."
             : 'Ses transitions seront retirées.'
         }
         okText="Supprimer"
@@ -388,7 +391,7 @@ export function StepPropertiesPanel({
         onConfirm={onRemove}
       >
         <Button danger disabled={readOnly}>
-          Supprimer l&apos;étape
+          Supprimer l’étape
         </Button>
       </Popconfirm>
     </section>

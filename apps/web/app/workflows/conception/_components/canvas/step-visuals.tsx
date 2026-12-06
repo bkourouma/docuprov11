@@ -1,8 +1,8 @@
 'use client';
 
-import { Bot, CheckSquare, FileEdit, GitBranch, ListChecks, UserCheck, Wand2, type LucideIcon } from 'lucide-react';
+import { Bot, CheckSquare, FileEdit, GitBranch, ListChecks, UserCheck, Wand2 } from 'lucide-react';
 import type { WfTaskTypeKey } from '@archivage/types';
-import { iconDefaults } from '../../../../theme/icons';
+import { iconDefaults, type LucideIcon } from '../../../../theme/icons';
 
 /** Une icône par type d'étape (lucide, mêmes réglages de trait que le reste de l'application). */
 const STEP_ICONS: Record<WfTaskTypeKey, LucideIcon> = {

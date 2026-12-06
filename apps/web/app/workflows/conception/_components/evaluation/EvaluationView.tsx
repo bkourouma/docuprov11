@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Grid, Select } from 'antd';
-import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import type { WfAgentConfigDetailDto, WfEvalCaseDto, WfEvalRunDto, WfEvalSetDto } from '@archivage/types';
 import { PageHeader } from '../../../../components/PageHeader';
+import { LoadFailure } from '../../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../../components/skeletons';
 import { workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
 import type { WfDefinitionDetail, WfEvalStatus } from '../../../../lib/workflows-api';
 import { useWorkflowAccess } from '../../../_lib/useWorkflowAccess';
+import { AccessCheckFailed } from '../../../_components/AccessCheckFailed';
 import { AccessDenied } from '../../../instances/_components/AccessDenied';
 import { canAddCase, evalRunVerdict, isRunInProgress } from '../../../_lib/eval-logic';
 import { evaluationHref } from '../../../_lib/guardrails-links';
@@ -24,6 +25,7 @@ import {
   activeCaseCount,
   agentStepsOfDraftAgents,
   agentStepsOfGraph,
+  baseReadOutcome,
   caseLabelMap,
   hasPassedRun,
   latestVersionNumber,
@@ -52,7 +54,7 @@ export function EvaluationView() {
   const requestedStep = searchParams?.get('etape') ?? null;
   const router = useRouter();
   const { modal, message } = App.useApp();
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const screens = Grid.useBreakpoint();
   const isDesktop = Boolean(screens.md);
 
@@ -62,6 +64,7 @@ export function EvaluationView() {
   const [drafts, setDrafts] = useState<WfAgentConfigDetailDto[] | null>(null);
   const [baseError, setBaseError] = useState<string | null>(null);
   const [loadingBase, setLoadingBase] = useState(true);
+  const [baseAttempt, setBaseAttempt] = useState(0);
 
   // Éligibilité
   const [status, setStatus] = useState<WfEvalStatus | null | undefined>(undefined);
@@ -131,6 +134,8 @@ export function EvaluationView() {
         if (cancelled) return;
         setDefinition(detail);
         let found: AgentStepOption[] = [];
+        let versionReadFailed = false;
+        let draftsReadFailed = false;
         const latest = latestVersionNumber(detail.versions);
         if (latest !== null) {
           try {
@@ -138,6 +143,7 @@ export function EvaluationView() {
             found = agentStepsOfGraph(version.graph);
           } catch {
             found = [];
+            versionReadFailed = true;
           }
         }
         let agents: WfAgentConfigDetailDto[] | null = null;
@@ -145,9 +151,15 @@ export function EvaluationView() {
           agents = await workflowsApi.listDraftAgents(definitionId);
         } catch {
           agents = null;
+          draftsReadFailed = true;
         }
         if (cancelled) return;
         if (found.length === 0 && agents) found = agentStepsOfDraftAgents(agents);
+        // Une lecture en échec sans étape trouvée ailleurs n'est pas « aucune étape agent » : échec avec « Réessayer ».
+        if (baseReadOutcome({ stepCount: found.length, versionReadFailed, draftsReadFailed }) === 'read-failed') {
+          setBaseError('Les étapes agent du workflow n’ont pas pu être lues.');
+          return;
+        }
         setDrafts(agents);
         setSteps(found);
       } catch (e) {
@@ -160,7 +172,7 @@ export function EvaluationView() {
     return () => {
       cancelled = true;
     };
-  }, [definitionId, canDesign, refreshStatus]);
+  }, [definitionId, canDesign, refreshStatus, baseAttempt]);
 
   // ---- Jeux --------------------------------------------------------------
   const loadSets = useCallback(async () => {
@@ -420,9 +432,9 @@ export function EvaluationView() {
         { label: 'Évaluation' },
       ]}
       actions={
-        <Link href={editorHref} aria-label="Retour à l’éditeur du workflow">
-          <Button tabIndex={-1}>Retour à l’éditeur</Button>
-        </Link>
+        <Button href={editorHref} aria-label="Retour à l’éditeur du workflow">
+          Retour à l’éditeur
+        </Button>
       }
     />
   );
@@ -432,6 +444,15 @@ export function EvaluationView() {
       <div>
         {header}
         <AccessDenied message="Ce workflow est introuvable : l’adresse est invalide." />
+      </div>
+    );
+  }
+  // Une panne de lecture du profil n'est pas un refus : elle passe avant tout « Accès refusé ».
+  if (accessError) {
+    return (
+      <div>
+        {header}
+        <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
   }
@@ -463,7 +484,7 @@ export function EvaluationView() {
     return (
       <div>
         {header}
-        <Alert type="error" showIcon message={baseError} role="alert" />
+        <LoadFailure title={baseError} onRetry={() => setBaseAttempt((n) => n + 1)} />
       </div>
     );
   }
@@ -590,22 +611,11 @@ export function EvaluationView() {
                 {pollError && <Alert type="warning" showIcon message={pollError} style={{ marginBottom: 12 }} />}
                 {launchError && <Alert type="error" showIcon role="alert" message={launchError} style={{ marginBottom: 12 }} />}
                 {runsError && (
-                  <Alert
-                    type="error"
-                    showIcon
-                    role="alert"
-                    message={runsError}
-                    style={{ marginBottom: 12 }}
-                    action={
-                      <Button size="small" onClick={() => void loadRuns(selectedSet.wfEvalSetId)}>
-                        Réessayer
-                      </Button>
-                    }
-                  />
+                  <LoadFailure variant="inline" title={runsError} onRetry={() => void loadRuns(selectedSet.wfEvalSetId)} />
                 )}
                 {runs === null ? (
                   <p className="wf-muted">Chargement de l’historique…</p>
-                ) : (
+                ) : runsError && runs.length === 0 ? null : (
                   <RunsList runs={runs} caseLabels={labels} layout={isDesktop ? 'table' : 'cards'} />
                 )}
               </section>

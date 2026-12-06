@@ -1,8 +1,10 @@
 'use client';
 
-import { Alert, Button, Tag } from 'antd';
+import { Alert, Button } from 'antd';
 import type { WfEvalSetDto } from '@archivage/types';
 import { WF_EVAL_ACCURACY_FLOOR } from '@archivage/types';
+import { LoadFailure } from '../../../../components/LoadFailure';
+import { StateMark } from '../../../../components/StateMark';
 import { formatAccuracy } from '../../../_lib/eval-logic';
 
 export interface EvalSetsPanelProps {
@@ -40,25 +42,12 @@ export function EvalSetsPanel(props: EvalSetsPanelProps) {
         Précision minimale : {formatAccuracy(WF_EVAL_ACCURACY_FLOOR)} au moins.
       </p>
 
-      {error && (
-        <Alert
-          type="error"
-          showIcon
-          role="alert"
-          message={error}
-          style={{ marginBottom: 12 }}
-          action={
-            <Button size="small" onClick={props.onRetry}>
-              Réessayer
-            </Button>
-          }
-        />
-      )}
+      {error && <LoadFailure variant="inline" title={error} onRetry={props.onRetry} />}
       {linkError && <Alert type="error" showIcon role="alert" message={linkError} style={{ marginBottom: 12 }} />}
 
       {loading ? (
         <p className="wf-muted">Chargement des jeux…</p>
-      ) : sets.length === 0 ? (
+      ) : sets.length === 0 && error ? null : sets.length === 0 ? (
         <p className="wf-muted">Aucun jeu pour cette étape. Créez-en un, puis ajoutez des cas.</p>
       ) : (
         <ul className="wfev-cards" aria-label="Jeux d’évaluation de l’étape">
@@ -71,10 +60,10 @@ export function EvalSetsPanel(props: EvalSetsPanelProps) {
                 <div className="wfev-card-head">
                   <h3 className="wfev-h3 wfev-set-name">{s.name}</h3>
                   <span className="wfev-tags">
-                    {selected && <Tag color="blue">Sélectionné</Tag>}
-                    {linked && <Tag color="green">Lié à l’étape {stepKey}</Tag>}
-                    <Tag>{s.isActive ? 'Actif' : 'Désactivé'}</Tag>
-                    <Tag>{s.stepKey ? `Étape ${s.stepKey}` : 'Jeu général du workflow'}</Tag>
+                    {selected && <StateMark tone="brand">Sélectionné</StateMark>}
+                    {linked && <StateMark tone="success">Lié à l’étape {stepKey}</StateMark>}
+                    <StateMark tone={s.isActive ? 'success' : 'neutral'}>{s.isActive ? 'Actif' : 'Désactivé'}</StateMark>
+                    <span className="wf-muted">{s.stepKey ? `Étape ${s.stepKey}` : 'Jeu général du workflow'}</span>
                   </span>
                 </div>
                 {s.description ? <p className="wfev-text">{s.description}</p> : null}

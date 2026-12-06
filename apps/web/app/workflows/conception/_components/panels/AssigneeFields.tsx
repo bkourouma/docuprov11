@@ -21,7 +21,7 @@ export interface AssigneeFieldsProps {
 
 const KIND_LABELS: Record<AssigneeKind, string> = {
   initiator: 'Le lanceur',
-  subject_owner: "Le propriétaire de l'objet lié",
+  subject_owner: "Le propriétaire de l’objet lié",
   user: 'Un utilisateur',
   group: 'Un groupe',
   role: 'Un rôle',
@@ -109,10 +109,10 @@ export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, a
 
       {needsId(kind) ? (
         <PanelField
-          label={kind === 'group' ? 'Groupe' : kind === 'role' ? 'Rôle' : "Numéro d'utilisateur"}
+          label={kind === 'group' ? 'Groupe' : kind === 'role' ? 'Rôle' : "Numéro d’utilisateur"}
           hint={
             kind === 'user' || directory === null
-              ? "Numéro d'utilisateur (user_group_id) fourni par l'administration."
+              ? "Numéro d’utilisateur (user_group_id) fourni par l’administration."
               : undefined
           }
           error={missingId ? 'Renseignez la cible pour que l’affectation soit enregistrée.' : null}
