@@ -2,6 +2,8 @@
 
 import { useId, useState } from 'react';
 import { Alert, Input, Modal } from 'antd';
+import { useConfirm } from '../../../components/feedback';
+import { ABANDON_CONTENT, ABANDON_OK, ABANDON_TITLE, hasTypedInput } from '../../_lib/inbox-dirty';
 import { parseComment, parseDelegateInput } from '../../_lib/inbox-logic';
 
 const { TextArea } = Input;
@@ -27,6 +29,16 @@ export function RejectModal({
   const uid = useId();
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { confirm } = useConfirm();
+
+  /** Annuler, Échap ou croix : confirmation si un commentaire a été saisi. */
+  const cancel = () => {
+    if (!hasTypedInput([comment])) {
+      onCancel();
+      return;
+    }
+    confirm({ title: ABANDON_TITLE, content: ABANDON_CONTENT, kind: 'confirm', okText: ABANDON_OK, onOk: onCancel });
+  };
 
   const submit = async () => {
     const c = parseComment(comment);
@@ -48,7 +60,7 @@ export function RejectModal({
       cancelText="Annuler"
       cancelButtonProps={{ disabled: busy }}
       onOk={submit}
-      onCancel={busy ? undefined : onCancel}
+      onCancel={busy ? undefined : cancel}
       maskClosable={false}
       keyboard={!busy}
       destroyOnHidden
@@ -105,6 +117,16 @@ export function DelegateModal({
   const [userText, setUserText] = useState('');
   const [comment, setComment] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
+  const { confirm } = useConfirm();
+
+  /** Annuler, Échap ou croix : confirmation si un numéro ou un commentaire a été saisi. */
+  const cancel = () => {
+    if (!hasTypedInput([userText, comment])) {
+      onCancel();
+      return;
+    }
+    confirm({ title: ABANDON_TITLE, content: ABANDON_CONTENT, kind: 'confirm', okText: ABANDON_OK, onOk: onCancel });
+  };
 
   const submit = async () => {
     const parsed = parseDelegateInput(userText, comment, selfUserGroupId);
@@ -126,7 +148,7 @@ export function DelegateModal({
       cancelText="Annuler"
       cancelButtonProps={{ disabled: busy }}
       onOk={submit}
-      onCancel={busy ? undefined : onCancel}
+      onCancel={busy ? undefined : cancel}
       maskClosable={false}
       keyboard={!busy}
       destroyOnHidden

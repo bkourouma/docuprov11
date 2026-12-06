@@ -4,6 +4,7 @@
 .wfb-filters .ant-select { width: 100%; min-width: 160px; }
 .wfb-count { margin: 0 0 12px; font-weight: 600; }
 .wfb-gap { margin-bottom: 12px; }
+.wfb-error-detail { text-align: center; margin: 0; overflow-wrap: anywhere; }
 .wfb-list-wrap:focus { outline: none; }
 .wfb-list-wrap:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
 
@@ -19,7 +20,7 @@
 }
 .wfb-card:hover { border-color: var(--ant-color-primary); }
 .wfb-card:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
-.wfb-card--selected { border-color: var(--ant-color-primary); box-shadow: inset 0 0 0 1px var(--ant-color-primary); }
+.wfb-card--selected { border-color: var(--ant-color-primary); outline: 1px solid var(--ant-color-primary); outline-offset: -1px; }
 /* Retard : bordure épaisse + fond teinté, EN PLUS du texte « En retard de … » (la couleur ne porte jamais seule). */
 .wfb-card--overdue {
   background: var(--ant-color-error-bg); border-color: var(--ant-color-error-border);
@@ -28,8 +29,7 @@
 .wfb-card--overdue:hover { border-color: var(--ant-color-error); }
 .wfb-card-title { font-weight: 600; overflow-wrap: anywhere; }
 .wfb-card-sub { font-size: 13px; color: var(--ant-color-text-secondary); overflow-wrap: anywhere; }
-.wfb-card-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; }
-.wfb-card-tags .ant-tag { margin-inline-end: 8px; }
+.wfb-card-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .wfb-late { display: inline-flex; align-items: center; gap: 4px; color: var(--ant-color-error); font-weight: 600; }
 .wfb-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
 .wfb-more .ant-alert { flex: 1 1 100%; }
@@ -37,8 +37,10 @@
 
 /* Tiroir de détail. */
 .wfb-drawer { display: flex; flex-direction: column; gap: 16px; }
-.wfb-tags { display: flex; flex-wrap: wrap; gap: 6px 0; }
-.wfb-tags .ant-tag { margin-inline-end: 8px; }
+.wfb-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.wfb-tech { font-size: 13px; color: var(--ant-color-text-secondary); }
+.wfb-tech summary { cursor: pointer; }
+.wfb-tech p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .wfb-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; margin: 0; }
 .wfb-meta dt { font-size: 12px; font-weight: 600; color: var(--ant-color-text-secondary); }
 .wfb-meta dd { margin: 2px 0 0; overflow-wrap: anywhere; }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button } from 'antd';
+import { LoadFailure } from '../../components/LoadFailure';
 import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
 import { CardsSkeleton } from '../../components/skeletons';
@@ -24,6 +25,7 @@ import {
   type InboxSort,
   type InboxStatusGroup,
 } from '../_lib/inbox-logic';
+import { clearInboxMemory, readInboxMemory, writeInboxMemory } from '../_lib/inbox-persist';
 import { InboxCard } from './_components/InboxCard';
 import { InboxDrawer, type DrawerActions, type PendingAction } from './_components/InboxDrawer';
 import { InboxFilters } from './_components/InboxFilters';
@@ -55,7 +57,7 @@ async function fetchPages(statuses: number[], atLeast: number): Promise<{ items:
  */
 export default function BoitePage() {
   const { message } = App.useApp();
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
 
   const [group, setGroup] = useState<InboxStatusGroup>(DEFAULT_STATUS_GROUP);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
@@ -71,6 +73,10 @@ export default function BoitePage() {
   const [now, setNow] = useState(() => new Date());
   const [announce, setAnnounce] = useState('');
   const [refreshFailed, setRefreshFailed] = useState<string | null>(null);
+
+  // Mémoire de session : lue dans un effet (pas au rendu initial, pour éviter l'écart d'hydratation).
+  const [hydrated, setHydrated] = useState(false);
+  const restoreCount = useRef(0);
 
   const [selected, setSelected] = useState<WfInboxEntry | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -100,8 +106,9 @@ export default function BoitePage() {
     setMoreError(null);
     setRefreshFailed(null);
     try {
-      const r = await fetchPages(statuses, INBOX_PAGE_SIZE);
+      const r = await fetchPages(statuses, Math.max(INBOX_PAGE_SIZE, restoreCount.current));
       if (id !== requestId.current) return;
+      restoreCount.current = 0;
       setItems(r.items);
       setTotal(r.total);
       setNow(new Date());
@@ -116,11 +123,27 @@ export default function BoitePage() {
     }
   }, [statuses]);
 
+  // Retour d'un détail : filtres, tri, statut et quantité chargée sont relus (valeurs validées).
   useEffect(() => {
+    const memory = readInboxMemory();
+    setGroup(memory.group);
+    setFilters(memory.filters);
+    setSort(memory.sort);
+    restoreCount.current = memory.loaded;
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
     setSelected(null);
     setDrawerOpen(false);
     void loadInitial();
-  }, [loadInitial]);
+  }, [loadInitial, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated || loading) return;
+    writeInboxMemory({ group, filters, sort, loaded: items.length });
+  }, [hydrated, loading, group, filters, sort, items.length]);
 
   /**
    * Actualisation : recharge ce qui est déjà affiché sans toucher aux filtres ni au tiroir ouvert.
@@ -215,6 +238,7 @@ export default function BoitePage() {
     setFilters(DEFAULT_FILTERS);
     setSort(DEFAULT_SORT);
     setGroup(DEFAULT_STATUS_GROUP);
+    clearInboxMemory();
   };
 
   const openEntry = (entry: WfInboxEntry) => {
@@ -310,13 +334,18 @@ export default function BoitePage() {
       <div className="wf-sr-only" role="status" aria-live="polite">
         {announce}
       </div>
+      {accessError != null && (
+        <LoadFailure
+          variant="inline"
+          title="Vos droits d’accès n’ont pas pu être vérifiés."
+          onRetry={retryAccess}
+        />
+      )}
       {refreshFailed && (
-        <Alert
-          type="warning"
-          showIcon
-          className="wfb-gap"
-          message="Actualisation impossible"
-          description={`${refreshFailed} La liste affichée peut ne plus être à jour.`}
+        <LoadFailure
+          variant="inline"
+          title={`Actualisation impossible. ${refreshFailed} La liste affichée peut ne plus être à jour.`}
+          onRetry={() => refresh({ announce: false })}
         />
       )}
 
@@ -324,17 +353,10 @@ export default function BoitePage() {
         {loading ? (
           <CardsSkeleton count={4} />
         ) : error && !hasItems ? (
-          <Alert
-            type="error"
-            showIcon
-            message="La boîte n’a pas pu être chargée"
-            description={error}
-            action={
-              <Button size="small" onClick={() => void loadInitial()}>
-                Réessayer
-              </Button>
-            }
-          />
+          <>
+            <LoadFailure title="La boîte n’a pas pu être chargée" onRetry={loadInitial} />
+            <p className="wf-muted wfb-error-detail">{error}</p>
+          </>
         ) : !hasItems ? (
           <EmptyState
             icon="validated"
