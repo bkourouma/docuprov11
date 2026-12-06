@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Alert, Col, Grid, Progress, Row, Typography } from 'antd';
+import { Alert, Col, Progress, Row, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
 import { StateMark } from '../../../components/StateMark';
 import { fmtInt } from '../../../theme/charts';
@@ -114,31 +114,32 @@ function LigneDelai({
   attenue?: boolean;
 }) {
   const faible = (stat?.n ?? 0) > 0 && (stat?.n ?? 0) < EFFECTIF_MINIMAL;
-  // Sous 576 px : le libellé (pleine largeur, jamais coupé dans un mot) puis sa phrase ou sa valeur.
-  // `=== false` : avant la première mesure, `sm` est indéfini et on garde la mise en page large.
-  const empile = Grid.useBreakpoint().sm === false;
+  // La ligne se règle sur la largeur de SA CARTE, pas sur celle de l'écran : un widget en
+  // demi-largeur à 1440 px est aussi étroit qu'une carte pleine largeur sur un téléphone. Le
+  // libellé ne se coupe jamais (`nowrap`) ; quand la phrase ne tient plus à sa droite, elle passe
+  // dessous (`flex-wrap`), où elle peut se replier sur plusieurs lignes. Sans `nowrap`, le libellé
+  // — qu'Ant Design laisse couper dans un mot — cède toute la place à la phrase et s'écrit une
+  // lettre par ligne dès que la carte passe sous ~480 px.
   return (
     <div
       style={{
         display: 'flex',
-        // Retour à la ligne et libellé non coupé : seulement en mode empilé (< 576 px).
-        ...(empile ? { flexWrap: 'wrap' as const } : {}),
-        alignItems: empile ? 'flex-start' : 'baseline',
-        flexDirection: empile ? 'column' : 'row',
+        flexWrap: 'wrap',
+        alignItems: 'baseline',
         justifyContent: 'space-between',
-        gap: empile ? space.xs : space.md,
+        gap: `${space.xs}px ${space.md}px`,
         padding: `${space.xs}px 0`,
       }}
     >
       <InfoTooltip title={aide}>
         <Typography.Text
-          style={empile ? { fontSize: fontSize.sm, minWidth: 'max-content' } : { fontSize: fontSize.sm }}
+          style={{ fontSize: fontSize.sm, whiteSpace: 'nowrap' }}
           type={attenue ? 'secondary' : undefined}
         >
           {libelle}
         </Typography.Text>
       </InfoTooltip>
-      <span style={empile ? { textAlign: 'left' } : { flex: 'none', textAlign: 'right' }}>
+      <span style={{ flex: '0 1 auto', minWidth: 0 }}>
         {stat && stat.medianeJours !== null ? (
           <>
             <span className="da-mono" style={{ fontSize: fontSize.base, fontWeight: 600 }}>
