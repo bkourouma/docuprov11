@@ -1,5 +1,5 @@
 import type { GedDocumentVersionRow } from '@archivage/types';
-import { API_BASE, apiErrorFromResponse, apiJson } from './api';
+import { API_BASE, apiBlob, apiErrorFromResponse, apiJson, authHeaders } from './api';
 
 /**
  * Client des versions d'un document (historique, nouvelle version, restauration).
@@ -7,11 +7,6 @@ import { API_BASE, apiErrorFromResponse, apiJson } from './api';
  * Les types viennent du contrat partagé (`@archivage/types`) : l'API et le web ne peuvent pas
  * diverger sur la forme d'une ligne de version.
  */
-
-function authHeader(): Record<string, string> {
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
 
 /** Erreur d'API en français (409 contenu identique, 403…), jamais un « HTTP 4xx » muet. */
 async function readError(res: Response): Promise<Error> {
@@ -43,7 +38,7 @@ export const docVersionsApi = {
     if (comment) body.append('comment', comment);
     const res = await fetch(`${API_BASE}/documents/${documentId}/versions`, {
       method: 'POST',
-      headers: authHeader(),
+      headers: authHeaders(),
       body,
     });
     if (!res.ok) throw await readError(res);
@@ -68,11 +63,8 @@ export const docVersionsApi = {
   async open(documentId: number, versionId: number, fileId: number): Promise<void> {
     const tab = window.open('', '_blank');
     try {
-      const res = await fetch(contentPath(documentId, versionId, fileId), {
-        headers: authHeader(),
-      });
-      if (!res.ok) throw await readError(res);
-      const url = URL.createObjectURL(await res.blob());
+      const blob = await apiBlob(`/documents/${documentId}/versions/${versionId}/files/${fileId}/content`);
+      const url = URL.createObjectURL(blob);
       if (tab) tab.location.href = url;
       else window.open(url, '_blank');
       // Révocation différée : l'onglet doit avoir fini de lire le blob.

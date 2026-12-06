@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Table, Tooltip, Typography } from 'antd';
+import { Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { EmptyState } from '../../components/EmptyState';
+import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
+import { space as spacing } from '../../theme/tokens';
 import {
   connecteursApi,
   formatDateTime,
@@ -30,20 +32,22 @@ export function ConnectorRunsTab({
   connectorId: number;
   refreshKey: number;
 }) {
-  const { message } = App.useApp();
   const [rows, setRows] = useState<GedSourceSyncRunView[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture mémorisé : il ne doit jamais se lire comme « Aucune synchronisation ».
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await connecteursApi.runs(connectorId));
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement des synchronisations impossible');
+      setFailed(false);
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [connectorId, message]);
+  }, [connectorId]);
 
   useEffect(() => {
     void load();
@@ -77,25 +81,42 @@ export function ConnectorRunsTab({
     },
   ];
 
-  if (loading && rows.length === 0) return <TableSkeleton rows={4} columns={8} />;
+  const gutter = `${spacing.lg}px ${spacing.xl}px`;
+  if (loading && rows.length === 0) {
+    return (
+      <div style={{ padding: gutter }}>
+        <TableSkeleton rows={4} columns={8} />
+      </div>
+    );
+  }
+  if (failed && rows.length === 0) {
+    return (
+      <LoadFailure
+        compact
+        title="Les synchronisations n’ont pas pu être chargées"
+        onRetry={load}
+      />
+    );
+  }
 
   return (
-    <Table<GedSourceSyncRunView>
-      rowKey="gedSourceSyncRunId"
-      loading={loading}
-      columns={columns}
-      dataSource={rows}
-      scroll={{ x: 'max-content' }}
-      pagination={{ pageSize: 10, hideOnSinglePage: true }}
-      locale={{
-        emptyText: (
-          <EmptyState
-            compact
-            icon="refresh"
-            title="Aucune synchronisation pour l'instant : lancez-en une avec « Synchroniser maintenant »."
-          />
-        ),
-      }}
-    />
+    <>
+      {failed && (
+        <div style={{ padding: `${spacing.lg}px ${spacing.xl}px 0` }}>
+          <LoadFailure variant="inline" onRetry={load} />
+        </div>
+      )}
+      <Table<GedSourceSyncRunView>
+        rowKey="gedSourceSyncRunId"
+        loading={loading}
+        columns={columns}
+        dataSource={rows}
+        scroll={{ x: 'max-content' }}
+        pagination={{ pageSize: 10, hideOnSinglePage: true }}
+        locale={{
+          emptyText: <EmptyState compact icon="refresh" title="Aucune synchronisation" />,
+        }}
+      />
+    </>
   );
 }

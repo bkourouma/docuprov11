@@ -9,7 +9,7 @@ import {
   type GedCollabSession,
   type GedDocumentVersionRow,
 } from '@archivage/types';
-import { API_BASE, httpErrorMessage } from './api';
+import { apiBlob, apiJson, apiUpload, downloadBlob } from './api';
 import { handleSessionExpired } from './session';
 import { colors } from '../theme/tokens';
 
@@ -22,118 +22,55 @@ export type {
   GedCollabSession,
 };
 
-/** Erreur d'API portant le statut HTTP : l'éditeur distingue 404 (inaccessible) d'une panne réseau. */
-export class EditeurApiError extends Error {
-  readonly status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = 'EditeurApiError';
-    this.status = status;
-  }
-}
-
-function readToken(): string | null {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  } catch {
-    return null;
-  }
-}
-
-function authHeader(): Record<string, string> {
-  const token = readToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-/** Session expirée (401) : sortie unique par `handleSessionExpired`. */
-function handleUnauthorized(status: number): void {
-  if (status === 401) handleSessionExpired();
-}
-
-async function toError(res: Response): Promise<EditeurApiError> {
-  handleUnauthorized(res.status);
-  const body = (await res.json().catch(() => ({}))) as { message?: unknown };
-  return new EditeurApiError(httpErrorMessage(res.status, body.message), res.status);
-}
-
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers: { ...authHeader(), ...(init.headers ?? {}) },
-    });
-  } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') throw e;
-    throw new EditeurApiError('Le serveur est injoignable. Vérifiez votre connexion.', 0);
-  }
-  if (!res.ok) throw await toError(res);
-  return res;
-}
-
 const jsonInit = (method: string, body: unknown): RequestInit => ({
   method,
-  headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
 });
 
 export const editeurApi = {
-  createDocument: async (spaceId: number, label: string) =>
-    (await request('/collab/documents', jsonInit('POST', { spaceId, label }))).json() as Promise<GedCollabCreated>,
+  createDocument: (spaceId: number, label: string) =>
+    apiJson<GedCollabCreated>('/collab/documents', jsonInit('POST', { spaceId, label })),
 
-  importAsNew: async (file: File, spaceId: number, label?: string) => {
+  importAsNew: (file: File, spaceId: number, label?: string) => {
     const form = new FormData();
     form.append('file', file);
     form.append('spaceId', String(spaceId));
     if (label?.trim()) form.append('label', label.trim());
-    return (await request('/collab/documents/import', { method: 'POST', body: form })).json() as Promise<GedCollabCreated>;
+    return apiUpload<GedCollabCreated>('/collab/documents/import', form);
   },
 
-  getSession: async (documentId: number) =>
-    (await request(`/collab/documents/${documentId}/session`)).json() as Promise<GedCollabSession>,
+  getSession: (documentId: number) =>
+    apiJson<GedCollabSession>(`/collab/documents/${documentId}/session`),
 
-  saveVersion: async (documentId: number, changeSummary?: string) =>
-    (
-      await request(
-        `/collab/documents/${documentId}/versions`,
-        jsonInit('POST', { changeSummary: changeSummary?.trim() || undefined }),
-      )
-    ).json() as Promise<GedCollabSaveVersionResult>,
+  saveVersion: (documentId: number, changeSummary?: string) =>
+    apiJson<GedCollabSaveVersionResult>(
+      `/collab/documents/${documentId}/versions`,
+      jsonInit('POST', { changeSummary: changeSummary?.trim() || undefined }),
+    ),
 
-  restore: async (documentId: number, versionId: number, changeSummary?: string) =>
-    (
-      await request(
-        `/collab/documents/${documentId}/restore`,
-        jsonInit('POST', { versionId, changeSummary: changeSummary?.trim() || undefined }),
-      )
-    ).json() as Promise<GedDocumentVersionRow>,
+  restore: (documentId: number, versionId: number, changeSummary?: string) =>
+    apiJson<GedDocumentVersionRow>(
+      `/collab/documents/${documentId}/restore`,
+      jsonInit('POST', { versionId, changeSummary: changeSummary?.trim() || undefined }),
+    ),
 
-  importDocx: async (documentId: number, file: File) => {
+  importDocx: (documentId: number, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return (
-      await request(`/collab/documents/${documentId}/import`, { method: 'POST', body: form })
-    ).json() as Promise<GedCollabImportResult>;
+    return apiUpload<GedCollabImportResult>(`/collab/documents/${documentId}/import`, form);
   },
 
   /** Télécharge le DOCX (jeton en en-tête : un simple lien serait refusé en 401). */
   async exportDocx(documentId: number, filename: string): Promise<void> {
-    const res = await request(`/collab/documents/${documentId}/export.docx`);
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${sanitizeFilename(filename)}.docx`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    const blob = await apiBlob(`/collab/documents/${documentId}/export.docx`);
+    downloadBlob(blob, `${sanitizeFilename(filename)}.docx`);
   },
 
-  mentionCandidates: async (documentId: number, q: string, signal?: AbortSignal) =>
-    (
-      await request(
-        `/collab/documents/${documentId}/mention-candidates?q=${encodeURIComponent(q)}`,
-        { signal },
-      )
-    ).json() as Promise<GedCollabMentionCandidate[]>,
+  mentionCandidates: (documentId: number, q: string, signal?: AbortSignal) =>
+    apiJson<GedCollabMentionCandidate[]>(
+      `/collab/documents/${documentId}/mention-candidates?q=${encodeURIComponent(q)}`,
+      { signal },
+    ),
 };
 
 /** Nom de fichier sûr : sans séparateurs ni caractères réservés, jamais vide. */

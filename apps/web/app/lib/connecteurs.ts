@@ -445,9 +445,33 @@ export function oauthButtonLabel(oauth: GedConnectorOAuthInfo, status: OAuthStat
     : `Autoriser de nouveau avec ${provider}`;
 }
 
-/** Texte d'aide des périmètres demandés (lecture seule). */
+/** Périmètres sans effet sur les éléments du compte (identité, jeton de renouvellement). */
+const NEUTRAL_SCOPES = new Set(['openid', 'profile', 'email', 'offline_access']);
+
+/** Périmètre en lecture seule : `…readonly` (Google), `….Read`, `….Read.All`, `….ReadBasic…` (Microsoft). */
+const isReadOnlyScope = (scope: string): boolean =>
+  NEUTRAL_SCOPES.has(scope) || /(\.readonly|\.read(\.all|basic(\.all)?)?)$/i.test(scope);
+
+/**
+ * Texte d'aide des périmètres demandés : la phrase est dérivée des périmètres eux-mêmes. « Lecture
+ * seule » et « jamais les modifier ni les supprimer » ne sont affirmés que si TOUS les périmètres
+ * sont en lecture seule ; le nom des éléments (messages, fichiers) suit les périmètres de messagerie.
+ * Les noms techniques des périmètres restent en fin de phrase.
+ */
 export function oauthScopesHelp(oauth: GedConnectorOAuthInfo): string {
-  return `Accès en lecture seule : ${oauth.scopes.join(', ')}.`;
+  const list = `Autorisations demandées : ${oauth.scopes.join(', ')}.`;
+  const concerned = oauth.scopes.filter((s) => !NEUTRAL_SCOPES.has(s));
+  if (concerned.length === 0 || !concerned.every(isReadOnlyScope)) {
+    return `DocuPro demande l’accès aux éléments du compte relié. ${list}`;
+  }
+  const mail = concerned.filter((s) => /mail/i.test(s)).length;
+  const what =
+    mail === concerned.length
+      ? 'les messages'
+      : mail === 0
+        ? 'les fichiers'
+        : 'les éléments (fichiers, messages)';
+  return `DocuPro demande un accès en lecture seule : il peut lire ${what} du compte relié, jamais les modifier ni les supprimer. ${list}`;
 }
 
 /**

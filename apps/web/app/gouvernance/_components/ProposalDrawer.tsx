@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Alert, Button, Descriptions, Drawer, Skeleton, Typography } from 'antd';
 import {
@@ -9,6 +9,7 @@ import {
   type GovernanceProposalView,
   type GovernanceSensitivityReason,
 } from '@archivage/types';
+import { fontSize, space } from '../../theme/tokens';
 import { GovernanceApiError, errorMessage, governanceApi } from '../gouvernance-api';
 import { DuplicateComparison } from './DuplicateComparison';
 import { PiiFindings } from './PiiFindings';
@@ -33,6 +34,7 @@ const { Text } = Typography;
 export function ProposalDrawer({
   proposal,
   busy,
+  busyAction = null,
   onClose,
   onValidate,
   onReject,
@@ -40,6 +42,8 @@ export function ProposalDrawer({
 }: {
   proposal: GovernanceProposalView | null;
   busy: boolean;
+  /** Action en cours sur cette proposition. */
+  busyAction?: 'validate' | 'reject' | null;
   onClose: () => void;
   onValidate: (view: GovernanceProposalView) => void;
   onReject: (view: GovernanceProposalView) => void;
@@ -49,6 +53,7 @@ export function ProposalDrawer({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = proposal?.id ?? null;
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDetail(null);
@@ -82,13 +87,18 @@ export function ProposalDrawer({
       width="min(760px, 100vw)"
       destroyOnHidden
       keyboard
+      // Focus initial : le premier élément interactif utile du détail (lien, bouton), pas le cadre du tiroir.
+      afterOpenChange={(isOpen) => {
+        if (isOpen) bodyRef.current?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+      }}
       title={view ? <span>{docName(view.documentId, view.documentLabel)}</span> : 'Détail'}
       footer={
         view && (
           <ReviewActions
             view={view}
             busy={busy}
-            size="middle"
+            busyAction={busyAction}
+            placement="drawer"
             onValidate={onValidate}
             onReject={onReject}
             onAskLowering={onAskLowering}
@@ -97,8 +107,8 @@ export function ProposalDrawer({
       }
     >
       {view && out && (
-        <>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 16 }}>
+        <div ref={bodyRef}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: space.sm, alignItems: 'center', marginBottom: space.lg }}>
             <KindTag kind={view.kind} />
             <StatusTag status={view.status} />
             {directionTag(view)}
@@ -114,8 +124,15 @@ export function ProposalDrawer({
               { key: 'conf', label: 'Confiance', children: percent(view.confidence) },
               {
                 key: 'model',
-                label: 'Modèle / fournisseur',
-                children: `${view.model}${view.provider ? ` / ${view.provider}` : ''}`,
+                label: (
+                  <>
+                    Analyse produite par
+                    <div style={{ fontWeight: 400, color: 'var(--ant-color-text-secondary)' }}>
+                      Modèle d’analyse, puis fournisseur, tels qu’enregistrés avec la proposition.
+                    </div>
+                  </>
+                ),
+                children: `${view.model}${view.provider ? ` (fournisseur : ${view.provider})` : ''}`,
               },
               ...(hasAi
                 ? [
@@ -143,7 +160,7 @@ export function ProposalDrawer({
               <pre className="gov-excerpt" aria-label="Extrait du texte analysé">
                 {view.excerpt}
               </pre>
-              <Text type="secondary" style={{ fontSize: 12 }}>
+              <Text type="secondary" style={{ fontSize: fontSize.xs }}>
                 Valeurs personnelles masquées.
               </Text>
             </>
@@ -166,7 +183,7 @@ export function ProposalDrawer({
               {out.reasons.length === 0 ? (
                 <Text type="secondary">Aucune raison détaillée.</Text>
               ) : (
-                <ul style={{ margin: 0, paddingInlineStart: 20 }}>
+                <ul style={{ margin: 0, paddingInlineStart: space.xl }}>
                   {out.reasons.map((r: GovernanceSensitivityReason) => (
                     <li key={r}>{SENSITIVITY_REASON_LABELS[r]}</li>
                   ))}
@@ -178,7 +195,7 @@ export function ProposalDrawer({
           {isDuplicate && (out.kind === GovernanceKind.DoublonExact || out.kind === GovernanceKind.QuasiDoublon) && (
             <>
               <h3 className="gov-section">Comparaison</h3>
-              <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
+              <Text type="secondary" style={{ display: 'block', marginBottom: space.sm }}>
                 {DUPLICATE_METHOD_LABELS[out.method]} · similarité {percent(out.similarity)}
               </Text>
               {loading && <Skeleton active paragraph={{ rows: 5 }} />}
@@ -189,7 +206,6 @@ export function ProposalDrawer({
                   message={error}
                   action={
                     <Button
-                      size="small"
                       onClick={() => {
                         // Relance du chargement en réinitialisant l'état local.
                         setError(null);
@@ -216,7 +232,7 @@ export function ProposalDrawer({
               )}
             </>
           )}
-        </>
+        </div>
       )}
     </Drawer>
   );

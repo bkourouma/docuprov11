@@ -2,6 +2,7 @@
 
 import { Typography } from 'antd';
 import { GOVERNANCE_PII_ENTITY_LABELS, type GovernancePiiFinding } from '@archivage/types';
+import { count } from '../gouvernance-text';
 import { percent } from './labels';
 
 /**
@@ -16,7 +17,7 @@ export function PiiFindings({ findings }: { findings: GovernancePiiFinding[] }) 
           <Typography.Text strong>{GOVERNANCE_PII_ENTITY_LABELS[f.entity]}</Typography.Text>
           <Typography.Text type="secondary">
             {' '}
-            · {f.count} occurrence(s) · confiance {percent(f.confidence)}
+            · {count(f.count, 'occurrence')} · confiance {percent(f.confidence)}
           </Typography.Text>
           {f.contexts.length > 0 && (
             <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>

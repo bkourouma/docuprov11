@@ -1,8 +1,6 @@
 'use client';
 
-import { Tag } from 'antd';
-import { icons } from '../../theme/icons';
-import { fontSize, space as spacing } from '../../theme/tokens';
+import { StateMark } from '../StateMark';
 import {
   GED_SPACE_KIND_LABELS,
   GED_SPACE_PERMISSION_LABELS,
@@ -11,28 +9,25 @@ import {
 } from '../../lib/espaces';
 
 /**
- * Pastilles d'un espace. Le sens est porté par le TEXTE (jamais par la seule couleur) ;
- * les teintes sont des presets AntD, qui suivent clair/sombre sans valeur figée.
+ * Marques d'un espace. Le type et le droit d'accès sont des natures, sans valeur d'état :
+ * texte simple. Seule la publication est un état : `StateMark` (pastille + libellé, jamais la
+ * couleur seule).
  */
 export function SpaceKindTag({ kind }: { kind: GedSpaceKind }) {
-  const color = kind === 0 ? 'default' : kind === 1 ? 'blue' : kind === 2 ? 'purple' : 'cyan';
-  return <Tag color={color}>{GED_SPACE_KIND_LABELS[kind]}</Tag>;
+  return <span>{GED_SPACE_KIND_LABELS[kind]}</span>;
 }
 
 export function PublicationTag({ slug }: { slug: string | null }) {
-  const Glyph = icons.send;
   return slug ? (
-    <Tag color="success" icon={<Glyph size={fontSize.xs} style={{ verticalAlign: 'text-bottom', marginInlineEnd: spacing.xs }} />}>
-      Publié
-    </Tag>
+    <StateMark tone="success">Publié</StateMark>
   ) : (
-    <Tag>Non publié</Tag>
+    <StateMark tone="neutral">Non publié</StateMark>
   );
 }
 
 /** Droit de l'acteur : « Propriétaire », « Lecture »… ou « Lecture publique » (accès par slug). */
 export function AccessTag({ access }: { access: GedSpaceAccess | null }) {
-  if (access === null) return <Tag>Lecture publique</Tag>;
-  if (access === 'owner') return <Tag color="gold">Propriétaire</Tag>;
-  return <Tag>{GED_SPACE_PERMISSION_LABELS[access]}</Tag>;
+  if (access === null) return <span>Lecture publique</span>;
+  if (access === 'owner') return <span>Propriétaire</span>;
+  return <span>{GED_SPACE_PERMISSION_LABELS[access]}</span>;
 }

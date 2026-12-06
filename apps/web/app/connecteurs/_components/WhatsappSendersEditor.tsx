@@ -3,6 +3,7 @@
 import { Button, Form, Input, InputNumber, Select } from 'antd';
 import { icons, iconDefaults } from '../../theme/icons';
 import { space as spacing } from '../../theme/tokens';
+import { LookupRetry } from './LookupRetry';
 import type { GroupOptions } from './useDocuproGroups';
 import { normalizeWhatsappPhone, type WhatsappFormValues } from './whatsapp-config';
 
@@ -40,6 +41,8 @@ export function WhatsappSendersEditor({ groups }: { groups: GroupOptions }) {
               >
                 <Form.Item
                   name={[field.name, 'phone']}
+                  label={index === 0 ? 'Numéro de téléphone' : undefined}
+                  required
                   validateTrigger={['onBlur', 'onChange']}
                   rules={[
                     {
@@ -76,6 +79,7 @@ export function WhatsappSendersEditor({ groups }: { groups: GroupOptions }) {
                 </Form.Item>
                 <Form.Item
                   name={[field.name, 'label']}
+                  label={index === 0 ? 'Libellé' : undefined}
                   style={{ flex: '2 1 160px', marginBottom: spacing.sm }}
                 >
                   <Input
@@ -86,6 +90,7 @@ export function WhatsappSendersEditor({ groups }: { groups: GroupOptions }) {
                 </Form.Item>
                 <Form.Item
                   name={[field.name, 'userGroupId']}
+                  label={index === 0 ? 'Groupe DocuPro' : undefined}
                   style={{ flex: '2 1 180px', marginBottom: spacing.sm }}
                 >
                   {groups.loaded ? (
@@ -100,20 +105,25 @@ export function WhatsappSendersEditor({ groups }: { groups: GroupOptions }) {
                   ) : (
                     <InputNumber
                       aria-label={`Identifiant du groupe DocuPro de l’expéditeur ${index + 1}`}
-                      placeholder="Identifiant du groupe (vide : repli)"
+                      placeholder="Numéro du groupe (vide : repli)"
                       min={1}
                       precision={0}
                       style={{ width: '100%' }}
                     />
                   )}
                 </Form.Item>
-                <Button
-                  type="text"
-                  danger
-                  aria-label={`Supprimer l’expéditeur ${index + 1}`}
-                  icon={<Remove size={iconDefaults.size} />}
-                  onClick={() => remove(field.name)}
-                />
+                <Form.Item
+                  label={index === 0 ? ' ' : undefined}
+                  style={{ marginBottom: spacing.sm }}
+                >
+                  <Button
+                    type="text"
+                    danger
+                    aria-label={`Supprimer l’expéditeur ${index + 1}`}
+                    icon={<Remove size={iconDefaults.size} />}
+                    onClick={() => remove(field.name)}
+                  />
+                </Form.Item>
               </div>
             ))}
             <Button
@@ -126,11 +136,10 @@ export function WhatsappSendersEditor({ groups }: { groups: GroupOptions }) {
           </div>
         )}
       </Form.List>
-      {!groups.loaded && (
-        <p style={{ marginBottom: 0, marginTop: spacing.sm }}>
-          La liste des groupes n’a pas pu être chargée : saisissez l’identifiant numérique du
-          groupe.
-        </p>
+      {groups.failed && (
+        <div style={{ marginTop: spacing.sm }}>
+          <LookupRetry subject="La liste des groupes" onRetry={groups.reload} />
+        </div>
       )}
     </>
   );

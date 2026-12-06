@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { App, Button, Card, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { useRouter } from 'next/navigation';
+import { Button, Card, Dropdown, Space, Table, Tooltip, Typography } from 'antd';
+import type { MenuProps, TableColumnsType } from 'antd';
 import { GED_WHATSAPP_CONNECTOR_TYPE } from './_components/whatsapp-config';
-import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { LoadFailure } from '../components/LoadFailure';
+import { StateMark } from '../components/StateMark';
 import { TableSkeleton } from '../components/skeletons';
 import { icons, iconDefaults } from '../theme/icons';
 import { space as spacing } from '../theme/tokens';
@@ -21,14 +23,128 @@ import {
   type GedConnectorTypeInfo,
   type GedConnectorView,
 } from '../lib/connecteurs';
-import { ConnectorStatusTag } from './_components/ConnectorBadges';
+import { ConnectorStatusTag, SyncInProgressMark } from './_components/ConnectorBadges';
 import { ConnectorFormModal } from './_components/ConnectorFormModal';
 import { ForbiddenState } from './_components/ForbiddenState';
-import { OAuthAuthorizeButton, OAuthStatusTag } from './_components/OAuthAuthorization';
+import { OAuthStatusTag, useOAuthAuthorize } from './_components/OAuthAuthorization';
 import { useConnectorActions } from './_components/useConnectorActions';
+import { useSyncWatch } from './_components/useSyncWatch';
 
 const ERROR_PREVIEW = 60;
+/** Hauteur d'une action de ligne (44 px au pointeur grossier, règle globale des boutons). */
+const ROW_ACTION_HEIGHT = 40;
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
+
+/**
+ * Actions d'une ligne : l'action principale reste visible (« Synchroniser maintenant » si le
+ * connecteur la permet, sinon « Tester »), les autres sont dans le menu « Plus ».
+ */
+function ConnectorRowActions({
+  connector: r,
+  typeInfo,
+  busy,
+  syncing,
+  onTest,
+  onSync,
+  onToggle,
+  onEdit,
+  onOpen,
+}: {
+  connector: GedConnectorView;
+  typeInfo: GedConnectorTypeInfo | undefined;
+  busy: string | null;
+  syncing: boolean;
+  onTest: () => void;
+  onSync: () => void;
+  onToggle: () => void;
+  onEdit: () => void;
+  onOpen: () => void;
+}) {
+  const Sync = icons.refresh;
+  const Check = icons.check;
+  const Edit = icons.edit;
+  const View = icons.view;
+  const Go = icons.arrowRight;
+  const oauth = useOAuthAuthorize(r, typeInfo);
+  const id = r.gedSourceConnectorId;
+  const canSync = r.connectorType !== GED_WHATSAPP_CONNECTOR_TYPE && r.isActive;
+  const itemStyle = { minHeight: ROW_ACTION_HEIGHT, display: 'flex', alignItems: 'center' } as const;
+
+  const items: MenuProps['items'] = [];
+  if (oauth.label) {
+    items.push({
+      key: 'oauth',
+      label: oauth.label,
+      icon: <Go size={iconDefaults.size} />,
+      style: itemStyle,
+      onClick: () => void oauth.run(),
+    });
+  }
+  if (canSync) {
+    items.push({
+      key: 'test',
+      label: 'Tester',
+      icon: <Check size={iconDefaults.size} />,
+      style: itemStyle,
+      onClick: onTest,
+    });
+  }
+  items.push(
+    { key: 'toggle', label: r.isActive ? 'Désactiver' : 'Activer', style: itemStyle, onClick: onToggle },
+    {
+      key: 'edit',
+      label: 'Modifier',
+      icon: <Edit size={iconDefaults.size} />,
+      style: itemStyle,
+      onClick: onEdit,
+    },
+    {
+      key: 'detail',
+      label: 'Détail',
+      icon: <View size={iconDefaults.size} />,
+      style: itemStyle,
+      onClick: onOpen,
+    },
+  );
+
+  const menuBusy = busy === `toggle:${id}` || (canSync && busy === `test:${id}`) || oauth.loading;
+
+  return (
+    <Space size={spacing.sm}>
+      {canSync ? (
+        <Button
+          icon={<Sync size={iconDefaults.size} />}
+          loading={busy === `sync:${id}` || syncing}
+          style={{ minHeight: ROW_ACTION_HEIGHT }}
+          aria-label={`Synchroniser maintenant — ${r.label}`}
+          onClick={onSync}
+        >
+          Synchroniser maintenant
+        </Button>
+      ) : (
+        <Button
+          icon={<Check size={iconDefaults.size} />}
+          loading={busy === `test:${id}`}
+          style={{ minHeight: ROW_ACTION_HEIGHT }}
+          aria-label={`Tester — ${r.label}`}
+          onClick={onTest}
+        >
+          Tester
+        </Button>
+      )}
+      <Dropdown menu={{ items }} trigger={['click']} placement="bottomRight">
+        <Button
+          loading={menuBusy}
+          style={{ minHeight: ROW_ACTION_HEIGHT }}
+          aria-label={`Plus d’actions pour ${r.label}`}
+          aria-haspopup="menu"
+        >
+          Plus
+        </Button>
+      </Dropdown>
+    </Space>
+  );
+}
 
 /**
  * Docu-GED lot 2a — connecteurs de sources (administration).
@@ -37,7 +153,7 @@ const dash = <Typography.Text type="secondary">—</Typography.Text>;
  * réservé aux administrateurs ». Les identifiants ne sont jamais affichés ici.
  */
 export default function ConnecteursPage() {
-  const { message } = App.useApp();
+  const router = useRouter();
   const [rows, setRows] = useState<GedConnectorView[]>([]);
   const [types, setTypes] = useState<GedConnectorTypeInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,17 +173,29 @@ export default function ConnecteursPage() {
     } catch (e) {
       if (isForbiddenError(e)) setForbidden(true);
       else setLoadFailed(true);
-      if (!isForbiddenError(e)) message.error(e instanceof Error ? e.message : 'Chargement des connecteurs impossible');
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const { busy, test, sync, toggle } = useConnectorActions(load);
+  // Suivi des synchronisations (connecteurs actifs hors WhatsApp, qui n'a pas de passes).
+  const watchedIds = useMemo(
+    () =>
+      rows
+        .filter((c) => c.isActive && c.connectorType !== GED_WHATSAPP_CONNECTOR_TYPE)
+        .map((c) => c.gedSourceConnectorId),
+    [rows],
+  );
+  const labelOf = useCallback(
+    (id: number) => rows.find((c) => c.gedSourceConnectorId === id)?.label ?? 'ce connecteur',
+    [rows],
+  );
+  const watch = useSyncWatch(watchedIds, { labelOf, onFinished: load });
+  const { busy, test, sync, toggle } = useConnectorActions(load, watch);
   const typeLabel = useMemo(() => new Map(types.map((t) => [t.type, t.label])), [types]);
   const typeInfo = useMemo(() => new Map(types.map((t) => [t.type, t])), [types]);
 
@@ -77,10 +205,6 @@ export default function ConnecteursPage() {
   };
 
   const Add = icons.add;
-  const Edit = icons.edit;
-  const View = icons.view;
-  const Sync = icons.refresh;
-  const Check = icons.check;
 
   const columns: TableColumnsType<GedConnectorView> = [
     {
@@ -101,7 +225,25 @@ export default function ConnecteursPage() {
     {
       title: 'Statut',
       dataIndex: 'status',
-      render: (s) => <ConnectorStatusTag status={s} />,
+      render: (s, r) => (
+        <Space direction="vertical" size={spacing.xs}>
+          <ConnectorStatusTag status={s} />
+          {watch.isSyncing(r.gedSourceConnectorId) && <SyncInProgressMark />}
+          {watch.isInterrupted(r.gedSourceConnectorId) && (
+            <span role="status" data-testid="sync-watch-interrupted">
+              <StateMark tone="warning">Le suivi de la synchronisation est interrompu.</StateMark>{' '}
+              <Button
+                size="small"
+                type="link"
+                style={{ padding: 0 }}
+                onClick={() => watch.resume(r.gedSourceConnectorId)}
+              >
+                Réessayer
+              </Button>
+            </span>
+          )}
+        </Space>
+      ),
     },
     {
       title: 'Autorisation',
@@ -114,7 +256,12 @@ export default function ConnecteursPage() {
     {
       title: 'Actif',
       dataIndex: 'isActive',
-      render: (a: boolean) => (a ? <Tag color="success">Oui</Tag> : <Tag>Non</Tag>),
+      render: (a: boolean) =>
+        a ? (
+          <StateMark tone="success">Oui</StateMark>
+        ) : (
+          <StateMark tone="neutral">Non</StateMark>
+        ),
     },
     {
       title: 'Dernière synchro réussie',
@@ -136,75 +283,40 @@ export default function ConnecteursPage() {
     {
       title: 'Actions',
       key: 'actions',
-      fixed: 'right',
-      render: (_, r) => {
-        const id = r.gedSourceConnectorId;
-        return (
-          <Space size={spacing.xs} wrap>
-            <OAuthAuthorizeButton
-              connector={r}
-              typeInfo={typeInfo.get(r.connectorType)}
-              size="small"
-            />
-            <Button
-              size="small"
-              icon={<Check size={iconDefaults.size} />}
-              loading={busy === `test:${id}`}
-              onClick={() => void test(r)}
-            >
-              Tester
-            </Button>
-            {r.connectorType !== GED_WHATSAPP_CONNECTOR_TYPE && (
-              <Button
-                size="small"
-                icon={<Sync size={iconDefaults.size} />}
-                loading={busy === `sync:${id}`}
-                disabled={!r.isActive}
-                onClick={() => void sync(r)}
-              >
-                Synchroniser maintenant
-              </Button>
-            )}
-            <Button size="small" loading={busy === `toggle:${id}`} onClick={() => toggle(r)}>
-              {r.isActive ? 'Désactiver' : 'Activer'}
-            </Button>
-            <Button
-              size="small"
-              icon={<Edit size={iconDefaults.size} />}
-              aria-label={`Modifier ${r.label}`}
-              onClick={() => openForm(r)}
-            >
-              Modifier
-            </Button>
-            <Link href={`/connecteurs/${id}`}>
-              <Button
-                size="small"
-                icon={<View size={iconDefaults.size} />}
-                aria-label={`Détail de ${r.label}`}
-              >
-                Détail
-              </Button>
-            </Link>
-          </Space>
-        );
-      },
+      render: (_, r) => (
+        <ConnectorRowActions
+          connector={r}
+          typeInfo={typeInfo.get(r.connectorType)}
+          busy={busy}
+          syncing={watch.isSyncing(r.gedSourceConnectorId)}
+          onTest={() => void test(r)}
+          onSync={() => void sync(r)}
+          onToggle={() => toggle(r)}
+          onEdit={() => openForm(r)}
+          onOpen={() => router.push(`/connecteurs/${r.gedSourceConnectorId}`)}
+        />
+      ),
     },
   ];
 
-  const newButton = (
-    <Button type="primary" icon={<Add size={iconDefaults.size} />} onClick={() => openForm()}>
+  const newButton = (primary: boolean) => (
+    <Button
+      type={primary ? 'primary' : 'default'}
+      icon={<Add size={iconDefaults.size} />}
+      onClick={() => openForm()}
+    >
       Nouveau connecteur
     </Button>
   );
 
   return (
     <div>
-      <PageHeader title="Connecteurs" icon="download" actions={forbidden ? undefined : newButton} />
+      <PageHeader title="Connecteurs" icon="download" actions={forbidden ? undefined : newButton(true)} />
 
       {forbidden ? (
         <ForbiddenState />
       ) : (
-        <Card>
+        <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
           {loading && rows.length === 0 ? (
             <TableSkeleton rows={4} columns={9} />
           ) : loadFailed && rows.length === 0 ? (
@@ -212,18 +324,29 @@ export default function ConnecteursPage() {
           ) : rows.length === 0 ? (
             <EmptyState
               icon="download"
-              title="Aucun connecteur : branchez une source (dossier partagé, messagerie…) pour importer ou indexer ses documents dans DocuPro."
-              action={newButton}
+              title="Aucun connecteur"
+              action={
+                <Space direction="vertical" size={spacing.md} align="center">
+                  <Typography.Text type="secondary">
+                    Branchez une source (dossier partagé, messagerie…) pour importer ou indexer ses
+                    documents dans DocuPro.
+                  </Typography.Text>
+                  {newButton(false)}
+                </Space>
+              }
             />
           ) : (
-            <Table<GedConnectorView>
-              rowKey="gedSourceConnectorId"
-              loading={loading}
-              columns={columns}
-              dataSource={rows}
-              scroll={{ x: 'max-content' }}
-              pagination={{ pageSize: 20, hideOnSinglePage: true }}
-            />
+            <>
+              {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
+              <Table<GedConnectorView>
+                rowKey="gedSourceConnectorId"
+                loading={loading}
+                columns={columns}
+                dataSource={rows}
+                scroll={{ x: 'max-content' }}
+                pagination={{ pageSize: 20, hideOnSinglePage: true }}
+              />
+            </>
           )}
         </Card>
       )}

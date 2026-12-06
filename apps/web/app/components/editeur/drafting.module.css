@@ -3,7 +3,7 @@
 .root {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ant-margin-sm);
 }
 
 .field {
@@ -19,13 +19,13 @@
 }
 
 .hint {
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   color: var(--ant-color-text-secondary);
 }
 
 .counter {
   align-self: flex-end;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
   color: var(--ant-color-text-secondary);
 }
 
@@ -95,6 +95,14 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* Pointeur grossier (tactile) : cibles de 44 px. */
+@media (pointer: coarse) {
+  .root :global(.ant-btn) {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .srOnly {
