@@ -61,11 +61,11 @@ export function FluxColonnes({ points, height = 260 }: { points: FluxPoint[]; he
 }
 
 /**
- * Backlog cumulé. La courbe démarre au stock ANTÉRIEUR à la fenêtre (`backlogInitial`) : sans cette
+ * Encours cumulé. La courbe démarre au stock ANTÉRIEUR à la fenêtre (`backlogInitial`) : sans cette
  * amorce, elle repartirait de zéro à chaque changement de période et sous-évaluerait grossièrement
  * l'encours. C'est la courbe qui dit si l'organisation décroche.
  */
-export function BacklogAire({ points, height = 200 }: { points: FluxPoint[]; height?: number }) {
+export function EncoursAire({ points, height = 200 }: { points: FluxPoint[]; height?: number }) {
   const t = useChartTheme();
   return (
     <Area

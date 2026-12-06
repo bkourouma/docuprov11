@@ -1,8 +1,9 @@
 'use client';
 
-import { Col, Progress, Row, Table, Tooltip, Typography } from 'antd';
+import { Col, Progress, Row, Table, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
 import { fmtInt } from '../../../theme/charts';
+import { fontSize, space } from '../../../theme/tokens';
 import type { AgentCharge, ChargeResponse, ServiceCharge } from '../lib/api';
 
 /**
@@ -17,7 +18,18 @@ import type { AgentCharge, ChargeResponse, ServiceCharge } from '../lib/api';
  *  - la colonne **« traités »** figure à côté de « ouvertes » : une charge élevée sans débit et un
  *    débit élevé avec charge résiduelle ne racontent pas la même histoire.
  */
-export function ZoneCharge({ data, loading }: { data: ChargeResponse | null; loading: boolean }) {
+export function ZoneCharge({
+  data,
+  loading,
+  failed,
+  onRetry,
+}: {
+  data: ChargeResponse | null;
+  loading: boolean;
+  /** La lecture de ce widget a échoué : les cartes disent l'échec, jamais « Aucune imputation ». */
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
+}) {
   const enAttente = loading && !data;
   const maxService = Math.max(1, ...(data?.services.map((s) => s.ouvertes) ?? [1]));
 
@@ -33,6 +45,8 @@ export function ZoneCharge({ data, loading }: { data: ChargeResponse | null; loa
           }
           height={280}
           loading={enAttente}
+          failed={failed}
+          onRetry={onRetry}
           empty={!enAttente && (data?.agents.length ?? 0) === 0}
           emptyText="Aucune imputation sur la période."
         >
@@ -75,15 +89,17 @@ export function ZoneCharge({ data, loading }: { data: ChargeResponse | null; loa
               {
                 title: 'Délai médian',
                 dataIndex: 'delaiMedianJours',
-                width: 120,
+                width: 160,
                 align: 'right',
                 render: (v: number | null, r) =>
                   v === null ? (
-                    <Tooltip
-                      title={`Effectif insuffisant (${r.n} dossier(s) traité(s)) : une médiane n'y aurait pas de sens.`}
-                    >
-                      <Typography.Text type="secondary">—</Typography.Text>
-                    </Tooltip>
+                    <span>
+                      <Typography.Text type="secondary">Effectif insuffisant</Typography.Text>
+                      <br />
+                      <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
+                        {r.n > 1 ? `${r.n} dossiers traités` : `${r.n} dossier traité`}
+                      </Typography.Text>
+                    </span>
                   ) : (
                     <span className="da-mono">{v} j</span>
                   ),
@@ -99,6 +115,8 @@ export function ZoneCharge({ data, loading }: { data: ChargeResponse | null; loa
           subtitle="Un service inclut ses sous-services. Arrivées uniquement — les Départs ne portent pas d'organigramme."
           height={280}
           loading={enAttente}
+          failed={failed}
+          onRetry={onRetry}
           empty={!enAttente && (data?.services.length ?? 0) === 0}
           emptyText="Aucun rattachement organisationnel."
         >
@@ -116,16 +134,16 @@ export function ZoneCharge({ data, loading }: { data: ChargeResponse | null; loa
 function LigneService({ service, max }: { service: ServiceCharge; max: number }) {
   const nonRattache = service.organigrammeId === null;
   return (
-    <div style={{ marginBottom: 10, paddingLeft: service.depth * 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+    <div style={{ marginBottom: space.md, paddingLeft: service.depth * space.lg }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: space.sm }}>
         <Typography.Text
-          style={{ fontSize: 12 }}
+          style={{ fontSize: fontSize.xs }}
           type={nonRattache ? 'secondary' : undefined}
           ellipsis={{ tooltip: service.label }}
         >
           {service.label}
         </Typography.Text>
-        <span className="da-mono" style={{ fontSize: 12, flex: 'none' }}>
+        <span className="da-mono" style={{ fontSize: fontSize.xs, flex: 'none' }}>
           {fmtInt(service.ouvertes)}
         </span>
       </div>

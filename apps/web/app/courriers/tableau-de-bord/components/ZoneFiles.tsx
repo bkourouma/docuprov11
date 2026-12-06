@@ -1,10 +1,17 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Col, Row, Typography } from 'antd';
-import { StatusTile } from '../../../components/StatusTile';
+import { StatTile } from '../../../components/StatTile';
+import { StateMark } from '../../../components/StateMark';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { fontSize } from '../../../theme/tokens';
 import type { FileCompteur, FilesResponse, MailScope } from '../lib/api';
 import type { IconName } from '../../../theme/icons';
 import { InfoTooltip } from '../../../components/InfoTooltip';
+
+/** Au-delà, la précision « plus ancien » prend la marque d'alerte (seuil d'origine). */
+const SEUIL_FILE_ANCIENNE_JOURS = 30;
 
 interface Tuile {
   cle: keyof Omit<FilesResponse, 'scope'>;
@@ -46,10 +53,14 @@ export function ZoneFiles({
   data,
   loading,
   scope,
+  failed,
+  onRetry,
 }: {
   data: FilesResponse | null;
   loading: boolean;
   scope: MailScope;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
 }) {
   const global = scope === 'all';
 
@@ -59,16 +70,25 @@ export function ZoneFiles({
     return undefined;
   };
 
-  const hint = (c: FileCompteur | undefined, note?: string): string | undefined => {
-    const morceaux: string[] = [];
-    if (note) morceaux.push(note);
+  const hint = (c: FileCompteur | undefined, note?: string): ReactNode => {
     // Une file courte mais ancienne est plus alarmante qu'une longue et fraîche : c'est
     // l'information que les badges de menu ne donnent pas.
-    if (c && c.count > 0 && c.oldestDays !== null) {
-      morceaux.push(`plus ancien : ${c.oldestDays} j`);
-    }
-    return morceaux.length ? morceaux.join(' · ') : undefined;
+    const ancien =
+      c && c.count > 0 && c.oldestDays !== null ? `plus ancien : ${c.oldestDays} j` : null;
+    if (!note && !ancien) return undefined;
+    const alerte = c !== undefined && (c.oldestDays ?? 0) > SEUIL_FILE_ANCIENNE_JOURS;
+    return (
+      <>
+        {note}
+        {note && ancien && ' · '}
+        {ancien && (alerte ? <StateMark tone="warning">{ancien}</StateMark> : ancien)}
+      </>
+    );
   };
+
+  if (failed && !data) {
+    return <LoadFailure compact title="Les files n’ont pas pu être chargées" onRetry={onRetry} />;
+  }
 
   return (
     <Row gutter={[16, 16]}>
@@ -80,13 +100,13 @@ export function ZoneFiles({
           // la largeur quel que soit leur nombre, sans orphelin de fin de ligne ni recalcul manuel
           // si la liste change à nouveau (c'est ce qui a cassé le rendu au retrait des 2 tuiles).
           <Col key={t.cle} xs={12} sm={8} flex="1 1 180px">
-            <StatusTile
+            <StatTile
               icon={t.icon}
               label={t.label}
               value={c ? c.count : null}
               hint={hint(c, note)}
-              // Une file ancienne mérite l'œil même si elle est courte.
-              tone={c && c.count > 0 && (c.oldestDays ?? 0) > 30 ? 'warning' : 'info'}
+              // Un simple compte : pas de teinte d'état (l'ancienneté se lit dans la précision).
+              tone="ink"
               href={t.href}
               loading={loading && !data}
             />
@@ -107,7 +127,7 @@ export function MentionPerimetre({ scope }: { scope: MailScope }) {
         : 'Aucun périmètre de suivi accordé';
   return (
     <InfoTooltip title="Le périmètre découle de vos permissions de suivi ; il n'est pas modifiable ici.">
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+      <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
         {texte}
       </Typography.Text>
     </InfoTooltip>

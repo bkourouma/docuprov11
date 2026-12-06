@@ -2,6 +2,7 @@
 
 import { Alert, Col, Row, Skeleton } from 'antd';
 import { StatusTile } from '../../../components/StatusTile';
+import { LoadFailure } from '../../../components/LoadFailure';
 import type { AlertesResponse } from '../lib/api';
 
 /**
@@ -15,7 +16,21 @@ import type { AlertesResponse } from '../lib/api';
  * Quand tout est à zéro, on affiche **une ligne verte discrète** plutôt que trois tuiles « 0 » :
  * un tableau d'alertes vide doit se lire d'un coup d'œil, pas occuper le tiers de l'écran.
  */
-export function ZoneAlertes({ data, loading }: { data: AlertesResponse | null; loading: boolean }) {
+export function ZoneAlertes({
+  data,
+  loading,
+  failed,
+  onRetry,
+}: {
+  data: AlertesResponse | null;
+  loading: boolean;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
+}) {
+  // L'échec passe avant le squelette : le bouton « Réessayer » garde son attente pendant la relance.
+  if (failed && !data) {
+    return <LoadFailure compact title="Les alertes n’ont pas pu être chargées" onRetry={onRetry} />;
+  }
   if (loading && !data) return <Skeleton active paragraph={{ rows: 1 }} />;
   if (!data) return null;
 

@@ -23,6 +23,7 @@ import type {
   RepartitionResponse,
   RetardsResponse,
   SyntheseResponse,
+  WidgetDataKey,
 } from '../lib/api';
 
 /**
@@ -55,20 +56,48 @@ export interface ContexteWidget {
   onGranularityChange: (g: Granularity) => void;
   dimension: RepartitionDimension;
   onDimensionChange: (d: RepartitionDimension) => void;
+  /** La lecture de CE jeu de données a échoué (par clé : un échec n'affecte pas les autres widgets). */
+  echecs: Partial<Record<WidgetDataKey, boolean>>;
+  /** Relance la lecture des données ; la promesse pilote l'attente du bouton « Réessayer ». */
+  reessayer: () => Promise<void>;
 }
 
 type Rendu = (ctx: ContexteWidget) => ReactNode;
 
 const REGISTRE: Record<string, Rendu> = {
-  alertes: (c) => <ZoneAlertes data={c.donnees.alertes} loading={c.loading} />,
-  files: (c) => <ZoneFiles data={c.donnees.files} loading={c.loading} scope={c.scope} />,
-  synthese: (c) => <ZoneSynthese data={c.donnees.synthese} loading={c.loading} />,
+  alertes: (c) => (
+    <ZoneAlertes
+      data={c.donnees.alertes}
+      loading={c.loading}
+      failed={c.echecs.alertes}
+      onRetry={c.reessayer}
+    />
+  ),
+  files: (c) => (
+    <ZoneFiles
+      data={c.donnees.files}
+      loading={c.loading}
+      scope={c.scope}
+      failed={c.echecs.files}
+      onRetry={c.reessayer}
+    />
+  ),
+  synthese: (c) => (
+    <ZoneSynthese
+      data={c.donnees.synthese}
+      loading={c.loading}
+      failed={c.echecs.synthese}
+      onRetry={c.reessayer}
+    />
+  ),
   flux: (c) => (
     <ZoneFlux
       data={c.donnees.flux}
       loading={c.loading}
       granularity={c.granularity}
       onGranularityChange={c.onGranularityChange}
+      failed={c.echecs.flux}
+      onRetry={c.reessayer}
     />
   ),
   repartition: (c) => (
@@ -77,12 +106,42 @@ const REGISTRE: Record<string, Rendu> = {
       loading={c.loading}
       dimension={c.dimension}
       onDimensionChange={c.onDimensionChange}
+      failed={c.echecs.repartition}
+      onRetry={c.reessayer}
     />
   ),
-  retards: (c) => <ZoneRetards data={c.donnees.retards} loading={c.loading} />,
-  delais: (c) => <ZoneDelais data={c.donnees.delais} loading={c.loading} />,
-  charge: (c) => <ZoneCharge data={c.donnees.charge} loading={c.loading} />,
-  hygiene: (c) => <ZoneHygiene data={c.donnees.hygiene} loading={c.loading} />,
+  retards: (c) => (
+    <ZoneRetards
+      data={c.donnees.retards}
+      loading={c.loading}
+      failed={c.echecs.retards}
+      onRetry={c.reessayer}
+    />
+  ),
+  delais: (c) => (
+    <ZoneDelais
+      data={c.donnees.delais}
+      loading={c.loading}
+      failed={c.echecs.delais}
+      onRetry={c.reessayer}
+    />
+  ),
+  charge: (c) => (
+    <ZoneCharge
+      data={c.donnees.charge}
+      loading={c.loading}
+      failed={c.echecs.charge}
+      onRetry={c.reessayer}
+    />
+  ),
+  hygiene: (c) => (
+    <ZoneHygiene
+      data={c.donnees.hygiene}
+      loading={c.loading}
+      failed={c.echecs.hygiene}
+      onRetry={c.reessayer}
+    />
+  ),
 };
 
 export function rendreWidget(id: string, ctx: ContexteWidget): ReactNode {

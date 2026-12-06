@@ -1,12 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
-import { Alert, App, Button, Skeleton, Space, Tooltip } from 'antd';
+import { useRouter } from 'next/navigation';
+import { Alert, Button, Skeleton, Space, Tooltip } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
 import { HeroBanner } from '../../components/HeroBanner';
 import { DashboardSkeleton } from '../../components/skeletons';
+import { LoadFailure } from '../../components/LoadFailure';
+import { useConfirm, useNotify } from '../../components/feedback';
+import { ApiError } from '../../lib/api';
 import { icons, iconDefaults } from '../../theme/icons';
 import {
   PeriodFilter,
@@ -76,9 +79,26 @@ const DONNEES_VIDES: DonneesWidgets = {
  *     accidentel ne modifie pas une mise en page qu'on croit stable.
  */
 export default function TableauDeBordCourriersPage() {
-  const { message } = App.useApp();
+  const router = useRouter();
+  /**
+   * Le `href` reste (ouvrir dans un nouvel onglet, copier le lien) ; le clic simple passe par le
+   * routeur plutôt que de recharger la page. Ctrl / Cmd / Maj / Alt et le clic du milieu sont laissés
+   * au navigateur.
+   */
+  const aller = (href: string) => ({
+    href,
+    onClick: (e: MouseEvent<HTMLElement>) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      router.push(href);
+    },
+  });
+  const notify = useNotify();
+  const { confirm } = useConfirm();
 
   const [agencement, setAgencement] = useState<AgencementResponse | null>(null);
+  /** La lecture de l'agencement a échoué : on le dit (avec « Réessayer ») au lieu d'un squelette sans fin. */
+  const [agencementEchec, setAgencementEchec] = useState(false);
   /** Copie de travail du mode édition — le serveur n'est touché qu'à l'enregistrement. */
   const [brouillon, setBrouillon] = useState<WidgetResolu[] | null>(null);
   const [edition, setEdition] = useState(false);
@@ -94,6 +114,8 @@ export default function TableauDeBordCourriersPage() {
 
   const [donnees, setDonnees] = useState<DonneesWidgets>(DONNEES_VIDES);
   const [chargement, setChargement] = useState(true);
+  /** Échec de lecture PAR jeu de données : un widget en échec n'empêche pas les autres de s'afficher. */
+  const [echecs, setEchecs] = useState<Partial<Record<WidgetDataKey, boolean>>>({});
 
   // Les widgets de STOCK ne reçoivent pas de bornes de période : les envoyer laisserait croire
   // qu'elles s'y appliquent.
@@ -104,22 +126,19 @@ export default function TableauDeBordCourriersPage() {
   );
 
   // --- Agencement ----------------------------------------------------------
+  const chargerAgencement = useCallback(async () => {
+    try {
+      setAgencement(await fetchAgencement());
+      setAgencementEchec(false);
+    } catch {
+      setAgencementEchec(true);
+      setChargement(false);
+    }
+  }, []);
+
   useEffect(() => {
-    let vivant = true;
-    fetchAgencement()
-      .then((a) => {
-        if (vivant) setAgencement(a);
-      })
-      .catch((e: unknown) => {
-        if (vivant) {
-          message.error(e instanceof Error ? e.message : 'Erreur de chargement de l’agencement');
-          setChargement(false);
-        }
-      });
-    return () => {
-      vivant = false;
-    };
-  }, [message]);
+    void chargerAgencement();
+  }, [chargerAgencement]);
 
   const widgetsAffiches = brouillon ?? agencement?.widgets ?? [];
   const dataKeys = useMemo<WidgetDataKey[]>(
@@ -134,43 +153,45 @@ export default function TableauDeBordCourriersPage() {
     const requises = cleDonnees ? (cleDonnees.split(',') as WidgetDataKey[]) : [];
     if (requises.length === 0) {
       setDonnees(DONNEES_VIDES);
+      setEchecs({});
       setChargement(false);
       return;
     }
 
     setChargement(true);
-    const veut = (k: WidgetDataKey) => requises.includes(k);
+    const lecteurs: Record<WidgetDataKey, () => Promise<unknown>> = {
+      alertes: () => fetchAlertes(filtreStock),
+      files: () => fetchFiles(filtreStock),
+      synthese: () => fetchSynthese(filtrePeriode),
+      flux: () => fetchFlux({ ...filtrePeriode, granularity }),
+      repartition: () => fetchRepartition({ ...filtrePeriode, dimension }),
+      retards: () => fetchRetards(filtreStock),
+      delais: () => fetchDelais(filtrePeriode),
+      // 403 attendu hors périmètre global : absorbé (pas d'échec affiché) ; toute autre erreur en est un.
+      charge: () =>
+        fetchCharge(filtrePeriode).catch((e: unknown) => {
+          if (e instanceof ApiError && e.status === 403) return null;
+          throw e;
+        }),
+      hygiene: () => fetchHygiene(filtreStock),
+    };
     try {
-      const [alertes, files, synthese, flux, repartition, retards, delais, charge, hygiene] =
-        await Promise.all([
-          veut('alertes') ? fetchAlertes(filtreStock) : null,
-          veut('files') ? fetchFiles(filtreStock) : null,
-          veut('synthese') ? fetchSynthese(filtrePeriode) : null,
-          veut('flux') ? fetchFlux({ ...filtrePeriode, granularity }) : null,
-          veut('repartition') ? fetchRepartition({ ...filtrePeriode, dimension }) : null,
-          veut('retards') ? fetchRetards(filtreStock) : null,
-          veut('delais') ? fetchDelais(filtrePeriode) : null,
-          // 403 attendu hors périmètre global : absorbé pour ne pas faire échouer tout l'écran.
-          veut('charge') ? fetchCharge(filtrePeriode).catch(() => null) : null,
-          veut('hygiene') ? fetchHygiene(filtreStock) : null,
-        ]);
-      setDonnees({
-        alertes,
-        files,
-        synthese,
-        flux,
-        repartition,
-        retards,
-        delais,
-        charge,
-        hygiene,
+      // Une lecture par jeu de données : une seule en échec ne vide pas les autres.
+      const resultats = await Promise.allSettled(requises.map((k) => lecteurs[k]()));
+      const valeurs: Record<string, unknown> = {};
+      const manques: Partial<Record<WidgetDataKey, boolean>> = {};
+      resultats.forEach((r, i) => {
+        const cle = requises[i];
+        if (!cle) return;
+        if (r.status === 'fulfilled') valeurs[cle] = r.value;
+        else manques[cle] = true;
       });
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement du tableau de bord');
+      setDonnees({ ...DONNEES_VIDES, ...valeurs } as DonneesWidgets);
+      setEchecs(manques);
     } finally {
       setChargement(false);
     }
-  }, [cleDonnees, filtreStock, filtrePeriode, granularity, dimension, message]);
+  }, [cleDonnees, filtreStock, filtrePeriode, granularity, dimension]);
 
   const agencementCharge = agencement !== null;
   useEffect(() => {
@@ -231,28 +252,37 @@ export default function TableauDeBordCourriersPage() {
       setAgencement(a);
       setBrouillon(null);
       setEdition(false);
-      message.success('Tableau de bord enregistré');
+      notify.success('Tableau de bord enregistré');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur d’enregistrement');
+      notify.error(e, 'Enregistrement impossible.');
     } finally {
       setEnregistrement(false);
     }
   };
 
   const reinitialiser = async () => {
+    // Pas de try/catch : si la réinitialisation échoue, la confirmation reste ouverte et dit l'erreur.
     setEnregistrement(true);
     try {
       const a = await resetAgencement();
       setAgencement(a);
       setBrouillon(null);
       setEdition(false);
-      message.success('Agencement par défaut rétabli');
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de réinitialisation');
+      notify.success('Agencement par défaut rétabli');
     } finally {
       setEnregistrement(false);
     }
   };
+
+  const demanderReinitialisation = () =>
+    confirm({
+      title: 'Rétablir l’agencement par défaut ?',
+      content:
+        'Les changements non enregistrés et l’agencement enregistré seront remplacés par l’agencement par défaut.',
+      kind: 'confirm',
+      okText: 'Réinitialiser',
+      onOk: reinitialiser,
+    });
 
   const premierChargement = useRef(true);
   if (agencement) premierChargement.current = false;
@@ -267,6 +297,8 @@ export default function TableauDeBordCourriersPage() {
     onGranularityChange: setGranularity,
     dimension,
     onDimensionChange: setDimension,
+    echecs,
+    reessayer: chargerDonnees,
   };
 
   return (
@@ -280,28 +312,23 @@ export default function TableauDeBordCourriersPage() {
             {scope !== 'none' &&
               (edition ? (
                 <>
-                  <Button size="small" onClick={() => setModaleAjout(true)}>
+                  <Button onClick={() => setModaleAjout(true)}>
                     Ajouter un widget
                   </Button>
                   <Tooltip title="Rétablir l'agencement livré et suivre ses évolutions futures">
-                    <Button size="small" danger onClick={reinitialiser} loading={enregistrement}>
+                    <Button onClick={demanderReinitialisation} loading={enregistrement}>
                       Réinitialiser
                     </Button>
                   </Tooltip>
-                  <Button size="small" onClick={annulerEdition}>
+                  <Button onClick={annulerEdition}>
                     Annuler
                   </Button>
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={enregistrer}
-                    loading={enregistrement}
-                  >
+                  <Button type="primary" onClick={enregistrer} loading={enregistrement}>
                     Enregistrer
                   </Button>
                 </>
               ) : (
-                <Button size="small" onClick={entrerEdition} disabled={!agencement}>
+                <Button onClick={entrerEdition} disabled={!agencement}>
                   Personnaliser
                 </Button>
               ))}
@@ -321,24 +348,27 @@ export default function TableauDeBordCourriersPage() {
           {!edition && (
             <HeroBanner
               title="Bienvenue sur Docu-Courriers"
-              description="Suivez les retards, les files d'attente et les volumes de traitement en un coup d'œil."
               actions={
                 <>
-                  <Link href="/courriers/enregistrement">
-                    <Button type="primary" icon={<icons.add {...iconDefaults} size={16} />}>
-                      Enregistrer un courrier
-                    </Button>
-                  </Link>
-                  <Link href="/courriers/controle">
-                    <Button icon={<icons.mail {...iconDefaults} size={16} />}>
-                      Courriers arrivés
-                    </Button>
-                  </Link>
-                  <Link href="/courriers/recherche">
-                    <Button icon={<icons.search {...iconDefaults} size={16} />}>
-                      Rechercher un courrier
-                    </Button>
-                  </Link>
+                  <Button
+                    type="primary"
+                    {...aller('/courriers/enregistrement')}
+                    icon={<icons.add {...iconDefaults} size={16} />}
+                  >
+                    Enregistrer un courrier
+                  </Button>
+                  <Button
+                    {...aller('/courriers/controle')}
+                    icon={<icons.mail {...iconDefaults} size={16} />}
+                  >
+                    Courriers arrivés
+                  </Button>
+                  <Button
+                    {...aller('/courriers/recherche')}
+                    icon={<icons.search {...iconDefaults} size={16} />}
+                  >
+                    Rechercher un courrier
+                  </Button>
                 </>
               }
             />
@@ -366,7 +396,14 @@ export default function TableauDeBordCourriersPage() {
           </div>
 
           {premierChargement.current && !agencement ? (
-            <DashboardSkeleton />
+            agencementEchec ? (
+              <LoadFailure
+                title="Le tableau de bord n’a pas pu être chargé"
+                onRetry={chargerAgencement}
+              />
+            ) : (
+              <DashboardSkeleton />
+            )
           ) : (
             <GrilleWidgets
               widgets={widgetsAffiches}
