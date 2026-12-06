@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   App,
   Card,
@@ -17,6 +17,8 @@ import {
 } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
+import { LoadFailure } from '../../components/LoadFailure';
+import { useConfirm, useNotify } from '../../components/feedback';
 import { FormSection } from '../../components/FormSection';
 import { icons } from '../../theme/icons';
 import {
@@ -53,6 +55,8 @@ interface DepartForm {
 
 export default function DepartPage() {
   const { message } = App.useApp();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm<DepartForm>();
 
@@ -62,22 +66,28 @@ export default function DepartPage() {
   >([]);
   const [linkables, setLinkables] = useState<MailLinkOption[]>([]);
   const [linkablesLoading, setLinkablesLoading] = useState(false);
+  // Échec de lecture d'une liste de choix : dit à l'écran (jamais une liste vide muette) et relançable.
+  const [lookupsFailed, setLookupsFailed] = useState(false);
+  const [linkablesFailed, setLinkablesFailed] = useState(false);
+  const [linkablesReload, setLinkablesReload] = useState(0);
   const [file, setFile] = useState<File | null>(null);
+  // Scan déjà déposé pour ce fichier : un nouvel essai après un échec de création ne le redépose pas.
+  const uploadedRef = useRef<{ file: File; scannedDocumentId: number } | null>(null);
 
   // « Lié au courrier » n'a de sens qu'une fois le correspondant connu : la liste est celle de SES
   // courriers, rechargée à chaque changement de destinataire externe.
   const externalEntityId = Form.useWatch('externalEntityId', form);
 
-  useEffect(() => {
-    void (async () => {
-      const [e, t] = await Promise.all([
-        listExternalEntities().catch(() => []),
-        listMailDepartTypes().catch(() => []),
-      ]);
-      setEntities(e);
-      setDepartTypes(t);
-    })();
+  const loadLookups = useCallback(async () => {
+    const [e, t] = await Promise.allSettled([listExternalEntities(), listMailDepartTypes()]);
+    if (e.status === 'fulfilled') setEntities(e.value);
+    if (t.status === 'fulfilled') setDepartTypes(t.value);
+    setLookupsFailed(e.status === 'rejected' || t.status === 'rejected');
   }, []);
+
+  useEffect(() => {
+    void loadLookups();
+  }, [loadLookups]);
 
   useEffect(() => {
     if (externalEntityId == null) {
@@ -88,18 +98,23 @@ export default function DepartPage() {
     // sinon une requête lente écraserait la liste du correspondant réellement sélectionné.
     let cancelled = false;
     setLinkablesLoading(true);
+    setLinkablesFailed(false);
     void (async () => {
-      const rows = await listMailsByExternalEntity(externalEntityId).catch(
-        () => [] as MailLinkOption[],
-      );
-      if (cancelled) return;
-      setLinkables(rows);
+      try {
+        const rows = await listMailsByExternalEntity(externalEntityId);
+        if (cancelled) return;
+        setLinkables(rows);
+      } catch {
+        if (cancelled) return;
+        setLinkables([]);
+        setLinkablesFailed(true);
+      }
       setLinkablesLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [externalEntityId]);
+  }, [externalEntityId, linkablesReload]);
 
   const linkableOptions = useMemo(
     () =>
@@ -120,36 +135,88 @@ export default function DepartPage() {
    */
   const onTypeChange = async (typeId: number | undefined) => {
     if (typeId == null) return;
-    const ref = await nextDepartReference(typeId).catch(() => null);
-    if (ref) form.setFields([{ name: 'nReference', value: ref.nReference }]);
+    try {
+      const ref = await nextDepartReference(typeId);
+      form.setFields([{ name: 'nReference', value: ref.nReference }]);
+    } catch {
+      notify.warning('Le prochain n° n’a pas pu être proposé : il sera généré à la création.');
+    }
+  };
+
+  /** Dépose le PDF puis crée le départ ; lève l'erreur à l'appelant (qui la dit en français). */
+  const createFrom = async (v: DepartForm) => {
+    // Le PDF entre par la file §07, seule porte d'entrée d'un binaire dans le flux courrier :
+    // on dépose d'abord, puis la création promeut le scan en document GED et le marque traité.
+    let scannedDocumentId: number | undefined;
+    if (file) {
+      const already = uploadedRef.current;
+      if (already?.file === file) {
+        scannedDocumentId = already.scannedDocumentId;
+      } else {
+        const scan = await uploadScannedDocument(file);
+        scannedDocumentId = scan.mailScannedDocumentId;
+        uploadedRef.current = { file, scannedDocumentId };
+      }
+    }
+
+    const created = await createDepart({
+      title: v.title.trim(),
+      date: v.date.format('YYYY-MM-DD'),
+      mailDepartTypeId: v.mailDepartTypeId,
+      nReference: v.nReference?.trim() || undefined,
+      externalEntityId: v.externalEntityId,
+      parentMailId: v.parentMailId,
+      scannedDocumentId,
+    });
+    // `createDepart` ne type pas sa réponse (le serveur renvoie le courrier créé) : lecture prudente.
+    const nReference = (created as { nReference?: string | null } | null)?.nReference;
+    notify.success(
+      nReference ? `Courrier de départ n° ${nReference} créé.` : 'Courrier de départ créé.',
+    );
+    form.resetFields();
+    setFile(null);
+    uploadedRef.current = null;
   };
 
   const submit = async (v: DepartForm) => {
+    if (saving) return;
     setSaving(true);
     try {
-      // Le PDF entre par la file §07, seule porte d'entrée d'un binaire dans le flux courrier :
-      // on dépose d'abord, puis la création promeut le scan en document GED et le marque traité.
-      const scannedDocumentId = file
-        ? (await uploadScannedDocument(file)).mailScannedDocumentId
-        : undefined;
-
-      await createDepart({
-        title: v.title.trim(),
-        date: v.date.format('YYYY-MM-DD'),
-        mailDepartTypeId: v.mailDepartTypeId,
-        nReference: v.nReference?.trim() || undefined,
-        externalEntityId: v.externalEntityId,
-        parentMailId: v.parentMailId,
-        scannedDocumentId,
-      });
-      message.success('Courrier de départ créé.');
-      form.resetFields();
-      setFile(null);
+      await createFrom(v);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible');
     } finally {
       setSaving(false);
     }
+  };
+
+  // Un départ lié à un courrier archive ce courrier (donc le clôt) : on le confirme avant. Sans
+  // courrier lié, rien d'irréversible : création directe.
+  const onFinish = (v: DepartForm) => {
+    if (saving) return;
+    if (v.parentMailId == null) {
+      void submit(v);
+      return;
+    }
+    const linked = linkables.find((m) => m.mailId === v.parentMailId);
+    const linkedLabel = linked
+      ? `${linked.nReference ?? `#${linked.mailId}`} — ${linked.title}`
+      : null;
+    confirm({
+      title: 'Créer le départ et archiver le courrier lié ?',
+      content: linkedLabel
+        ? `Le courrier lié (${linkedLabel}) sera archivé, donc clos, à la création du départ.`
+        : 'Le courrier lié sera archivé, donc clos, à la création du départ.',
+      okText: 'Créer le départ',
+      onOk: async () => {
+        setSaving(true);
+        try {
+          await createFrom(v); // en cas d'échec la confirmation reste ouverte et dit l'erreur
+        } finally {
+          setSaving(false);
+        }
+      },
+    });
   };
 
   return (
@@ -157,7 +224,14 @@ export default function DepartPage() {
       <PageHeader icon="send" title="Courrier de départ" />
 
       <Card>
-        <Form<DepartForm> form={form} layout="vertical" onFinish={(v) => void submit(v)}>
+        {lookupsFailed && (
+          <LoadFailure
+            variant="inline"
+            title="Les listes de choix (types de départ, destinataires) n’ont pas pu être chargées."
+            onRetry={loadLookups}
+          />
+        )}
+        <Form<DepartForm> form={form} layout="vertical" onFinish={onFinish}>
           <FormSection first icon="mail" title="Identification">
             <Row gutter={16}>
               <Col xs={24} md={12}>
@@ -166,7 +240,7 @@ export default function DepartPage() {
                   label="Objet du courrier"
                   rules={[{ required: true, message: "L'objet est obligatoire" }]}
                 >
-                  <Input placeholder="Ex. Réponse à la demande de subvention" />
+                  <Input autoFocus placeholder="Ex. Réponse à la demande de subvention" />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
@@ -234,7 +308,19 @@ export default function DepartPage() {
                 <Form.Item
                   name="parentMailId"
                   label="Lié au courrier"
-                  extra="Courriers du destinataire externe sélectionné. Le courrier lié est archivé à la création du départ."
+                  extra={
+                    <>
+                      Courriers du destinataire externe sélectionné. Le courrier lié est archivé à
+                      la création du départ.
+                      {linkablesFailed && (
+                        <LoadFailure
+                          variant="inline"
+                          title="Les courriers de ce destinataire n’ont pas pu être chargés."
+                          onRetry={() => setLinkablesReload((n) => n + 1)}
+                        />
+                      )}
+                    </>
+                  }
                 >
                   <Select
                     allowClear
@@ -275,14 +361,14 @@ export default function DepartPage() {
                   >
                     <Space>
                       <Button icon={<icons.upload size={16} />}>Parcourir</Button>
-                      <span>ou déposez les fichiers ici</span>
+                      <span>ou déposez le fichier ici</span>
                     </Space>
                   </Upload.Dragger>
                   {file && (
                     <Space style={{ marginTop: 8 }}>
                       <icons.document size={14} />
                       <span>{file.name}</span>
-                      <Button type="link" size="small" danger onClick={() => setFile(null)}>
+                      <Button type="link" onClick={() => setFile(null)}>
                         Retirer
                       </Button>
                     </Space>

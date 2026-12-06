@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  App,
   Button,
   Card,
   Col,
@@ -23,9 +23,12 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
 import { CountBadge } from '../../components/CountBadge';
 import { EmptyState } from '../../components/EmptyState';
-import { MailTypeTag } from '../../components/mail/tags';
+import { FormField } from '../../components/FieldLabel';
+import { LoadFailure } from '../../components/LoadFailure';
+import { TableSkeleton } from '../../components/skeletons';
+import { MailStatusTag, MailTypeTag } from '../../components/mail/tags';
+import { memoriserAdresse, stockageSession } from '../../components/mail/listeRetour';
 import { icons } from '../../theme/icons';
-import { colors, fontSize } from '../../theme/tokens';
 import { chip } from '../../theme/motion';
 import {
   listExternalEntities,
@@ -33,63 +36,76 @@ import {
   MAIL_STATUS_LABELS,
   MAIL_TYPE_LABELS,
   searchMails,
-  type MailSearchParams,
   type MailSearchRow,
 } from '../../lib/courriers';
+import {
+  buildRechercheQuery,
+  DEFAULT_PAGE_SIZE,
+  hasCriteria,
+  PAGE_SIZE_OPTIONS,
+  parseRechercheQuery,
+  type RechercheCriteria,
+  type RechercheSort,
+} from './rechercheQuery';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
 
-/** Libellé de filtre : même taille et même espace label→champ qu'un label de Form (14 px / 8 px),
- *  pour que les filtres ne composent pas une seconde échelle typographique. */
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <Text type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: fontSize.base }}>
-        {label}
-      </Text>
-      {children}
-    </div>
-  );
-}
-
-type Sort = { field: string; dir: 'asc' | 'desc' };
-
-export default function RechercheCourrierPage() {
-  const { message } = App.useApp();
+function RechercheCourrier() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  // État initial lu dans l'URL (retour d'une fiche) ; ensuite l'état local fait foi et l'URL le reflète.
+  const initial = useRef(parseRechercheQuery(searchParams)).current;
+  const initialCriteria = initial.criteria;
 
   const [entities, setEntities] = useState<Array<{ externalEntityId: number; label: string }>>([]);
   const [natures, setNatures] = useState<Array<{ mailNatureId: number; label: string }>>([]);
+  const [lookupsFailed, setLookupsFailed] = useState(false);
 
   // Draft filters
-  const [q, setQ] = useState('');
-  const [mailType, setMailType] = useState<number | null>(null);
-  const [status, setStatus] = useState<number | null>(null);
-  const [entityId, setEntityId] = useState<number | null>(null);
-  const [natureId, setNatureId] = useState<number | null>(null);
-  const [dates, setDates] = useState<[Dayjs | null, Dayjs | null] | null>(null);
+  const [q, setQ] = useState(initialCriteria.fullText ?? '');
+  const [mailType, setMailType] = useState<number | null>(initialCriteria.mailType ?? null);
+  const [status, setStatus] = useState<number | null>(initialCriteria.status ?? null);
+  const [entityId, setEntityId] = useState<number | null>(initialCriteria.externalEntityId ?? null);
+  const [natureId, setNatureId] = useState<number | null>(initialCriteria.mailNatureId ?? null);
+  const [dates, setDates] = useState<[Dayjs | null, Dayjs | null] | null>(
+    initialCriteria.dateFrom || initialCriteria.dateTo
+      ? [
+          initialCriteria.dateFrom ? dayjs(initialCriteria.dateFrom) : null,
+          initialCriteria.dateTo ? dayjs(initialCriteria.dateTo) : null,
+        ]
+      : null,
+  );
 
   // Applied criteria + results
-  const [applied, setApplied] = useState<MailSearchParams>({});
+  const [applied, setApplied] = useState<RechercheCriteria>(initialCriteria);
   const [rows, setRows] = useState<MailSearchRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState<Sort[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [page, setPage] = useState(initial.page);
+  const [pageSize, setPageSize] = useState(initial.pageSize);
+  const [sort, setSort] = useState<RechercheSort[]>(initial.sort);
+  // La recherche part au montage : le premier rendu est un chargement, pas un résultat vide.
+  const [loading, setLoading] = useState(true);
   const [firstLoad, setFirstLoad] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const requestId = useRef(0);
 
-  useEffect(() => {
-    void (async () => {
-      const [e, n] = await Promise.all([
-        listExternalEntities().catch(() => []),
-        listMailNatures().catch(() => []),
-      ]);
+  const loadLookups = useCallback(async () => {
+    setLookupsFailed(false);
+    try {
+      const [e, n] = await Promise.all([listExternalEntities(), listMailNatures()]);
       setEntities(e);
       setNatures(n);
-    })();
+    } catch {
+      setLookupsFailed(true);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadLookups();
+  }, [loadLookups]);
 
   const entityOptions = useMemo(
     () => entities.map((e) => ({ value: e.externalEntityId, label: e.label })),
@@ -109,22 +125,40 @@ export default function RechercheCourrierPage() {
   );
 
   const load = useCallback(async () => {
+    const id = ++requestId.current;
     setLoading(true);
+    setFailed(false);
     try {
       const res = await searchMails({ ...applied, page, pageSize, sort });
+      if (id !== requestId.current) return;
       setRows(res.rows);
       setTotal(res.total);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de recherche');
+      // Page demandée au-delà du dernier résultat (URL périmée) : retour à la première page.
+      if (res.rows.length === 0 && res.total > 0 && page > 1) setPage(1);
+    } catch {
+      if (id !== requestId.current) return;
+      setFailed(true);
     } finally {
-      setLoading(false);
-      setFirstLoad(false);
+      if (id === requestId.current) {
+        setLoading(false);
+        setFirstLoad(false);
+      }
     }
-  }, [applied, page, pageSize, sort, message]);
+  }, [applied, page, pageSize, sort]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Reflète critères, tri et page dans l'URL (sans défilement ni entrée d'historique).
+  useEffect(() => {
+    const qs = buildRechercheQuery({ criteria: applied, page, pageSize, sort });
+    const adresse = qs ? `${pathname}?${qs}` : pathname;
+    memoriserAdresse(stockageSession(), pathname, adresse);
+    if (qs === searchParams.toString()) return;
+    router.replace(adresse, { scroll: false });
+    // `searchParams` volontairement hors dépendances : l'URL suit l'état, jamais l'inverse.
+  }, [applied, page, pageSize, sort, pathname, router]);
 
   const apply = () => {
     setApplied({
@@ -153,7 +187,7 @@ export default function RechercheCourrierPage() {
 
   /** Efface un seul critère (brouillon + appliqué) et relance la recherche — même convention que
    * les puces de filtres de `/search`, pour une expérience cohérente entre les deux écrans. */
-  const clearFilter = (key: keyof MailSearchParams | 'dateRange') => {
+  const clearFilter = (key: keyof RechercheCriteria | 'dateRange') => {
     if (key === 'dateRange') {
       setDates(null);
       setApplied((a) => ({ ...a, dateFrom: undefined, dateTo: undefined }));
@@ -208,6 +242,10 @@ export default function RechercheCourrierPage() {
       onClose: () => clearFilter('dateRange'),
     });
 
+  // Tri contrôlé : la flèche de l'en-tête reflète le tri restauré depuis l'URL.
+  const sortOrder = (key: string) =>
+    sort[0]?.field === key ? (sort[0].dir === 'asc' ? ('ascend' as const) : ('descend' as const)) : null;
+
   const columns: TableColumnsType<MailSearchRow> = [
     {
       title: 'N° enregistrement',
@@ -215,19 +253,21 @@ export default function RechercheCourrierPage() {
       key: 'nReference',
       // Assez large pour le libellé + la flèche de tri : sans cela l'en-tête passe sur deux lignes.
       width: 190,
+      // Le N° d'enregistrement tient la marge du registre, comme dans les files de courriers.
+      className: 'da-marge',
       onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       sorter: true,
-      render: (v: string | null) => (v ? <span className="da-mono">{v}</span> : '—'),
+      sortOrder: sortOrder('nReference'),
+      render: (v: string | null) => v ?? '—',
     },
     {
       title: 'Objet',
       dataIndex: 'title',
       key: 'title',
       sorter: true,
+      sortOrder: sortOrder('title'),
       ellipsis: true,
-      render: (v: string, r) => (
-        <a onClick={() => router.push(`/courriers/recherche/${r.mailId}`)}>{v}</a>
-      ),
+      render: (v: string, r) => <Link href={`/courriers/recherche/${r.mailId}`}>{v}</Link>,
     },
     {
       title: 'Sens',
@@ -235,6 +275,7 @@ export default function RechercheCourrierPage() {
       key: 'mailType',
       width: 100,
       sorter: true,
+      sortOrder: sortOrder('mailType'),
       render: (v: number) => <MailTypeTag mailType={v} />,
     },
     {
@@ -254,11 +295,19 @@ export default function RechercheCourrierPage() {
       render: (v) => v || '—',
     },
     {
+      title: 'Statut',
+      dataIndex: 'status',
+      key: 'status',
+      width: 120,
+      render: (v: number) => <MailStatusTag status={v} />,
+    },
+    {
       title: 'Date',
       dataIndex: 'date',
       key: 'date',
       width: 130,
       sorter: true,
+      sortOrder: sortOrder('date'),
       render: (v: string | null) => (v ? dayjs(v).format('DD/MM/YYYY') : '—'),
     },
   ];
@@ -269,7 +318,7 @@ export default function RechercheCourrierPage() {
     sorter: SorterResult<MailSearchRow> | SorterResult<MailSearchRow>[],
   ) => {
     setPage(pagination.current ?? 1);
-    setPageSize(pagination.pageSize ?? 25);
+    setPageSize(pagination.pageSize ?? DEFAULT_PAGE_SIZE);
     const s = Array.isArray(sorter) ? sorter[0] : sorter;
     setSort(
       s && s.order && s.columnKey
@@ -278,15 +327,27 @@ export default function RechercheCourrierPage() {
     );
   };
 
+  const gutter = { padding: '16px 24px' } as const;
+
   return (
     <div>
       <PageHeader icon="search" title="Recherche courrier" />
 
       <Card style={{ marginBottom: 16 }}>
+        {lookupsFailed && (
+          <LoadFailure
+            variant="inline"
+            title="Les listes de choix (correspondants, natures) n’ont pas pu être chargées."
+            onRetry={loadLookups}
+          />
+        )}
         <Row gutter={[12, 12]} align="middle">
           <Col flex="auto">
             <Input
               allowClear
+              // Saisie répétée : focus à l'arrivée, mais pas au retour d'une fiche (critères en URL).
+              autoFocus={!hasCriteria(initialCriteria)}
+              aria-label="Rechercher un courrier"
               prefix={
                 <icons.search
                   size={18}
@@ -319,7 +380,7 @@ export default function RechercheCourrierPage() {
 
         <Row gutter={[16, 16]} style={{ marginTop: 12 }}>
           <Col xs={24} md={12} lg={8}>
-            <Field label="Sens">
+            <FormField label="Sens">
               <Select
                 style={{ width: '100%' }}
                 allowClear
@@ -331,10 +392,10 @@ export default function RechercheCourrierPage() {
                   label,
                 }))}
               />
-            </Field>
+            </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <Field label="Statut">
+            <FormField label="Statut">
               <Select
                 style={{ width: '100%' }}
                 allowClear
@@ -346,10 +407,10 @@ export default function RechercheCourrierPage() {
                   label,
                 }))}
               />
-            </Field>
+            </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <Field label="Correspondant">
+            <FormField label="Correspondant">
               <Select
                 style={{ width: '100%' }}
                 allowClear
@@ -360,10 +421,10 @@ export default function RechercheCourrierPage() {
                 onChange={(v) => setEntityId((v as number) ?? null)}
                 options={entityOptions}
               />
-            </Field>
+            </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <Field label="Nature">
+            <FormField label="Nature">
               <Select
                 style={{ width: '100%' }}
                 allowClear
@@ -374,10 +435,10 @@ export default function RechercheCourrierPage() {
                 onChange={(v) => setNatureId((v as number) ?? null)}
                 options={natureOptions}
               />
-            </Field>
+            </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <Field label="Date du courrier">
+            <FormField label="Date du courrier">
               <RangePicker
                 style={{ width: '100%' }}
                 value={dates}
@@ -386,7 +447,7 @@ export default function RechercheCourrierPage() {
                 allowEmpty={[true, true]}
                 placeholder={['Du', 'Au']}
               />
-            </Field>
+            </FormField>
           </Col>
         </Row>
 
@@ -404,9 +465,9 @@ export default function RechercheCourrierPage() {
                     animate="show"
                     exit="exit"
                   >
+                    {/* Filtre : étiquette neutre à bordure, jamais un aplat de couleur. */}
                     <Tag
                       className="da-pill"
-                      color={colors.primary}
                       closable
                       style={{ margin: 0, paddingInline: 10 }}
                       onClose={(e) => {
@@ -419,23 +480,39 @@ export default function RechercheCourrierPage() {
                   </motion.span>
                 ))}
               </AnimatePresence>
-              <a onClick={reset}>Tout effacer</a>
+              <Button type="link" onClick={reset} style={{ paddingInline: 0 }}>
+                Tout effacer
+              </Button>
             </Space>
           </div>
         )}
       </Card>
 
       <Card
+        className="da-flush-card"
+        styles={{ body: { padding: 0 } }}
         title={
           loading && firstLoad ? (
             'Recherche…'
+          ) : failed ? (
+            'Résultats'
           ) : (
             <CountBadge value={total} label={`résultat${total > 1 ? 's' : ''}`} />
           )
         }
       >
-        {total === 0 && !loading ? (
-          <EmptyState icon="search" title="Aucun courrier archivé ne correspond" />
+        {failed ? (
+          <div style={gutter}>
+            <LoadFailure title="La recherche a échoué" onRetry={load} />
+          </div>
+        ) : firstLoad ? (
+          <div style={gutter}>
+            <TableSkeleton columns={6} label="Recherche en cours…" />
+          </div>
+        ) : total === 0 && !loading ? (
+          <div style={gutter}>
+            <EmptyState icon="search" title="Aucun courrier archivé ne correspond" />
+          </div>
         ) : (
           <Table<MailSearchRow>
             rowKey="mailId"
@@ -450,13 +527,21 @@ export default function RechercheCourrierPage() {
               pageSize,
               total,
               showSizeChanger: true,
-              pageSizeOptions: [10, 25, 50, 100],
-              showTotal: (t) => `${t} courrier(s)`,
+              pageSizeOptions: PAGE_SIZE_OPTIONS,
+              showTotal: (t) => `${t} courrier${t > 1 ? 's' : ''}`,
             }}
             onChange={onChange}
           />
         )}
       </Card>
     </div>
+  );
+}
+
+export default function RechercheCourrierPage() {
+  return (
+    <Suspense fallback={<TableSkeleton columns={6} label="Chargement…" />}>
+      <RechercheCourrier />
+    </Suspense>
   );
 }

@@ -15,6 +15,8 @@ import {
   Upload,
 } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
+import { LoadFailure } from '../../components/LoadFailure';
+import { useNotify } from '../../components/feedback';
 import { FormSection } from '../../components/FormSection';
 import { icons } from '../../theme/icons';
 import {
@@ -60,11 +62,14 @@ interface DechargeOption {
  */
 export default function IntegrationDechargePage() {
   const { message } = App.useApp();
+  const notify = useNotify();
   const [form] = Form.useForm<DechargeForm>();
   const [saving, setSaving] = useState(false);
 
   const [mails, setMails] = useState<DechargeEnAttente[]>([]);
   const [loading, setLoading] = useState(false);
+  // Échec de lecture de la liste : dit à l'écran, distinct de « aucun courrier en attente ».
+  const [loadFailed, setLoadFailed] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   // Valeurs validées en attente de confirmation : l'archivage étant définitif, la confirmation
   // n'a de sens qu'une fois le formulaire valide — sinon l'agent confirmerait avant de découvrir
@@ -75,12 +80,13 @@ export default function IntegrationDechargePage() {
     setLoading(true);
     try {
       setMails(await listDechargesEnAttente());
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -118,7 +124,7 @@ export default function IntegrationDechargePage() {
       setFile(null);
       await load(); // le courrier vient de quitter la liste
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Intégration impossible');
+      notify.error(e, 'Intégration impossible');
     } finally {
       setSaving(false);
       setPending(null);
@@ -132,6 +138,13 @@ export default function IntegrationDechargePage() {
       <Card>
         <Form<DechargeForm> form={form} layout="vertical" onFinish={(v) => setPending(v)}>
           <FormSection first icon="mail" title="Courrier concerné">
+            {loadFailed && (
+              <LoadFailure
+                variant="inline"
+                title="La liste des courriers de départ n’a pas pu être chargée."
+                onRetry={load}
+              />
+            )}
             <Row gutter={16}>
               <Col xs={24}>
                 <Form.Item
@@ -141,12 +154,17 @@ export default function IntegrationDechargePage() {
                   extra="Courriers de départ dont la décharge signée n'a pas encore été intégrée."
                 >
                   <Select
+                    autoFocus
                     showSearch
                     optionFilterProp="label"
                     loading={loading}
                     placeholder="Sélectionnez le courrier de départ…"
                     notFoundContent={
-                      loading ? 'Chargement…' : 'Aucun courrier de départ en attente de décharge'
+                      loading
+                        ? 'Chargement…'
+                        : loadFailed
+                          ? 'La liste n’a pas pu être chargée'
+                          : 'Aucun courrier de départ en attente de décharge'
                     }
                     options={options}
                     optionRender={(o) => {
@@ -190,8 +208,6 @@ export default function IntegrationDechargePage() {
                         <span>{file.name}</span>
                         <Button
                           type="link"
-                          size="small"
-                          danger
                           onClick={() => {
                             setFile(null);
                             form.setFields([{ name: 'fileName', value: undefined }]);

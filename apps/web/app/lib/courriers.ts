@@ -1,22 +1,6 @@
 // Client API + types du module Docu-Courriers. Réutilise les constantes partagées de @archivage/types.
 import { MailStatus, MailType, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS } from '@archivage/types';
-import { API_BASE, ApiError, apiErrorFromResponse, apiJson, downloadBlob } from './api';
-
-/**
- * `fetch` d'un appel multipart/binaire : rend la réponse 2xx, sinon lève une `ApiError`
- * (panne réseau = statut 0 ; une annulation `AbortError` est relancée telle quelle).
- */
-async function fetchChecked(url: string, init: RequestInit): Promise<Response> {
-  let res: Response;
-  try {
-    res = await fetch(url, init);
-  } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') throw e;
-    throw new ApiError(0);
-  }
-  if (!res.ok) throw await apiErrorFromResponse(res);
-  return res;
-}
+import { ApiError, apiBlob, apiJson, apiUpload, downloadBlob } from './api';
 
 export { MailStatus, MailType, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS };
 
@@ -303,21 +287,20 @@ export const searchGedDocuments = (fullText: string) =>
     body: JSON.stringify({ fullText: fullText.trim() || undefined, page: 1, pageSize: 20 }),
   });
 
+/** Binaire d'un fichier GED (lève `ApiError` en cas d'échec). */
+const fetchDocumentBlob = (documentId: number, fileId: number): Promise<Blob> =>
+  apiBlob(`/documents/${documentId}/files/${fileId}/content`);
+
 /** Récupère le binaire d'un fichier GED et renvoie une object-URL (à révoquer par l'appelant).
- * Renvoie `null` pour toute raison d'échec : réponse non-2xx, serveur injoignable, CORS… */
+ * Renvoie `null` pour toute raison d'échec : réponse non-2xx, serveur injoignable… (contrat
+ * conservé : les appelants affichent un aperçu vide, sans gérer d'exception). */
 export async function fetchDocumentBlobUrl(
   documentId: number,
   fileId: number,
 ): Promise<string | null> {
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
   try {
-    const res = await fetch(`${API_BASE}/documents/${documentId}/files/${fileId}/content`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) return null;
-    return URL.createObjectURL(await res.blob());
+    return URL.createObjectURL(await fetchDocumentBlob(documentId, fileId));
   } catch {
-    // TypeError: Failed to fetch — serveur hors ligne, CORS, réseau coupé…
     return null;
   }
 }
@@ -327,20 +310,22 @@ const safeFileName = (name: string) => name.replace(/[\\/:*?"<>|]/g, '_').trim()
 
 /**
  * Télécharge la pièce courante d'un document GED (« Enregistrer sous »). Renvoie `false` si le
- * document n'a aucun fichier ou si le binaire est introuvable — à l'appelant d'en informer
- * l'utilisateur, plutôt qu'un téléchargement qui échoue en silence.
+ * document n'a aucun fichier ou si le binaire est introuvable (404) — à l'appelant d'en informer
+ * l'utilisateur, plutôt qu'un téléchargement qui échoue en silence. Toute autre panne (réseau
+ * coupé, accès refusé, erreur serveur) lève une `ApiError` : à dire telle quelle, sans la faire
+ * passer pour un fichier introuvable.
  */
 export async function downloadDocument(documentId: number, label: string): Promise<boolean> {
-  const detail = await getDocumentDetail(documentId).catch(() => null);
+  const notFound = (e: unknown) => {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  };
+  const detail = await getDocumentDetail(documentId).catch(notFound);
   const file = detail?.currentVersion?.files[0];
   if (!file) return false;
-  const url = await fetchDocumentBlobUrl(documentId, file.fileId);
-  if (!url) return false;
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${safeFileName(label)}${file.fileExtension ?? ''}`;
-  a.click();
-  URL.revokeObjectURL(url);
+  const blob = await fetchDocumentBlob(documentId, file.fileId).catch(notFound);
+  if (!blob) return false;
+  downloadBlob(blob, `${safeFileName(label)}${file.fileExtension ?? ''}`);
   return true;
 }
 
@@ -387,13 +372,7 @@ export interface ScannedListResult {
 export async function uploadScannedDocument(file: File): Promise<ScannedDocumentRow> {
   const body = new FormData();
   body.append('file', file);
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  const res = await fetchChecked(`${API_BASE}/courriers/documents-scannes`, {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    body,
-  });
-  return res.json() as Promise<ScannedDocumentRow>;
+  return apiUpload<ScannedDocumentRow>('/courriers/documents-scannes', body);
 }
 
 // ---- Saisie automatique par IA (§05) ----
@@ -419,13 +398,7 @@ export const aiExtractionAvailability = () =>
 export async function extractMailWithAi(file: File): Promise<MailAiExtraction> {
   const body = new FormData();
   body.append('file', file);
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  const res = await fetchChecked(`${API_BASE}/courriers/extraction-ia`, {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    body,
-  });
-  return res.json() as Promise<MailAiExtraction>;
+  return apiUpload<MailAiExtraction>('/courriers/extraction-ia', body);
 }
 
 // ---- Métadonnées EAV de l'entité externe (§17, saisies depuis le workflow courrier) ----
@@ -459,14 +432,9 @@ export const setCustomValue = (body: {
 
 // ---- Fiche d'Imputation (§09) ----
 /** Récupère la fiche en blob ; `pdf` pour l'aperçu/impression, `docx` pour le téléchargement. */
-async function fetchFiche(mailId: number, format: 'pdf' | 'docx'): Promise<Blob> {
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
+function fetchFiche(mailId: number, format: 'pdf' | 'docx'): Promise<Blob> {
   const suffix = format === 'pdf' ? '/pdf' : '';
-  const res = await fetchChecked(`${API_BASE}/courriers/${mailId}/fiche-imputation${suffix}`, {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  return res.blob();
+  return apiBlob(`/courriers/${mailId}/fiche-imputation${suffix}`, { method: 'POST' });
 }
 
 /** Aperçu PDF de la fiche (§09) — blob URL à révoquer par l'appelant. */
@@ -479,14 +447,18 @@ export async function downloadFicheImputation(mailId: number): Promise<void> {
   downloadBlob(blob, `FICHE_IMPUTATION_${mailId}.docx`);
 }
 
-/** Aperçu d'un scan : blob URL (le flux exige l'en-tête d'auth, donc pas d'`src` direct). */
+/**
+ * Aperçu d'un scan : blob URL (le flux exige l'en-tête d'auth, donc pas d'`src` direct). Rend
+ * `null` quand le serveur répond mais refuse ou ne trouve pas le fichier (contrat conservé) ;
+ * une panne réseau lève une `ApiError` (statut 0), comme avant elle levait l'erreur du `fetch`.
+ */
 export async function fetchScannedBlobUrl(scanId: number): Promise<string | null> {
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  const res = await fetch(`${API_BASE}/courriers/documents-scannes/${scanId}/content`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) return null;
-  return URL.createObjectURL(await res.blob());
+  try {
+    return URL.createObjectURL(await apiBlob(`/courriers/documents-scannes/${scanId}/content`));
+  } catch (e) {
+    if (e instanceof ApiError && e.status > 0) return null;
+    throw e;
+  }
 }
 
 export const listScannedDocuments = (p?: Page) =>

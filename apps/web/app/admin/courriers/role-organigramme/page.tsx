@@ -1,12 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Card, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
 import { EditableLocation, type TreeOption } from '../../../components/editable';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { StateMark } from '../../../components/StateMark';
+import { useNotify } from '../../../components/feedback';
 import { TableSkeleton } from '../../../components/skeletons';
-import { colors } from '../../../theme/tokens';
 import {
   assignRoleOrganigramme,
   listOrganigramme,
@@ -29,10 +31,12 @@ function buildTree(rows: OrganigrammeNode[]): TreeOption[] {
 }
 
 export default function RoleOrganigrammePage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [roles, setRoles] = useState<RoleAssignmentRow[]>([]);
   const [nodes, setNodes] = useState<OrganigrammeNode[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture mémorisé : l'écran ne doit jamais l'annoncer comme « aucun rôle ».
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,12 +44,14 @@ export default function RoleOrganigrammePage() {
       const [r, n] = await Promise.all([listRoleAssignments(), listOrganigramme()]);
       setRoles(r);
       setNodes(n);
+      setLoadFailed(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoadFailed(true);
+      notify.error(e, 'Erreur de chargement');
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
@@ -57,9 +63,9 @@ export default function RoleOrganigrammePage() {
     try {
       await assignRoleOrganigramme(roleId, organigrammeId);
       await load();
-      message.success('Assignation enregistrée');
+      notify.success('Assignation enregistrée');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Assignation impossible');
+      notify.error(e, 'Assignation impossible');
       await load();
     }
   };
@@ -80,15 +86,10 @@ export default function RoleOrganigrammePage() {
           />
           {r.organigrammeId == null && (
             // Un rôle non rattaché produit des courriers sans organigramme : le tiret d'une
-            // cellule vide ne le disait pas. Fond AA (blanc dessus : 4,77:1), constant dans
-            // les deux thèmes — les vifs ne portent jamais de texte (règle d'or §4.1).
-            <Tag
-              color={colors.warning}
-              style={{ margin: 0, fontWeight: 600 }}
-              title="Aucun nœud d'organigramme n'est assigné à ce rôle."
-            >
+            // cellule vide ne le disait pas. C'est un état : marque d'état, pas une étiquette pleine.
+            <StateMark tone="warning" title="Aucun nœud d'organigramme n'est assigné à ce rôle.">
               Non rattaché
-            </Tag>
+            </StateMark>
           )}
         </span>
       ),
@@ -105,12 +106,17 @@ export default function RoleOrganigrammePage() {
         message="À quoi sert ce rattachement ?"
         description="À l'enregistrement d'un courrier, l'organigramme est dérivé du rôle de son destinataire. Il n'existe pas de table dédiée : l'assignation est portée par une colonne du rôle."
       />
-      <Card title="Rôles">
-        {loading ? (
-          <TableSkeleton rows={6} columns={2} />
+      <Card title="Rôles" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+        {loading && roles.length === 0 && !loadFailed ? (
+          <div>
+            <TableSkeleton rows={6} columns={2} />
+          </div>
+        ) : loadFailed && roles.length === 0 ? (
+          <LoadFailure title="Les rôles n’ont pas pu être chargés" onRetry={load} />
         ) : (
           <>
-            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+            {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
+            <Typography.Paragraph type="secondary">
               Un rôle sans organigramme laisse le courrier sans rattachement organisationnel.
             </Typography.Paragraph>
             <Table<RoleAssignmentRow>
@@ -118,8 +124,9 @@ export default function RoleOrganigrammePage() {
               dataSource={roles}
               columns={columns}
               size="middle"
+              loading={loading}
               scroll={{ x: 'max-content' }}
-              pagination={{ pageSize: 20, showTotal: (t) => `${t} rôle(s)` }}
+              pagination={{ pageSize: 20, showTotal: (t) => `${t} ${t > 1 ? 'rôles' : 'rôle'}` }}
             />
           </>
         )}

@@ -3,6 +3,8 @@
 import { Col, Row, Table, Typography } from 'antd';
 import { KpiCard } from '../../../components/KpiCard';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { fontSize } from '../../../theme/tokens';
 import { fmtInt } from '../../../theme/charts';
 import { MAIL_TYPE_LABELS, type SyntheseParType, type SyntheseResponse } from '../lib/api';
 
@@ -19,11 +21,26 @@ import { MAIL_TYPE_LABELS, type SyntheseParType, type SyntheseResponse } from '.
 export function ZoneSynthese({
   data,
   loading,
+  failed,
+  onRetry,
 }: {
   data: SyntheseResponse | null;
   loading: boolean;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
 }) {
   const enAttente = loading && !data;
+
+  // Un échec ne se lit jamais « Aucun courrier » ni comme des chiffres vides.
+  if (failed && !data) {
+    return (
+      <LoadFailure
+        compact
+        title="Les chiffres clés n’ont pas pu être chargés"
+        onRetry={onRetry}
+      />
+    );
+  }
 
   return (
     <>
@@ -66,7 +83,7 @@ export function ZoneSynthese({
             suffix="j (médiane)"
             hint={
               data?.delaiP90Jours != null
-                ? `90 % traités en moins de ${data.delaiP90Jours} j`
+                ? `9 courriers sur 10 traités en ${data.delaiP90Jours} j ou moins`
                 : 'Aucun courrier archivé sur la période'
             }
             // Un délai qui s'allonge est une mauvaise nouvelle.
@@ -130,7 +147,7 @@ function DetailParType({ lignes, loading }: { lignes: SyntheseParType[]; loading
           },
         ]}
         footer={() => (
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
             « Enregistrés » et « Archivés » portent sur la période ; « En cours » est un stock.
           </Typography.Text>
         )}
