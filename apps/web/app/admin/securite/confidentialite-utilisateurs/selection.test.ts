@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clearSelection, selectVisible, selectVisibleLabel, utilisateurs } from './selection';
+import {
+  clearSelection,
+  libelleConfirmation,
+  nombreMasques,
+  purgerSelection,
+  selectVisible,
+  selectVisibleLabel,
+  utilisateurs,
+} from './selection';
 
 test('selectVisible ajoute seulement les comptes visibles', () => {
   assert.deepEqual(selectVisible([], [2, 5]), [2, 5]);
@@ -26,4 +34,35 @@ test('utilisateurs : pluriel réel', () => {
   assert.equal(utilisateurs(0), '0 utilisateur');
   assert.equal(utilisateurs(1), '1 utilisateur');
   assert.equal(utilisateurs(4), '4 utilisateurs');
+});
+
+test('nombreMasques : compte les cochés absents de la liste affichée', () => {
+  assert.equal(nombreMasques([1, 2, 3], [2]), 2);
+  assert.equal(nombreMasques([1], [1, 2]), 0);
+  assert.equal(nombreMasques([], [1]), 0);
+});
+
+test('libelleConfirmation : sans masqué, juste la portée', () => {
+  assert.equal(libelleConfirmation(3, 0), 'Appliquer à 3 utilisateurs ?');
+  assert.equal(libelleConfirmation(1, 0), 'Appliquer à 1 utilisateur ?');
+});
+
+test('libelleConfirmation : dit combien sont masqués par la recherche, accord compris', () => {
+  assert.equal(
+    libelleConfirmation(3, 2),
+    'Appliquer à 3 utilisateurs, dont 2 masqués par la recherche ?',
+  );
+  assert.equal(
+    libelleConfirmation(2, 1),
+    'Appliquer à 2 utilisateurs, dont 1 masqué par la recherche ?',
+  );
+});
+
+test('purgerSelection : retire les comptes disparus, garde l’ordre', () => {
+  assert.deepEqual(purgerSelection([5, 1, 9], [1, 5]), [5, 1]);
+});
+
+test('purgerSelection : rend la même sélection quand rien ne disparaît', () => {
+  const sel = [1, 2];
+  assert.equal(purgerSelection(sel, [1, 2, 3]), sel);
 });

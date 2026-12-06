@@ -59,19 +59,23 @@ export function PeriodFilter({
   onChange: (v: PeriodState) => void;
 }) {
   return (
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      <Segmented<PeriodPreset>
-        aria-label="Période affichée"
-        options={OPTIONS}
-        value={value.preset}
-        onChange={(p) =>
-          onChange(
-            p === 'custom'
-              ? { preset: 'custom', period: value.period }
-              : { preset: p, period: presetToPeriod(p) },
-          )
-        }
-      />
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', maxWidth: '100%' }}>
+      {/* Étroit (390 px), les sept choix ne tiennent pas côte à côte : le sélecteur défile
+          horizontalement dans son propre cadre au lieu d'être rogné par la page. */}
+      <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
+        <Segmented<PeriodPreset>
+          aria-label="Période affichée"
+          options={OPTIONS}
+          value={value.preset}
+          onChange={(p) =>
+            onChange(
+              p === 'custom'
+                ? { preset: 'custom', period: value.period }
+                : { preset: p, period: presetToPeriod(p) },
+            )
+          }
+        />
+      </div>
       {value.preset === 'custom' && (
         <RangePicker
           format="DD/MM/YYYY"

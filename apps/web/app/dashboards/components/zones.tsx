@@ -1,10 +1,8 @@
 'use client';
 
 import { Col, Row, Skeleton } from 'antd';
-import { LoadFailure } from '../../components/LoadFailure';
 import { StatTile } from '../../components/StatTile';
 import { ChartCard } from './ChartCard';
-import { decrireCroissance, decrireRepartition } from './chiffres';
 import { CumulativeArea, DistributionBars, TypeDonut } from './charts';
 import type { AnalyticsOverview } from '../lib/api';
 
@@ -36,9 +34,8 @@ const SANS_CADRE = { padding: 0 } as const;
 
 export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
   if (loading && !data) return <Skeleton active paragraph={{ rows: 2 }} />;
-  if (failed && !data) {
-    return <LoadFailure compact title="Les chiffres n’ont pas pu être chargés" onRetry={onRetry} />;
-  }
+  // Un chiffre non lu ne s'affiche pas « 0 » ni « — » : chaque tuile dit « Non chargé » et se relance.
+  const error = !!failed && !data;
   const k = data?.kpis;
 
   return (
@@ -50,6 +47,8 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
           value={k?.documentsArchived ?? null}
           icon="validated"
           href="/search"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
       <Col xs={12} lg={6}>
@@ -59,6 +58,8 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
           value={k?.documentTypes ?? null}
           icon="documentType"
           href="/admin/document-types"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
       <Col xs={12} lg={6}>
@@ -68,6 +69,8 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
           value={k?.dossiers ?? null}
           icon="dossier"
           href="/admin/dossiers"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
       <Col xs={12} lg={6}>
@@ -77,6 +80,8 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
           value={k ? Math.round(k.indexationRate * 100) : null}
           suffix="%"
           icon="analytics"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
     </Row>
@@ -87,9 +92,9 @@ export function ZoneType({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Par type de document"
-      ariaLabel={data ? decrireRepartition('Par type de document', data.byType) : undefined}
       failed={failed && !data}
       onRetry={onRetry}
+      fit
       height={240}
       loading={loading}
       empty={!data?.byType.length}
@@ -103,10 +108,10 @@ export function ZoneDossier({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Par dossier"
-      ariaLabel={data ? decrireRepartition('Par dossier', data.byDossier) : undefined}
       failed={failed && !data}
       onRetry={onRetry}
       subtitle="Documents rangés dans chaque dossier"
+      fit
       height={240}
       loading={loading}
       empty={!data?.byDossier.length}
@@ -120,9 +125,9 @@ export function ZonePlan({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Par plan de classement"
-      ariaLabel={data ? decrireRepartition('Par plan de classement', data.byPlan) : undefined}
       failed={failed && !data}
       onRetry={onRetry}
+      fit
       height={240}
       loading={loading}
       empty={!data?.byPlan.length}
@@ -140,10 +145,10 @@ export function ZoneEvolution({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Croissance du fonds"
-      ariaLabel={data ? decrireCroissance('Croissance du fonds', data.timeline) : undefined}
       failed={failed && !data}
       onRetry={onRetry}
       subtitle="Fonds cumulé sur la période"
+      fit
       height={240}
       loading={loading}
       empty={!data?.timeline.length}

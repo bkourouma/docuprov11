@@ -5,10 +5,12 @@ import {
   dateFr,
   decrireCroissance,
   decrireRepartition,
+  hauteurGraphique,
   libelleLegende,
   partEnPourcent,
   tableauCroissance,
   tableauRepartition,
+  tronquerLibelle,
 } from './chiffres';
 
 // L'espace fine de fr-FR varie selon la version d'ICU : on compare sans elle.
@@ -86,4 +88,24 @@ test('le tableau de croissance date, produit et cumule', () => {
 test('une date non ISO est rendue telle quelle', () => {
   assert.equal(dateFr('2026-W45'), '2026-W45');
   assert.equal(dateFr(null), '');
+});
+
+test('tronquerLibelle : ellipse seulement si le libellé dépasse', () => {
+  assert.equal(tronquerLibelle('Contrats', 18), 'Contrats');
+  assert.equal(tronquerLibelle('Ressources humaines — dossiers du personnel', 18), 'Ressources humain…');
+  assert.equal(tronquerLibelle('Ressources humaines — dossiers du personnel', 18).length <= 18, true);
+  assert.equal(tronquerLibelle('abc', 1), 'abc');
+});
+
+test('hauteurGraphique : la place mesurée moins la réserve, jamais sous le plancher', () => {
+  assert.equal(hauteurGraphique(300, 36, 230), 264);
+  assert.equal(hauteurGraphique(300.9, 36, 230), 264);
+  assert.equal(hauteurGraphique(100, 36, 230), 120);
+});
+
+test('hauteurGraphique : sans mesure exploitable, la hauteur de repli', () => {
+  assert.equal(hauteurGraphique(null, 36, 230), 230);
+  assert.equal(hauteurGraphique(undefined, 36, 230), 230);
+  assert.equal(hauteurGraphique(0, 36, 230), 230);
+  assert.equal(hauteurGraphique(Number.NaN, 36, 230), 230);
 });

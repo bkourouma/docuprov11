@@ -219,7 +219,6 @@ export default function ParametrageEmailPage() {
   return (
     <>
       <PageHeader
-        icon="mail"
         title="Paramétrage e-mail"
         breadcrumb={[{ label: 'Administration' }, { label: 'Paramétrage e-mail' }]}
         actions={

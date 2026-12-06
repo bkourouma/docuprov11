@@ -107,3 +107,24 @@ export function agencementsIdentiques(a: readonly Place[], b: readonly Place[]):
     return !!autre && autre.x === w.x && autre.y === w.y && autre.w === w.w && autre.h === w.h;
   });
 }
+
+/**
+ * Reporte sur `widgets` les positions et tailles de `placements` (par identifiant), en gardant
+ * leurs autres propriétés. Rend le MÊME tableau quand rien ne change : indispensable pour que
+ * react-grid-layout et React ne se relancent pas mutuellement en boucle.
+ */
+export function fusionnerPositions<T extends Place>(
+  widgets: readonly T[],
+  placements: readonly Place[],
+): T[] {
+  const parId = new Map(placements.map((p) => [p.id, p]));
+  let change = false;
+  const suivant = widgets.map((w) => {
+    const p = parId.get(w.id);
+    if (!p) return w;
+    if (p.x === w.x && p.y === w.y && p.w === w.w && p.h === w.h) return w;
+    change = true;
+    return { ...w, x: p.x, y: p.y, w: p.w, h: p.h };
+  });
+  return change ? suivant : (widgets as T[]);
+}
