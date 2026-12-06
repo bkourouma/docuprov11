@@ -50,9 +50,16 @@ export function InstanceHeader({ detail }: { detail: WfInstanceDetail }) {
           {i.finishedAt ? <time dateTime={i.finishedAt}>{formatDateTime(i.finishedAt)}</time> : '—'}
         </Fact>
         {subject && <Fact label="Objet lié">{subject}</Fact>}
-        {i.idempotencyKey && <Fact label="Clé d’idempotence">{i.idempotencyKey}</Fact>}
         {i.triggerId !== null && <Fact label="Déclencheur">Déclencheur n° {i.triggerId}</Fact>}
       </dl>
+      {i.idempotencyKey && (
+        <details className="wfi-tech">
+          <summary>Détails techniques</summary>
+          <dl className="wfi-facts">
+            <Fact label="Clé d’idempotence">{i.idempotencyKey}</Fact>
+          </dl>
+        </details>
+      )}
     </Card>
   );
 }
