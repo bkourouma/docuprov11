@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { WF_INSTANCE_STATUS_LABELS, type WfInstanceDto, type WfInstanceStatus } from '@archivage/types';
 import { PageHeader } from '../../../components/PageHeader';
 import { EmptyState } from '../../../components/EmptyState';
+import { LinkButton } from '../../../components/LinkButton';
 import { LoadFailure } from '../../../components/LoadFailure';
 import { CardsSkeleton, TableSkeleton } from '../../../components/skeletons';
 import { icons, iconDefaults } from '../../../theme/icons';
@@ -15,7 +16,7 @@ import { canTrackInstances } from '../../_lib/access';
 import { formatDateTime } from '../../_lib/format';
 import { definitionName } from '../../_lib/instances-logic';
 import {
-  INSTANCES_FILTERS_KEY,
+  instancesFiltersKey,
   isDefaultInstancesFilters,
   parseInstancesFilters,
   serializeInstancesFilters,
@@ -67,7 +68,7 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   // Retour d'un détail : on retrouve statut, workflow, case « mes instances » et page.
   useEffect(() => {
     try {
-      const saved = parseInstancesFilters(window.sessionStorage.getItem(INSTANCES_FILTERS_KEY), scope);
+      const saved = parseInstancesFilters(window.sessionStorage.getItem(instancesFiltersKey(scope)), scope);
       if (saved) {
         setStatus(saved.status);
         setDefinitionId(saved.definitionId);
@@ -84,8 +85,8 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
     if (!restored) return;
     try {
       const filters = { status, definitionId, mineOnly, page };
-      if (isDefaultInstancesFilters(filters)) window.sessionStorage.removeItem(INSTANCES_FILTERS_KEY);
-      else window.sessionStorage.setItem(INSTANCES_FILTERS_KEY, serializeInstancesFilters(scope, filters));
+      if (isDefaultInstancesFilters(filters)) window.sessionStorage.removeItem(instancesFiltersKey(scope));
+      else window.sessionStorage.setItem(instancesFiltersKey(scope), serializeInstancesFilters(scope, filters));
     } catch {
       // Stockage indisponible ou plein : les filtres ne sont simplement pas conservés.
     }
@@ -174,7 +175,7 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   if (access === null) {
     return (
       <div>
-        <PageHeader title={title} icon="pending" />
+        <PageHeader title={title} />
         <TableSkeleton rows={5} columns={5} />
       </div>
     );
@@ -183,7 +184,7 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   if (accessError) {
     return (
       <div>
-        <PageHeader title={title} icon="pending" />
+        <PageHeader title={title} />
         <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
@@ -192,7 +193,7 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   if (!allowed || forbidden) {
     return (
       <div>
-        <PageHeader title={title} icon="pending" />
+        <PageHeader title={title} />
         <AccessDenied
           message={
             scope === 'all'
@@ -207,9 +208,9 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
   const actions = (
     <>
       {access.canLaunch && (
-        <Button type="primary" href="/workflows/lancer">
+        <LinkButton type="primary" href="/workflows/lancer">
           Lancer un workflow
-        </Button>
+        </LinkButton>
       )}
       <Button onClick={() => void load()} loading={loading} icon={<RefreshGlyph size={16} strokeWidth={iconDefaults.strokeWidth} />}>
         Actualiser
@@ -246,9 +247,9 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
       key: 'actions',
       render: (_: unknown, row) => (
         <div className="wfi-actions">
-          <Button size="small" href={detailHref(row.wfInstanceId)}>
+          <LinkButton href={detailHref(row.wfInstanceId)}>
             Détail
-          </Button>
+          </LinkButton>
           {scope === 'all' && <InstanceActions instance={row} access={access} onChanged={refreshAfterAction} size="small" />}
         </div>
       ),
@@ -265,7 +266,7 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
 
   return (
     <div>
-      <PageHeader title={title} icon="pending" actions={actions} />
+      <PageHeader title={title} actions={actions} />
 
       <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <div className="wf-toolbar wfi-toolbar" role="search" aria-label="Filtres des instances">
@@ -333,9 +334,9 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
               filtered ? (
                 <Button onClick={resetFilters}>Effacer les filtres</Button>
               ) : access.canLaunch ? (
-                <Button type="primary" href="/workflows/lancer">
+                <LinkButton href="/workflows/lancer">
                   Lancer un workflow
-                </Button>
+                </LinkButton>
               ) : undefined
             }
           />
@@ -370,7 +371,7 @@ export function InstancesView({ scope }: { scope: 'mine' | 'all' }) {
                     )}
                   </div>
                   <div className="wfi-actions wf-touch">
-                    <Button href={detailHref(row.wfInstanceId)}>Voir le détail</Button>
+                    <LinkButton href={detailHref(row.wfInstanceId)}>Voir le détail</LinkButton>
                     {scope === 'all' && <InstanceActions instance={row} access={access} onChanged={refreshAfterAction} />}
                   </div>
                 </article>

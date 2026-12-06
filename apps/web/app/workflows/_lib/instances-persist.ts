@@ -2,10 +2,12 @@
 // Fonctions pures de sérialisation et de validation : la lecture du stockage reste dans l'écran.
 import { WF_INSTANCE_STATUS_LABELS } from '@archivage/types';
 
-/** Clé de stockage de session (une seule clé ; la portée de l'écran est portée par la valeur). */
-export const INSTANCES_FILTERS_KEY = 'workflows.instances.filtres';
-
 export type InstancesScope = 'mine' | 'all';
+
+/** Clé de stockage de session : une clé par portée, pour que « mes instances » et « toutes » ne s'écrasent pas. */
+export function instancesFiltersKey(scope: InstancesScope): string {
+  return `workflows.instances.filtres.${scope}`;
+}
 
 export interface InstancesFilters {
   status: number | undefined;

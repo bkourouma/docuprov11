@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  instancesFiltersKey,
   isDefaultInstancesFilters,
   parseInstancesFilters,
   serializeInstancesFilters,
@@ -47,4 +48,10 @@ test('accepte le statut 0', () => {
 test('reconnaît les filtres par défaut', () => {
   assert.equal(isDefaultInstancesFilters(none), true);
   assert.equal(isDefaultInstancesFilters(base), false);
+});
+
+test('instancesFiltersKey : une clé distincte par portée', () => {
+  assert.notEqual(instancesFiltersKey('mine'), instancesFiltersKey('all'));
+  assert.match(instancesFiltersKey('mine'), /mine$/);
+  assert.match(instancesFiltersKey('all'), /all$/);
 });

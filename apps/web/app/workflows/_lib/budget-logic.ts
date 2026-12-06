@@ -78,7 +78,7 @@ export function consumptionLevel(budget: Pick<BudgetLike, 'capAmount' | 'consume
   const t = toNumber(budget.alertThreshold);
   const threshold = t === null || t < 0 || t > 1 ? 0.8 : t;
   if (ratio >= 1) return { level: 'depasse', label: 'Plafond atteint ou dépassé', ratio };
-  if (ratio >= threshold) return { level: 'attention', label: 'Seuil d\'alerte atteint', ratio };
+  if (ratio >= threshold) return { level: 'attention', label: 'Seuil d’alerte atteint', ratio };
   return { level: 'ok', label: 'Dans le budget', ratio };
 }
 
@@ -99,7 +99,7 @@ export function describeBudget(budget: BudgetLike): string {
   } else {
     text = `${period} : ${used} consommés${tokens} sur ${formatAmount(budget.capAmount, budget.currency)} (${formatPercent(lvl.ratio)}) — ${lvl.label.toLowerCase()}.`;
   }
-  if (budget.emergencyStop === true) text += ' Arrêt d\'urgence actif.';
+  if (budget.emergencyStop === true) text += ' Arrêt d’urgence actif.';
   return text;
 }
 
@@ -257,12 +257,12 @@ export function validateStopReason(raw: string, active = true): StopReasonResult
 export function emergencyStopWarning(scope: number | null | undefined, active: boolean): string {
   const target = scope === null || scope === undefined ? 'tous les workflows' : `le workflow n° ${scope}`;
   if (!active) {
-    return `Lever l'arrêt d'urgence pour ${target} : les agents reprennent et pourront de nouveau appeler le modèle d'IA, dans la limite des plafonds.`;
+    return `Lever l’arrêt d’urgence pour ${target} : les agents reprennent et pourront de nouveau appeler le modèle d’IA, dans la limite des plafonds.`;
   }
   return (
-    `Arrêt d'urgence pour ${target} : plus aucun appel au modèle d'IA ne sera effectué. ` +
-    'Un agent en cours s\'arrête au pas suivant, et les tâches reviennent à une personne. ' +
-    'Lever l\'arrêt permet la reprise.'
+    `Arrêt d’urgence pour ${target} : plus aucun appel au modèle d’IA ne sera effectué. ` +
+    'Un agent en cours s’arrête au pas suivant, et les tâches reviennent à une personne. ' +
+    'Lever l’arrêt permet la reprise.'
   );
 }
 
@@ -271,13 +271,13 @@ export function statusSummary(
   status: { aiEnabled: boolean; aiMode?: number; emergencyStopGlobal: boolean } | null | undefined,
   overview: { global: { emergencyStop?: boolean }; workflows: ReadonlyArray<{ emergencyStop?: boolean }> } | null | undefined,
 ): string {
-  if (!status) return 'État de l\'IA indisponible.';
+  if (!status) return 'État de l’IA indisponible.';
   const globalStop = status.emergencyStopGlobal === true || overview?.global?.emergencyStop === true;
   const stopped = overview ? overview.workflows.filter((w) => w.emergencyStop === true).length : 0;
-  const parts: string[] = [status.aiEnabled ? 'L\'IA est active.' : 'L\'IA est désactivée.'];
-  parts.push(globalStop ? 'Arrêt d\'urgence global actif : aucun agent ne fonctionne.' : 'Aucun arrêt d\'urgence global.');
-  if (!overview) parts.push('Workflows à l\'arrêt : information indisponible.');
-  else if (stopped === 0) parts.push('Aucun workflow à l\'arrêt.');
-  else parts.push(`${stopped} ${stopped > 1 ? 'workflows sont à l\'arrêt' : 'workflow est à l\'arrêt'}.`);
+  const parts: string[] = [status.aiEnabled ? 'L’IA est active.' : 'L’IA est désactivée.'];
+  parts.push(globalStop ? 'Arrêt d’urgence global actif : aucun agent ne fonctionne.' : 'Aucun arrêt d’urgence global.');
+  if (!overview) parts.push('Workflows à l’arrêt : information indisponible.');
+  else if (stopped === 0) parts.push('Aucun workflow à l’arrêt.');
+  else parts.push(`${stopped} ${stopped > 1 ? 'workflows sont à l’arrêt' : 'workflow est à l’arrêt'}.`);
   return parts.join(' ');
 }

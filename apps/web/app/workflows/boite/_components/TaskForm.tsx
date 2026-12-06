@@ -39,6 +39,11 @@ export interface TaskFormProps {
   submitLabel: string;
   onSubmit: (result: Record<string, unknown>) => void;
   onCancel: () => void;
+  /**
+   * Appelé quand une valeur change par un choix de liste (`Select`), qui ne remonte ni `change` ni `input`
+   * dans le DOM : le tiroir s'en sert pour savoir que la saisie est modifiée.
+   */
+  onValuesChange?: () => void;
 }
 
 /** Contexte commun passé aux formulaires par type. */
@@ -52,6 +57,8 @@ interface FormCtx {
   /** Valeurs proposées par l'agent (validation d'agent) pour préremplir. */
   prefill: Record<string, unknown> | null;
   submit: (r: BuildResult) => void;
+  /** Signale un choix de liste (voir `TaskFormProps.onValuesChange`). */
+  valuesChanged: () => void;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -288,7 +295,10 @@ function ChecklistForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, 
         id={`${uid}-t`}
         mode="tags"
         value={checked}
-        onChange={(v: string[]) => setChecked(v)}
+        onChange={(v: string[]) => {
+          setChecked(v);
+          ctx.valuesChanged();
+        }}
         tokenSeparators={[',']}
         open={false}
         suffixIcon={null}
@@ -365,7 +375,10 @@ function AssignmentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
             optionFilterProp="label"
             options={options}
             value={idText === '' ? undefined : Number(idText)}
-            onChange={(v: number) => setIdText(String(v))}
+            onChange={(v: number) => {
+              setIdText(String(v));
+              ctx.valuesChanged();
+            }}
             placeholder="Choisir…"
             aria-describedby={described}
             style={{ width: '100%' }}
@@ -506,6 +519,7 @@ export function TaskForm(props: TaskFormProps) {
     errorsId,
     invalid: errors.length > 0 || serverError !== null,
     prefill: proposalAsResult(entry),
+    valuesChanged: () => props.onValuesChange?.(),
     submit: (r) => {
       if (r.ok) {
         setErrors([]);

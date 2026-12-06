@@ -92,7 +92,7 @@ test('formatPercent et describeBudget', () => {
   assert.match(d, /dans le budget/);
   const noCap = plain(describeBudget(budget({ capAmount: null, emergencyStop: true, consumedTokens: undefined })));
   assert.match(noCap, /sans plafond/);
-  assert.match(noCap, /Arrêt d'urgence actif/);
+  assert.match(noCap, /Arrêt d’urgence actif/);
 });
 
 test('parseCapInput', () => {
@@ -197,11 +197,11 @@ test('statusSummary', () => {
       { aiEnabled: a, aiMode: 1, emergencyStopGlobal: g },
       n === null ? null : { global: { emergencyStop: false }, workflows: Array.from({ length: n + 1 }, (_, i) => ({ emergencyStop: i < n })) },
     );
-  assert.equal(s(true, false, 0), 'L\'IA est active. Aucun arrêt d\'urgence global. Aucun workflow à l\'arrêt.');
-  assert.match(s(false, true, 1), /désactivée\. Arrêt d'urgence global actif.* 1 workflow est à l'arrêt\./);
-  assert.match(s(true, false, 3), /3 workflows sont à l'arrêt\./);
+  assert.equal(s(true, false, 0), 'L’IA est active. Aucun arrêt d’urgence global. Aucun workflow à l’arrêt.');
+  assert.match(s(false, true, 1), /désactivée\. Arrêt d’urgence global actif.* 1 workflow est à l’arrêt\./);
+  assert.match(s(true, false, 3), /3 workflows sont à l’arrêt\./);
   assert.match(s(true, false, null), /information indisponible/);
-  assert.equal(statusSummary(null, null), 'État de l\'IA indisponible.');
+  assert.equal(statusSummary(null, null), 'État de l’IA indisponible.');
   // Le budget global à l'arrêt compte aussi comme arrêt global.
   assert.match(
     statusSummary({ aiEnabled: true, emergencyStopGlobal: false }, { global: { emergencyStop: true }, workflows: [] }),

@@ -117,7 +117,7 @@ export function BudgetView() {
   if (accessError) {
     return (
       <div>
-        <PageHeader title="Plafonds et arrêt d’urgence" icon="lock" />
+        <PageHeader title="Plafonds et arrêt d’urgence" />
         <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
@@ -126,7 +126,7 @@ export function BudgetView() {
   if (access === null) {
     return (
       <div>
-        <PageHeader title="Plafonds et arrêt d’urgence" icon="lock" />
+        <PageHeader title="Plafonds et arrêt d’urgence" />
         <TableSkeleton rows={4} columns={3} />
       </div>
     );
@@ -135,7 +135,7 @@ export function BudgetView() {
   if (!allowed || forbidden) {
     return (
       <div>
-        <PageHeader title="Plafonds et arrêt d’urgence" icon="lock" />
+        <PageHeader title="Plafonds et arrêt d’urgence" />
         <div role="alert" className="wfq-denied">
           <p>
             Accès refusé. Votre rôle ne donne pas accès à l’administration des workflows : les plafonds et l’arrêt
@@ -220,7 +220,6 @@ export function BudgetView() {
     <div className="wfq-page wf-touch">
       <PageHeader
         title="Plafonds et arrêt d’urgence"
-        icon="lock"
         breadcrumb={[{ label: 'Administration des workflows', href: '/workflows/administration' }, { label: 'Plafonds et arrêt d’urgence' }]}
         actions={
           <Button onClick={() => void load()} loading={loading}>

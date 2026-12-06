@@ -3,7 +3,6 @@
 .wfq-h2 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
 .wfq-h3 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
 .wfq-section, .wfq-status { margin-bottom: 28px; }
-.wfq-gap { margin-bottom: 16px; }
 .wfq-live { min-height: 0; margin-bottom: 12px; }
 .wfq-denied {
   padding: 16px; border: 1px solid var(--ant-color-border); border-radius: var(--ant-border-radius);
