@@ -32,8 +32,8 @@ import type {
   WfToolDto,
   WfTriggerDto,
 } from '@archivage/types';
-import { API_BASE, errorMessage } from './api';
-import { handleSessionExpired } from './session';
+import { API_BASE, authHeaders, errorMessage } from './api';
+import { handleSessionExpired, readSessionToken } from './session';
 
 // ---------------------------------------------------------------------------
 // Types propres à l'API
@@ -342,15 +342,6 @@ const patch = <T>(path: string, body: unknown) => request<T>(path, { method: 'PA
 // Transport
 // ---------------------------------------------------------------------------
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 interface ErrorBody {
   message?: unknown;
   code?: unknown;
@@ -381,14 +372,14 @@ export function parseRetryAfter(value: string | null | undefined): number | unde
   return n >= 1 && n <= 86400 ? n : undefined;
 }
 
-async function toError(res: Response): Promise<WorkflowApiError> {
+async function toError(res: Response, sentToken: string | null): Promise<WorkflowApiError> {
   let body: ErrorBody = {};
   try {
     body = (await res.json()) as ErrorBody;
   } catch {
     /* corps vide ou non JSON */
   }
-  if (res.status === 401) handleSessionExpired();
+  if (res.status === 401) handleSessionExpired(sentToken);
   return new WorkflowApiError(
     res.status,
     messageOf(body) || `HTTP ${res.status}`,
@@ -400,16 +391,17 @@ async function toError(res: Response): Promise<WorkflowApiError> {
 }
 
 async function requestWithStatus<T>(path: string, init?: RequestInit): Promise<{ data: T; status: number }> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...authHeader(), ...(init?.headers ?? {}) },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(sentToken), ...(init?.headers ?? {}) },
     });
   } catch {
     throw new WorkflowApiError(0, 'Le serveur est injoignable. Vérifiez votre connexion.');
   }
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) throw await toError(res, sentToken);
   return { data: (await res.json()) as T, status: res.status };
 }
 

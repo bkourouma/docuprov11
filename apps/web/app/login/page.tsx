@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Alert, Button, ConfigProvider, Form, Grid, Input, Typography } from 'antd';
 import { motion } from 'motion/react';
-import { API_BASE } from '../lib/api';
+import { API_BASE, loginErrorMessage } from '../lib/api';
 import { postLoginPath } from '../lib/session';
 import { SessionNotice } from './SessionNotice';
 import { Logo } from '../components/BrandMark';
@@ -154,15 +154,10 @@ export default function LoginPage() {
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
-        // L'API ne renvoie que 401 (identifiants inconnus, mot de passe faux ou compte désactivé :
-        // volontairement indistincts) et 400 (champ vide ou blanc) ; tout le reste est une panne.
-        setError(
-          res.status === 401
-            ? 'Identifiants invalides — vérifiez votre nom d’utilisateur et votre mot de passe.'
-            : res.status === 400
-              ? 'Saisissez votre nom d’utilisateur et votre mot de passe.'
-              : 'Le service ne répond pas. Réessayez dans un instant.',
-        );
+        // 401 : identifiants inconnus, mot de passe faux ou compte désactivé (volontairement
+        // indistincts) ; 400 : champ vide ou blanc ; 429 : trop d'essais, avec le délai annoncé
+        // par `Retry-After` ; tout le reste est une panne.
+        setError(loginErrorMessage(res.status, res.headers.get('Retry-After')));
         return;
       }
       const data = (await res.json()) as { accessToken: string };
@@ -178,7 +173,7 @@ export default function LoginPage() {
         router.replace(target);
       }
     } catch {
-      setError('Le service ne répond pas. Réessayez dans un instant.');
+      setError(loginErrorMessage(0));
     } finally {
       setLoading(false);
     }

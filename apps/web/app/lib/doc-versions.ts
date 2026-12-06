@@ -1,5 +1,6 @@
 import type { GedDocumentVersionRow } from '@archivage/types';
 import { API_BASE, apiBlob, apiErrorFromResponse, apiJson, authHeaders } from './api';
+import { readSessionToken } from './session';
 
 /**
  * Client des versions d'un document (historique, nouvelle version, restauration).
@@ -9,8 +10,8 @@ import { API_BASE, apiBlob, apiErrorFromResponse, apiJson, authHeaders } from '.
  */
 
 /** Erreur d'API en français (409 contenu identique, 403…), jamais un « HTTP 4xx » muet. */
-async function readError(res: Response): Promise<Error> {
-  return apiErrorFromResponse(res);
+async function readError(res: Response, sentToken: string | null): Promise<Error> {
+  return apiErrorFromResponse(res, sentToken);
 }
 
 const contentPath = (documentId: number, versionId: number, fileId: number) =>
@@ -36,12 +37,13 @@ export const docVersionsApi = {
     const comment = opts.comment?.trim();
     if (summary) body.append('changeSummary', summary);
     if (comment) body.append('comment', comment);
+    const sentToken = readSessionToken();
     const res = await fetch(`${API_BASE}/documents/${documentId}/versions`, {
       method: 'POST',
-      headers: authHeaders(),
+      headers: authHeaders(sentToken),
       body,
     });
-    if (!res.ok) throw await readError(res);
+    if (!res.ok) throw await readError(res, sentToken);
     return res.json() as Promise<GedDocumentVersionRow>;
   },
 

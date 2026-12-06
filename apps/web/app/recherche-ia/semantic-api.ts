@@ -5,8 +5,8 @@ import type {
   GedAskResponse,
   GedSemanticSearchResponse,
 } from '@archivage/types';
-import { API_BASE } from '../lib/api';
-import { handleSessionExpired } from '../lib/session';
+import { API_BASE, authHeaders } from '../lib/api';
+import { handleSessionExpired, readSessionToken } from '../lib/session';
 
 export type { GedAskResponse, GedSemanticSearchResponse };
 
@@ -23,15 +23,6 @@ export class SemanticApiError extends Error {
   }
 }
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 function parseRetryAfter(value: string | null): number | null {
   if (!value) return null;
   const n = Number(value);
@@ -45,12 +36,13 @@ function parseRetryAfter(value: string | null): number | null {
 }
 
 async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method: 'POST',
       signal,
-      headers: { 'Content-Type': 'application/json', ...authHeader() },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(sentToken) },
       body: JSON.stringify(body),
     });
   } catch (e) {
@@ -58,7 +50,7 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
     throw new SemanticApiError('generic');
   }
   if (res.ok) return (await res.json()) as T;
-  if (res.status === 401) handleSessionExpired();
+  if (res.status === 401) handleSessionExpired(sentToken);
   if (res.status === 403) throw new SemanticApiError('forbidden');
   if (res.status === 429) throw new SemanticApiError('rate_limited', parseRetryAfter(res.headers.get('Retry-After')));
   if (res.status === 503) throw new SemanticApiError('unavailable');

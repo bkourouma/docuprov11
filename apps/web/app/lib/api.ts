@@ -1,20 +1,23 @@
-import { handleSessionExpired } from './session';
+import { handleSessionExpired, readSessionToken } from './session';
 
 // Même origine : le navigateur appelle /api, Next réécrit vers l'API (voir next.config.mjs).
 // En Docker, NEXT_PUBLIC_API_URL=/api est aussi posé au build (variable inlinée).
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 /**
- * En-tête `Authorization` du jeton courant ({} sans jeton ou hors navigateur).
- * À utiliser par tout client qui appelle `fetch` lui-même.
+ * En-tête `Authorization` ({} sans jeton ou hors navigateur). Sans argument : le jeton courant.
+ *
+ * Un client qui appelle `fetch` lui-même et traite le 401 lit le jeton UNE fois, puis le passe
+ * ici et à `apiErrorFromResponse` (ou `handleSessionExpired`) : la sortie de session ne vaut que
+ * pour la session qui a émis la requête.
+ *
+ * @example
+ * const sentToken = readSessionToken();
+ * const res = await fetch(url, { headers: authHeaders(sentToken) });
+ * if (!res.ok) throw await apiErrorFromResponse(res, sentToken);
  */
-export function authHeaders(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
+export function authHeaders(token: string | null = readSessionToken()): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -108,6 +111,79 @@ export function httpErrorMessage(status: number, serverMessage?: unknown, fallba
   return generic;
 }
 
+// ---------------------------------------------------------------------------
+// Délai d'attente d'un 429 (`Retry-After`) et messages de l'écran de connexion
+// ---------------------------------------------------------------------------
+
+/** Au-delà d'un jour, un délai annoncé n'est pas crédible : il est ignoré. */
+const MAX_RETRY_AFTER_SECONDS = 86_400;
+
+/**
+ * Délai annoncé par l'en-tête `Retry-After`, en secondes entières (1 à 86 400) : un nombre de
+ * secondes ou une date HTTP. `null` si l'en-tête est absent, invalide, passé ou démesuré.
+ *
+ * @example retryAfterSeconds('120') // 120
+ */
+export function retryAfterSeconds(header: string | null | undefined, now: number = Date.now()): number | null {
+  const value = typeof header === 'string' ? header.trim() : '';
+  if (value === '') return null;
+  let seconds: number;
+  if (/^\d{1,9}$/.test(value)) {
+    seconds = Number(value);
+  } else {
+    const date = Date.parse(value);
+    if (!Number.isFinite(date)) return null;
+    seconds = Math.ceil((date - now) / 1000);
+  }
+  return seconds >= 1 && seconds <= MAX_RETRY_AFTER_SECONDS ? seconds : null;
+}
+
+/**
+ * Délai lisible, arrondi à l'unité supérieure : on n'invite jamais à réessayer trop tôt.
+ *
+ * @example waitText(45) // '45 secondes'
+ * @example waitText(61) // '2 minutes'
+ */
+export function waitText(seconds: number): string {
+  const s = Math.max(1, Math.ceil(seconds));
+  if (s < 60) return s === 1 ? '1 seconde' : `${s} secondes`;
+  const minutes = Math.ceil(s / 60);
+  if (minutes < 60) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  const hours = Math.ceil(minutes / 60);
+  return hours === 1 ? '1 heure' : `${hours} heures`;
+}
+
+/** Identifiants refusés (401 de la connexion) : inconnus, faux ou compte désactivé, sans distinction. */
+export const LOGIN_REFUSED_MESSAGE =
+  'Identifiants invalides — vérifiez votre nom d’utilisateur et votre mot de passe.';
+
+/** Champ vide ou blanc (400 de la connexion). */
+export const LOGIN_INCOMPLETE_MESSAGE = 'Saisissez votre nom d’utilisateur et votre mot de passe.';
+
+/** Panne ou serveur injoignable pendant la connexion. */
+export const LOGIN_UNAVAILABLE_MESSAGE = 'Le service ne répond pas. Réessayez dans un instant.';
+
+/**
+ * Message de l'écran de connexion pour une réponse non-2xx de `POST /auth/login` (statut 0 : le
+ * serveur n'a pas répondu). Sur cet écran, un 401 signifie « identifiants refusés » et non
+ * « session expirée » ; un 429 signifie « trop d'essais » et annonce le délai de `Retry-After`
+ * quand le serveur le donne. Aucun texte du serveur n'est repris.
+ *
+ * @param retryAfter valeur brute de l'en-tête `Retry-After` de la réponse.
+ * @example loginErrorMessage(429, '120') // 'Trop d’essais. Réessayez dans 2 minutes.'
+ */
+export function loginErrorMessage(status: number, retryAfter?: string | null, now: number = Date.now()): string {
+  if (status === 401) return LOGIN_REFUSED_MESSAGE;
+  if (status === 400) return LOGIN_INCOMPLETE_MESSAGE;
+  if (status === 429) {
+    const seconds = retryAfterSeconds(retryAfter, now);
+    return seconds === null
+      ? 'Trop d’essais. Patientez quelques minutes puis réessayez.'
+      : `Trop d’essais. Réessayez dans ${waitText(seconds)}.`;
+  }
+  return LOGIN_UNAVAILABLE_MESSAGE;
+}
+
 /** Champ concerné et message brut d'une ligne class-validator (« email must be an email »). */
 function fieldErrorsOf(messages: string[]): Record<string, string[]> | undefined {
   const out: Record<string, string[]> = {};
@@ -184,11 +260,14 @@ interface ErrorBody {
 
 /**
  * Transforme une réponse non-2xx en `ApiError` (message du serveur lu, texte d'écran français).
- * Un 401 déclenche la sortie de session (`handleSessionExpired`). À utiliser par les clients qui
- * appellent `fetch` eux-mêmes : `if (!res.ok) throw await apiErrorFromResponse(res)`.
+ * Un 401 déclenche la sortie de session (`handleSessionExpired`), si la session en place est
+ * encore celle de l'envoi. À utiliser par les clients qui appellent `fetch` eux-mêmes :
+ * `if (!res.ok) throw await apiErrorFromResponse(res, sentToken)`.
+ *
+ * @param sentToken jeton avec lequel la requête est partie (`readSessionToken()` lu avant l'envoi).
  */
-export async function apiErrorFromResponse(res: Response): Promise<ApiError> {
-  if (res.status === 401) handleSessionExpired();
+export async function apiErrorFromResponse(res: Response, sentToken: string | null): Promise<ApiError> {
+  if (res.status === 401) handleSessionExpired(sentToken);
   const raw: unknown = await res.json().catch(() => ({}));
   const body: ErrorBody = typeof raw === 'object' && raw !== null ? (raw as ErrorBody) : {};
   const code =
@@ -201,17 +280,19 @@ export async function apiErrorFromResponse(res: Response): Promise<ApiError> {
  * statut 0). Une annulation (`AbortError`) est relancée telle quelle.
  */
 export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  // Jeton d'envoi : un 401 reçu plus tard ne fermera que cette session-là.
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { ...authHeaders(), ...(init?.headers ?? {}) },
+      headers: { ...authHeaders(sentToken), ...(init?.headers ?? {}) },
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     throw new ApiError(0);
   }
-  if (!res.ok) throw await apiErrorFromResponse(res);
+  if (!res.ok) throw await apiErrorFromResponse(res, sentToken);
   return res;
 }
 

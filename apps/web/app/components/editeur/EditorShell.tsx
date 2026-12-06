@@ -20,6 +20,7 @@ import { iconDefaults } from '../../theme/icons';
 import { space } from '../../theme/tokens';
 import { ApiError, errorMessage } from '../../lib/api';
 import { goBackOr } from '../../lib/back-navigation';
+import { readSessionToken } from '../../lib/session';
 import { saveKind, shouldStampSaved, savedLabel } from '../../lib/editeur-ui';
 import {
   LIMIT_MAX_ATTEMPTS,
@@ -55,15 +56,6 @@ interface PresenceUser {
   userGroupId: number | null;
   name: string;
   color: string;
-}
-
-/** Jeton de la connexion temps réel (protocole Hocuspocus) : relu à chaque (re)connexion. */
-function readToken(): string {
-  try {
-    return window.localStorage.getItem('token') ?? '';
-  } catch {
-    return '';
-  }
 }
 
 /** Attend (au plus `timeoutMs`) que le serveur ait reçu toutes nos modifications. */
@@ -211,12 +203,18 @@ function EditorSession({
   useEffect(() => {
     attemptsRef.current = 0;
     const ydoc = new Y.Doc();
+    // Jeton présenté à la dernière (re)connexion : un refus « session expirée » ne ferme que
+    // cette session-là, pas celle d'une personne connectée entre-temps.
+    let sentToken: string | null = null;
     const provider = new HocuspocusProvider({
       url: deriveWsUrl(session.wsPath, window.location, process.env.NEXT_PUBLIC_COLLAB_WS_URL),
       name: String(documentId),
       document: ydoc,
       // Fonction : le jeton est relu à chaque (re)connexion ; il voyage dans le protocole, pas dans l'URL.
-      token: () => readToken(),
+      token: () => {
+        sentToken = readSessionToken();
+        return sentToken ?? '';
+      },
       onStatus: ({ status }) => {
         if (status === WebSocketStatus.Connected) {
           setConn('connected');
@@ -242,7 +240,7 @@ function EditorSession({
         const kind = interpretCloseCode(event?.code, event?.reason);
         if (kind === 'session-expired') {
           provider.disconnect();
-          redirectToLogin();
+          redirectToLogin(sentToken);
         } else if (kind === 'unauthorized') {
           setInaccessible(true);
           provider.disconnect(); // pas de boucle de reconnexion sur un refus
