@@ -41,6 +41,8 @@ async function bootstrap(): Promise<void> {
     origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    // Lisible par un web servi depuis une autre origine : délai d'attente d'un 429.
+    exposedHeaders: ['Retry-After'],
   });
 
   app.setGlobalPrefix('api');

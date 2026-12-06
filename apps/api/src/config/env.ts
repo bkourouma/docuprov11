@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import { MAX_TRUSTED_PROXY_HOPS } from '../modules/collab/server/collab-client-ip';
+import {
+  LOGIN_THROTTLE_DEFAULTS,
+  LOGIN_THROTTLE_MAX_LIMIT,
+  LOGIN_THROTTLE_MAX_WINDOW_SECONDS,
+} from '../modules/auth/login-throttle';
 
 /**
  * Une variable LAISSÉE VIDE dans `.env` vaut « absente ».
@@ -22,6 +28,59 @@ export const envSchema = z.object({
   ARCHIVES_PATH: z.string().min(1),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   JWT_EXPIRES_IN: z.string().default('1d'),
+
+  // --- Limiteur de débit de la connexion (POST /auth/login) ---
+  // Seuils À VALIDER (décision de produit) ; chaque essai compte, réussi ou non. Une LIMITE à 0
+  // désactive la limite correspondante. Détail dans `modules/auth/login-throttle.ts`.
+  /** Essais de connexion par fenêtre et par adresse IP. */
+  AUTH_LOGIN_IP_LIMIT: emptyAsAbsent(
+    z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(LOGIN_THROTTLE_MAX_LIMIT)
+      .default(LOGIN_THROTTLE_DEFAULTS.ipLimit),
+  ),
+  /** Durée de la fenêtre par adresse IP, en secondes (c'est aussi la durée du blocage). */
+  AUTH_LOGIN_IP_WINDOW_SECONDS: emptyAsAbsent(
+    z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(LOGIN_THROTTLE_MAX_WINDOW_SECONDS)
+      .default(LOGIN_THROTTLE_DEFAULTS.ipWindowSeconds),
+  ),
+  /** Essais de connexion par fenêtre et par identifiant soumis. */
+  AUTH_LOGIN_ID_LIMIT: emptyAsAbsent(
+    z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(LOGIN_THROTTLE_MAX_LIMIT)
+      .default(LOGIN_THROTTLE_DEFAULTS.identifierLimit),
+  ),
+  /** Durée de la fenêtre par identifiant, en secondes (c'est aussi la durée du blocage). */
+  AUTH_LOGIN_ID_WINDOW_SECONDS: emptyAsAbsent(
+    z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(LOGIN_THROTTLE_MAX_WINDOW_SECONDS)
+      .default(LOGIN_THROTTLE_DEFAULTS.identifierWindowSeconds),
+  ),
+  /**
+   * Nombre de proxys de confiance devant l'API pour lire l'adresse du client dans
+   * `X-Forwarded-For` (même règle que `COLLAB_TRUST_PROXY`). 0 = en-tête ignoré : la limite par
+   * adresse IP porte alors sur l'adresse du socket, c'est-à-dire celle du proxy s'il y en a un.
+   */
+  AUTH_LOGIN_TRUST_PROXY: emptyAsAbsent(
+    z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_TRUSTED_PROXY_HOPS)
+      .default(LOGIN_THROTTLE_DEFAULTS.trustProxy),
+  ),
 
   /**
    * Clé de service de l'agent de numérisation (`@archivage/scan-agent`), présentée en `X-Api-Key`
