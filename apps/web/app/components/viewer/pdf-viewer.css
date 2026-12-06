@@ -4,21 +4,22 @@
  * rend le PDF sélectionnable / copiable / cherchable, ce qu'un <iframe> ne permettait pas.
  *
  * Couleurs : variables Ant Design (cssVar) et `--da-*` de globals.css uniquement.
- * Les quatre jetons `--da-pdf-*` ci-dessous sont les seules valeurs propres à ce
- * fichier : elles se composent sur le DOCUMENT et non sur la surface du thème,
- * elles n'ont donc pas d'équivalent dans le design system.
+ * Les jetons `--da-pdf-*` ci-dessous sont les seules valeurs propres à ce fichier :
+ * ils se composent sur le DOCUMENT et non sur la surface du thème. Le papier est la
+ * seule teinte en dur (il reste clair dans les deux thèmes) ; les surlignages dérivent
+ * du jeton d'alerte du thème, sans ombre ni couleur hors jetons.
  */
 
 .da-pdf {
   /*
    * CONTRAINTE : le canvas pdf.js est peint sans couche alpha, donc sur un papier
-   * clair dans les DEUX thèmes, et le texte du document reste noir. Les ratios notés
-   * sont ceux de ce noir sur la teinte une fois composée sur le papier (seuil 4,5:1,
-   * WCAG 1.4.3) — pas sur la surface de l'application.
+   * clair dans les DEUX thèmes, et le texte du document reste noir. Le surlignage est
+   * l'encre d'alerte du thème composée sur le papier : le noir du document y reste
+   * lisible (seuil 4,5:1, WCAG 1.4.3) dans les deux thèmes, y compris à 55 %.
    */
   --da-pdf-paper: #ffffff;
-  --da-pdf-highlight: rgb(246 232 78 / 55%); /* jaune Plus Admin #f6e84e — 18,3:1 */
-  --da-pdf-highlight-active: rgb(255 87 48 / 55%); /* warningVivid #ff5730 — 10,9:1 */
+  --da-pdf-highlight: color-mix(in srgb, var(--ant-color-warning) 28%, transparent);
+  --da-pdf-highlight-active: color-mix(in srgb, var(--ant-color-warning) 55%, transparent);
   /* Grille §4.2 : le conteneur est une carte (3 px), pas une modale. */
   --da-pdf-radius-card: 3px;
 
@@ -34,13 +35,12 @@
 }
 
 /*
- * Le papier ne suivant pas le thème, les surlignages restent dans la même famille
- * de teintes en sombre ; seule l'opacité baisse pour que l'îlot clair du document
- * n'éblouisse pas sur un fond `#111115`.
+ * Focus clavier : la visionneuse est une étape de tabulation (ses raccourcis ←/→,
+ * PageUp/PageDown, Début/Fin en dépendent). L'anneau global `:focus-visible` est dessiné
+ * vers l'intérieur, sinon le conteneur `overflow: hidden` de la page hôte le rognerait.
  */
-[data-theme='dark'] .da-pdf {
-  --da-pdf-highlight: rgb(246 232 78 / 42%); /* 18,8:1 */
-  --da-pdf-highlight-active: rgb(255 87 48 / 45%); /* 12,2:1 */
+.da-pdf:focus-visible {
+  outline-offset: -2px;
 }
 
 .da-pdf__toolbar {
@@ -113,7 +113,8 @@
   height: auto;
   border-radius: var(--ant-border-radius-sm, 2px);
   /* Design plat : un filet, pas une ombre portée. */
-  box-shadow: 0 0 0 1px var(--ant-color-border, #c6d3df);
+  box-sizing: border-box;
+  border: 1px solid var(--ant-color-border);
 }
 
 /* Page courante : marquée par l'accent d'état actif, comme l'item de menu actif. */
@@ -152,7 +153,9 @@
   position: relative;
   margin: 0 auto 16px;
   background: var(--da-pdf-paper);
-  box-shadow: var(--da-shadow-popover, 0 3px 21px rgb(0 0 0 / 20%));
+  /* Pas d'ombre : un filet détache le papier clair du fond de la zone de défilement. */
+  border: 1px solid var(--ant-color-border);
+  box-sizing: content-box;
 }
 
 .da-pdf__page canvas {
@@ -204,7 +207,7 @@
  */
 .da-pdf__page .textLayer mark[data-current='true'] {
   background: var(--da-pdf-highlight-active);
-  box-shadow: 0 0 0 1px var(--ant-color-warning, #8a5200);
+  outline: 1px solid var(--ant-color-warning);
 }
 
 .da-pdf__empty {
@@ -231,6 +234,7 @@
     inset-block: 0;
     inset-inline-start: 0;
     z-index: 3;
-    box-shadow: var(--da-shadow-popover, 0 3px 21px rgba(0, 0, 0, 0.2));
+    /* Pas d'ombre : le filet du rail suffit à le détacher du document. */
+    border-inline-end: 1px solid var(--ant-color-border);
   }
 }
