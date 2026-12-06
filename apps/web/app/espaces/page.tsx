@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Button, Card, Input, Select, Space, Table, Typography } from 'antd';
+import { Button, Card, Grid, Input, Select, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
@@ -98,6 +98,8 @@ export default function EspacesPage() {
   }, [rows, q, kind]);
 
   const Add = icons.add;
+  // `screens.sm` est indéfini avant la mesure : disposition large par défaut.
+  const compact = Grid.useBreakpoint().sm === false;
 
   const columns: TableColumnsType<GedSpaceSummary> = [
     {
@@ -107,7 +109,9 @@ export default function EspacesPage() {
         <Space direction="vertical" size={0}>
           <Link href={`/espaces/${r.gedSpaceId}`}>{v}</Link>
           {r.description && (
-            <Typography.Text type="secondary" ellipsis style={{ maxWidth: LONG_FIELD }}>
+            // Sous 576 px, la description se tronque plus court : sa largeur minimale ne doit pas
+            // pousser le tableau hors de sa carte.
+            <Typography.Text type="secondary" ellipsis style={{ maxWidth: compact ? '40vw' : LONG_FIELD }}>
               {r.description}
             </Typography.Text>
           )}
@@ -115,27 +119,30 @@ export default function EspacesPage() {
       ),
     },
     { title: 'Type', dataIndex: 'kind', render: (k: GedSpaceKind) => <SpaceKindTag kind={k} /> },
-    { title: 'Propriétaire', dataIndex: 'ownerName', render: (v: string | null) => v ?? dash },
+    // Sous 576 px, seules « Espace » et « Type » restent (elles identifient et qualifient la ligne) : le
+    // reste est dans la fiche, et rien ne dépasse à droite sans indice.
+    { title: 'Propriétaire', dataIndex: 'ownerName', responsive: ['sm'], render: (v: string | null) => v ?? dash },
     {
       title: 'Documents',
       dataIndex: 'documentCount',
+      responsive: ['sm'],
       align: 'right',
       render: (v: number | null) => <DocumentCount value={v} />,
     },
-    { title: 'Membres', dataIndex: 'memberCount', align: 'right' },
+    { title: 'Membres', dataIndex: 'memberCount', align: 'right', responsive: ['sm'] },
     {
       title: 'Publication',
       dataIndex: 'publicationSlug',
+      responsive: ['sm'],
       render: (s: string | null) => <PublicationTag slug={s} />,
     },
-    { title: 'Mon droit', dataIndex: 'myAccess', render: (a) => <AccessTag access={a} /> },
+    { title: 'Mon droit', dataIndex: 'myAccess', responsive: ['sm'], render: (a) => <AccessTag access={a} /> },
   ];
 
   return (
     <div>
       <PageHeader
         title="Espaces"
-        icon="dossier"
         actions={
           <Button type="primary" icon={<Add size={iconDefaults.size} />} onClick={() => setCreating(true)}>
             Nouvel espace
@@ -197,7 +204,7 @@ export default function EspacesPage() {
               loading={loading}
               columns={columns}
               dataSource={filtered}
-              scroll={{ x: 'max-content' }}
+              scroll={compact ? undefined : { x: 'max-content' }}
               pagination={{ pageSize: 20, hideOnSinglePage: true }}
               locale={{
                 emptyText: (

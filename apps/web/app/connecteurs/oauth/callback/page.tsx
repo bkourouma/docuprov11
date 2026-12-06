@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Alert, Button, Card, Spin } from 'antd';
+import { Alert, Card, Spin } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
+import { LinkButton } from '../../../components/LinkButton';
 import { icons, iconDefaults } from '../../../theme/icons';
 import { space as spacing } from '../../../theme/tokens';
 import {
@@ -86,7 +87,7 @@ export default function OAuthCallbackPage() {
   if (view.kind === 'forbidden') {
     return (
       <div>
-        <PageHeader title="Autorisation du compte" icon="download" breadcrumb={crumbs} />
+        <PageHeader title="Autorisation du compte" breadcrumb={crumbs} />
         <ForbiddenState />
       </div>
     );
@@ -94,7 +95,7 @@ export default function OAuthCallbackPage() {
 
   return (
     <div>
-      <PageHeader title="Autorisation du compte" icon="download" breadcrumb={crumbs} />
+      <PageHeader title="Autorisation du compte" breadcrumb={crumbs} />
       <Card>
         {view.kind === 'loading' && (
           <div
@@ -137,12 +138,9 @@ export default function OAuthCallbackPage() {
                     : `${view.message} Relancez l’autorisation depuis la fiche du connecteur si besoin.`
               }
             />
-            <Button
-              icon={<Back size={iconDefaults.size} />}
-              onClick={() => router.push('/connecteurs')}
-            >
+            <LinkButton icon={<Back size={iconDefaults.size} />} href="/connecteurs">
               Retour aux connecteurs
-            </Button>
+            </LinkButton>
           </>
         )}
       </Card>

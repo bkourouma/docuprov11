@@ -48,6 +48,25 @@ export function shouldPoll(opts: { running: boolean; visible: boolean }): boolea
   return opts.running && opts.visible;
 }
 
+/**
+ * Passe de référence d'une demande de synchronisation, d'après ce qui était connu (`known`) et la
+ * relecture faite juste avant (`fresh`, `undefined` si elle a échoué).
+ *
+ * - une passe connue sert de référence ;
+ * - sinon la relecture : une passe (son id) ou « aucune passe » (`null`) ;
+ * - relecture ratée : on garde « aucune passe » seulement si on l'avait déjà lu ; un connecteur
+ *   jamais lu a une référence INCONNUE (`undefined`) et le suivi ne démarre pas : rien ne doit
+ *   alors être annoncé comme nouvelle passe (une ancienne passe passerait pour la nouvelle).
+ */
+export function resolveBaseline(
+  known: WatchState | undefined,
+  fresh: LastRun | null | undefined,
+): number | null | undefined {
+  if (known?.lastRun) return known.lastRun.id;
+  if (fresh !== undefined) return fresh?.id ?? null;
+  return known !== undefined ? null : undefined;
+}
+
 /** Enregistre une demande de synchronisation : la prochaine passe visible sera « la nouvelle ». */
 export function markRequested(
   prev: WatchState | undefined,

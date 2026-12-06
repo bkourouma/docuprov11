@@ -22,6 +22,7 @@ import { IndexationTab } from '../../components/documents/IndexationTab';
 import { LifeCycleTab } from '../../components/documents/LifeCycleTab';
 import { StateTag } from '../../components/documents/shared';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { AccessDenied } from '../../components/AccessDenied';
@@ -161,7 +162,6 @@ export default function DocumentDetailPage() {
     return (
       <div>
         <PageHeader
-          icon="document"
           title={notFound ? 'Document introuvable' : `Document #${documentId ?? ''}`}
           breadcrumb={[
             { label: 'Recherche', href: '/search' },
@@ -210,7 +210,6 @@ export default function DocumentDetailPage() {
           page sans `<h1>/<h2>` n'est plus navigable au lecteur d'écran — mais un titre stable,
           qui identifie la fiche par son numéro. */}
       <PageHeader
-        icon="document"
         title={`Document #${detail.documentId}`}
         breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: `#${detail.documentId}` }]}
         actions={<Button onClick={backToList}>{backLabel}</Button>}
@@ -221,22 +220,23 @@ export default function DocumentDetailPage() {
           autorise ensuite. En badges PLEINS — en Tag pâles, deux informations décisives se
           lisaient comme des étiquettes de plus. Volontairement pas repris dans l'en-tête du
           tiroir d'aperçu : une fois est suffisant. */}
-      <Space wrap size={space.sm} style={{ marginBottom: space.md }}>
-        {detail.isFrozen && <StateTag tone="danger">Gelé</StateTag>}
-        <Tooltip title="Vos droits sur ce document">
-          <StateTag tone="brand">Vos droits : {PERMISSION_LEVEL_LABEL[level] ?? level}</StateTag>
-        </Tooltip>
-      </Space>
+      <Space wrap size={space.xl} style={{ marginBottom: space.lg }}>
+        <Space wrap size={space.sm}>
+          {detail.isFrozen && <StateTag tone="danger">Gelé</StateTag>}
+          <Tooltip title="Vos droits sur ce document">
+            <StateTag tone="brand">Vos droits : {PERMISSION_LEVEL_LABEL[level] ?? level}</StateTag>
+          </Tooltip>
+        </Space>
 
-      {/* L'aperçu est le geste attendu de l'écran : il porte seul l'accent primaire, le retour à
-          la recherche restant une action secondaire de l'en-tête. */}
-      <Space wrap size={space.sm} style={{ marginBottom: space.lg }}>
+        {/* L'aperçu est le geste attendu de l'écran : il porte seul l'accent primaire, le retour à
+            la recherche restant une action secondaire de l'en-tête. Les deux blocs sont dans le
+            même `Space` (un `Space` est en ligne : deux voisins se touchaient), 24 px entre eux. */}
         {isCollabDocument(detail.currentVersion?.files) ? (
           /* Texte natif : la pièce .ydoc n'est pas un PDF, l'éditeur (lecture ou écriture selon
              les droits, décidé par le serveur) remplace l'aperçu. */
-          <Button type="primary" icon={<icons.edit size={16} />} onClick={() => router.push(`/editeur/${detail.documentId}`)}>
+          <LinkButton type="primary" icon={<icons.edit size={16} />} href={`/editeur/${detail.documentId}`}>
             Ouvrir le document
-          </Button>
+          </LinkButton>
         ) : (
           <Button type="primary" icon={<icons.view size={16} />} onClick={() => void openViewer()}>
             Visualiser le document

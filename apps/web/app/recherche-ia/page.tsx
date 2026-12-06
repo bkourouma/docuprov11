@@ -125,7 +125,7 @@ export default function RechercheIaPage() {
 
   return (
     <div>
-      <PageHeader title="Recherche IA" icon="sparkle" />
+      <PageHeader title="Recherche IA" />
 
       <Card>
         <label htmlFor="ria-question" style={{ display: 'block', marginBottom: space.sm, fontWeight: 600 }}>

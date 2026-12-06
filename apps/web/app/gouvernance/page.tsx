@@ -240,7 +240,7 @@ export default function GouvernancePage() {
 
   return (
     <div>
-      <PageHeader title="Gouvernance" icon="roles" actions={actions} />
+      <PageHeader title="Gouvernance" actions={actions} />
 
       {forbidden ? (
         <ForbiddenState />

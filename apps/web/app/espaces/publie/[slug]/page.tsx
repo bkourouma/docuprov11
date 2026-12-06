@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Button, Card, Descriptions } from 'antd';
+import { Card, Descriptions } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
+import { LinkButton } from '../../../components/LinkButton';
 import { EmptyState } from '../../../components/EmptyState';
 import { AccessDenied } from '../../../components/AccessDenied';
 import { LoadFailure } from '../../../components/LoadFailure';
@@ -13,6 +14,7 @@ import { SpaceDocumentsTable } from '../../../components/espaces/SpaceDocumentsT
 import { ApiError } from '../../../lib/api';
 import { isValidSlug } from '../../../lib/espaces-logic';
 import { goBackOr } from '../../../lib/back-navigation';
+import { isModifiedClick, type LinkClickEvent } from '../../_lib/modified-click';
 import { space as spacing } from '../../../theme/tokens';
 import { espacesApi, type GedSpaceDocumentRow, type GedSpaceSummary } from '../../../lib/espaces';
 
@@ -66,7 +68,8 @@ export default function EspacePubliePage() {
   const crumb = [{ label: 'Espaces', href: '/espaces' }];
 
   /** Retour : la page précédente de l'application quand elle existe, sinon la liste des espaces. */
-  const back = (e: { preventDefault: () => void }) => {
+  const back = (e: LinkClickEvent) => {
+    if (isModifiedClick(e)) return; // Ctrl / Cmd / Maj + clic : le navigateur ouvre le lien à sa façon.
     e.preventDefault();
     goBackOr(router, '/espaces');
   };
@@ -74,7 +77,7 @@ export default function EspacePubliePage() {
   if (loading) {
     return (
       <div>
-        <PageHeader title="Espace publié" icon="dossier" breadcrumb={crumb} />
+        <PageHeader title="Espace publié" breadcrumb={crumb} />
         <DetailSkeleton />
       </div>
     );
@@ -84,7 +87,7 @@ export default function EspacePubliePage() {
     const forbidden = loadError instanceof ApiError && loadError.status === 403;
     return (
       <div>
-        <PageHeader title="Espace publié" icon="dossier" breadcrumb={crumb} />
+        <PageHeader title="Espace publié" breadcrumb={crumb} />
         <Card>
           {notFound || forbidden ? (
             forbidden ? (
@@ -98,9 +101,9 @@ export default function EspacePubliePage() {
                     : 'Cet espace n’existe pas ou n’est plus publié.'
                 }
                 action={
-                  <Button href="/espaces" onClick={back}>
+                  <LinkButton href="/espaces" onClick={back}>
                     Retour aux espaces
-                  </Button>
+                  </LinkButton>
                 }
               />
             )
@@ -116,7 +119,6 @@ export default function EspacePubliePage() {
     <div>
       <PageHeader
         title={space.label}
-        icon="dossier"
         breadcrumb={[...crumb, { label: space.label }]}
       />
       <Card style={{ marginBottom: spacing.lg }}>

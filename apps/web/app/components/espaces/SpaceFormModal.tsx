@@ -84,7 +84,7 @@ export function SpaceFormModal({
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => form.submit()}
-      destroyOnClose
+      destroyOnHidden
       forceRender
     >
       <Form form={form} layout="vertical" onFinish={submit} requiredMark="optional">

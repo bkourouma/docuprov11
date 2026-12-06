@@ -19,6 +19,7 @@ import {
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { EmptyState } from '../../components/EmptyState';
 import { AccessDenied } from '../../components/AccessDenied';
 import { LoadFailure } from '../../components/LoadFailure';
@@ -35,6 +36,7 @@ import { fontSize, space as spacing } from '../../theme/tokens';
 import { ApiError } from '../../lib/api';
 import { getMe } from '../../lib/auth';
 import { goBackOr } from '../../lib/back-navigation';
+import { isModifiedClick, type LinkClickEvent } from '../_lib/modified-click';
 import {
   SLUG_COLLISION_MESSAGE,
   SLUG_MAX,
@@ -157,7 +159,8 @@ export default function EspaceDetailPage() {
   const crumbRoot = [{ label: 'Espaces', href: '/espaces' }];
 
   /** Retour : la page précédente de l'application quand elle existe, sinon la liste des espaces. */
-  const back = (e: { preventDefault: () => void }) => {
+  const back = (e: LinkClickEvent) => {
+    if (isModifiedClick(e)) return; // Ctrl / Cmd / Maj + clic : le navigateur ouvre le lien à sa façon.
     e.preventDefault();
     goBackOr(router, '/espaces');
   };
@@ -165,7 +168,7 @@ export default function EspaceDetailPage() {
   if (loading && !space && !invalidId) {
     return (
       <div>
-        <PageHeader title="Espace" icon="dossier" breadcrumb={crumbRoot} />
+        <PageHeader title="Espace" breadcrumb={crumbRoot} />
         <DetailSkeleton />
       </div>
     );
@@ -175,7 +178,7 @@ export default function EspaceDetailPage() {
     const forbidden = loadError instanceof ApiError && loadError.status === 403;
     return (
       <div>
-        <PageHeader title="Espace" icon="dossier" breadcrumb={crumbRoot} />
+        <PageHeader title="Espace" breadcrumb={crumbRoot} />
         <Card>
           {forbidden ? (
             <AccessDenied title="Vous n’avez pas accès à cet espace." />
@@ -188,9 +191,9 @@ export default function EspaceDetailPage() {
                   : 'Cet espace est introuvable ou inaccessible.'
               }
               action={
-                <Button href="/espaces" onClick={back}>
+                <LinkButton href="/espaces" onClick={back}>
                   Retour aux espaces
-                </Button>
+                </LinkButton>
               }
             />
           ) : (
@@ -210,22 +213,26 @@ export default function EspaceDetailPage() {
   const slug = space.publicationSlug;
 
   const newDocumentButton = space.canContribute ? (
-    <Button
+    <LinkButton
+      key="new-document"
       type="primary"
       icon={<Add size={iconDefaults.size} />}
-      onClick={() => router.push(`/editeur/nouveau?spaceId=${id}`)}
+      href={`/editeur/nouveau?spaceId=${id}`}
     >
       Nouveau document
-    </Button>
+    </LinkButton>
   ) : null;
 
+  // Clés explicites : `PageHeader` déroule les fragments, et deux fragments imbriqués donnaient la
+  // même clé implicite (« .0 ») à leurs premiers enfants.
   const manageActions = space.canManage ? (
     <>
-      <Button icon={<Edit size={iconDefaults.size} />} onClick={() => setEditing(true)}>
+      <Button key="edit" icon={<Edit size={iconDefaults.size} />} onClick={() => setEditing(true)}>
         Modifier
       </Button>
       {slug !== null ? (
         <Button
+          key="unpublish"
           icon={<Lock size={iconDefaults.size} />}
           onClick={() =>
             confirm({
@@ -239,12 +246,12 @@ export default function EspaceDetailPage() {
           Dépublier
         </Button>
       ) : (
-        <Button icon={<Send size={iconDefaults.size} />} onClick={() => setPublishing(true)}>
+        <Button key="publish" icon={<Send size={iconDefaults.size} />} onClick={() => setPublishing(true)}>
           Publier
         </Button>
       )}
       {isOwner && (
-        <Button danger icon={<Del size={iconDefaults.size} />} onClick={remove}>
+        <Button key="delete" danger icon={<Del size={iconDefaults.size} />} onClick={remove}>
           Supprimer
         </Button>
       )}
@@ -263,7 +270,6 @@ export default function EspaceDetailPage() {
     <div>
       <PageHeader
         title={space.label}
-        icon="dossier"
         breadcrumb={[...crumbRoot, { label: space.label }]}
         actions={actions}
       />
@@ -499,7 +505,7 @@ function PublishModal({
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => void submit()}
-      destroyOnClose
+      destroyOnHidden
       afterClose={() => {
         setSlug('');
         setTouched(false);
@@ -582,7 +588,7 @@ function AttachModal({
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => void submit()}
-      destroyOnClose
+      destroyOnHidden
     >
       <label htmlFor="espace-doc-search" style={{ display: 'block', marginBottom: spacing.sm }}>
         Rechercher un document par son libellé

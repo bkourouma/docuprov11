@@ -29,6 +29,7 @@ import { ForbiddenState } from './_components/ForbiddenState';
 import { OAuthStatusTag, useOAuthAuthorize } from './_components/OAuthAuthorization';
 import { useConnectorActions } from './_components/useConnectorActions';
 import { useSyncWatch } from './_components/useSyncWatch';
+import { SYNC_WATCH_INTERRUPTED_TEXT } from './_components/sync-watch';
 
 const ERROR_PREVIEW = 60;
 /** Hauteur d'une action de ligne (44 px au pointeur grossier, règle globale des boutons). */
@@ -231,9 +232,8 @@ export default function ConnecteursPage() {
           {watch.isSyncing(r.gedSourceConnectorId) && <SyncInProgressMark />}
           {watch.isInterrupted(r.gedSourceConnectorId) && (
             <span role="status" data-testid="sync-watch-interrupted">
-              <StateMark tone="warning">Le suivi de la synchronisation est interrompu.</StateMark>{' '}
+              <StateMark tone="warning">{SYNC_WATCH_INTERRUPTED_TEXT}</StateMark>{' '}
               <Button
-                size="small"
                 type="link"
                 style={{ padding: 0 }}
                 onClick={() => watch.resume(r.gedSourceConnectorId)}
@@ -283,6 +283,8 @@ export default function ConnecteursPage() {
     {
       title: 'Actions',
       key: 'actions',
+      // Toujours visible : les autres colonnes défilent dessous (filet, pas d'ombre : globals.css).
+      fixed: 'right',
       render: (_, r) => (
         <ConnectorRowActions
           connector={r}
@@ -311,7 +313,7 @@ export default function ConnecteursPage() {
 
   return (
     <div>
-      <PageHeader title="Connecteurs" icon="download" actions={forbidden ? undefined : newButton(true)} />
+      <PageHeader title="Connecteurs" actions={forbidden ? undefined : newButton(true)} />
 
       {forbidden ? (
         <ForbiddenState />

@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Alert, Button, Card, Descriptions, Space, Tabs, Typography } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { StateMark } from '../../components/StateMark';
@@ -33,8 +34,11 @@ import { buildItemsSearch, parseItemsUrl } from '../_components/items-query';
 import { useConnectorActions } from '../_components/useConnectorActions';
 import { useDocuproGroups, type GroupOptions } from '../_components/useDocuproGroups';
 import { useSyncWatch } from '../_components/useSyncWatch';
+import { SYNC_WATCH_INTERRUPTED_TEXT } from '../_components/sync-watch';
 
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
+/** Une date ou un mot d'état ne se coupe jamais en fin de ligne. */
+const nowrap = (v: ReactNode) => <span style={{ whiteSpace: 'nowrap' }}>{v}</span>;
 /** Valeur de `?onglet=` pour l'onglet des éléments (l'onglet par défaut n'est pas écrit). */
 const ITEMS_TAB_URL = 'elements';
 
@@ -176,7 +180,7 @@ export default function ConnecteurDetailPage() {
   if (forbidden) {
     return (
       <div>
-        <PageHeader title="Connecteur" icon="download" breadcrumb={crumbs} />
+        <PageHeader title="Connecteur" breadcrumb={crumbs} />
         <ForbiddenState />
       </div>
     );
@@ -185,18 +189,15 @@ export default function ConnecteurDetailPage() {
   if (notFound) {
     return (
       <div>
-        <PageHeader title="Connecteur" icon="download" breadcrumb={crumbs} />
+        <PageHeader title="Connecteur" breadcrumb={crumbs} />
         <Card>
           <EmptyState
             icon="search"
             title="Ce connecteur est introuvable."
             action={
-              <Button
-                icon={<Back size={iconDefaults.size} />}
-                onClick={() => router.push('/connecteurs')}
-              >
+              <LinkButton icon={<Back size={iconDefaults.size} />} href="/connecteurs">
                 Retour aux connecteurs
-              </Button>
+              </LinkButton>
             }
           />
         </Card>
@@ -207,7 +208,7 @@ export default function ConnecteurDetailPage() {
   if (!connector && loadFailed) {
     return (
       <div>
-        <PageHeader title="Connecteur" icon="download" breadcrumb={crumbs} />
+        <PageHeader title="Connecteur" breadcrumb={crumbs} />
         <Card>
           <LoadFailure title="Le connecteur n’a pas pu être chargé" onRetry={load} />
         </Card>
@@ -218,7 +219,7 @@ export default function ConnecteurDetailPage() {
   if (!connector) {
     return (
       <div aria-busy={loading}>
-        <PageHeader title="Connecteur" icon="download" breadcrumb={crumbs} />
+        <PageHeader title="Connecteur" breadcrumb={crumbs} />
         <DetailSkeleton />
       </div>
     );
@@ -239,63 +240,68 @@ export default function ConnecteurDetailPage() {
 
   return (
     <div>
-      <PageHeader
-        title={connector.label}
-        icon="download"
-        breadcrumb={crumbs}
-        actions={
-          <>
-            {syncing && (
-              <span role="status">
-                <SyncInProgressMark />
-              </span>
-            )}
-            {interrupted && (
-              <span role="status" data-testid="sync-watch-interrupted">
-                <StateMark tone="warning">Le suivi de la synchronisation est interrompu.</StateMark>{' '}
-                <Button size="small" type="link" onClick={() => watch.resume(cid)}>
-                  Réessayer
-                </Button>
-              </span>
-            )}
-            <OAuthAuthorizeButton connector={connector} typeInfo={typeInfo} />
-            <Button
-              icon={<Check size={iconDefaults.size} />}
-              loading={busy === `test:${cid}`}
-              onClick={async () => {
-                // Le résultat est affiché par le bandeau ci-dessous : pas de second message.
-                const r = await test(connector, { toast: false });
-                if (r) setTestResult(r);
-              }}
-            >
-              Tester
+      <PageHeader title={connector.label} breadcrumb={crumbs} />
+
+      {/* Les cinq actions passent sous le titre (et à la ligne si la place manque) : à côté, elles
+          le coupaient sur deux lignes. */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: spacing.sm,
+          marginBottom: spacing.lg,
+        }}
+      >
+        {syncing && (
+          <span role="status">
+            <SyncInProgressMark />
+          </span>
+        )}
+        {interrupted && (
+          <span role="status" data-testid="sync-watch-interrupted">
+            <StateMark tone="warning">{SYNC_WATCH_INTERRUPTED_TEXT}</StateMark>{' '}
+            <Button type="link" onClick={() => watch.resume(cid)}>
+              Réessayer
             </Button>
-            <Button loading={busy === `toggle:${cid}`} onClick={() => toggle(connector)}>
-              {connector.isActive ? 'Désactiver' : 'Activer'}
-            </Button>
-            {/* Une seule action primaire : « Synchroniser » est le geste métier ; sans lui
-                (WhatsApp), « Modifier » reste l'action principale de l'écran. */}
-            <Button
-              type={isWa ? 'primary' : 'default'}
-              icon={<Edit size={iconDefaults.size} />}
-              onClick={() => setEditing(true)}
-            >
-              Modifier
-            </Button>
-            {!isWa && (
-              <Button
-                type="primary"
-                icon={<Sync size={iconDefaults.size} />}
-                loading={busy === `sync:${cid}` || syncing}
-                disabled={!connector.isActive}
-                onClick={() => void sync(connector)}
-              >
-                Synchroniser maintenant
-              </Button>
-            )}
-          </>
-        }
-      />
+          </span>
+        )}
+        {typeInfo?.oauth && <OAuthAuthorizeButton connector={connector} typeInfo={typeInfo} />}
+        <Button
+          icon={<Check size={iconDefaults.size} />}
+          loading={busy === `test:${cid}`}
+          onClick={async () => {
+            // Le résultat est affiché par le bandeau ci-dessous : pas de second message.
+            const r = await test(connector, { toast: false });
+            if (r) setTestResult(r);
+          }}
+        >
+          Tester
+        </Button>
+        <Button loading={busy === `toggle:${cid}`} onClick={() => toggle(connector)}>
+          {connector.isActive ? 'Désactiver' : 'Activer'}
+        </Button>
+        {/* Une seule action primaire : « Synchroniser » est le geste métier ; sans lui
+            (WhatsApp), « Modifier » reste l'action principale de l'écran. */}
+        <Button
+          type={isWa ? 'primary' : 'default'}
+          icon={<Edit size={iconDefaults.size} />}
+          onClick={() => setEditing(true)}
+        >
+          Modifier
+        </Button>
+        {!isWa && (
+          <Button
+            type="primary"
+            icon={<Sync size={iconDefaults.size} />}
+            loading={busy === `sync:${cid}` || syncing}
+            disabled={!connector.isActive}
+            onClick={() => void sync(connector)}
+          >
+            Synchroniser maintenant
+          </Button>
+        )}
+      </div>
 
       {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
 
@@ -313,7 +319,7 @@ export default function ConnecteurDetailPage() {
 
       <Card style={{ marginBottom: spacing.lg }}>
         <Descriptions
-          column={{ xs: 1, sm: 1, md: 2, lg: 2 }}
+          column={{ xs: 1, sm: 1, md: 1, lg: 1, xl: 1, xxl: 2 }}
           size="small"
           bordered
           items={[
@@ -360,12 +366,12 @@ export default function ConnecteurDetailPage() {
                   {
                     key: 'last',
                     label: 'Dernière passe',
-                    children: formatDateTime(connector.lastSyncAt) || dash,
+                    children: nowrap(formatDateTime(connector.lastSyncAt) || dash),
                   },
                   {
                     key: 'ok',
                     label: 'Dernière réussite',
-                    children: formatDateTime(connector.lastSuccessAt) || dash,
+                    children: nowrap(formatDateTime(connector.lastSuccessAt) || dash),
                   },
                 ]),
             ...(typeInfo?.oauth
@@ -381,12 +387,12 @@ export default function ConnecteurDetailPage() {
             {
               key: 'creds',
               label: 'Identifiants',
-              children: connector.hasCredentials ? 'Enregistrés' : 'Aucun',
+              children: nowrap(connector.hasCredentials ? 'Enregistrés' : 'Aucun'),
             },
             {
               key: 'credsExp',
               label: 'Expiration des identifiants',
-              children: formatDateTime(connector.credentialsExpiresAt) || dash,
+              children: nowrap(formatDateTime(connector.credentialsExpiresAt) || dash),
             },
             ...config.map((c) => ({
               key: `cfg-${c.key}`,
@@ -406,12 +412,12 @@ export default function ConnecteurDetailPage() {
             {
               key: 'created',
               label: 'Créé le',
-              children: formatDateTime(connector.createdAt),
+              children: nowrap(formatDateTime(connector.createdAt)),
             },
             {
               key: 'updated',
               label: 'Modifié le',
-              children: formatDateTime(connector.updatedAt),
+              children: nowrap(formatDateTime(connector.updatedAt)),
             },
           ]}
         />
