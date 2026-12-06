@@ -267,14 +267,14 @@ body {
 }
 .da-rail-btn:hover {
   background: var(--da-rail-hover);
-  color: #ffffff;
+  color: var(--da-on-brand);
 }
 .da-rail-btn[aria-current='true'] {
   background: var(--da-rail-active-bg);
   color: var(--da-rail-active-fg);
 }
 .da-rail-btn:focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--da-on-brand);
   outline-offset: 2px;
 }
 /* Cumul des compteurs d'un module : sans lui, quitter le module masquerait l'alerte. */
@@ -288,7 +288,7 @@ body {
   display: grid;
   place-items: center;
   border-radius: var(--da-radius-pill);
-  background: #ffffff;
+  background: var(--da-on-brand);
   color: var(--da-rail-active-fg);
   box-shadow: 0 0 0 2px var(--da-rail-bg);
   font-size: 11px;
@@ -298,7 +298,7 @@ body {
 }
 .da-rail-btn[aria-current='true'] .da-rail-count {
   background: var(--da-rail-bg);
-  color: #ffffff;
+  color: var(--da-on-brand);
   box-shadow: 0 0 0 2px var(--da-rail-active-bg);
 }
 
@@ -933,7 +933,7 @@ a:not([href]) {
   padding: 4px;
 }
 .da-rail-user:focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--da-on-brand);
   outline-offset: 2px;
 }
 .da-bar-user {
@@ -970,7 +970,7 @@ a:not([href]) {
 /* L'écran courant est un aplat de toile : son compteur passe en blanc (AntD teinte `extra`
    en gris, illisible sur la toile). */
 .da-panel .ant-menu-item-selected .da-count {
-  color: #ffffff;
+  color: var(--da-on-brand);
 }
 
 /* Liste de registre posée bord à bord dans sa carte (`da-registre`) : la pagination, elle,
@@ -1132,3 +1132,34 @@ a:not([href]) {
   white-space: nowrap;
 }
 /* ==== Fondations partagées (lot 0 UI/UX) : fin ==== */
+
+/* ==== Socle (lot 1 UI/UX) ==== */
+/* Lien d'évitement « Aller au contenu » : hors écran, visible seulement au focus clavier. */
+.da-skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 3000;
+  padding: 10px 16px;
+  border: 1px solid var(--ant-color-border, #d9e2ea);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container, #ffffff);
+  color: var(--ant-color-text, #12201b);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+.da-skip-link:focus,
+.da-skip-link:focus-visible {
+  transform: translateY(0);
+}
+/* Cible du lien d'évitement : reçoit le focus par programme, sans contour parasite. */
+.da-main-target:focus {
+  outline: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .da-skip-link {
+    transition: transform 0.12s ease-out;
+  }
+}
+/* ==== Socle (lot 1 UI/UX) : fin ==== */
