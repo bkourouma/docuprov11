@@ -109,8 +109,6 @@ export function TopBar({
                     <li
                       className={last ? 'da-crumb-here' : undefined}
                       aria-current={last ? 'page' : undefined}
-                      // `.da-crumbs > span` ne vise plus ces éléments : même troncature en ligne.
-                      style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
                     >
                       {label}
                     </li>

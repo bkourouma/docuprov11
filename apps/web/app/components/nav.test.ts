@@ -2,7 +2,15 @@
 // Lancer : cd apps/web && npx tsx --test app/components/nav.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MODULES, NAV, NAV_FLAT, placeOf, placeOfPath, resolveBreadcrumb } from './nav';
+import {
+  MODULES,
+  NAV,
+  NAV_FLAT,
+  moduleOfPath,
+  placeOf,
+  placeOfPath,
+  resolveBreadcrumb,
+} from './nav';
 
 test('chaque écran de NAV est rangé dans un module, une fois et une seule', () => {
   const ranges = MODULES.flatMap((m) => m.groups.flatMap((g) => g.items.map((i) => i.key)));
@@ -81,4 +89,29 @@ test('fil d’Ariane : le préfixe respecte la borne de segment', () => {
 test('fil d’Ariane : route inconnue, la barre retombe sur le titre de la page', () => {
   assert.deepEqual(resolveBreadcrumb('/inconnue'), []);
   assert.deepEqual(resolveBreadcrumb('/admin/geolocalisation'), []);
+});
+
+test('module du rail : un écran masqué du paramétrage courrier est dans « Réglages »', () => {
+  for (const path of [
+    '/admin/courriers/natures',
+    '/admin/courriers/objets',
+    '/admin/courriers/confidentialites',
+    '/admin/geolocalisation',
+  ]) {
+    assert.equal(placeOfPath(path), undefined, path);
+    assert.equal(moduleOfPath(path)?.id, 'reglages', path);
+  }
+});
+
+test('module du rail : un écran du menu garde son module, une route inconnue n’en a pas', () => {
+  assert.equal(moduleOfPath('/admin/courriers/organigrammes')?.id, 'reglages');
+  assert.equal(moduleOfPath('/courriers/suivi/42')?.id, 'courriers');
+  assert.equal(moduleOfPath('/documents/12')?.id, 'archives');
+  assert.equal(moduleOfPath('/inconnue'), undefined);
+  assert.equal(moduleOfPath('/admin/courriers/naturesx'), undefined);
+});
+
+test('module du rail : le panneau de « Réglages » porte le groupe du fil d’Ariane', () => {
+  const reglages = moduleOfPath('/admin/courriers/natures');
+  assert.ok(reglages?.groups.some((g) => g.label === 'Paramétrage Courrier'));
 });

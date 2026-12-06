@@ -116,3 +116,38 @@ test('le décompte accorde le pluriel', () => {
   assert.equal(resultCountLabel(2), '2 résultats');
   assert.equal(resultCountLabel(42), '42 résultats');
 });
+
+test('filterCommands : un mot du libellé qui commence par la saisie passe avant le reste', () => {
+  const cmd = (key: string, label: string, keywords: string[] = []): SearchableCommand => ({
+    key,
+    label,
+    keywords,
+  });
+  const all = [
+    cmd('/a', 'Documents communiqués', ['courrier']),
+    cmd('/b', 'Recherche de courriers'),
+    cmd('/c', 'Découverte', []),
+    cmd('/d', 'Tableau de bord courrier'),
+    cmd('/e', 'Recours', []),
+  ];
+  assert.deepEqual(
+    filterCommands(all, 'cour', null).map((c) => c.key),
+    ['/b', '/d', '/a', '/e'],
+  );
+  // Requête vide : ordre d'origine inchangé.
+  assert.deepEqual(
+    filterCommands(all, '', null).map((c) => c.key),
+    ['/a', '/b', '/c', '/d', '/e'],
+  );
+});
+
+test('filterCommands : l’apostrophe et le tiret séparent les mots du libellé', () => {
+  const all: SearchableCommand[] = [
+    { key: '/x', label: 'Zone de test', keywords: ['entite'] },
+    { key: '/y', label: "Types d'entité externe", keywords: [] },
+  ];
+  assert.deepEqual(
+    filterCommands(all, 'ent', null).map((c) => c.key),
+    ['/y', '/x'],
+  );
+});

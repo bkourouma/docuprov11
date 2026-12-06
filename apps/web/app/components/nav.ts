@@ -586,6 +586,19 @@ export const OFF_MENU_ROUTES: { prefix: string; key: string }[] = [
   { prefix: '/workflows', key: '/workflows/boite' },
 ];
 
+/**
+ * Écrans hors menu qui n'ont pas d'écran de `NAV` à qui s'identifier, mais dont le fil d'Ariane
+ * nomme une section de paramétrage : leur module est « Réglages ». Sans cette règle, le rail
+ * surlignait « Archives » (premier module) et le panneau montrait ses écrans. Ce sont les
+ * écrans masqués du catalogue (`HIDDEN_MENU_KEYS`), atteignables par URL directe.
+ */
+export const OFF_MENU_MODULES: { prefix: string; moduleId: string }[] = [
+  { prefix: '/admin/courriers/natures', moduleId: 'reglages' },
+  { prefix: '/admin/courriers/objets', moduleId: 'reglages' },
+  { prefix: '/admin/courriers/confidentialites', moduleId: 'reglages' },
+  { prefix: '/admin/geolocalisation', moduleId: 'reglages' },
+];
+
 /** `pathname` est `prefix` ou un chemin dessous (borne au segment : `/doc` n'attrape pas `/documents`). */
 function underPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
@@ -625,4 +638,23 @@ export function activeItem(pathname: string): NavItem | undefined {
 export function placeOfPath(pathname: string): NavPlace | undefined {
   const item = activeItem(pathname);
   return item ? placeOf(item.key) : undefined;
+}
+
+/**
+ * Module du rail et du panneau pour un chemin : celui de son emplacement dans le menu
+ * (`placeOfPath`), sinon celui que `OFF_MENU_MODULES` lui donne ; `undefined` si aucun.
+ * Aucun menu n'est ajouté : seul le surlignage du rail et le panneau suivent.
+ */
+export function moduleOfPath(pathname: string): NavModule | undefined {
+  const place = placeOfPath(pathname);
+  if (place) return place.module;
+  // Écran hors menu rattaché à un écran de menu (fiche d'un document, éditeur, workflows) : le
+  // module du fil d'Ariane, comme `resolveBreadcrumb`.
+  const attached = [...OFF_MENU_ROUTES]
+    .sort((a, b) => b.prefix.length - a.prefix.length)
+    .find((r) => underPrefix(pathname, r.prefix));
+  const attachedPlace = attached ? placeOf(attached.key) : undefined;
+  if (attachedPlace) return attachedPlace.module;
+  const rule = OFF_MENU_MODULES.find((r) => underPrefix(pathname, r.prefix));
+  return rule ? MODULES.find((m) => m.id === rule.moduleId) : undefined;
 }

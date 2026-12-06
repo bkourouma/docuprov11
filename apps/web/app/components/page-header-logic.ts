@@ -1,12 +1,19 @@
-import { Children, Fragment, isValidElement, type ReactNode } from 'react';
+import { Children, cloneElement, Fragment, isValidElement, type ReactNode } from 'react';
 
-/** Actions à plat : les fragments (`<>…</>`) sont déroulés, les valeurs vides écartées. */
-export function flattenActions(node: ReactNode): ReactNode[] {
-  return Children.toArray(node).flatMap((child) =>
-    isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment
-      ? flattenActions(child.props.children)
-      : [child],
-  );
+/**
+ * Actions à plat : les fragments (`<>…</>`) sont déroulés, les valeurs vides écartées. Les clés
+ * des éléments d'un fragment sont préfixées par le chemin du fragment : `Children.toArray` donne
+ * « .0 », « .1 » à chaque niveau, et deux fragments voisins produiraient des clés en double.
+ */
+export function flattenActions(node: ReactNode, prefix = ''): ReactNode[] {
+  return Children.toArray(node).flatMap((child) => {
+    if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment) {
+      return flattenActions(child.props.children, `${prefix}${child.key ?? ''}/`);
+    }
+    return prefix && isValidElement(child)
+      ? [cloneElement(child, { key: `${prefix}${child.key ?? ''}` })]
+      : [child];
+  });
 }
 
 /** Vrai si l'action est un élément portant `type="primary"` (bouton primaire). */

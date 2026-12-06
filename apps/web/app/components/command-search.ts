@@ -51,13 +51,29 @@ export function isCommandAllowed(cmd: SearchableCommand, allowedKeys: readonly s
   return allowed.has(cmd.key) || (cmd.altKeys?.some((k) => allowed.has(k)) ?? false);
 }
 
-/** Commandes ouvertes par les droits et répondant à la requête, dans leur ordre d'origine. */
+/** Vrai si un MOT du libellé commence par la requête (« cour » dans « Suivi des courriers »). */
+function labelWordStartsWith(label: string, needle: string): boolean {
+  return normalizeSearch(label)
+    .split(/[\s'’\-/]+/)
+    .some((w) => w.startsWith(needle));
+}
+
+/**
+ * Commandes ouvertes par les droits et répondant à la requête. Un mot du libellé qui COMMENCE par
+ * la saisie passe avant une correspondance au milieu d'un mot ou dans les mots-clés seuls ; à rang
+ * égal, l'ordre d'origine est conservé. Requête vide : ordre d'origine.
+ */
 export function filterCommands<T extends SearchableCommand>(
   all: readonly T[],
   query: string,
   allowedKeys: readonly string[] | null,
 ): T[] {
-  return all.filter((c) => isCommandAllowed(c, allowedKeys) && matchesQuery(c, query));
+  const found = all.filter((c) => isCommandAllowed(c, allowedKeys) && matchesQuery(c, query));
+  const needle = normalizeSearch(query);
+  if (!needle) return found;
+  const starts = found.filter((c) => labelWordStartsWith(c.label, needle));
+  const others = found.filter((c) => !labelWordStartsWith(c.label, needle));
+  return [...starts, ...others];
 }
 
 /** Décompte annoncé aux lecteurs d'écran : « Aucune commande », « 1 résultat », « 5 résultats ». */

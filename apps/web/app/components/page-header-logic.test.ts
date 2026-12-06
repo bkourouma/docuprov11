@@ -83,6 +83,21 @@ test('fragment déroulé : la primaire à l’intérieur est trouvée', () => {
   assert.equal(pickVisibleActionIndex(list), 1);
 });
 
+test('fragments voisins : aucune clé en double après aplatissement', () => {
+  const list = flattenActions(
+    createElement(
+      Fragment,
+      null,
+      createElement(Fragment, null, createElement('i', null, 'a'), createElement('i', null, 'b')),
+      createElement(Fragment, null, createElement('i', null, 'c')),
+      createElement('i', null, 'd'),
+    ),
+  );
+  const keys = list.map((n) => (n as { key: string }).key);
+  assert.equal(keys.length, 4);
+  assert.equal(new Set(keys).size, 4);
+});
+
 test('texte ou valeur non identifiable : la première (rien n’est danger)', () => {
   assert.equal(pickVisibleActionIndex(['a', 'b', 'c', 'd']), 0);
   assert.equal(pickVisibleActionIndex([]), -1);

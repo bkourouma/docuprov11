@@ -74,7 +74,8 @@ function Display({
         style={{
           display: 'inline-flex',
           opacity: keyboardFocus ? 1 : 0,
-          color: 'var(--ant-color-primary)',
+          // Le crayon hérite de la couleur du texte qu'il accompagne.
+          color: 'inherit',
         }}
       >
         <Pencil size={13} strokeWidth={1.75} />

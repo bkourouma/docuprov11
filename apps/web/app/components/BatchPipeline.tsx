@@ -57,6 +57,7 @@ export function BatchPipeline({
   documentCount,
   fileCount,
   showQrStages = false,
+  failureMessage,
 }: {
   phase: PipelinePhase;
   processed: number;
@@ -64,6 +65,11 @@ export function BatchPipeline({
   fileCount?: number;
   /** Affiche la légende des étapes QR + OCR — pertinent seulement en mode « avec intercalaires ». */
   showQrStages?: boolean;
+  /**
+   * Phrase affichée à l'état `failed`, pour distinguer un échec d'envoi (« L’envoi des fichiers a
+   * échoué. ») d'un échec de traitement. Non passée : « Le traitement du lot a échoué. ».
+   */
+  failureMessage?: string;
 }) {
   const total = fileCount && fileCount > 0 ? fileCount : undefined;
   // Avancement RÉEL uniquement (fichiers envoyés / traités signalés par le serveur) ; sans
@@ -74,7 +80,10 @@ export function BatchPipeline({
 
   const Glyph = phase === 'failed' ? icons.alert : phase === 'ready' ? icons.validated : icons.scan;
 
-  const message = pipelineMessage(phase, processed, total, documentCount);
+  const message =
+    phase === 'failed' && failureMessage
+      ? failureMessage
+      : pipelineMessage(phase, processed, total, documentCount);
 
   return (
     <div

@@ -207,6 +207,12 @@ export const space = {
   xxxl: 48,
 } as const;
 
+/**
+ * Largeur de la colonne de sélection (case à cocher) d'un tableau : jeton `Table.selectionColumnWidth`
+ * du thème. À reprendre dans tout calcul de largeur minimale d'un tableau à sélection.
+ */
+export const SELECTION_COLUMN_WIDTH = 48;
+
 /** Échelle typographique (px). Dominante : 14. */
 export const fontSize = {
   xs: 12,

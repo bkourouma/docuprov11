@@ -243,7 +243,8 @@ export function NotificationsBell() {
         rootClassName="da-notif-dropdown"
         popupRender={() => panel}
       >
-        <Tooltip title="Notifications">
+        {/* Panneau ouvert : l'infobulle se retire, elle recouvrirait « Tout marquer lu ». */}
+        <Tooltip title="Notifications" open={open ? false : undefined}>
           <Badge count={unread} size="small" offset={[-2, 2]}>
             <Button
               type="text"
