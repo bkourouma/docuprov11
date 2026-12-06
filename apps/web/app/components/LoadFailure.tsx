@@ -1,26 +1,33 @@
 'use client';
 
 import { useState } from 'react';
-import { Button } from 'antd';
+import { Alert, Button } from 'antd';
 import { EmptyState } from './EmptyState';
 
 /**
  * État d'échec de lecture d'un écran : dit que la lecture a échoué (jamais « vide » ou « 0 »)
  * et propose de réessayer. `onRetry` peut rendre une promesse : le bouton tourne pendant
- * l'attente. Un seul composant pour tous les écrans, hors listes de courriers et référentiels
+ * l'attente ; sans `onRetry`, pas de bouton. Variante `block` (défaut) : état plein écran ;
+ * variante `inline` : bandeau d'alerte au-dessus de données déjà affichées mais peut-être
+ * périmées. Un seul composant pour tous les écrans, hors listes de courriers et référentiels
  * (qui passent par `MailWorklist` et `RefLayout`).
+ *
+ * @example <LoadFailure variant="inline" onRetry={refetch} />
  */
 export function LoadFailure({
-  title = 'Le chargement a échoué',
+  title,
   onRetry,
   compact = false,
+  variant = 'block',
 }: {
   title?: string;
-  onRetry: () => void | Promise<void>;
+  onRetry?: () => void | Promise<void>;
   compact?: boolean;
+  variant?: 'block' | 'inline';
 }) {
   const [retrying, setRetrying] = useState(false);
   const retry = async () => {
+    if (!onRetry) return;
     setRetrying(true);
     try {
       await onRetry();
@@ -28,15 +35,42 @@ export function LoadFailure({
       setRetrying(false);
     }
   };
+  const inline = variant === 'inline';
+  const label =
+    title ??
+    (inline
+      ? 'L’actualisation a échoué. Les données affichées peuvent ne plus être à jour.'
+      : 'Le chargement a échoué');
+
+  if (inline) {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        role="alert"
+        message={label}
+        style={{ marginBottom: 16 }}
+        action={
+          onRetry ? (
+            <Button size="small" loading={retrying} onClick={() => void retry()}>
+              Réessayer
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  }
   return (
     <EmptyState
       icon="alert"
       compact={compact}
-      title={title}
+      title={label}
       action={
-        <Button loading={retrying} onClick={() => void retry()}>
-          Réessayer
-        </Button>
+        onRetry ? (
+          <Button loading={retrying} onClick={() => void retry()}>
+            Réessayer
+          </Button>
+        ) : undefined
       }
     />
   );
