@@ -51,7 +51,7 @@ export function ModaleAjoutWidget<T extends WidgetAjoutable>({
           renderItem={(d) => (
             <List.Item
               actions={[
-                <Button key="add" type="primary" size="small" onClick={() => onAjouter(d)}>
+                <Button key="add" onClick={() => onAjouter(d)}>
                   Ajouter
                 </Button>,
               ]}

@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Card, Skeleton, Typography } from 'antd';
 import { EmptyState } from '../../components/EmptyState';
-import { fontSize } from '../../theme/tokens';
+import { fontSize, space } from '../../theme/tokens';
 
 /**
  * Conteneur standard d'un widget de dashboard : titre, action optionnelle,
@@ -56,7 +56,7 @@ export function ChartCard({
     <Card
       role="group"
       aria-label={ariaLabel ?? title}
-      styles={{ body: { padding: 16 } }}
+      styles={{ body: { padding: space.lg } }}
       style={{ height: '100%' }}
     >
       <div
@@ -64,8 +64,8 @@ export function ChartCard({
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'space-between',
-          gap: 12,
-          marginBottom: 12,
+          gap: space.md,
+          marginBottom: space.md,
         }}
       >
         <div style={{ minWidth: 0 }}>
