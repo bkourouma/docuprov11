@@ -35,8 +35,27 @@ test('Entrée sur un bouton, un lien ou un onglet n’enregistre pas', () => {
   assert.equal(shortcutAction({ key: 'Enter', target: el('a', ['a']) }), null);
   assert.equal(shortcutAction({ key: 'Enter', target: el('div', ['[role="button"]']) }), null);
   assert.equal(shortcutAction({ key: 'Enter', target: el('div', ['[role="tab"]']) }), null);
-  // Un bouton ne change pas non plus de document aux flèches.
-  assert.equal(shortcutAction({ key: 'ArrowRight', target: el('button', ['button']) }), null);
+  assert.equal(shortcutAction({ key: ' ', target: el('button', ['button']) }), null);
+});
+
+test('les flèches ne sont pas ignorées quand le focus est sur un bouton ou un lien', () => {
+  assert.equal(shortcutAction({ key: 'ArrowRight', target: el('button', ['button']) }), 'next');
+  assert.equal(shortcutAction({ key: 'ArrowLeft', target: el('button', ['button']) }), 'previous');
+  assert.equal(shortcutAction({ key: 'ArrowDown', target: el('a', ['a']) }), 'next');
+  assert.equal(shortcutAction({ key: 'ArrowUp', target: el('div', ['[role="button"]']) }), 'previous');
+  // Un onglet garde ses flèches.
+  assert.equal(shortcutAction({ key: 'ArrowRight', target: el('div', ['[role="tab"]']) }), null);
+});
+
+test('un contrôle qui traite lui-même les flèches les garde (interrupteur, curseur, radio…)', () => {
+  const roles = ['switch', 'slider', 'radio', 'tab', 'option', 'combobox', 'listbox', 'spinbutton', 'menuitem'];
+  for (const role of roles) {
+    const sel = `[role="${role}"]`;
+    assert.equal(shortcutAction({ key: 'ArrowRight', target: el('button', ['button', sel]) }), null, role);
+    assert.equal(shortcutAction({ key: 'ArrowUp', target: el('div', [sel]) }), null, role);
+  }
+  // Un bouton simple, lui, laisse passer la flèche : changement de document.
+  assert.equal(shortcutAction({ key: 'ArrowRight', target: el('button', ['button']) }), 'next');
 });
 
 test('la visionneuse garde ses flèches : le gestionnaire global ne double pas', () => {

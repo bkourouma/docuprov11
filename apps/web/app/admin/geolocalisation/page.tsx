@@ -7,6 +7,7 @@ import { apiJson } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
 import { icons } from '../../theme/icons';
+import { isForbidden } from '../../components/archives/forbidden';
 
 /**
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
@@ -15,10 +16,6 @@ import { icons } from '../../theme/icons';
  */
 const EFFET_SUPPRESSION =
   'Les sous-éléments partent avec lui. Les documents déjà localisés restent lisibles, mais l’emplacement ne sera plus proposé.';
-
-/** Corbeille neutre au repos : la couleur d'erreur ne sert qu'au survol et au focus clavier. */
-const CORBEILLE_NEUTRE =
-  '.da-ref-corbeille.ant-btn.ant-btn-text:hover,.da-ref-corbeille.ant-btn.ant-btn-text:focus-visible{color:var(--ant-color-error)}';
 
 interface Loc {
   locationId: number;
@@ -70,15 +67,18 @@ export default function GeolocalisationPage() {
   // Premier chargement (squelette, jamais « vide ») et échec de lecture (« Réessayer ») : cf. RefLayout.
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
+    setDenied(false);
     try {
       const data = await apiJson<Loc[]>('/referentials/locations');
       setRows(data);
       setExpandedKeys(data.map((r) => r.locationId)); // org-chart view: fully expanded
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
       setLoading(false);
@@ -179,28 +179,22 @@ export default function GeolocalisationPage() {
       width: 56,
       align: 'center',
       render: (_, r) => (
-        <>
-          {/* Corbeille neutre au repos ; le rouge n'apparaît qu'au survol ou au focus clavier. */}
-          <style href="da-ref-corbeille" precedence="default">
-            {CORBEILLE_NEUTRE}
-          </style>
-          <Popconfirm
-            title="Désactiver cet élément et ses sous-éléments ?"
-            description={EFFET_SUPPRESSION}
-            okText="Désactiver"
-            okButtonProps={{ danger: true }}
-            cancelText="Annuler"
-            onConfirm={() => void remove(r.locationId)}
-          >
-            <Button
-              type="text"
-              className="da-ref-corbeille"
-              size="small"
-              aria-label="Désactiver cet élément"
-              icon={<icons.delete size={16} />}
-            />
-          </Popconfirm>
-        </>
+        <Popconfirm
+          title="Désactiver cet élément et ses sous-éléments ?"
+          description={EFFET_SUPPRESSION}
+          okText="Désactiver"
+          okButtonProps={{ danger: true }}
+          cancelText="Annuler"
+          onConfirm={() => void remove(r.locationId)}
+        >
+          <Button
+            type="text"
+            className="da-ref-remove"
+            size="small"
+            aria-label="Désactiver cet élément"
+            icon={<icons.disable size={16} />}
+          />
+        </Popconfirm>
       ),
     },
   ];
@@ -209,11 +203,12 @@ export default function GeolocalisationPage() {
     <RefLayout
       loading={loading && rows.length === 0}
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={denied && rows.length === 0}
       onRetry={load}
       icon="geolocalisation"
       title="Gestion de la géolocalisation"
-      // Écran hors menu : rien d'autre ne signale à l'utilisateur arrivé par lien direct où il se
-      // trouve (le fil d'Ariane demandé par l'audit suppose une prop de RefLayout qui n'existe pas).
+      // Écran hors menu : pas de fil d'Ariane ici (la prop `breadcrumb` de RefLayout existe), faute
+      // de rubrique de menu à nommer ; l'en-tête de page porte seul le titre de l'écran.
       exportPath="/referentials/locations/export"
       exportFilename="geolocalisation"
       tableTitle="Éléments de géolocalisation"

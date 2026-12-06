@@ -33,7 +33,16 @@ import { useNotify } from '../components/feedback';
 import { icons } from '../theme/icons';
 import { fontSize } from '../theme/tokens';
 import { IndexationModal, type BatchDoc, type DocFile } from './IndexationModal';
-import { RELAUNCH_GRACE_TURNS, pipelinePhase, pollBatch } from './batch-flow';
+import { indexOfDocument } from './indexation-logic';
+import {
+  CREATE_FAILED,
+  RELAUNCH_GRACE_TURNS,
+  SEND_FAILED,
+  createBatchToken,
+  failureCause,
+  pipelinePhase,
+  pollBatch,
+} from './batch-flow';
 
 const { Text } = Typography;
 
@@ -131,6 +140,8 @@ export default function AcquisitionPage() {
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // D'où vient l'erreur : l'envoi des fichiers d'un lot créé, ou la création du lot lui-même.
+  const [errorKind, setErrorKind] = useState<'send' | 'create' | null>(null);
   // Mode d'acquisition : false = normal (tous les fichiers → 1 document) ; true = ancien système QR + OCR.
   // Figé à `false` depuis le 2026-09-16 — le sélecteur a été retiré de l'écran. La valeur reste une
   // variable (et non une constante littérale) pour que les branches « avec intercalaires » restent
@@ -152,13 +163,12 @@ export default function AcquisitionPage() {
   const [pollIssue, setPollIssue] = useState<'timeout' | 'network' | null>(null);
   // Open the indexation viewer only once per batch (so closing it doesn't immediately reopen it).
   const autoOpenedBatchRef = useRef<number | null>(null);
-  // Écran quitté : le suivi s'arrête.
-  const unmountedRef = useRef(false);
+  // Jeton de suivi : « Nouveau lot » ou la sortie de l'écran l'invalident, et un suivi (ou un
+  // envoi) d'un lot précédent ne met alors plus l'écran à jour.
+  const tokenRef = useRef(createBatchToken());
   useEffect(() => {
-    unmountedRef.current = false;
-    return () => {
-      unmountedRef.current = true;
-    };
+    const token = tokenRef.current;
+    return () => token.stop();
   }, []);
 
   // --- indexation modal ---
@@ -271,27 +281,35 @@ export default function AcquisitionPage() {
    * (sinon l'écran montrerait un instant « Aucun document produit »). Un échec de lecture des
    * documents est une erreur de suivi : le sondage réessaie, puis le dit.
    */
-  const fetchBatchStatus = useCallback(async (batchId: number) => {
+  const fetchBatchStatus = useCallback(async (batchId: number, token: number) => {
     const s = await apiJson<BatchStatus>(`/batches/${batchId}`);
-    if (s.status === 1) setDocuments(await apiJson<BatchDoc[]>(`/batches/${batchId}/documents`));
+    if (s.status === 1) {
+      const docs = await apiJson<BatchDoc[]>(`/batches/${batchId}/documents`);
+      if (tokenRef.current.isCurrent(token)) setDocuments(docs);
+    }
     return s;
   }, []);
 
   /**
    * Attend la fin du traitement. Gros lots (jusqu'à ~200 fichiers) : la fusion + la file d'attente
    * peuvent durer plusieurs minutes, donc ≈ 30 min d'attente avant de le dire. Délai dépassé ou
-   * erreurs réseau répétées sont rendus visibles (`pollIssue`) au lieu d'être avalés.
+   * erreurs réseau répétées sont rendus visibles (`pollIssue`) au lieu d'être avalés. Le suivi
+   * s'arrête dès que son `token` n'est plus le courant (nouveau lot, écran quitté).
    */
   const followBatch = useCallback(
-    async (batchId: number, opts?: { relaunched?: boolean }) => {
+    async (batchId: number, token: number, opts?: { relaunched?: boolean }) => {
+      const stale = () => !tokenRef.current.isCurrent(token);
       setPollIssue(null);
       const out = await pollBatch<BatchStatus>({
-        fetchStatus: () => fetchBatchStatus(batchId),
-        onStatus: setStatus,
+        fetchStatus: () => fetchBatchStatus(batchId, token),
+        onStatus: (s) => {
+          if (!stale()) setStatus(s);
+        },
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-        isCancelled: () => unmountedRef.current,
+        isCancelled: stale,
         failedGraceTurns: opts?.relaunched ? RELAUNCH_GRACE_TURNS : 0,
       });
+      if (stale()) return out;
       if (out.kind === 'timeout') setPollIssue('timeout');
       else if (out.kind === 'network') setPollIssue('network');
       return out;
@@ -300,8 +318,11 @@ export default function AcquisitionPage() {
   );
 
   const onSubmit = useCallback(async () => {
+    const token = tokenRef.current.start();
+    const current = () => tokenRef.current.isCurrent(token);
     setBusy(true);
     setError(null);
+    setErrorKind(null);
     setPollIssue(null);
     let created: Batch | null = null;
     try {
@@ -319,6 +340,7 @@ export default function AcquisitionPage() {
         method: 'POST',
         body: JSON.stringify(body),
       });
+      if (!current()) return;
       setBatch(created);
       setStatus({ status: 0, fileCount: files.length, documentCount: 0, processedFiles: 0 });
 
@@ -329,8 +351,11 @@ export default function AcquisitionPage() {
       setUploading(true);
       setUploadedFiles(0);
       await apiUploadChunked(`/batches/${created.batchId}/files`, pdfs, {
-        onProgress: (sent) => setUploadedFiles(sent),
+        onProgress: (sent) => {
+          if (current()) setUploadedFiles(sent);
+        },
       });
+      if (!current()) return;
       setUploading(false);
       notify.success(
         useIntercalaires
@@ -338,18 +363,25 @@ export default function AcquisitionPage() {
           : 'Lot téléversé, chargement des documents en cours…',
       );
       // Un traitement en échec (statut 2) s'affiche dans la carte du lot, avec sa relance.
-      await followBatch(created.batchId);
+      await followBatch(created.batchId, token);
     } catch (e) {
-      // Avant la création du lot, l'erreur s'affiche à l'étape « Fichiers » ; après, dans la carte du lot.
+      // « Nouveau lot » est passé entre-temps : cette erreur n'est plus celle de l'écran.
+      if (!current()) return;
+      // Avant la création du lot, l'erreur s'affiche à l'étape « Fichiers » ; après, dans la carte
+      // du lot. Si la création échoue alors qu'un envoi précédent avait déjà échoué, l'erreur
+      // s'affiche dans la carte de l'ancien lot, qui reste incomplet.
       setError(
         errorMessage(
           e,
-          created ? 'L’envoi des fichiers a échoué.' : 'La création du lot a échoué.',
+          created ? SEND_FAILED : CREATE_FAILED,
         ),
       );
+      setErrorKind(created ? 'send' : 'create');
     } finally {
-      setUploading(false);
-      setBusy(false);
+      if (current()) {
+        setUploading(false);
+        setBusy(false);
+      }
     }
   }, [
     dossierId,
@@ -368,9 +400,12 @@ export default function AcquisitionPage() {
    */
   const onRelaunch = useCallback(async () => {
     if (!batch) return;
+    const token = tokenRef.current.start();
+    const current = () => tokenRef.current.isCurrent(token);
     setBusy(true);
     try {
       await apiJson(`/batches/${batch.batchId}/reprocess`, { method: 'POST' });
+      if (!current()) return;
       setStatus((s) => ({
         fileCount: s?.fileCount ?? files.length,
         documentCount: 0,
@@ -378,26 +413,31 @@ export default function AcquisitionPage() {
         useIntercalaires: s?.useIntercalaires,
         status: 0,
       }));
-      await followBatch(batch.batchId, { relaunched: true });
+      await followBatch(batch.batchId, token, { relaunched: true });
     } catch (e) {
-      notify.error(e, 'La relance du traitement a échoué.');
+      if (current()) notify.error(e, 'La relance du traitement a échoué.');
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }, [batch, files.length, followBatch, notify]);
 
   /** Reprend le suivi d'un lot dont l'attente s'est arrêtée (délai dépassé ou serveur injoignable). */
   const onRecheck = useCallback(async () => {
     if (!batch) return;
+    const token = tokenRef.current.start();
     setBusy(true);
     try {
-      await followBatch(batch.batchId);
+      await followBatch(batch.batchId, token);
     } finally {
-      setBusy(false);
+      if (tokenRef.current.isCurrent(token)) setBusy(false);
     }
   }, [batch, followBatch]);
 
   const reset = () => {
+    // Arrête le suivi et l'envoi du lot précédent : plus aucun ne met l'écran à jour.
+    tokenRef.current.stop();
+    setBusy(false);
+    setErrorKind(null);
     setBatch(null);
     setStatus(null);
     setDocuments([]);
@@ -447,6 +487,10 @@ export default function AcquisitionPage() {
   const failed = status != null && status.status === 2;
   // L'envoi des fichiers a échoué APRÈS la création du lot : le lot existe mais reste incomplet.
   const sendFailed = batch != null && error != null;
+  // Message du suivi de progression : un échec d'envoi ne se dit pas « échec du traitement ».
+  const pipelineFailure = sendFailed ? SEND_FAILED : undefined;
+  // La cause à ajouter sous le titre de l'alerte (sans répéter la phrase du suivi).
+  const sendCause = failureCause(error);
   const stalled = pollIssue != null;
 
   const phase = pipelinePhase({ sendFailed, failed, ready, uploading, processing });
@@ -479,7 +523,7 @@ export default function AcquisitionPage() {
       render: (_, r) => (
         <Button
           type="link"
-          onClick={() => openModal(Math.max(0, documents.findIndex((d) => d.documentId === r.documentId)))}
+          onClick={() => openModal(Math.max(0, indexOfDocument(documents, r.documentId)))}
           style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left' }}
         >
           {r.label}
@@ -514,7 +558,7 @@ export default function AcquisitionPage() {
 
   return (
     <div className="acq-readable" style={{ maxWidth: 820, margin: '0 auto' }}>
-      <PageHeader icon="acquisition" title="Acquisition par lot" />
+      <PageHeader title="Acquisition par lot" />
 
       <Steps
         size="small"
@@ -764,13 +808,22 @@ export default function AcquisitionPage() {
                 documentCount={0}
                 fileCount={status?.fileCount || files.length}
                 showQrStages={status?.useIntercalaires ?? useIntercalaires}
+                failureMessage={pipelineFailure}
               />
               <Alert
                 type="error"
                 showIcon
                 role="alert"
-                message="L’envoi des fichiers a échoué"
-                description={`${error} Le lot #${batch.batchId} reste incomplet : renvoyer les fichiers crée un nouveau lot.`}
+                message={
+                  errorKind === 'create'
+                    ? 'La création du nouveau lot a échoué'
+                    : `Le lot #${batch.batchId} reste incomplet`
+                }
+                description={
+                  errorKind === 'create'
+                    ? `${sendCause}Le lot #${batch.batchId} reste incomplet : renvoyez les fichiers pour réessayer.`
+                    : `${sendCause}Renvoyer les fichiers crée un nouveau lot.`
+                }
                 style={{ margin: '16px 0' }}
               />
               <Button
@@ -821,17 +874,23 @@ export default function AcquisitionPage() {
 
           {!sendFailed && !stalled && failed && (
             <>
-              <Alert
-                type="error"
-                showIcon
-                message="Le traitement du lot a échoué"
-                description="Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot."
-                style={{ marginBottom: 16 }}
+              <BatchPipeline
+                phase={phase}
+                processed={status?.processedFiles ?? 0}
+                documentCount={status?.documentCount ?? 0}
+                fileCount={status?.fileCount || files.length}
+                showQrStages={status?.useIntercalaires ?? useIntercalaires}
+                failureMessage="Le traitement du lot a échoué."
               />
+              <Text type="secondary" style={{ display: 'block', margin: '16px 0' }}>
+                Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le
+                traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot.
+              </Text>
               <Space>
                 <Button
                   type="primary"
                   loading={busy}
+                  disabled={busy}
                   icon={<icons.refresh size={16} />}
                   onClick={onRelaunch}
                 >

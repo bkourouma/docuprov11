@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { App, Button, Card } from 'antd';
+import { Button, Card } from 'antd';
 import { icons } from '../../theme/icons';
+import { useConfirm } from '../feedback';
 import { ABANDON_PROMPT } from './form-dirty';
 
 /**
@@ -62,23 +63,23 @@ export function useFormAboveToggle({
   dirty: boolean;
   onToggle: () => void;
 }): () => void {
-  const { modal } = App.useApp();
+  const { confirm } = useConfirm();
   return useCallback(() => {
     if (!(open && dirty)) {
       onToggle();
       return;
     }
-    // `modal.confirm` plutôt que `useConfirm().ask` : « Annuler » y serait ambigu face à
-    // « Abandonner » ; le choix de continuer doit se dire « Continuer la saisie ».
-    modal.confirm({
+    // « Annuler » serait ambigu face à « Abandonner » : le choix de continuer se dit
+    // « Continuer la saisie » (`cancelText`).
+    confirm({
       title: ABANDON_PROMPT.title,
       content: ABANDON_PROMPT.content,
       okText: ABANDON_PROMPT.okText,
       cancelText: ABANDON_PROMPT.cancelText,
-      okButtonProps: { danger: true },
+      danger: true,
       onOk: () => onToggle(),
     });
-  }, [modal, open, dirty, onToggle]);
+  }, [confirm, open, dirty, onToggle]);
 }
 
 export function FormAbovePanel({

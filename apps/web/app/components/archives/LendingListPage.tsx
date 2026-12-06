@@ -20,6 +20,7 @@ import {
   type LendingRow,
   type ListQuery,
 } from '../../lib/archives';
+import { isForbidden } from './forbidden';
 
 const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 const fmtDt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY HH:mm') : '—');
@@ -61,6 +62,7 @@ export function LendingListPage({
   // Au moins une lecture a réussi : avant, squelette ; après un échec, la liste reste affichée.
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   // Retours en cours (par ligne) : un bouton occupé ne peut pas être confirmé deux fois.
   const [returning, setReturning] = useState<ReadonlySet<number>>(new Set());
   const [search, setSearch] = useState('');
@@ -77,8 +79,10 @@ export function LendingListPage({
       setData(await fetch(query));
       setLoaded(true);
       setLoadFailed(false);
+      setDenied(false);
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       notify.error(e, 'Chargement de la liste impossible.');
     } finally {
       setLoading(false);
@@ -262,7 +266,6 @@ export function LendingListPage({
   return (
     <div>
       <PageHeader
-        icon={icon}
         title={title}
         actions={
           <Button icon={<icons.refresh size={16} />} onClick={() => void load()}>
@@ -285,6 +288,7 @@ export function LendingListPage({
             loading={loading}
             loaded={loaded}
             failed={loadFailed}
+            accessDenied={denied}
             onRetry={load}
             columns={columns.length}
           >

@@ -16,6 +16,7 @@ import {
   type MetaDataListItemRow,
   type MetaDataRow,
 } from '../../../lib/archives';
+import { isForbidden } from '../../../components/archives/forbidden';
 
 /**
  * §9 — Valeurs possibles des métadonnées de type « Liste ».
@@ -49,17 +50,20 @@ function MetaDataListItemsScreen() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   // Premier chargement (et relance) : tant que la réponse n'est pas là, pas de « vide ».
   const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
+    setDenied(false);
     try {
       const [i, m] = await Promise.all([metaDataListItemsApi.list(), metaDatasApi.list()]);
       setItems(i);
       setMetaDatas(m);
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
       setLoading(false);
@@ -173,7 +177,7 @@ function MetaDataListItemsScreen() {
             size="small"
             className="da-ref-remove"
             aria-label="Désactiver cette valeur"
-            icon={<icons.delete size={16} />}
+            icon={<icons.disable size={16} />}
           />
         </Popconfirm>
       ),
@@ -183,6 +187,7 @@ function MetaDataListItemsScreen() {
   return (
     <RefLayout
       loadFailed={loadFailed && items.length === 0}
+      accessDenied={denied && items.length === 0}
       loading={loading && items.length === 0}
       onRetry={load}
       icon="menu"
@@ -217,8 +222,6 @@ function MetaDataListItemsScreen() {
               </NewItemField>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 36 }}>
-              {/* Icône-corbeille neutre au repos, rouge au survol et au focus (la confirmation reste rouge). */}
-              <style>{`.ant-btn.da-ref-remove:not(:disabled):hover, .ant-btn.da-ref-remove:focus-visible { color: var(--ant-color-error); }`}</style>
               {selected.length > 0 ? (
                 <Popconfirm
                   title={`Désactiver ces ${selected.length} valeurs ?`}
@@ -228,7 +231,7 @@ function MetaDataListItemsScreen() {
                   cancelText="Annuler"
                   onConfirm={() => void remove(selected)}
                 >
-                  <Button danger size="small" icon={<icons.delete size={14} />}>
+                  <Button danger size="small" icon={<icons.disable size={14} />}>
                     Désactiver la sélection ({selected.length})
                   </Button>
                 </Popconfirm>

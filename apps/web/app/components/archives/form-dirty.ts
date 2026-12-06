@@ -1,3 +1,5 @@
+import { KEEP_EDITING_LABEL } from '../abandon-labels';
+
 /**
  * Saisie non enregistrée d'un formulaire à champs simples : vrai dès qu'une valeur diffère de
  * celle d'origine (formulaire vide, ou ligne chargée pour modification).
@@ -15,5 +17,5 @@ export const ABANDON_PROMPT = {
   title: 'Abandonner la saisie ?',
   content: 'Les valeurs saisies et non enregistrées seront perdues.',
   okText: 'Abandonner',
-  cancelText: 'Continuer la saisie',
+  cancelText: KEEP_EDITING_LABEL,
 } as const;

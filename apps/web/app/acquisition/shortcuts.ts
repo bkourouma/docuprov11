@@ -35,19 +35,34 @@ export function toShortcutEvent(e: KeyboardEvent): ShortcutEvent {
 }
 
 /**
- * Éléments dans lesquels une touche garde son sens propre : la visionneuse (elle gère ses
- * flèches), les contrôles activables (Entrée les active), les onglets, les champs de saisie.
+ * Éléments dans lesquels une flèche garde son sens propre : la visionneuse (elle gère ses
+ * flèches), les onglets, les listes déroulantes et sélecteurs de date, et tout contrôle qui
+ * traite lui-même les flèches (interrupteur, curseur, bouton radio, option, liste, champ
+ * numérique, entrée de menu).
  */
-const OWN_KEYS_SELECTOR = [
+const OWN_ARROWS_SELECTOR = [
   '.da-pdf',
-  'button',
-  'a',
-  '[role="button"]',
   '[role="tab"]',
+  '[role="switch"]',
+  '[role="slider"]',
+  '[role="radio"]',
+  '[role="option"]',
+  '[role="combobox"]',
+  '[role="listbox"]',
+  '[role="spinbutton"]',
+  '[role="menuitem"]',
   '.ant-select',
   '.ant-picker',
   '.ant-tree-select',
 ].join(',');
+
+/**
+ * Éléments dans lesquels Entrée et Espace gardent leur sens propre : ceux de la liste
+ * précédente, plus les contrôles activables (Entrée les active). Les flèches, elles, ne sont pas
+ * prises par un simple bouton ou lien : le focus y reste après un clic, et les ignorer figeait la
+ * navigation entre documents.
+ */
+const OWN_ACTIVATION_SELECTOR = [OWN_ARROWS_SELECTOR, 'button', 'a', '[role="button"]'].join(',');
 
 /** Fond de la modale : seuls endroits où Entrée vaut « enregistrer ». */
 const MODAL_BACKGROUND_SELECTOR = '.ant-modal-wrap, .ant-modal, .ant-modal-content, .ant-modal-body';
@@ -57,7 +72,8 @@ const EDITABLE_TAGS = new Set(['input', 'textarea', 'select']);
 /**
  * Vrai quand le gestionnaire global doit laisser la touche tranquille : un autre gestionnaire l’a
  * déjà prise (`defaultPrevented`), une touche de commande est enfoncée (Alt+← = retour du
- * navigateur), ou la cible est un élément qui sait déjà quoi faire de la touche.
+ * navigateur), ou la cible est un élément qui sait déjà quoi faire de la touche (un bouton garde
+ * Entrée et Espace, mais pas les flèches).
  */
 export function shouldIgnoreShortcut(e: ShortcutEvent): boolean {
   if (e.defaultPrevented) return true;
@@ -66,7 +82,8 @@ export function shouldIgnoreShortcut(e: ShortcutEvent): boolean {
   if (!t) return false;
   if (t.isContentEditable) return true;
   if (t.tagName && EDITABLE_TAGS.has(t.tagName.toLowerCase())) return true;
-  return !!t.closest?.(OWN_KEYS_SELECTOR) || !!t.closest?.('[contenteditable="true"]');
+  const own = e.key === 'Enter' || e.key === ' ' ? OWN_ACTIVATION_SELECTOR : OWN_ARROWS_SELECTOR;
+  return !!t.closest?.(own) || !!t.closest?.('[contenteditable="true"]');
 }
 
 /** Vrai quand la cible est le fond de la modale (ou la page derrière), pas un contrôle. */

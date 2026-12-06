@@ -7,6 +7,7 @@ import { apiJson } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText, type TreeOption } from '../../components/editable';
 import { icons } from '../../theme/icons';
+import { isForbidden } from '../../components/archives/forbidden';
 
 /**
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
@@ -15,10 +16,6 @@ import { icons } from '../../theme/icons';
  */
 const EFFET_SUPPRESSION =
   'Les sous-dossiers partent avec lui. Les documents déjà rangés restent lisibles, mais le dossier ne sera plus proposé au classement.';
-
-/** Corbeille neutre au repos : la couleur d'erreur ne sert qu'au survol et au focus clavier. */
-const CORBEILLE_NEUTRE =
-  '.da-ref-corbeille.ant-btn.ant-btn-text:hover,.da-ref-corbeille.ant-btn.ant-btn-text:focus-visible{color:var(--ant-color-error)}';
 
 // Un dossier ne porte plus ni localisation ni catégorie : les deux champs ont été retirés de
 // l'écran ET de la base (migration 20260731160000_drop_dossier_location_category). La
@@ -74,15 +71,18 @@ export default function DossiersPage() {
   // Premier chargement (squelette, jamais « vide ») et échec de lecture (« Réessayer ») : cf. RefLayout.
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
+    setDenied(false);
     try {
       const d = await apiJson<Dossier[]>('/referentials/dossiers');
       setRows(d);
       setExpandedKeys(d.map((r) => r.dossierId)); // org-chart view: fully expanded
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
       setLoading(false);
@@ -178,28 +178,22 @@ export default function DossiersPage() {
       width: 56,
       align: 'center',
       render: (_, r) => (
-        <>
-          {/* Corbeille neutre au repos ; le rouge n'apparaît qu'au survol ou au focus clavier. */}
-          <style href="da-ref-corbeille" precedence="default">
-            {CORBEILLE_NEUTRE}
-          </style>
-          <Popconfirm
-            title="Désactiver ce dossier et ses sous-dossiers ?"
-            description={EFFET_SUPPRESSION}
-            okText="Désactiver"
-            okButtonProps={{ danger: true }}
-            cancelText="Annuler"
-            onConfirm={() => void remove(r.dossierId)}
-          >
-            <Button
-              type="text"
-              className="da-ref-corbeille"
-              size="small"
-              aria-label="Désactiver ce dossier"
-              icon={<icons.delete size={16} />}
-            />
-          </Popconfirm>
-        </>
+        <Popconfirm
+          title="Désactiver ce dossier et ses sous-dossiers ?"
+          description={EFFET_SUPPRESSION}
+          okText="Désactiver"
+          okButtonProps={{ danger: true }}
+          cancelText="Annuler"
+          onConfirm={() => void remove(r.dossierId)}
+        >
+          <Button
+            type="text"
+            className="da-ref-remove"
+            size="small"
+            aria-label="Désactiver ce dossier"
+            icon={<icons.disable size={16} />}
+          />
+        </Popconfirm>
       ),
     },
   ];
@@ -208,6 +202,7 @@ export default function DossiersPage() {
     <RefLayout
       loading={loading && rows.length === 0}
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={denied && rows.length === 0}
       onRetry={load}
       icon="dossier"
       title="Gestion des dossiers"

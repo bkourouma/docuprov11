@@ -277,7 +277,6 @@ export default function IntegritePage() {
   return (
     <div>
       <PageHeader
-        icon="lock"
         title="Intégrité du fonds"
         breadcrumb={[{ label: 'Docu-Archives' }, { label: 'Intégrité du fonds' }]}
         actions={

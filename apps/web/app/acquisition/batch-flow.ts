@@ -9,8 +9,24 @@ export const POLL_DELAY_MS = 2000;
 export const POLL_MAX_TURNS = 900;
 /** Échecs réseau consécutifs au-delà desquels on prévient au lieu de réessayer en silence. */
 export const POLL_MAX_CONSECUTIVE_ERRORS = 3;
-/** Après une relance, l’ancien état « échec » peut rester lisible quelques tours avant que le worker ne le remette « en cours ». */
-export const RELAUNCH_GRACE_TURNS = 3;
+/**
+ * Après une relance, l’ancien état « échec » peut rester lisible quelques tours avant que le
+ * worker ne le remette « en cours » : 10 tours de 2 s, soit environ 20 s de grâce.
+ */
+export const RELAUNCH_GRACE_TURNS = 10;
+
+/** Textes de repli d'un échec d'envoi ou de création, quand le serveur n'a pas donné de cause. */
+export const SEND_FAILED = 'L’envoi des fichiers a échoué.';
+export const CREATE_FAILED = 'La création du lot a échoué.';
+
+/**
+ * Cause à écrire dans la description d'une alerte d'échec, suivie d'une espace, ou chaîne vide.
+ * Le texte de repli (celui du titre) n'est pas une cause : il ne se répète pas sous le titre.
+ */
+export function failureCause(error: string | null): string {
+  if (!error || error === SEND_FAILED || error === CREATE_FAILED) return '';
+  return `${error} `;
+}
 
 /** 0 = en cours, 1 = prêt, 2 = échec. */
 export interface PolledStatus {
@@ -54,12 +70,15 @@ export async function pollBatch<S extends PolledStatus>(opts: PollOptions<S>): P
     if (opts.isCancelled?.()) return { kind: 'cancelled' };
     try {
       const s = await opts.fetchStatus();
+      // Le suivi a été abandonné pendant la lecture (nouveau lot, écran quitté) : rien n'est publié.
+      if (opts.isCancelled?.()) return { kind: 'cancelled' };
       errors = 0;
       const staleFailure = s.status === 2 && turn < grace;
       // Un « échec » encore lisible juste après une relance est l'ancien : on ne l'expose pas.
       if (!staleFailure) opts.onStatus?.(s);
       if (s.status !== 0 && !staleFailure) return { kind: 'settled', status: s };
     } catch (e) {
+      if (opts.isCancelled?.()) return { kind: 'cancelled' };
       errors += 1;
       lastError = e;
       if (errors >= maxErrors) return { kind: 'network', error: lastError };
@@ -83,3 +102,21 @@ export function pipelinePhase(s: {
   if (s.processing) return 'processing';
   return 'uploading';
 }
+
+/**
+ * Jeton de suivi : chaque suivi d’un lot en prend un, et « Nouveau lot » (ou la sortie de l’écran)
+ * les invalide tous. Un suivi dont le jeton n’est plus le courant ne met plus l’écran à jour.
+ */
+export function createBatchToken() {
+  let current = 0;
+  return {
+    /** Ouvre un nouveau suivi : l’éventuel précédent cesse d’être courant. */
+    start: (): number => ++current,
+    /** Invalide le suivi en cours sans en ouvrir un autre. */
+    stop: (): void => {
+      current += 1;
+    },
+    isCurrent: (token: number): boolean => token === current,
+  };
+}
+export type BatchToken = ReturnType<typeof createBatchToken>;

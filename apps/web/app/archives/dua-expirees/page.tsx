@@ -10,11 +10,13 @@ import { EmptyState } from '../../components/EmptyState';
 import { useConfirm, useNotify } from '../../components/feedback';
 import { StateMark } from '../../components/StateMark';
 import { ListBody } from '../../components/archives/ListBody';
-import { formatDelay } from '../../components/archives/delay';
+import { formatDuaDelay } from '../../components/archives/delay';
 import { count, documentName, restLabel, splitNames } from '../../components/archives/wording';
 import { icons } from '../../theme/icons';
+import { SELECTION_COLUMN_WIDTH } from '../../theme/tokens';
 import { complianceApi, type ComplianceResult, type ComplianceRow } from '../../lib/archives';
 import { InfoTooltip } from '../../components/InfoTooltip';
+import { isForbidden } from '../../components/archives/forbidden';
 
 const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 
@@ -63,14 +65,17 @@ export default function DuaExpireesPage() {
   // Au moins une lecture a réussi : avant, squelette ; un échec n'est jamais dit « aucun document ».
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setData(await complianceApi.expired(query));
       setLoaded(true);
       setLoadFailed(false);
+      setDenied(false);
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       notify.error(e, 'Chargement de la liste impossible.');
     } finally {
       setLoading(false);
@@ -169,26 +174,23 @@ export default function DuaExpireesPage() {
       title: 'Document',
       key: 'label',
       sorter: true,
-      // Deux lignes par défaut : les libellés portent le type, le lot et l'opération, et tiennent
-      // rarement sur une seule. Même traitement que la colonne « Libellé » de la recherche.
-      render: (_, r) => (
-        <span title={r.label} className="line-clamp-2" style={{ maxWidth: 420 }}>
-          {r.label}
-        </span>
-      ),
+      // Une ligne, tronquée avec « … » (le libellé complet est en infobulle) : toutes les colonnes
+      // tiennent dans la carte sans défilement horizontal.
+      ellipsis: true,
+      render: (_, r) => r.label,
     },
     {
       title: 'Type',
       key: 'documentType',
-      width: 160,
+      width: 110,
       sorter: true,
       render: (_, r) => r.documentTypeName ?? dash,
     },
-    { title: 'Dossier', key: 'dossier', width: 170, render: (_, r) => r.dossierName ?? dash },
+    { title: 'Dossier', key: 'dossier', width: 120, render: (_, r) => r.dossierName ?? dash },
     {
       title: 'Départ',
       key: 'startDate',
-      width: 120,
+      width: 100,
       sorter: true,
       render: (_, r) => (
         <InfoTooltip title="Date du document, à défaut sa date de création — point de départ du décompte.">
@@ -199,15 +201,15 @@ export default function DuaExpireesPage() {
     {
       title: 'Échéance DUA',
       key: 'usefulnessLifespan',
-      width: 170,
+      width: 140,
       sorter: true,
       defaultSortOrder: 'ascend',
       // La date, puis le délai écrit : « échue depuis 3 j » (rouge, seul l'échu est un problème),
-      // « aujourd’hui » ou « dans 2 j » (ambre à trois jours ou moins). La couleur ne porte jamais
+      // « échue aujourd’hui » (rouge : le serveur compte le jour même comme échu) ou « dans 2 j » (ambre à trois jours ou moins). La couleur ne porte jamais
       // seule l'information.
       render: (_, r) => {
         if (!r.usefulnessLifespan) return dash;
-        const delay = formatDelay(r.usefulnessLifespan);
+        const delay = formatDuaDelay(r.usefulnessLifespan);
         return (
           <Space direction="vertical" size={0}>
             <span>{fmt(r.usefulnessLifespan)}</span>
@@ -217,24 +219,32 @@ export default function DuaExpireesPage() {
       },
     },
     {
+      // Terme métier gardé en entier : l'en-tête passe sur deux lignes (retour à la ligne permis).
       title: 'Échéance conformité',
       key: 'complianceLifespan',
-      width: 170,
+      width: 120,
       sorter: true,
       render: (_, r) => fmt(r.complianceLifespan),
     },
-    { title: 'Sort final', key: 'finalFate', render: (_, r) => r.finalFateName ?? dash },
+    { title: 'Sort final', key: 'finalFate', width: 110, render: (_, r) => r.finalFateName ?? dash },
     {
       title: 'Mode de destruction',
       key: 'destructionMode',
+      width: 130,
       render: (_, r) => r.destructionModeName ?? dash,
     },
   ];
 
+  // Largeur minimale chiffrée : colonnes à largeur fixe + sélection + 200 px pour « Document ».
+  // En dessous, le tableau défile dans sa carte (jamais la page) ; au-dessus, tout tient.
+  const minTableWidth =
+    columns.reduce((sum, c) => sum + (typeof c.width === 'number' ? c.width : 0), 0) +
+    SELECTION_COLUMN_WIDTH +
+    200;
+
   return (
     <div>
       <PageHeader
-        icon="alert"
         title="DUA expirés"
         actions={
           <Button icon={<icons.refresh size={16} />} onClick={() => void load()}>
@@ -275,6 +285,7 @@ export default function DuaExpireesPage() {
             loading={loading}
             loaded={loaded}
             failed={loadFailed}
+            accessDenied={denied}
             onRetry={load}
             columns={columns.length}
           >
@@ -284,7 +295,7 @@ export default function DuaExpireesPage() {
               columns={columns}
               loading={loading}
               size="small"
-              scroll={{ x: 'max-content' }}
+              scroll={{ x: minTableWidth }}
               onChange={onTableChange}
               rowSelection={{
                 selectedRowKeys: selected,

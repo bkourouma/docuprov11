@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pipelinePhase, pollBatch } from './batch-flow';
+import {
+  CREATE_FAILED,
+  SEND_FAILED,
+  failureCause,
+  POLL_DELAY_MS,
+  RELAUNCH_GRACE_TURNS,
+  createBatchToken,
+  pipelinePhase,
+  pollBatch,
+} from './batch-flow';
 
 const noSleep = () => Promise.resolve();
 
@@ -83,6 +92,54 @@ test('pollBatch : l’annulation arrête l’attente', async () => {
   assert.deepEqual(out, { kind: 'cancelled' });
 });
 
+test('pollBatch : un suivi abandonné pendant la lecture ne met plus l’écran à jour', async () => {
+  // « Nouveau lot » survient pendant que la réponse de l'ancien lot est en vol.
+  const token = createBatchToken();
+  const mine = token.start();
+  const seen: number[] = [];
+  const out = await pollBatch({
+    fetchStatus: async () => {
+      token.stop();
+      return { status: 1 };
+    },
+    onStatus: (s) => seen.push(s.status),
+    sleep: noSleep,
+    isCancelled: () => !token.isCurrent(mine),
+  });
+  assert.deepEqual(seen, []);
+  assert.deepEqual(out, { kind: 'cancelled' });
+});
+
+test('pollBatch : une erreur arrivée après l’abandon du suivi n’est pas signalée', async () => {
+  let cancelled = false;
+  const out = await pollBatch({
+    fetchStatus: async () => {
+      cancelled = true;
+      throw new Error('réseau');
+    },
+    sleep: noSleep,
+    isCancelled: () => cancelled,
+    maxConsecutiveErrors: 1,
+  });
+  assert.deepEqual(out, { kind: 'cancelled' });
+});
+
+test('createBatchToken : un nouveau suivi ou un arrêt invalide les précédents', () => {
+  const t = createBatchToken();
+  const a = t.start();
+  assert.equal(t.isCurrent(a), true);
+  const b = t.start();
+  assert.equal(t.isCurrent(a), false);
+  assert.equal(t.isCurrent(b), true);
+  t.stop();
+  assert.equal(t.isCurrent(b), false);
+});
+
+test('la grâce de relance couvre environ 20 secondes', () => {
+  const seconds = (RELAUNCH_GRACE_TURNS * POLL_DELAY_MS) / 1000;
+  assert.ok(seconds >= 18 && seconds <= 22, `${seconds} s`);
+});
+
 test('pipelinePhase : un envoi en échec met le suivi en « failed »', () => {
   const base = { sendFailed: false, failed: false, ready: false, uploading: false, processing: true };
   assert.equal(pipelinePhase({ ...base, sendFailed: true }), 'failed');
@@ -92,4 +149,11 @@ test('pipelinePhase : un envoi en échec met le suivi en « failed »', () => {
   assert.equal(pipelinePhase({ ...base, uploading: true }), 'uploading');
   assert.equal(pipelinePhase(base), 'processing');
   assert.equal(pipelinePhase({ ...base, processing: false }), 'uploading');
+});
+
+test('failureCause : le texte de repli n’est pas une cause, une vraie cause oui', () => {
+  assert.equal(failureCause(null), '');
+  assert.equal(failureCause(SEND_FAILED), '');
+  assert.equal(failureCause(CREATE_FAILED), '');
+  assert.equal(failureCause('Le serveur est injoignable.'), 'Le serveur est injoignable. ');
 });

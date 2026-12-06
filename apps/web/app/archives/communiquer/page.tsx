@@ -232,7 +232,7 @@ export default function CommuniquerPage() {
 
   return (
     <div>
-      <PageHeader icon="send" title="Communiquer un document" />
+      <PageHeader title="Communiquer un document" />
 
       {lookupsFailed && (
         <LoadFailure

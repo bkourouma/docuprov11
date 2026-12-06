@@ -21,6 +21,7 @@ import {
   type MetaDataDocumentTypeRow,
   type MetaDataRow,
 } from '../../../lib/archives';
+import { isForbidden } from '../../../components/archives/forbidden';
 
 const typeLabel = (dataType: number) =>
   METADATA_TYPE_LABELS[dataType as MetaDataType] ?? METADATA_TYPE_LABELS[MetaDataType.Aucun];
@@ -58,6 +59,7 @@ export default function MetaDataDocumentTypesPage() {
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -72,9 +74,11 @@ export default function MetaDataDocumentTypesPage() {
       setMetaDatas(md);
       setLoaded(true);
       setLoadFailed(false);
-    } catch {
+      setDenied(false);
+    } catch (e) {
       // Un échec ne se lit jamais comme « aucune association » : l'écran le dit et propose de réessayer.
       setLoadFailed(true);
+      setDenied(isForbidden(e));
     } finally {
       setLoading(false);
     }
@@ -273,7 +277,7 @@ export default function MetaDataDocumentTypesPage() {
 
   return (
     <div>
-      <PageHeader icon="classification" title="Métadonnées par type de document" />
+      <PageHeader title="Métadonnées par type de document" />
 
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={15}>
@@ -282,6 +286,7 @@ export default function MetaDataDocumentTypesPage() {
               loading={loading}
               loaded={loaded}
               failed={loadFailed}
+              accessDenied={denied}
               onRetry={load}
               columns={2}
               failureTitle="Les associations n’ont pas pu être chargées"
