@@ -25,6 +25,7 @@ import {
   type EditorComment,
 } from '@archivage/editor';
 import { EmptyState } from '../EmptyState';
+import { LoadFailure } from '../LoadFailure';
 import { fontSize } from '../../theme/tokens';
 import type { GedCollabMentionCandidate } from '../../lib/editeur';
 import { MENTION_HELP, createMentionSearch } from './mention-suggestion';
@@ -270,11 +271,11 @@ function Composer({
         </Text>
       )}
       <div className={styles.commentActions}>
-        <Button type="primary" size="small" loading={busy} disabled={!value.trim()} onClick={() => void submit()}>
+        <Button type="primary" loading={busy} disabled={!value.trim()} onClick={() => void submit()}>
           {submitLabel}
         </Button>
         {onCancel && (
-          <Button size="small" onClick={onCancel} disabled={busy}>
+          <Button onClick={onCancel} disabled={busy}>
             Annuler
           </Button>
         )}
@@ -300,7 +301,9 @@ export function CommentsPanel({
   draft: CommentDraft | null;
   onDraftDone: () => void;
 }) {
-  const [comments, setComments] = useState<EditorComment[]>(() => safeList(ydoc));
+  const [comments, setComments] = useState<EditorComment[]>(() => safeList(ydoc) ?? []);
+  // Lecture des commentaires impossible : à dire (jamais « Aucun commentaire »), avec « Réessayer ».
+  const [loadFailed, setLoadFailed] = useState(() => safeList(ydoc) === null);
   const [filter, setFilter] = useState<Filter>('open');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [replyFor, setReplyFor] = useState<string | null>(null);
@@ -309,7 +312,11 @@ export function CommentsPanel({
   // Réagit aux changements du Y.Doc (les nôtres et ceux des autres participants).
   useEffect(() => {
     const map = ydoc.getMap(COMMENTS_KEY);
-    const refresh = () => setComments(safeList(ydoc));
+    const refresh = () => {
+      const list = safeList(ydoc);
+      setLoadFailed(list === null);
+      if (list) setComments(list);
+    };
     refresh();
     map.observeDeep(refresh);
     return () => map.unobserveDeep(refresh);
@@ -390,7 +397,6 @@ export function CommentsPanel({
 
       <Segmented<Filter>
         block
-        size="small"
         value={filter}
         onChange={setFilter}
         aria-label="Filtrer les commentaires"
@@ -408,7 +414,17 @@ export function CommentsPanel({
         </Text>
       )}
 
-      {visible.length === 0 ? (
+      {loadFailed ? (
+        <LoadFailure
+          compact
+          title="Les commentaires n’ont pas pu être lus."
+          onRetry={() => {
+            const list = safeList(ydoc);
+            setLoadFailed(list === null);
+            if (list) setComments(list);
+          }}
+        />
+      ) : visible.length === 0 ? (
         <EmptyState
           compact
           icon="document"
@@ -460,11 +476,10 @@ export function CommentsPanel({
 
               {canWrite && (
                 <div className={styles.commentActions}>
-                  <Button size="small" onClick={() => setReplyFor(replyFor === c.id ? null : c.id)}>
+                  <Button onClick={() => setReplyFor(replyFor === c.id ? null : c.id)}>
                     Répondre
                   </Button>
                   <Button
-                    size="small"
                     onClick={() => run(() => setCommentResolved(ydoc, c.id, !c.resolved, me.name))}
                   >
                     {c.resolved ? 'Rouvrir' : 'Résoudre'}
@@ -502,10 +517,11 @@ export function CommentsPanel({
   );
 }
 
-function safeList(ydoc: Y.Doc): EditorComment[] {
+/** `null` quand la liste n'a pas pu être lue (distinct d'une liste vide). */
+function safeList(ydoc: Y.Doc): EditorComment[] | null {
   try {
     return listComments(ydoc);
   } catch {
-    return [];
+    return null;
   }
 }
