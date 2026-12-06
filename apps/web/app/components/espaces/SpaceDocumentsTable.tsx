@@ -1,6 +1,8 @@
 'use client';
 
-import { Button, Popconfirm, Table, Typography } from 'antd';
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
+import { Button, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import Link from 'next/link';
 import { icons } from '../../theme/icons';
@@ -10,7 +12,18 @@ import type { GedSpaceDocumentRow } from '../../lib/espaces';
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : null);
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
 
-/** Tableau des documents d'un espace ; `onDetach` absent = lecture seule (pas de colonne d'action). */
+/**
+ * Action de ligne à 40 px (44 px au pointeur grossier, par `globals.css`). La marge négative
+ * reprend le rembourrage vertical de la cellule (tableau `middle`) : le bouton déborde dedans
+ * au lieu d'allonger la ligne.
+ */
+export const ROW_ACTION_STYLE: CSSProperties = { height: 40, marginBlock: -9 };
+
+/**
+ * Tableau des documents d'un espace ; `onDetach` absent = lecture seule (pas de colonne d'action).
+ * Détacher se défait en rattachant à nouveau : un clic, sans confirmation ; le bouton de la
+ * ligne attend la fin de l'appel (pas de double clic).
+ */
 export function SpaceDocumentsTable({
   rows,
   loading,
@@ -20,7 +33,19 @@ export function SpaceDocumentsTable({
   loading?: boolean;
   onDetach?: (documentId: number) => void | Promise<void>;
 }) {
+  const [busyId, setBusyId] = useState<number | null>(null);
   const Unlink = icons.close;
+
+  const detach = async (documentId: number) => {
+    if (busyId !== null || !onDetach) return;
+    setBusyId(documentId);
+    try {
+      await onDetach(documentId);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const columns: TableColumnsType<GedSpaceDocumentRow> = [
     {
       title: 'Document',
@@ -37,17 +62,16 @@ export function SpaceDocumentsTable({
       key: 'actions',
       width: spacing.xxxl * 3,
       render: (_, r) => (
-        <Popconfirm
-          title="Détacher ce document ?"
-          description="Le document n'est pas supprimé, il quitte seulement cet espace."
-          okText="Détacher"
-          cancelText="Annuler"
-          onConfirm={() => onDetach(r.documentId)}
+        <Button
+          style={ROW_ACTION_STYLE}
+          icon={<Unlink size={fontSize.base} />}
+          aria-label={`Détacher ${r.label}`}
+          loading={busyId === r.documentId}
+          disabled={busyId !== null && busyId !== r.documentId}
+          onClick={() => void detach(r.documentId)}
         >
-          <Button size="small" icon={<Unlink size={fontSize.base} />} aria-label={`Détacher ${r.label}`}>
-            Détacher
-          </Button>
-        </Popconfirm>
+          Détacher
+        </Button>
       ),
     });
   }

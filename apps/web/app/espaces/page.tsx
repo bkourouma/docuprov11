@@ -1,19 +1,22 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { App, Button, Card, Input, Select, Space, Table, Typography } from 'antd';
+import { Button, Card, Input, Select, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
+import { AccessDenied } from '../components/AccessDenied';
 import { LoadFailure } from '../components/LoadFailure';
+import { isForbiddenError } from '../components/query-state-logic';
 import { TableSkeleton } from '../components/skeletons';
 import { AccessTag, PublicationTag, SpaceKindTag } from '../components/espaces/SpaceBadges';
 import { DocumentCount } from '../components/espaces/SpaceCount';
 import { SpaceFormModal } from '../components/espaces/SpaceFormModal';
 import { icons, iconDefaults } from '../theme/icons';
 import { space as spacing } from '../theme/tokens';
+import { parseSpaceFilters, spaceFiltersQuery } from '../lib/espaces-logic';
 import {
   EDITABLE_KINDS,
   GED_SPACE_KIND_LABELS,
@@ -37,7 +40,6 @@ const dash = <Typography.Text type="secondary">—</Typography.Text>;
  * locaux : la liste d'un acteur reste courte.
  */
 export default function EspacesPage() {
-  const { message } = App.useApp();
   const router = useRouter();
   const [rows, setRows] = useState<GedSpaceSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,23 +47,44 @@ export default function EspacesPage() {
   const [kind, setKind] = useState<GedSpaceKind | undefined>();
   const [creating, setCreating] = useState(false);
 
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const loadFailed = loadError !== null;
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await espacesApi.list());
-      setLoadFailed(false);
+      setLoadError(null);
     } catch (e) {
-      setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Chargement des espaces impossible');
+      setLoadError(e ?? new Error('Chargement impossible'));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Recherche et type conservés dans l'URL : retrouvés au retour d'une fiche. Lus dans un effet
+  // (`window.location.search`) pour ne pas exiger de frontière Suspense ; écrits sans défilement,
+  // la recherche avec un court délai.
+  const filtersReady = useRef(false);
+  useEffect(() => {
+    const f = parseSpaceFilters(window.location.search);
+    setQ(f.q);
+    setKind(f.kind as GedSpaceKind | undefined);
+    filtersReady.current = true;
+  }, []);
+  useEffect(() => {
+    if (!filtersReady.current) return;
+    const t = setTimeout(() => {
+      const query = spaceFiltersQuery({ q, kind });
+      if (query !== window.location.search) {
+        router.replace(`${window.location.pathname}${query}`, { scroll: false });
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, kind, router]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -120,29 +143,39 @@ export default function EspacesPage() {
         }
       />
 
-      <Card>
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         {loading && rows.length === 0 ? (
           <TableSkeleton rows={5} columns={7} />
         ) : loadFailed && rows.length === 0 ? (
-          <LoadFailure title="Les espaces n’ont pas pu être chargés" onRetry={load} />
+          isForbiddenError(loadError) ? (
+            <AccessDenied title="Vous n’avez pas accès à la liste des espaces." />
+          ) : (
+            <LoadFailure title="Les espaces n’ont pas pu être chargés" onRetry={load} />
+          )
         ) : rows.length === 0 ? (
           <EmptyState
             icon="dossier"
-            title="Aucun espace pour l'instant : créez-en un pour regrouper des documents."
+            title="Aucun espace"
             action={
-              <Button type="primary" icon={<Add size={iconDefaults.size} />} onClick={() => setCreating(true)}>
-                Nouvel espace
-              </Button>
+              <Space direction="vertical" size={spacing.sm}>
+                <Typography.Text type="secondary">
+                  Un espace regroupe des documents pour les partager.
+                </Typography.Text>
+                <Button icon={<Add size={iconDefaults.size} />} onClick={() => setCreating(true)}>
+                  Nouvel espace
+                </Button>
+              </Space>
             }
           />
         ) : (
           <>
-            <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap', marginBottom: spacing.lg }}>
+            {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
+            <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap' }}>
               <Input.Search
                 allowClear
                 placeholder="Rechercher un espace"
                 aria-label="Rechercher un espace"
-                style={{ flex: `1 1 ${MID_FIELD}px`, maxWidth: LONG_FIELD }}
+                style={{ flex: `1 1 ${MID_FIELD}px`, maxWidth: `min(${LONG_FIELD}px, 100%)` }}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
