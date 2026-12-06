@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState, type ReactElement, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { App, Button, Card, Col, ConfigProvider, Drawer, Grid, Row, Space } from 'antd';
 import { PageHeader, type Crumb } from './PageHeader';
 import { EmptyState } from './EmptyState';
@@ -81,9 +81,12 @@ export function RefLayout({
 
   // Format en cours de téléchargement : son bouton tourne, l'autre est grisé (pas de double clic).
   const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
+  // Verrou synchrone : deux clics dans le même rendu ne doivent pas lancer deux téléchargements.
+  const exportLock = useRef(false);
 
   const onExport = async (format: 'xlsx' | 'pdf') => {
-    if (!exportPath || exporting) return;
+    if (!exportPath || exportLock.current) return;
+    exportLock.current = true;
     setExporting(format);
     try {
       await exportFile(exportPath, format, exportFilename ?? 'export');
@@ -94,6 +97,7 @@ export function RefLayout({
         message.error('Export impossible — réessayez.');
       }
     } finally {
+      exportLock.current = false;
       setExporting(null);
     }
   };

@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { Progress, Typography } from 'antd';
 import { icons } from '../theme/icons';
 import { fontSize, radii } from '../theme/tokens';
+import { StateMark } from './StateMark';
+import { pipelineCounts, pipelineMessage, realPercent } from './batchPipelineLogic';
 
 /**
  * Suivi du chargement d'un lot — barre de progression « X / N fichiers traités ».
@@ -27,27 +28,23 @@ const QR_STAGES = [
 function PipelineLegend({ phase }: { phase: PipelinePhase }) {
   const activeIndex =
     phase === 'uploading' ? 0 : phase === 'processing' ? 1 : phase === 'ready' ? 3 : 0;
+  const Check = icons.validated;
   return (
-    <div style={{ display: 'flex', gap: 6, marginTop: 14, flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', gap: 16, marginTop: 14, flexWrap: 'wrap' }}>
       {QR_STAGES.map((label, i) => {
         const done = phase === 'ready' ? true : i < activeIndex;
         const active = i === activeIndex && phase !== 'ready' && phase !== 'failed';
+        if (done && !active) {
+          return (
+            <StateMark key={label} tone="success" icon={<Check size={14} aria-hidden />}>
+              {label}
+            </StateMark>
+          );
+        }
         return (
-          <span
-            key={label}
-            className="da-pill"
-            style={{
-              fontSize: fontSize.xs,
-              padding: '3px 10px',
-              background:
-                done || active ? 'var(--ant-color-primary-bg)' : 'var(--ant-color-fill-quaternary)',
-              color: done || active ? 'var(--ant-color-primary)' : 'var(--ant-color-text-tertiary)',
-              fontWeight: active ? 600 : 400,
-            }}
-          >
-            {done && !active ? '✓ ' : ''}
+          <StateMark key={label} tone={active ? 'brand' : 'neutral'} spinning={active}>
             {label}
-          </span>
+          </StateMark>
         );
       })}
     </div>
@@ -69,51 +66,15 @@ export function BatchPipeline({
   showQrStages?: boolean;
 }) {
   const total = fileCount && fileCount > 0 ? fileCount : undefined;
-  const done = phase === 'ready' || phase === 'failed';
-
-  // Progression composite sur toute la chaîne : téléversement 0→30 %, traitement 30→95 %.
-  // Ainsi la barre ne reste plus figée (ex. à 5 %) pendant la file d'attente ou l'assemblage
-  // final du PDF : chaque étape occupe une plage dédiée.
-  const base = done
-    ? 100
-    : phase === 'uploading'
-      ? total
-        ? Math.round((processed / total) * 30)
-        : 2
-      : total
-        ? 30 + Math.round((processed / total) * 62)
-        : 30;
-
-  // « Creep » temporel : dans les phases sans signal (attente en file, fusion/écriture du gros
-  // PDF final), la barre avance doucement toute seule (+1 % / 2,5 s, plafonné) pour montrer
-  // que le traitement continue. Remis à zéro dès qu'une vraie progression arrive.
-  const [creep, setCreep] = useState(0);
-  useEffect(() => {
-    setCreep(0);
-  }, [base]);
-  useEffect(() => {
-    if (done) return;
-    const id = setInterval(() => setCreep((c) => Math.min(c + 1, 7)), 2500);
-    return () => clearInterval(id);
-  }, [done]);
-
-  const percent = done ? 100 : Math.min(base + creep, 97);
-
+  // Avancement RÉEL uniquement (fichiers envoyés / traités signalés par le serveur) ; sans
+  // signal, barre indéterminée : aucun pourcentage n'est inventé.
+  const percent = realPercent(phase, processed, total);
   const status: 'active' | 'success' | 'exception' =
     phase === 'ready' ? 'success' : phase === 'failed' ? 'exception' : 'active';
 
   const Glyph = phase === 'failed' ? icons.alert : phase === 'ready' ? icons.validated : icons.scan;
 
-  const message =
-    phase === 'failed'
-      ? 'Le traitement du lot a échoué.'
-      : phase === 'ready'
-        ? 'Traitement terminé — document(s) prêt(s) à être indexé(s).'
-        : phase === 'uploading'
-          ? `Téléversement${total ? ` de ${total} fichier(s)` : ''}…`
-          : processed === 0
-            ? 'Lot en file d’attente — le traitement démarre (les gros lots peuvent prendre plusieurs minutes)…'
-            : 'Traitement en cours…';
+  const message = pipelineMessage(phase, processed, total, documentCount);
 
   return (
     <div
@@ -147,9 +108,19 @@ export function BatchPipeline({
           />
         </span>
         <div style={{ lineHeight: 1.3 }}>
-          <Typography.Text strong style={{ display: 'block' }}>
-            {message}
-          </Typography.Text>
+          {phase === 'failed' ? (
+            <div role="alert">
+              <StateMark tone="danger" icon={<icons.alert size={14} aria-hidden />}>
+                {message}
+              </StateMark>
+            </div>
+          ) : (
+            <div role="status" aria-live="polite">
+              <Typography.Text strong style={{ display: 'block' }}>
+                {message}
+              </Typography.Text>
+            </div>
+          )}
           <Typography.Text type="secondary" style={{ fontSize: fontSize.sm }}>
             <span
               className="da-mono"
@@ -157,21 +128,24 @@ export function BatchPipeline({
             >
               {processed}
             </span>
-            {total ? ` / ${total}` : ''} fichier{processed > 1 ? 's' : ''}{' '}
-            {phase === 'uploading' ? 'envoyé' : 'traité'}
-            {processed > 1 ? 's' : ''}
-            {documentCount > 0
-              ? ` · ${documentCount} document${documentCount > 1 ? 's' : ''} produit${documentCount > 1 ? 's' : ''}`
-              : ''}
+            {pipelineCounts(phase, processed, total, documentCount)}
           </Typography.Text>
         </div>
       </div>
 
-      <Progress
-        percent={percent}
-        status={status}
-        strokeColor={phase === 'failed' ? undefined : 'var(--ant-color-primary)'}
-      />
+      {percent === null && phase !== 'failed' ? (
+        // Pas de valeur réelle : barre indéterminée native, nommée pour les lecteurs d'écran.
+        <progress
+          aria-label="Traitement du lot en cours"
+          style={{ width: '100%', height: 8, accentColor: 'var(--ant-color-primary)' }}
+        />
+      ) : (
+        <Progress
+          percent={percent ?? 100}
+          status={status}
+          strokeColor={phase === 'failed' ? undefined : 'var(--ant-color-primary)'}
+        />
+      )}
       {showQrStages && phase !== 'failed' && <PipelineLegend phase={phase} />}
     </div>
   );
