@@ -3,6 +3,7 @@
 import type { CSSProperties } from 'react';
 
 import { CLIENT_BRAND } from '../theme/client-brand';
+import { colors } from '../theme/tokens';
 
 const LOGO_SRC = '/DocuPro.png';
 const LOGO_RATIO = 200 / 50; // largeur / hauteur du lockup
@@ -98,7 +99,8 @@ export function ClientLogo({
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        background: '#fff',
+        // Plaque claire sous un logo opaque : le papier du registre.
+        background: colors.bgContainer,
         borderRadius: 10,
         padding: `${Math.round(height * 0.18)}px ${Math.round(height * 0.28)}px`,
         ...style,

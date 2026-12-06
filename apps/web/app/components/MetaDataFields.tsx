@@ -1,11 +1,10 @@
 'use client';
 
-import { Col, DatePicker, InputNumber, Input, Row, Select, Switch, Typography } from 'antd';
+import { Col, DatePicker, InputNumber, Input, Row, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
 import { MetaDataType, type MetaDataField, type MetaDataValue } from '../lib/archives';
 import { filterByLabel } from '../lib/filters';
-
-const { Text } = Typography;
+import { FormField } from './FieldLabel';
 
 /** Valeurs du formulaire, indexées par métadonnée (l'ordre d'affichage vient de `fields`). */
 export type MetaValues = Record<number, MetaDataValue>;
@@ -29,11 +28,17 @@ export function MetaDataFields({
   values,
   onChange,
   size,
+  errors,
+  requiredIds,
 }: {
   fields: MetaDataField[];
   values: MetaValues;
   onChange: (metaDataId: number, value: MetaDataValue) => void;
   size?: 'small' | 'middle';
+  /** Message d'erreur par métadonnée (clé : `metaDataId`), écrit sous le champ concerné. */
+  errors?: Record<number, string>;
+  /** Métadonnées obligatoires (astérisque et `aria-required`) ; le modèle de champ ne porte pas encore l'information. */
+  requiredIds?: readonly number[];
 }) {
   if (fields.length === 0) return null;
 
@@ -47,73 +52,72 @@ export function MetaDataFields({
 
         return (
           <Col xs={24} sm={span} key={f.metaDataId}>
-            <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
-              {f.label}
-            </Text>
-            {f.dataType === MetaDataType.Liste ? (
-              <Select
-                size={size}
-                style={{ width: '100%' }}
-                value={values[f.metaDataId]?.metaDataListItemId ?? undefined}
-                onChange={(v) => set({ metaDataListItemId: (v as number) ?? null, value: null })}
-                options={f.options.map((o) => ({ value: o.metaDataListItemId, label: o.label }))}
-                allowClear
-                showSearch
-                filterOption={filterByLabel}
-                placeholder="Sélectionner"
-              />
-            ) : f.dataType === MetaDataType.Date ? (
-              <DatePicker
-                size={size}
-                style={{ width: '100%' }}
-                format="DD/MM/YYYY"
-                placeholder="JJ/MM/AAAA"
-                value={textOf(values, f.metaDataId) ? dayjs(textOf(values, f.metaDataId)) : null}
-                onChange={(d) => set({ value: d ? d.format('YYYY-MM-DD') : null })}
-              />
-            ) : f.dataType === MetaDataType.Entier ? (
-              <InputNumber
-                size={size}
-                style={{ width: '100%' }}
-                precision={0}
-                value={
-                  textOf(values, f.metaDataId) === '' ? null : Number(textOf(values, f.metaDataId))
-                }
-                onChange={(v) => set({ value: v == null ? null : String(v) })}
-                placeholder="Nombre entier"
-              />
-            ) : f.dataType === MetaDataType.Booleen ? (
-              // Aligné sur la hauteur d'un champ de saisie : sans cela, l'interrupteur remonte et
-              // désaligne toute la ligne dès qu'il voisine un Input.
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  height: size === 'small' ? 24 : 32,
-                }}
-              >
+            <FormField
+              label={f.label}
+              required={requiredIds?.includes(f.metaDataId)}
+              error={errors?.[f.metaDataId]}
+            >
+              {f.dataType === MetaDataType.Liste ? (
+                <Select
+                  size={size}
+                  style={{ width: '100%' }}
+                  value={values[f.metaDataId]?.metaDataListItemId ?? undefined}
+                  onChange={(v) => set({ metaDataListItemId: (v as number) ?? null, value: null })}
+                  options={f.options.map((o) => ({ value: o.metaDataListItemId, label: o.label }))}
+                  allowClear
+                  showSearch
+                  filterOption={filterByLabel}
+                  placeholder="Sélectionner"
+                />
+              ) : f.dataType === MetaDataType.Date ? (
+                <DatePicker
+                  size={size}
+                  style={{ width: '100%' }}
+                  format="DD/MM/YYYY"
+                  placeholder="JJ/MM/AAAA"
+                  value={textOf(values, f.metaDataId) ? dayjs(textOf(values, f.metaDataId)) : null}
+                  onChange={(d) => set({ value: d ? d.format('YYYY-MM-DD') : null })}
+                />
+              ) : f.dataType === MetaDataType.Entier ? (
+                <InputNumber
+                  size={size}
+                  style={{ width: '100%' }}
+                  precision={0}
+                  value={
+                    textOf(values, f.metaDataId) === ''
+                      ? null
+                      : Number(textOf(values, f.metaDataId))
+                  }
+                  onChange={(v) => set({ value: v == null ? null : String(v) })}
+                  placeholder="Nombre entier"
+                />
+              ) : f.dataType === MetaDataType.Booleen ? (
+                // Centré sur la hauteur d'un champ de saisie par des marges (et non par un conteneur,
+                // pour que `FormField` pose l'identifiant sur l'interrupteur lui-même) : sans cela,
+                // l'interrupteur remonte et désaligne toute la ligne dès qu'il voisine un Input.
                 <Switch
                   size="small"
+                  style={{ display: 'block', marginBlock: size === 'small' ? 4 : 8 }}
                   checked={textOf(values, f.metaDataId) === 'true'}
                   onChange={(checked) => set({ value: checked ? 'true' : 'false' })}
                   checkedChildren="Oui"
                   unCheckedChildren="Non"
                 />
-              </div>
-            ) : f.dataType === MetaDataType.TexteLong ? (
-              <Input.TextArea
-                size={size}
-                rows={2}
-                value={textOf(values, f.metaDataId)}
-                onChange={(e) => set({ value: e.target.value })}
-              />
-            ) : (
-              <Input
-                size={size}
-                value={textOf(values, f.metaDataId)}
-                onChange={(e) => set({ value: e.target.value })}
-              />
-            )}
+              ) : f.dataType === MetaDataType.TexteLong ? (
+                <Input.TextArea
+                  size={size}
+                  rows={2}
+                  value={textOf(values, f.metaDataId)}
+                  onChange={(e) => set({ value: e.target.value })}
+                />
+              ) : (
+                <Input
+                  size={size}
+                  value={textOf(values, f.metaDataId)}
+                  onChange={(e) => set({ value: e.target.value })}
+                />
+              )}
+            </FormField>
           </Col>
         );
       })}

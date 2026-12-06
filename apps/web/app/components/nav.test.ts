@@ -2,7 +2,7 @@
 // Lancer : cd apps/web && npx tsx --test app/components/nav.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MODULES, NAV, NAV_FLAT, placeOf, placeOfPath } from './nav';
+import { MODULES, NAV, NAV_FLAT, placeOf, placeOfPath, resolveBreadcrumb } from './nav';
 
 test('chaque écran de NAV est rangé dans un module, une fois et une seule', () => {
   const ranges = MODULES.flatMap((m) => m.groups.flatMap((g) => g.items.map((i) => i.key)));
@@ -44,4 +44,41 @@ test('emplacement d’un écran : module, geste, écran', () => {
   );
   // Écran hors menu : aucun emplacement, la barre retombe sur son titre propre.
   assert.equal(placeOfPath('/profil'), undefined);
+});
+
+test('fil d’Ariane : route exacte du menu', () => {
+  assert.deepEqual(resolveBreadcrumb('/courriers/suivi'), [
+    'Docu-Courriers',
+    'Suivre',
+    'Suivi des courriers',
+  ]);
+});
+
+test('fil d’Ariane : route fille d’un écran de menu', () => {
+  assert.deepEqual(resolveBreadcrumb('/courriers/suivi/42'), [
+    'Docu-Courriers',
+    'Suivre',
+    'Suivi des courriers',
+  ]);
+});
+
+test('fil d’Ariane : écran hors menu par titre exact', () => {
+  assert.deepEqual(resolveBreadcrumb('/profil'), ['Mon profil']);
+});
+
+test('fil d’Ariane : route dynamique hors menu résolue par préfixe', () => {
+  const recherche = ['Docu-Archives', 'Consulter', 'Recherche'];
+  assert.deepEqual(resolveBreadcrumb('/documents/123'), recherche);
+  assert.deepEqual(resolveBreadcrumb('/editeur/nouveau'), recherche);
+  assert.deepEqual(resolveBreadcrumb('/editeur/123'), recherche);
+  assert.deepEqual(resolveBreadcrumb('/workflows')[2], 'Boîte de tâches');
+});
+
+test('fil d’Ariane : le préfixe respecte la borne de segment', () => {
+  assert.deepEqual(resolveBreadcrumb('/documentsx/1'), []);
+});
+
+test('fil d’Ariane : route inconnue, la barre retombe sur le titre de la page', () => {
+  assert.deepEqual(resolveBreadcrumb('/inconnue'), []);
+  assert.deepEqual(resolveBreadcrumb('/admin/geolocalisation'), []);
 });

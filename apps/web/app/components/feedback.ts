@@ -3,6 +3,7 @@
 import { createElement, useCallback, useMemo, type ReactNode } from 'react';
 import { Alert, App } from 'antd';
 import { errorMessage } from '../lib/api';
+import { ERROR_MESSAGE_DURATION_S } from './notify-config';
 
 /**
  * Helpers de feedback cohérents (au-dessus du contexte AntD `App`).
@@ -60,7 +61,11 @@ export function useNotify(): Notify {
   const { message } = App.useApp();
   return useMemo<Notify>(
     () => ({
-      error: (e, fallback) => void message.error(errorMessage(e, fallback)),
+      error: (e, fallback) =>
+        void message.error({
+          content: errorMessage(e, fallback),
+          duration: ERROR_MESSAGE_DURATION_S,
+        }),
       success: (text) => void message.success(text),
       warning: (text) => void message.warning(text),
       info: (text) => void message.info(text),

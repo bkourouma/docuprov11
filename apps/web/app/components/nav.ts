@@ -564,16 +564,56 @@ export function isActive(pathname: string, key: string): boolean {
   return key === '/' ? pathname === '/' : pathname.startsWith(key);
 }
 
-/** Item de navigation correspondant le mieux au chemin courant. */
 /**
- * Titre de barre superieure des ecrans qui n'ont PAS d'entree de menu (« Mon profil », ouvert
- * depuis le menu utilisateur). Sans cette table `activeItem` ne trouve rien et la barre
- * retombe sur « Docu-Archives », ce qui donne un titre faux.
+ * Titre de barre supérieure des écrans qui n'ont PAS d'entrée de menu et pas de module
+ * naturel (« Mon profil », ouvert depuis le menu utilisateur), désignés par leur route exacte.
  */
 export const OFF_MENU_TITLES: Record<string, string> = {
   '/profil': 'Mon profil',
 };
 
+/**
+ * Écrans hors menu rattachés à un écran de menu : tout chemin qui commence par `prefix`
+ * (au segment près) prend l'emplacement de l'écran `key` (une route de `NAV`). On ne
+ * déclare ici que des écrans de `NAV` existants : aucun terme nouveau.
+ * - fiche d'un document (`/documents/<id>`) et éditeur (`/editeur/...`) : on y arrive depuis
+ *   la recherche, dont ils reprennent le fil d'Ariane ;
+ * - `/workflows` redirige vers la boîte de tâches.
+ */
+export const OFF_MENU_ROUTES: { prefix: string; key: string }[] = [
+  { prefix: '/documents', key: '/search' },
+  { prefix: '/editeur', key: '/search' },
+  { prefix: '/workflows', key: '/workflows/boite' },
+];
+
+/** `pathname` est `prefix` ou un chemin dessous (borne au segment : `/doc` n'attrape pas `/documents`). */
+function underPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+/**
+ * Termes du fil d'Ariane de la barre pour un chemin, dans l'ordre : `[module, geste, écran]`
+ * pour un écran du menu (y compris ses routes filles, ex. `/courriers/suivi/42`) ou rattaché
+ * par `OFF_MENU_ROUTES` (le préfixe le plus long l'emporte) ; `[titre]` pour un écran de
+ * `OFF_MENU_TITLES` ; `[]` si la route est inconnue (l'appelant retombe alors sur le titre
+ * de la page).
+ */
+export function resolveBreadcrumb(pathname: string): string[] {
+  const labels = (p: NavPlace) => [p.module.label, p.group.label, p.item.label];
+  const place = placeOfPath(pathname);
+  if (place) return labels(place);
+
+  const exact = OFF_MENU_TITLES[pathname];
+  if (exact) return [exact];
+
+  const rule = [...OFF_MENU_ROUTES]
+    .sort((a, b) => b.prefix.length - a.prefix.length)
+    .find((r) => underPrefix(pathname, r.prefix));
+  const ruled = rule ? placeOf(rule.key) : undefined;
+  return ruled ? labels(ruled) : [];
+}
+
+/** Item de navigation correspondant le mieux au chemin courant. */
 export function activeItem(pathname: string): NavItem | undefined {
   // Le plus spécifique d'abord (clé la plus longue) pour éviter que '/' gagne.
   return [...NAV_FLAT]

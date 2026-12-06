@@ -1,10 +1,12 @@
 'use client';
 
+import { Fragment } from 'react';
 import { usePathname } from 'next/navigation';
 import { Button, Grid } from 'antd';
 import { icons } from '../theme/icons';
 import { radii } from '../theme/tokens';
-import { OFF_MENU_TITLES, placeOfPath } from './nav';
+import { resolveBreadcrumb } from './nav';
+import { useDocumentScreenTitle } from './usePageTitle';
 import { LogoIcon } from './BrandMark';
 import { NotificationsBell } from './NotificationsBell';
 import { UserMenu, type ShellUser } from './UserMenu';
@@ -17,7 +19,6 @@ import { UserMenu, type ShellUser } from './UserMenu';
  * Le menu utilisateur vit au pied du rail des modules sur un poste de bureau ; il ne revient
  * ici qu'en mobile, où le rail est rangé dans le tiroir de navigation.
  *
- * Le thème sombre n'est pas proposé : l'application reste en clair (cf. `Providers`).
  * Les popovers (cloche, menu utilisateur) sont portalés hors de la barre.
  */
 export function TopBar({
@@ -43,7 +44,11 @@ export function TopBar({
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.lg;
 
-  const place = placeOfPath(pathname);
+  // Routes que le menu ne connaît pas : la barre dit le titre de la page (posé par `PageHeader`
+  // via `usePageTitle`) plutôt que « DocuPro » seul.
+  const resolved = resolveBreadcrumb(pathname);
+  const screenTitle = useDocumentScreenTitle();
+  const crumbs = resolved.length > 0 ? resolved : [screenTitle ?? 'DocuPro'];
   const Search = icons['search'];
   // Desktop : le glyphe dit dans quel sens le clic agit (replier / déplier). Mobile : hamburger.
   const Toggle = isMobile ? icons['menu'] : collapsed ? icons['expand'] : icons['collapse'];
@@ -88,26 +93,31 @@ export function TopBar({
       */}
       <div style={{ minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
         {!isMobile && (
-          <nav className="da-crumbs" aria-label="Emplacement dans l’application">
-            {place ? (
-              <>
-                <span>{place.module.label}</span>
-                <span className="da-crumb-sep" aria-hidden>
-                  /
-                </span>
-                <span>{place.group.label}</span>
-                <span className="da-crumb-sep" aria-hidden>
-                  /
-                </span>
-                <span className="da-crumb-here" aria-current="page">
-                  {place.item.label}
-                </span>
-              </>
-            ) : (
-              <span className="da-crumb-here" aria-current="page">
-                {OFF_MENU_TITLES[pathname] ?? 'DocuPro'}
-              </span>
-            )}
+          <nav aria-label="Fil d’Ariane">
+            {/* `<ol>` sémantique ; `.da-crumbs` (flex, gap) s'applique à la liste, d'où le reset
+                de la puce, de la marge et du retrait. */}
+            <ol className="da-crumbs" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {crumbs.map((label, i) => {
+                const last = i === crumbs.length - 1;
+                return (
+                  <Fragment key={`${i}-${label}`}>
+                    {i > 0 && (
+                      <li className="da-crumb-sep" aria-hidden>
+                        /
+                      </li>
+                    )}
+                    <li
+                      className={last ? 'da-crumb-here' : undefined}
+                      aria-current={last ? 'page' : undefined}
+                      // `.da-crumbs > span` ne vise plus ces éléments : même troncature en ligne.
+                      style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    >
+                      {label}
+                    </li>
+                  </Fragment>
+                );
+              })}
+            </ol>
           </nav>
         )}
       </div>

@@ -24,7 +24,8 @@ export const metadata: Metadata = {
   // Onglet co-brandé quand l'instance est dédiée à une organisation : c'est le
   // premier repère visible en vidéoprojection, avant même le contenu de la page.
   title: CLIENT_BRAND ? `DocuPro — ${CLIENT_BRAND.shortName}` : 'DocuPro',
-  description: "Génération d'intercalaires, acquisition par lot, recherche & export",
+  description:
+    'Gestion électronique de documents et archivage : numérisation par intercalaires QR, courriers, workflows et recherche.',
 };
 
 /**

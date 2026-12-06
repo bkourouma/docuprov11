@@ -22,7 +22,7 @@ interface LoginForm {
  *
  * LOCALE À CETTE PAGE, et non posée sur les tokens `--da-brand-*` : ceux-ci
  * habillent la barre du haut et tout le reste de l'application, qui restent au
- * bleu Plus Admin.
+ * vert bouteille du système Registre.
  *
  * Ce vert est TRÈS clair (luminance 0,82) : du blanc dessus tomberait à 1,2:1.
  * Tout ce qui s'y pose passe donc en encre sombre — mais en encre NEUTRE, celle
@@ -154,8 +154,14 @@ export default function LoginPage() {
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
+        // L'API ne renvoie que 401 (identifiants inconnus, mot de passe faux ou compte désactivé :
+        // volontairement indistincts) et 400 (champ vide ou blanc) ; tout le reste est une panne.
         setError(
-          'Identifiants invalides — vérifiez votre nom d’utilisateur et votre mot de passe.',
+          res.status === 401
+            ? 'Identifiants invalides — vérifiez votre nom d’utilisateur et votre mot de passe.'
+            : res.status === 400
+              ? 'Saisissez votre nom d’utilisateur et votre mot de passe.'
+              : 'Le service ne répond pas. Réessayez dans un instant.',
         );
         return;
       }
@@ -172,7 +178,7 @@ export default function LoginPage() {
         router.replace(target);
       }
     } catch {
-      setError('Connexion impossible — réessayez ou vérifiez que le serveur est démarré.');
+      setError('Le service ne répond pas. Réessayez dans un instant.');
     } finally {
       setLoading(false);
     }
@@ -221,8 +227,8 @@ export default function LoginPage() {
         {/* `ConfigProvider` local plutôt que du CSS : le survol et le focus des champs
             sont peints par Ant Design à partir de `colorPrimary`. Les rattraper en CSS
             demanderait de surenchérir sur sa spécificité, alors qu'un fournisseur
-            imbriqué fusionne proprement avec le thème global — lequel reste au bleu
-            pour tout le reste de l'application. */}
+            imbriqué fusionne proprement avec le thème global — lequel reste au vert
+            bouteille pour tout le reste de l'application. */}
         <ConfigProvider
           theme={{
             token: {
@@ -267,7 +273,7 @@ export default function LoginPage() {
                 >
                   <Input
                     autoFocus
-                    autoComplete="off"
+                    autoComplete="username"
                     placeholder="ex. agent.archives"
                     prefix={
                       <icons.users
@@ -284,7 +290,7 @@ export default function LoginPage() {
                   rules={[{ required: true, message: 'Saisissez votre mot de passe.' }]}
                 >
                   <Input.Password
-                    autoComplete="new-password"
+                    autoComplete="current-password"
                     placeholder="••••••••"
                     prefix={
                       <Lock
