@@ -49,15 +49,20 @@ function MetaDataListItemsScreen() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Premier chargement (et relance) : tant que la réponse n'est pas là, pas de « vide ».
+  const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       const [i, m] = await Promise.all([metaDataListItemsApi.list(), metaDatasApi.list()]);
       setItems(i);
       setMetaDatas(m);
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
   }, [message]);
 
@@ -165,8 +170,8 @@ function MetaDataListItemsScreen() {
         >
           <Button
             type="text"
-            danger
             size="small"
+            className="da-ref-remove"
             aria-label="Désactiver cette valeur"
             icon={<icons.delete size={16} />}
           />
@@ -178,6 +183,7 @@ function MetaDataListItemsScreen() {
   return (
     <RefLayout
       loadFailed={loadFailed && items.length === 0}
+      loading={loading && items.length === 0}
       onRetry={load}
       icon="menu"
       title="Éléments des listes"
@@ -211,6 +217,8 @@ function MetaDataListItemsScreen() {
               </NewItemField>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 36 }}>
+              {/* Icône-corbeille neutre au repos, rouge au survol et au focus (la confirmation reste rouge). */}
+              <style>{`.ant-btn.da-ref-remove:not(:disabled):hover, .ant-btn.da-ref-remove:focus-visible { color: var(--ant-color-error); }`}</style>
               {selected.length > 0 ? (
                 <Popconfirm
                   title={`Désactiver ces ${selected.length} valeurs ?`}

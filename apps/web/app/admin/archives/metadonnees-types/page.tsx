@@ -1,23 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  App,
-  Button,
-  Card,
-  Col,
-  Popconfirm,
-  Row,
-  Select,
-  Space,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
+import { Button, Card, Col, Popconfirm, Row, Select, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { CountBadge } from '../../../components/CountBadge';
 import { PageHeader } from '../../../components/PageHeader';
+import { ListBody } from '../../../components/archives/ListBody';
+import { RestDangerButton } from '../../../components/archives/RestDangerButton';
 import { NewItemField } from '../../../components/RefLayout';
+import { useNotify } from '../../../components/feedback';
 import { icons } from '../../../theme/icons';
 import { fontSize } from '../../../theme/tokens';
 import {
@@ -52,7 +43,7 @@ const EFFET_DELIAISON =
  *    tout ce qui n'est pas coché est délié, d'où un seul type à la fois.
  */
 export default function MetaDataDocumentTypesPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [links, setLinks] = useState<MetaDataDocumentTypeRow[]>([]);
   const [documentTypes, setDocumentTypes] = useState<DocumentTypeOption[]>([]);
   const [metaDatas, setMetaDatas] = useState<MetaDataRow[]>([]);
@@ -64,8 +55,12 @@ export default function MetaDataDocumentTypesPage() {
   const [editTypeId, setEditTypeId] = useState<number | null>(null);
   const [editMetaIds, setEditMetaIds] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       const [l, dt, md] = await Promise.all([
         metaDataDocumentTypesApi.list(),
@@ -75,10 +70,15 @@ export default function MetaDataDocumentTypesPage() {
       setLinks(l);
       setDocumentTypes(dt);
       setMetaDatas(md);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoaded(true);
+      setLoadFailed(false);
+    } catch {
+      // Un échec ne se lit jamais comme « aucune association » : l'écran le dit et propose de réessayer.
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -156,15 +156,14 @@ export default function MetaDataDocumentTypesPage() {
     try {
       const r = await metaDataDocumentTypesApi.link(linkTypeIds, linkMetaIds);
       await load();
-      message.success(
-        r.alreadyLinked > 0
-          ? `${r.created} association(s) créée(s) — ${r.alreadyLinked} déjà en place`
-          : `${r.created} association(s) créée(s)`,
+      const created = `${r.created} association${r.created > 1 ? 's' : ''} créée${r.created > 1 ? 's' : ''}`;
+      notify.success(
+        r.alreadyLinked > 0 ? `${created} — ${r.alreadyLinked} déjà en place` : created,
       );
       setLinkTypeIds([]);
       setLinkMetaIds([]);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Association impossible');
+      notify.error(e, 'Association impossible.');
     } finally {
       setBusy(false);
     }
@@ -176,9 +175,14 @@ export default function MetaDataDocumentTypesPage() {
     try {
       await metaDataDocumentTypesApi.setForType(editTypeId, editMetaIds);
       await load();
-      message.success('Liste des métadonnées mise à jour');
+      const typeLabelText = documentTypes.find((t) => t.documentTypeId === editTypeId)?.label;
+      notify.success(
+        typeLabelText
+          ? `Liste des métadonnées mise à jour pour « ${typeLabelText} »`
+          : 'Liste des métadonnées mise à jour',
+      );
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Mise à jour impossible');
+      notify.error(e, 'Mise à jour impossible.');
     } finally {
       setBusy(false);
     }
@@ -188,11 +192,11 @@ export default function MetaDataDocumentTypesPage() {
     try {
       await metaDataDocumentTypesApi.unlink(ids);
       await load();
-      message.success(
+      notify.success(
         ids.length > 1 ? `${ids.length} associations supprimées` : 'Association supprimée',
       );
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      notify.error(e, 'Suppression impossible.');
     }
   };
 
@@ -229,9 +233,7 @@ export default function MetaDataDocumentTypesPage() {
           cancelText="Annuler"
           onConfirm={() => void unlink(g.items.map((i) => i.metaDataDocumentTypeId))}
         >
-          <Button danger size="small" icon={<icons.delete size={14} />}>
-            Tout retirer
-          </Button>
+          <RestDangerButton icon={<icons.delete size={14} />}>Tout retirer</RestDangerButton>
         </Popconfirm>
       ),
     },
@@ -244,7 +246,7 @@ export default function MetaDataDocumentTypesPage() {
       title: 'Type de saisie',
       key: 'dataType',
       width: 160,
-      render: (_, r) => <Tag>{typeLabel(r.metaData.dataType)}</Tag>,
+      render: (_, r) => typeLabel(r.metaData.dataType),
     },
     {
       title: '',
@@ -260,10 +262,7 @@ export default function MetaDataDocumentTypesPage() {
           cancelText="Annuler"
           onConfirm={() => void unlink([r.metaDataDocumentTypeId])}
         >
-          <Button
-            type="text"
-            danger
-            size="small"
+          <RestDangerButton
             aria-label="Retirer cette métadonnée de ce type"
             icon={<icons.delete size={16} />}
           />
@@ -278,7 +277,15 @@ export default function MetaDataDocumentTypesPage() {
 
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={15}>
-          <Card title="Associations">
+          <Card title="Associations" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+            <ListBody
+              loading={loading}
+              loaded={loaded}
+              failed={loadFailed}
+              onRetry={load}
+              columns={2}
+              failureTitle="Les associations n’ont pas pu être chargées"
+            >
             {/* Un type = une ligne d'en-tête repliée par défaut ; on déplie ceux qu'on veut
                 inspecter, plutôt que d'imposer les 87 associations d'un coup. */}
             <Table<TypeGroup>
@@ -305,11 +312,12 @@ export default function MetaDataDocumentTypesPage() {
                 ),
               }}
             />
+            </ListBody>
           </Card>
         </Col>
 
         <Col xs={24} lg={9}>
-          <Card title="Associer (ajout)">
+          <Card title="Associer">
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
               <NewItemField label="Types de documents" required>
                 <Select
@@ -336,8 +344,8 @@ export default function MetaDataDocumentTypesPage() {
                 />
               </NewItemField>
               <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Chaque type sélectionné reçoit chaque métadonnée sélectionnée. Les associations déjà
-                en place sont conservées telles quelles.
+                Chaque type sélectionné reçoit chaque métadonnée sélectionnée. Cela s’ajoute aux
+                champs déjà associés : rien n’est retiré.
               </Typography.Text>
               <Button
                 type="primary"
@@ -351,7 +359,7 @@ export default function MetaDataDocumentTypesPage() {
             </Space>
           </Card>
 
-          <Card title="Remplacer la liste d'un type" style={{ marginTop: 16 }}>
+          <Card title="Remplacer la liste d’un type" style={{ marginTop: 16 }}>
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
               <NewItemField label="Type de document" required>
                 <Select
@@ -377,8 +385,8 @@ export default function MetaDataDocumentTypesPage() {
                   disabled={editTypeId == null}
                 />
               </NewItemField>
-              {/* `type="warning"` retombe sur `colorWarning`, c'est-à-dire le dérivé FORT AA
-                    (#dd2a00) — le warning vif ne porte jamais de texte (règle d'or §4.1). */}
+              {/* `type="warning"` retombe sur `colorWarning`, le dérivé fort qui passe le
+                    contraste AA : le warning vif ne porte jamais de texte (règle d'or §4.1). */}
               <Typography.Text type="warning" style={{ fontSize: fontSize.xs }}>
                 Les métadonnées retirées de cette liste seront déliées de ce type.
               </Typography.Text>

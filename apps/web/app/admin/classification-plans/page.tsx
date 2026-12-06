@@ -16,6 +16,10 @@ import { icons } from '../../theme/icons';
 const EFFET_SUPPRESSION =
   'Les sous-éléments partent avec lui. Les documents déjà classés restent lisibles, mais la rubrique ne sera plus proposée au classement.';
 
+/** Corbeille neutre au repos : la couleur d'erreur ne sert qu'au survol et au focus clavier. */
+const CORBEILLE_NEUTRE =
+  '.da-ref-corbeille.ant-btn.ant-btn-text:hover,.da-ref-corbeille.ant-btn.ant-btn-text:focus-visible{color:var(--ant-color-error)}';
+
 interface Plan {
   planId: number;
   parentId: number | null;
@@ -85,17 +89,21 @@ export default function ClassificationPlansPage() {
   const [busy, setBusy] = useState(false);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
-  // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
+  // Premier chargement (squelette, jamais « vide ») et échec de lecture (« Réessayer ») : cf. RefLayout.
+  const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       const data = await apiJson<Plan[]>('/referentials/plans');
       setRows(data);
       setExpandedKeys(data.map((r) => r.planId)); // org-chart view: fully expanded
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
   }, [message]);
 
@@ -154,15 +162,15 @@ export default function ClassificationPlansPage() {
     try {
       await apiJson(`/referentials/plans/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Élément supprimé');
+      message.success('Élément désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
     }
   };
 
   const columns: TableColumnsType<PlanNode> = [
     {
-      title: "Nom de l'élément",
+      title: "Nom de l’élément",
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -188,28 +196,35 @@ export default function ClassificationPlansPage() {
       width: 56,
       align: 'center',
       render: (_, r) => (
-        <Popconfirm
-          title="Supprimer cet élément et ses sous-éléments ?"
-          description={EFFET_SUPPRESSION}
-          okText="Supprimer"
-          okButtonProps={{ danger: true }}
-          cancelText="Annuler"
-          onConfirm={() => void remove(r.planId)}
-        >
-          <Button
-            type="text"
-            danger
-            size="small"
-            aria-label="Supprimer cet élément"
-            icon={<icons.delete size={16} />}
-          />
-        </Popconfirm>
+        <>
+          {/* Corbeille neutre au repos ; le rouge n'apparaît qu'au survol ou au focus clavier. */}
+          <style href="da-ref-corbeille" precedence="default">
+            {CORBEILLE_NEUTRE}
+          </style>
+          <Popconfirm
+            title="Désactiver cet élément et ses sous-éléments ?"
+            description={EFFET_SUPPRESSION}
+            okText="Désactiver"
+            okButtonProps={{ danger: true }}
+            cancelText="Annuler"
+            onConfirm={() => void remove(r.planId)}
+          >
+            <Button
+              type="text"
+              className="da-ref-corbeille"
+              size="small"
+              aria-label="Désactiver cet élément"
+              icon={<icons.delete size={16} />}
+            />
+          </Popconfirm>
+        </>
       ),
     },
   ];
 
   return (
     <RefLayout
+      loading={loading && rows.length === 0}
       loadFailed={loadFailed && rows.length === 0}
       onRetry={load}
       icon="classification"
@@ -242,7 +257,7 @@ export default function ClassificationPlansPage() {
             pageSizeOptions: ['10', '20', '50', '100'],
             // La pagination porte sur les RACINES : l'arbre étant déplié, « 10 » peut couvrir
             // beaucoup plus de lignes à l'écran — le compteur le dit plutôt que de le masquer.
-            showTotal: (total) => `${total} racine(s)`,
+            showTotal: (total) => `${total} racine${total > 1 ? 's' : ''}`,
           }}
           expandable={{
             expandedRowKeys: expandedKeys,
@@ -254,7 +269,7 @@ export default function ClassificationPlansPage() {
         // Ordre Nom → Code → Parent, identique aux deux autres arbres (dossiers, géolocalisation) :
         // l'identité de l'élément d'abord, son emplacement ensuite.
         <NewItemForm>
-          <NewItemField label="Nom de l'élément" required>
+          <NewItemField label="Nom de l’élément" required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
