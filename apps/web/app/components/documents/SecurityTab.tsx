@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Alert, Button, Col, Row, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Col, Row, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import dayjs from 'dayjs';
 import {
@@ -11,6 +11,8 @@ import {
   type DocumentSealView,
 } from '../../lib/archives';
 import { InfoCard, InfoRow } from '../InfoCard';
+import { useNotify } from '../feedback';
+import { LoadFailure } from '../LoadFailure';
 // Les deux intertitres de cet onglet partagent leur ligne avec un badge de verdict : ils gardent
 // leur `Text strong` en flex plutôt que le `SectionTitle` en bloc des autres onglets.
 import { StateTag, TabSkeleton, sectionDivider, type StateTone } from './shared';
@@ -29,7 +31,7 @@ function formatBytes(n: number | null): string {
 
 /**
  * Verdict d'un coup d'œil : les états du cachet ne se résument pas à « valide / invalide ».
- * L'absence de verdict (non scellé, clé inconnue) reste un Tag neutre — colorer un « on ne sait
+ * L'absence de verdict (non scellé, clé inconnue) reste une marque neutre — colorer un « on ne sait
  * pas » lui donnerait un sens qu'il n'a pas.
  *
  * `integrityOk` entre dans le verdict depuis le 2026-09-15, et c'est une correction de fond.
@@ -44,8 +46,8 @@ function formatBytes(n: number | null): string {
  * consultation, ce que toute l'architecture de cet écran évite. On corrige le verdict.
  */
 function sealVerdict(seal: DocumentSealView | null, integrityOk: boolean | null | undefined) {
-  if (!seal?.sealed) return <Tag>Non scellé</Tag>;
-  if (seal.knownKey === false) return <Tag>Clé inconnue</Tag>;
+  if (!seal?.sealed) return <StateTag tone="neutral">Non scellé</StateTag>;
+  if (seal.knownKey === false) return <StateTag tone="neutral">Clé inconnue</StateTag>;
   if (!seal.signatureValid) return <StateTag tone="danger">Cachet invalide</StateTag>;
   // Ordre délibéré : un horodatage retouché est une falsification, à annoncer avant une simple
   // évolution de contenu — qui, elle, peut être parfaitement légitime.
@@ -100,38 +102,46 @@ export function SecurityTab({
   canVerify: boolean;
   canSeal: boolean;
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [view, setView] = useState<DocumentIntegrityView | null>(null);
   const [seal, setSeal] = useState<DocumentSealView | null>(null);
   const [loading, setLoading] = useState(true);
+  // Échecs de lecture mémorisés : ils ne se lisent jamais « Jamais vérifié » ni « Non scellé ».
+  const [failed, setFailed] = useState(false);
+  const [sealFailed, setSealFailed] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [sealing, setSealing] = useState(false);
   const [lastRun, setLastRun] = useState<DocumentIntegrityResult | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [integrity, sealState] = await Promise.all([
+  // `silent` : actualisation après une action, sans remplacer l'onglet par un squelette (les
+  // boutons en attente resteraient démontés en plein geste).
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setFailed(false);
+      setSealFailed(false);
+      const [integrity, sealState] = await Promise.allSettled([
         documentsApi.integrity(documentId),
-        documentsApi.seal(documentId).catch(() => null),
+        documentsApi.seal(documentId),
       ]);
-      setView(integrity);
-      setSeal(sealState);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
-    } finally {
+      if (integrity.status === 'fulfilled') setView(integrity.value);
+      else setFailed(true);
+      if (sealState.status === 'fulfilled') setSeal(sealState.value);
+      else setSealFailed(true);
       setLoading(false);
-    }
-  }, [documentId, message]);
+    },
+    [documentId],
+  );
 
   const applySeal = async () => {
+    if (sealing || verifying) return;
     setSealing(true);
     try {
       await documentsApi.applySeal(documentId);
-      message.success('Cachet apposé.');
-      await load();
+      notify.success('Cachet apposé.');
+      await load(true);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Scellement impossible');
+      notify.error(e, 'Le cachet n’a pas pu être apposé.');
     } finally {
       setSealing(false);
     }
@@ -142,20 +152,22 @@ export function SecurityTab({
   }, [load]);
 
   const verify = async () => {
+    if (sealing || verifying) return;
     setVerifying(true);
     try {
       const res = await documentsApi.verifyIntegrity(documentId);
       setLastRun(res);
       if (res.integrityOk === false) {
-        message.error('Intégrité NON conforme — voir le détail par fichier.');
+        const text = 'Intégrité NON conforme — voir le détail par fichier.';
+        notify.error(text, text);
       } else if (res.files.some((f) => f.status === 'imprinted')) {
-        message.success('Empreinte de référence posée.');
+        notify.success('Empreinte de référence posée.');
       } else {
-        message.success('Intégrité conforme.');
+        notify.success('Intégrité conforme.');
       }
-      await load();
+      await load(true);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Vérification impossible');
+      notify.error(e, 'La vérification n’a pas pu être faite.');
     } finally {
       setVerifying(false);
     }
@@ -165,9 +177,19 @@ export function SecurityTab({
     return <TabSkeleton rows={6} />;
   }
 
+  // Aucune lecture d'intégrité : rien à afficher qui ne mente (« Jamais vérifié », 0 fichier).
+  if (failed && !view) {
+    return (
+      <LoadFailure
+        title="L’intégrité du document n’a pas pu être chargée"
+        onRetry={() => load()}
+      />
+    );
+  }
+
   const verdict =
     view?.integrityOk == null ? (
-      <Tag>Jamais vérifié</Tag>
+      <StateTag tone="neutral">Jamais vérifié</StateTag>
     ) : view.integrityOk ? (
       <StateTag tone="success">Conforme</StateTag>
     ) : (
@@ -184,7 +206,11 @@ export function SecurityTab({
     },
     { title: 'Taille', key: 'size', width: 100, render: (_, r) => formatBytes(r.byteLength) },
     {
-      title: 'Empreinte SHA-256',
+      title: (
+        <Tooltip title="Code calculé à partir du contenu du fichier : s’il change, le fichier a été modifié.">
+          <span tabIndex={0}>Empreinte (SHA-256)</span>
+        </Tooltip>
+      ),
       key: 'hash',
       render: (_, r) =>
         r.hash ? (
@@ -230,6 +256,7 @@ export function SecurityTab({
             type="primary"
             icon={<icons.check size={16} />}
             loading={verifying}
+            disabled={sealing}
             onClick={() => void verify()}
           >
             Vérifier maintenant
@@ -240,6 +267,14 @@ export function SecurityTab({
           </Text>
         )}
       </div>
+
+      {failed && (
+        <LoadFailure
+          variant="inline"
+          title="L’actualisation a échoué. Les données affichées peuvent ne plus être à jour."
+          onRetry={() => load(true)}
+        />
+      )}
 
       {view?.integrityOk === false && (
         <Alert
@@ -302,12 +337,14 @@ export function SecurityTab({
             <Text strong style={{ fontSize: fontSize.sm }}>
               Cachet serveur
             </Text>
-            {sealVerdict(seal, view?.integrityOk)}
+            {!sealFailed && sealVerdict(seal, view?.integrityOk)}
           </Space>
           {canSeal ? (
             <Button
               icon={<icons.lock size={16} />}
               loading={sealing}
+              // Sans lecture du cachet, on ne sait pas s'il faut l'apposer ou le renouveler.
+              disabled={verifying || sealFailed}
               onClick={() => void applySeal()}
             >
               {seal?.sealed ? 'Renouveler le cachet' : 'Apposer le cachet'}
@@ -319,7 +356,13 @@ export function SecurityTab({
           )}
         </div>
 
-        {seal?.sealed ? (
+        {sealFailed ? (
+          <LoadFailure
+            compact
+            title="Le cachet serveur n’a pas pu être chargé"
+            onRetry={() => load(true)}
+          />
+        ) : seal?.sealed ? (
           <>
             <Row gutter={[16, 16]}>
               <Col xs={24} lg={12}>
@@ -344,7 +387,7 @@ export function SecurityTab({
                     label="Signature"
                     value={
                       seal.knownKey === false ? (
-                        <Tag>Clé inconnue</Tag>
+                        <StateTag tone="neutral">Clé inconnue</StateTag>
                       ) : seal.signatureValid ? (
                         <StateTag tone="success">Authentique</StateTag>
                       ) : (
@@ -361,7 +404,7 @@ export function SecurityTab({
                     label="Empreintes scellées"
                     value={
                       seal.knownKey === false ? (
-                        <Tag>Non vérifiable</Tag>
+                        <StateTag tone="neutral">Non vérifiable</StateTag>
                       ) : seal.contentMatches ? (
                         <StateTag tone="success">Inchangées</StateTag>
                       ) : (

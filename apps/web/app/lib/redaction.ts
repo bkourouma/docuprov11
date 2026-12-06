@@ -12,7 +12,7 @@ import {
   type GedDraftTemplateDetail,
   type GedDraftTemplatesResponse,
 } from '@archivage/types';
-import { API_BASE, httpErrorMessage } from './api';
+import { API_BASE, authHeaders, httpErrorMessage } from './api';
 import { handleSessionExpired } from './session';
 
 export {
@@ -41,15 +41,6 @@ export class RedactionApiError extends Error {
   }
 }
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Valeur de l'en-tête Retry-After (secondes entières) ; null si absente ou invalide. */
 export function parseRetryAfter(value: string | null | undefined): number | null {
   if (!value) return null;
@@ -62,7 +53,7 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { ...authHeader(), ...(init.headers ?? {}) },
+      headers: { ...authHeaders(), ...(init.headers ?? {}) },
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;

@@ -18,6 +18,7 @@ import dayjs from 'dayjs';
 import { GED_VERSION_CHANGE_KIND_LABELS, type GedDocumentVersionRow } from '@archivage/types';
 import { docVersionsApi } from '../../lib/doc-versions';
 import { EmptyState } from '../EmptyState';
+import { LoadFailure } from '../LoadFailure';
 import { StateTag, TabSkeleton } from './shared';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
@@ -52,6 +53,8 @@ export function VersionsTab({
   const { message } = App.useApp();
   const [rows, setRows] = useState<GedDocumentVersionRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture mémorisé : il ne doit jamais se lire « Aucune version enregistrée ».
+  const [failed, setFailed] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [summary, setSummary] = useState('');
@@ -60,14 +63,15 @@ export function VersionsTab({
 
   const load = useCallback(async () => {
     setLoading(true);
+    setFailed(false);
     try {
       setRows(await docVersionsApi.list(documentId));
-    } catch (e) {
-      message.error(errMsg(e, 'Chargement des versions impossible'));
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [documentId, message]);
+  }, [documentId]);
 
   useEffect(() => {
     void load();
@@ -134,7 +138,7 @@ export function VersionsTab({
 
   const header = canEdit && (
     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: space.md }}>
-      <Button type="primary" icon={<icons.upload size={16} />} onClick={() => setModalOpen(true)}>
+      <Button icon={<icons.upload size={16} />} onClick={() => setModalOpen(true)}>
         Nouvelle version
       </Button>
     </div>
@@ -143,6 +147,8 @@ export function VersionsTab({
   let body;
   if (loading) {
     body = <TabSkeleton rows={6} />;
+  } else if (failed) {
+    body = <LoadFailure compact title="Les versions n’ont pas pu être chargées" onRetry={load} />;
   } else if (rows.length === 0) {
     body = <EmptyState compact icon="document" title="Aucune version enregistrée" />;
   } else {
@@ -177,7 +183,6 @@ export function VersionsTab({
                     onConfirm={() => restore(r)}
                   >
                     <Button
-                      size="small"
                       icon={<icons.reset size={14} />}
                       loading={restoringId === r.documentVersionId}
                       aria-label={`Restaurer la version ${r.versionNumber}`}
@@ -210,16 +215,15 @@ export function VersionsTab({
               )}
               {r.contentHash && (
                 <div style={{ display: 'flex', gap: space.xs, alignItems: 'center' }}>
-                  <Tooltip title={`SHA-256 : ${r.contentHash}`}>
+                  <Tooltip title={`Empreinte du fichier (SHA-256) : ${r.contentHash}`}>
                     <Text code style={{ fontSize: fontSize.xs }}>
                       {shortHash(r.contentHash)}
                     </Text>
                   </Tooltip>
                   <Button
                     type="text"
-                    size="small"
                     icon={<icons.check size={14} />}
-                    aria-label={`Copier l'empreinte SHA-256 de la version ${r.versionNumber}`}
+                    aria-label={`Copier l’empreinte (SHA-256) de la version ${r.versionNumber}`}
                     onClick={() => void copyHash(r.contentHash as string)}
                   />
                 </div>
@@ -230,7 +234,6 @@ export function VersionsTab({
                     <Button
                       key={f.fileId}
                       type="link"
-                      size="small"
                       style={{ paddingInline: 0 }}
                       icon={<icons.view size={14} />}
                       aria-label={`Ouvrir ${f.originalName ?? `le fichier ${f.fileId}`} (version ${r.versionNumber})`}

@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  App,
   Button,
   Col,
   DatePicker,
@@ -29,7 +28,11 @@ import {
 import { filterByLabel, filterByTitle } from '../../lib/filters';
 import { MetaDataFields, type MetaValues } from '../MetaDataFields';
 import { InfoCard } from '../InfoCard';
+import { useNotify } from '../feedback';
+import { FormField } from '../FieldLabel';
+import { LoadFailure } from '../LoadFailure';
 import { TabSkeleton } from './shared';
+import { labelError, saveBlockReason } from './indexationState';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
@@ -59,25 +62,6 @@ function buildTree<T extends { parentId: number | null }>(
   return roots;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <Text
-        type="secondary"
-        style={{
-          display: 'block',
-          marginBottom: space.xs,
-          fontSize: fontSize.sm,
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {label}
-      </Text>
-      {children}
-    </div>
-  );
-}
-
 /**
  * Onglet « Indexation » : réindexation COMPLÈTE d'un document déjà archivé — classement et
  * métadonnées en une seule opération, comme le formulaire `UpdateDocument` du module source.
@@ -94,7 +78,7 @@ export function IndexationTab({
   detail: DocumentDetail;
   onSaved: () => void;
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
 
   const [types, setTypes] = useState<DocumentTypeOption[]>([]);
   const [dossiers, setDossiers] = useState<DossierOption[]>([]);
@@ -120,26 +104,42 @@ export function IndexationTab({
     Object.fromEntries(detail.metadataValues.map((v) => [v.metaDataId, v])),
   );
   const [saving, setSaving] = useState(false);
+  // Échecs de lecture mémorisés : ils ne se lisent jamais « sans champ » ni comme une liste vide,
+  // et l'enregistrement reste fermé tant qu'ils durent (il effacerait des valeurs).
+  const [refsFailed, setRefsFailed] = useState(false);
+  const [fieldsFailed, setFieldsFailed] = useState(false);
+  const [fieldsReload, setFieldsReload] = useState(0);
+  // L'erreur du libellé n'apparaît qu'après une tentative d'envoi.
+  const [submitted, setSubmitted] = useState(false);
 
-  useEffect(() => {
-    void (async () => {
+  const loadRefs = useCallback(async () => {
+    setRefsFailed(false);
+    try {
       const [t, d, p, c] = await Promise.all([
-        lookups.documentTypes().catch(() => [] as DocumentTypeOption[]),
-        lookups.dossiers().catch(() => [] as DossierOption[]),
-        lookups.plans().catch(() => [] as PlanOption[]),
-        lookups.confidentialites().catch(() => [] as ConfidentialiteOption[]),
+        lookups.documentTypes(),
+        lookups.dossiers(),
+        lookups.plans(),
+        lookups.confidentialites(),
       ]);
       setTypes(t);
       setDossiers(d);
       setPlans(p);
       setConfidentialites(c);
+    } catch {
+      setRefsFailed(true);
+    } finally {
       setRefsLoading(false);
-    })();
+    }
   }, []);
+
+  useEffect(() => {
+    void loadRefs();
+  }, [loadRefs]);
 
   // Champs du type SÉLECTIONNÉ — rechargés à chaque changement pour que le formulaire reflète
   // immédiatement ce que le nouveau type attend.
   useEffect(() => {
+    setFieldsFailed(false);
     if (typeId == null) {
       setFields([]);
       return;
@@ -152,7 +152,10 @@ export function IndexationTab({
         if (!cancelled) setFields(f);
       })
       .catch(() => {
-        if (!cancelled) setFields([]);
+        if (!cancelled) {
+          setFields([]);
+          setFieldsFailed(true);
+        }
       })
       .finally(() => {
         if (!cancelled) setFieldsLoading(false);
@@ -160,7 +163,7 @@ export function IndexationTab({
     return () => {
       cancelled = true;
     };
-  }, [typeId]);
+  }, [typeId, fieldsReload]);
 
   const typeOptions = useMemo(
     () => types.map((t) => ({ value: t.documentTypeId, label: t.label })),
@@ -192,11 +195,13 @@ export function IndexationTab({
     [plans],
   );
 
+  const labelErr = labelError(label, submitted);
+  const blockReason = saveBlockReason({ refsFailed, fieldsLoading, fieldsFailed });
+
   const save = async () => {
-    if (!label.trim()) {
-      message.warning('Le libellé est obligatoire.');
-      return;
-    }
+    if (saving || blockReason) return;
+    setSubmitted(true);
+    if (!label.trim()) return;
     setSaving(true);
     try {
       await documentsApi.index(detail.documentId, {
@@ -216,10 +221,10 @@ export function IndexationTab({
       if (confidentialiteId !== detail.confidentialiteId) {
         await documentsApi.setConfidentialite(detail.documentId, confidentialiteId);
       }
-      message.success('Indexation enregistrée.');
+      notify.success('Indexation enregistrée.');
       onSaved();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec de l’enregistrement');
+      notify.error(e, 'L’indexation n’a pas pu être enregistrée.');
     } finally {
       setSaving(false);
     }
@@ -231,18 +236,25 @@ export function IndexationTab({
 
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      {refsFailed && (
+        <LoadFailure
+          compact
+          title="Les listes de choix (types, dossiers, plans, confidentialités) n’ont pas pu être chargées"
+          onRetry={loadRefs}
+        />
+      )}
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
           <InfoCard icon="document" title="Document">
             <Space direction="vertical" size={14} style={{ width: '100%' }}>
-              <Field label="Libellé">
+              <FormField label="Libellé" required error={labelErr}>
                 <Input
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   placeholder="Libellé du document"
                 />
-              </Field>
-              <Field label="Type de document">
+              </FormField>
+              <FormField label="Type de document">
                 <Select
                   style={{ width: '100%' }}
                   value={typeId ?? undefined}
@@ -253,8 +265,8 @@ export function IndexationTab({
                   filterOption={filterByLabel}
                   placeholder="Sélectionner un type"
                 />
-              </Field>
-              <Field label="Enregistré le">
+              </FormField>
+              <FormField label="Enregistré le">
                 <DatePicker
                   style={{ width: '100%' }}
                   value={date}
@@ -262,8 +274,8 @@ export function IndexationTab({
                   format="DD/MM/YYYY"
                   placeholder="JJ/MM/AAAA"
                 />
-              </Field>
-              <Field label="Dossier">
+              </FormField>
+              <FormField label="Dossier">
                 <TreeSelect
                   style={{ width: '100%' }}
                   value={dossierId ?? undefined}
@@ -275,8 +287,8 @@ export function IndexationTab({
                   filterTreeNode={filterByTitle}
                   placeholder="Sélectionner un dossier"
                 />
-              </Field>
-              <Field label="Plan de classement">
+              </FormField>
+              <FormField label="Plan de classement">
                 <TreeSelect
                   style={{ width: '100%' }}
                   value={planId ?? undefined}
@@ -288,8 +300,8 @@ export function IndexationTab({
                   filterTreeNode={filterByTitle}
                   placeholder="Sélectionner un plan"
                 />
-              </Field>
-              <Field label="Confidentialité">
+              </FormField>
+              <FormField label="Confidentialité">
                 <Select
                   style={{ width: '100%' }}
                   value={confidentialiteId ?? undefined}
@@ -300,14 +312,14 @@ export function IndexationTab({
                   filterOption={filterByLabel}
                   placeholder="Sélectionner un niveau"
                 />
-              </Field>
+              </FormField>
             </Space>
           </InfoCard>
         </Col>
         <Col xs={24} lg={12}>
           <InfoCard
             icon="documentType"
-            title="Métadonnée(s)"
+            title="Métadonnées"
             extra={
               typeId != null && (
                 <Text type="secondary" style={{ fontSize: fontSize.xs, fontWeight: 400 }}>
@@ -320,6 +332,12 @@ export function IndexationTab({
               // Squelette et non spinner : changer de type recharge les champs, et une carte qui
               // se vide puis se remplit ferait sauter la colonne de gauche à chaque essai.
               <Skeleton active title={false} paragraph={{ rows: 3 }} />
+            ) : fieldsFailed ? (
+              <LoadFailure
+                compact
+                title="Les champs de ce type n’ont pas pu être chargés"
+                onRetry={() => setFieldsReload((n) => n + 1)}
+              />
             ) : typeId == null ? (
               <Text type="secondary" style={{ fontSize: fontSize.xs }}>
                 Choisissez un type de document pour voir ses champs.
@@ -341,10 +359,24 @@ export function IndexationTab({
         </Col>
       </Row>
 
-      <div style={{ textAlign: 'right' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'flex-end',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: space.md,
+        }}
+      >
+        {blockReason && (
+          <Text type="secondary" style={{ fontSize: fontSize.sm }}>
+            {blockReason}
+          </Text>
+        )}
         <Button
           type="primary"
           loading={saving}
+          disabled={blockReason != null}
           icon={<icons.check size={16} />}
           onClick={() => void save()}
         >

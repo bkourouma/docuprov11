@@ -1,10 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Alert, Button, Col, Row, Space } from 'antd';
+import { Alert, Col, Row, Space } from 'antd';
 import dayjs from 'dayjs';
 import { documentsApi, type DocumentLifeCycleView } from '../../lib/archives';
 import { InfoCard, InfoRow } from '../InfoCard';
+import { LoadFailure } from '../LoadFailure';
 import { SectionTitle, StateTag, TabSkeleton, sectionDivider } from './shared';
 import { space } from '../../theme/tokens';
 
@@ -35,7 +36,6 @@ export function LifeCycleTab({
   documentId: number;
   documentTypeLabel: string | null;
 }) {
-  const { message } = App.useApp();
   const [data, setData] = useState<DocumentLifeCycleView | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -46,14 +46,13 @@ export function LifeCycleTab({
       const d = await documentsApi.lifeCycle(documentId);
       setData(d);
       setFailed(false);
-    } catch (e) {
+    } catch {
       setData(null);
       setFailed(true);
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
     } finally {
       setLoading(false);
     }
-  }, [documentId, message]);
+  }, [documentId]);
 
   useEffect(() => {
     void load();
@@ -65,16 +64,9 @@ export function LifeCycleTab({
 
   if (failed) {
     return (
-      <Alert
-        type="error"
-        showIcon
-        message="Cycle de vie indisponible"
-        description="Les règles de conservation n’ont pas pu être chargées. Ceci ne présage pas de leur paramétrage."
-        action={
-          <Button size="small" onClick={() => void load()}>
-            Réessayer
-          </Button>
-        }
+      <LoadFailure
+        title="Cycle de vie indisponible : les règles de conservation n’ont pas pu être chargées"
+        onRetry={load}
       />
     );
   }
