@@ -1,7 +1,8 @@
 'use client';
 
-import { Alert, Card, Descriptions, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { StateMark, type MarkTone } from '../../components/StateMark';
 import { API_BASE } from '../../lib/api';
 import type { GedConnectorView } from '../../lib/connecteurs';
 import { space as spacing } from '../../theme/tokens';
@@ -17,8 +18,12 @@ import {
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
 
 /** Indicateur oui/non : le sens est porté par le texte, la teinte n'est qu'un renfort. */
-const flag = (on: boolean, yes: string, no: string) =>
-  on ? <Tag color="success">{yes}</Tag> : <Tag>{no}</Tag>;
+const flag = (on: boolean, yes: string, no: string, offTone: MarkTone = 'neutral') =>
+  on ? (
+    <StateMark tone="success">{yes}</StateMark>
+  ) : (
+    <StateMark tone={offTone}>{no}</StateMark>
+  );
 
 /**
  * Panneau « WhatsApp Business » de la page de détail : état, URL du webhook à saisir dans Meta,
@@ -63,13 +68,13 @@ export function WhatsappPanel({ connector }: { connector: GedConnectorView }) {
             children: (
               <>
                 <ConnectorStatusTag status={connector.status} />{' '}
-                {connector.isActive ? <Tag color="success">Actif</Tag> : <Tag>Inactif</Tag>}
+                {flag(connector.isActive, 'Actif', 'Inactif')}
               </>
             ),
           },
           {
             key: 'phoneNumberId',
-            label: 'Phone Number ID',
+            label: 'Identifiant du numéro WhatsApp (Phone Number ID)',
             children: values.phoneNumberId || dash,
           },
           {
@@ -85,11 +90,11 @@ export function WhatsappPanel({ connector }: { connector: GedConnectorView }) {
           {
             key: 'secrets',
             label: 'Secrets',
-            children: flag(connector.hasCredentials, 'Enregistrés', 'Non enregistrés'),
+            children: flag(connector.hasCredentials, 'Enregistrés', 'Non enregistrés', 'warning'),
           },
           {
             key: 'webhook',
-            label: 'URL du webhook',
+            label: 'Adresse de rappel (URL du webhook)',
             span: 'filled' as const,
             children: (
               <>
@@ -116,7 +121,7 @@ export function WhatsappPanel({ connector }: { connector: GedConnectorView }) {
         type="info"
         showIcon
         message="À saisir dans la console Meta"
-        description="Dans la configuration du webhook WhatsApp, collez l’URL ci-dessus et le « Verify token » enregistré dans DocuPro. Le « Secret de l’application » doit aussi être celui de votre application Meta : il sert à vérifier la signature des messages. Ces valeurs ne sont jamais réaffichées ici."
+        description="Dans la console Meta, ouvrez la configuration du webhook WhatsApp : collez l’URL ci-dessus (adresse de rappel) et le jeton de vérification (« Verify token ») enregistré dans DocuPro. Le secret de l’application (« App secret ») doit aussi être celui de votre application Meta : il sert à vérifier la signature des messages. Ces valeurs ne sont jamais réaffichées ici."
       />
       {connector.lastError && (
         <Alert
@@ -142,6 +147,14 @@ export function WhatsappPanel({ connector }: { connector: GedConnectorView }) {
           emptyText: 'Aucun expéditeur autorisé : tous les messages sont refusés.',
         }}
       />
+      {groups.failed && (
+        <Typography.Paragraph type="secondary" role="alert" style={{ margin: `${spacing.sm}px 0 0` }}>
+          Les noms des groupes n’ont pas pu être chargés : leurs numéros sont affichés à la place.{' '}
+          <Button type="link" onClick={groups.reload} style={{ padding: 0, height: 'auto' }}>
+            Réessayer
+          </Button>
+        </Typography.Paragraph>
+      )}
     </Card>
   );
 }

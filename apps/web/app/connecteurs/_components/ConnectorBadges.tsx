@@ -1,9 +1,9 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Tag } from 'antd';
+import { StateMark, type MarkTone } from '../../components/StateMark';
 import { icons } from '../../theme/icons';
-import { fontSize, space as spacing } from '../../theme/tokens';
+import { fontSize } from '../../theme/tokens';
 import {
   GED_SOURCE_CONNECTOR_STATUS_LABELS,
   GED_SOURCE_ITEM_STATE_LABELS,
@@ -14,71 +14,87 @@ import {
 } from '../../lib/connecteurs';
 
 /**
- * Pastilles des connecteurs. Le sens est porté par le TEXTE (jamais par la seule couleur) ; les
- * teintes sont des presets AntD, qui suivent clair/sombre sans valeur figée.
+ * Marques d'état des connecteurs (`StateMark`) : le sens est porté par le libellé et, pour un
+ * problème, par un glyphe (jamais par la seule couleur). Le rouge reste réservé au problème.
  */
-const glyph = (name: 'alert' | 'check' | 'spinner' | 'delete' | 'pending'): ReactNode => {
+const glyph = (name: 'alert' | 'check' | 'delete'): ReactNode => {
   const Glyph = icons[name];
-  return (
-    <Glyph
-      size={fontSize.xs}
-      style={{ verticalAlign: 'text-bottom', marginInlineEnd: spacing.xs }}
-    />
-  );
+  return <Glyph size={fontSize.xs} aria-hidden style={{ flex: 'none' }} />;
 };
 
-const STATUS_COLOR: Record<GedSourceConnectorStatus, string> = {
-  [GedSourceConnectorStatus.Inactif]: 'default',
-  [GedSourceConnectorStatus.Actif]: 'success',
-  [GedSourceConnectorStatus.Erreur]: 'error',
-  [GedSourceConnectorStatus.AutorisationExpiree]: 'warning',
+interface Mark {
+  tone: MarkTone;
+  icon?: 'alert' | 'check' | 'delete';
+}
+
+const STATUS_MARK: Record<GedSourceConnectorStatus, Mark> = {
+  [GedSourceConnectorStatus.Inactif]: { tone: 'neutral' },
+  [GedSourceConnectorStatus.Actif]: { tone: 'success' },
+  [GedSourceConnectorStatus.Erreur]: { tone: 'danger', icon: 'alert' },
+  [GedSourceConnectorStatus.AutorisationExpiree]: { tone: 'warning', icon: 'alert' },
 };
 
 export function ConnectorStatusTag({ status }: { status: GedSourceConnectorStatus }) {
-  const alert =
-    status === GedSourceConnectorStatus.Erreur ||
-    status === GedSourceConnectorStatus.AutorisationExpiree;
+  const m = STATUS_MARK[status];
   return (
-    <Tag color={STATUS_COLOR[status]} icon={alert ? glyph('alert') : undefined}>
+    <StateMark tone={m.tone} icon={m.icon ? glyph(m.icon) : undefined}>
       {GED_SOURCE_CONNECTOR_STATUS_LABELS[status]}
-    </Tag>
+    </StateMark>
   );
 }
 
-const RUN_COLOR: Record<GedSyncRunStatus, string> = {
-  [GedSyncRunStatus.EnCours]: 'processing',
-  [GedSyncRunStatus.Reussie]: 'success',
-  [GedSyncRunStatus.Partielle]: 'warning',
-  [GedSyncRunStatus.Echouee]: 'error',
+const RUN_MARK: Record<GedSyncRunStatus, Mark> = {
+  [GedSyncRunStatus.EnCours]: { tone: 'brand' },
+  [GedSyncRunStatus.Reussie]: { tone: 'success' },
+  [GedSyncRunStatus.Partielle]: { tone: 'warning' },
+  [GedSyncRunStatus.Echouee]: { tone: 'danger', icon: 'alert' },
 };
 
 export function RunStatusTag({ status }: { status: GedSyncRunStatus }) {
-  return <Tag color={RUN_COLOR[status]}>{GED_SYNC_RUN_STATUS_LABELS[status]}</Tag>;
+  const m = RUN_MARK[status];
+  return (
+    <StateMark
+      tone={m.tone}
+      spinning={status === GedSyncRunStatus.EnCours}
+      icon={m.icon ? glyph(m.icon) : undefined}
+    >
+      {GED_SYNC_RUN_STATUS_LABELS[status]}
+    </StateMark>
+  );
 }
 
-const ITEM_COLOR: Record<GedSourceItemState, string> = {
-  [GedSourceItemState.Decouvert]: 'default',
-  [GedSourceItemState.Copie]: 'success',
-  [GedSourceItemState.IndexeEnPlace]: 'blue',
-  [GedSourceItemState.ModifieSource]: 'gold',
-  [GedSourceItemState.SupprimeSource]: 'error',
-  [GedSourceItemState.Erreur]: 'error',
-  [GedSourceItemState.Doublon]: 'purple',
+/**
+ * État « Synchronisation en cours » d'un connecteur (liste et en-tête de la fiche) : même marque
+ * que la passe « En cours », avec une infobulle qui dit ce qui se passe.
+ */
+export function SyncInProgressMark() {
+  return (
+    <StateMark
+      tone="brand"
+      spinning
+      title="Une synchronisation est en cours. L’état se met à jour tout seul."
+    >
+      Synchronisation en cours
+    </StateMark>
+  );
+}
+
+const ITEM_MARK: Record<GedSourceItemState, Mark> = {
+  [GedSourceItemState.Decouvert]: { tone: 'neutral' },
+  [GedSourceItemState.Copie]: { tone: 'success' },
+  [GedSourceItemState.IndexeEnPlace]: { tone: 'info' },
+  [GedSourceItemState.ModifieSource]: { tone: 'warning' },
+  [GedSourceItemState.SupprimeSource]: { tone: 'danger', icon: 'delete' },
+  [GedSourceItemState.Erreur]: { tone: 'danger', icon: 'alert' },
+  [GedSourceItemState.Doublon]: { tone: 'neutral' },
 };
 
-/** « Supprimé à la source » est en teinte pleine avec icône : c'est l'état à ne pas manquer. */
+/** « Supprimé à la source » et « En erreur » portent un glyphe : ce sont les états à ne pas manquer. */
 export function ItemStateTag({ state }: { state: GedSourceItemState }) {
-  const deleted = state === GedSourceItemState.SupprimeSource;
+  const m = ITEM_MARK[state];
   return (
-    <Tag
-      color={ITEM_COLOR[state]}
-      bordered={!deleted}
-      icon={
-        deleted ? glyph('delete') : state === GedSourceItemState.Erreur ? glyph('alert') : undefined
-      }
-      style={deleted ? { fontWeight: 600 } : undefined}
-    >
+    <StateMark tone={m.tone} icon={m.icon ? glyph(m.icon) : undefined}>
       {GED_SOURCE_ITEM_STATE_LABELS[state]}
-    </Tag>
+    </StateMark>
   );
 }
