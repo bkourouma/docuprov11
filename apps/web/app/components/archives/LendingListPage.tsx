@@ -1,15 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Card, Input, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Button, Card, Input, Popconfirm, Space, Table, Typography } from 'antd';
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { SorterResult } from 'antd/es/table/interface';
 import Link from 'next/link';
 import dayjs from 'dayjs';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
+import { StateMark } from '../StateMark';
+import { useNotify } from '../feedback';
+import { ListBody } from './ListBody';
+import { lateLabel } from './delay';
+import { count } from './wording';
 import { icons, type IconName } from '../../theme/icons';
-import { colors } from '../../theme/tokens';
 import {
   lendingsApi,
   type LendingResult,
@@ -19,13 +23,6 @@ import {
 
 const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 const fmtDt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY HH:mm') : '—');
-
-/**
- * Badge plein AA : le fond porte le dérivé FORT de la sémantique (jamais la teinte vive, qui
- * ne passe pas le contraste sous du texte) et AntD pose le blanc via `ant-tag-has-color`.
- * La taille 11 px vient du thème (`Tag.fontSizeSM`) : seule la graisse est à forcer ici.
- */
-const badgeStyle = { fontWeight: 600 } as const;
 
 /**
  * Patron des trois listes de communications : « Documents communiqués » (tous), « Mes documents
@@ -58,9 +55,14 @@ export function LendingListPage({
   hideBeneficiary?: boolean;
   fetch: (query: ListQuery) => Promise<LendingResult>;
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [data, setData] = useState<LendingResult>({ total: 0, page: 1, pageSize: 25, rows: [] });
   const [loading, setLoading] = useState(true);
+  // Au moins une lecture a réussi : avant, squelette ; après un échec, la liste reste affichée.
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Retours en cours (par ligne) : un bouton occupé ne peut pas être confirmé deux fois.
+  const [returning, setReturning] = useState<ReadonlySet<number>>(new Set());
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState<ListQuery>({
     page: 1,
@@ -73,28 +75,41 @@ export function LendingListPage({
     setLoading(true);
     try {
       setData(await fetch(query));
+      setLoaded(true);
+      setLoadFailed(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoadFailed(true);
+      notify.error(e, 'Chargement de la liste impossible.');
     } finally {
       setLoading(false);
     }
     // `fetch` est une méthode d'un objet de module (`lendingsApi.out`…), donc d'identité stable :
     // la citer en dépendance est exact et ne provoque pas de rechargement en boucle.
-  }, [fetch, query, message]);
+  }, [fetch, query, notify]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const doReturn = async (row: LendingRow) => {
+    const id = row.lendingDocumentDetailId;
+    setReturning((s) => new Set(s).add(id));
     try {
-      const r = await lendingsApi.returnDetail(row.lendingDocumentDetailId);
+      const r = await lendingsApi.returnDetail(id);
       await load();
-      message.success(
-        r.lendingClosed ? 'Document retourné — la communication est close' : 'Document retourné',
+      notify.success(
+        r.lendingClosed
+          ? `Document n° ${row.documentId} retourné — la communication est close`
+          : `Document n° ${row.documentId} retourné`,
       );
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Retour impossible');
+      notify.error(e, `Retour du document n° ${row.documentId} impossible.`);
+    } finally {
+      setReturning((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -180,20 +195,21 @@ export function LendingListPage({
       key: 'projectedReturnDate',
       width: 165,
       sorter: true,
-      // Le retard est le SEUL état discriminant de ces listes : lui seul mérite un badge, et
-      // l'icône double le signal pour ne pas le confier à la couleur seule (WCAG 1.4.1).
+      // Le retard est le SEUL état discriminant de ces listes : lui seul est marqué, en toutes
+      // lettres (« retard 3 j ») et avec un glyphe, pour ne pas le confier à la couleur seule
+      // (WCAG 1.4.1). La date reste écrite au-dessus.
       render: (_, r) =>
         r.isOverdue ? (
-          <Tooltip title="Date de retour prévue dépassée">
-            <Tag color={colors.danger} style={badgeStyle}>
-              <icons.alert
-                size={12}
-                strokeWidth={2.4}
-                style={{ verticalAlign: '-2px', marginInlineEnd: 4 }}
-              />
-              {fmt(r.projectedReturnDate)}
-            </Tag>
-          </Tooltip>
+          <Space direction="vertical" size={0}>
+            <span>{fmt(r.projectedReturnDate)}</span>
+            <StateMark
+              tone="danger"
+              icon={<icons.alert size={14} strokeWidth={2.2} aria-hidden />}
+              title="Date de retour prévue dépassée"
+            >
+              {lateLabel(r.projectedReturnDate)}
+            </StateMark>
+          </Space>
         ) : (
           fmt(r.projectedReturnDate)
         ),
@@ -219,19 +235,25 @@ export function LendingListPage({
             key: 'actions',
             width: 120,
             align: 'center',
-            render: (_, r: LendingRow) => (
-              <Popconfirm
-                title="Enregistrer le retour de ce document ?"
-                description="Il réintègre l'archive et redevient communicable."
-                okText="Enregistrer le retour"
-                cancelText="Annuler"
-                onConfirm={() => void doReturn(r)}
-              >
-                <Button size="small" icon={<icons.check size={14} />}>
-                  Retour
-                </Button>
-              </Popconfirm>
-            ),
+            // Épinglée à droite : sur un petit écran, le geste du jour ne défile pas hors de vue.
+            fixed: 'right',
+            render: (_, r: LendingRow) => {
+              const busy = returning.has(r.lendingDocumentDetailId);
+              return (
+                <Popconfirm
+                  title="Enregistrer le retour de ce document ?"
+                  description="Il réintègre l'archive et redevient communicable."
+                  okText="Enregistrer le retour"
+                  cancelText="Annuler"
+                  disabled={busy}
+                  onConfirm={() => void doReturn(r)}
+                >
+                  <Button icon={<icons.check size={14} />} loading={busy} disabled={busy}>
+                    Retour
+                  </Button>
+                </Popconfirm>
+              );
+            },
           },
         ] as TableColumnsType<LendingRow>)
       : []),
@@ -248,9 +270,10 @@ export function LendingListPage({
           </Button>
         }
       />
-      <Card>
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Input.Search
+            aria-label="Rechercher dans la liste"
             allowClear
             style={{ maxWidth: 420 }}
             placeholder="Rechercher un document, un bénéficiaire, un motif…"
@@ -258,35 +281,43 @@ export function LendingListPage({
             onChange={(e) => setSearch(e.target.value)}
             onSearch={(v) => setQuery((q) => ({ ...q, search: v.trim() || undefined, page: 1 }))}
           />
-          <Table<LendingRow>
-            rowKey="lendingDocumentDetailId"
-            dataSource={data.rows}
-            columns={columns}
+          <ListBody
             loading={loading}
-            size={density === 'consultation' ? 'middle' : 'small'}
-            scroll={{ x: 'max-content' }}
-            onChange={onTableChange}
-            locale={{
-              emptyText: (
-                <EmptyState
-                  compact
-                  icon={icon}
-                  title={
-                    canReturn ? 'Aucune communication en cours' : 'Aucune communication terminée'
-                  }
-                />
-              ),
-            }}
-            pagination={{
-              current: data.page,
-              pageSize: data.pageSize,
-              total: data.total,
-              showSizeChanger: true,
-              pageSizeOptions: ['10', '25', '50', '100'],
-              // « document(s) » comme partout ailleurs : une ligne = un document communiqué.
-              showTotal: (t) => `${t} document(s)`,
-            }}
-          />
+            loaded={loaded}
+            failed={loadFailed}
+            onRetry={load}
+            columns={columns.length}
+          >
+            <Table<LendingRow>
+              rowKey="lendingDocumentDetailId"
+              dataSource={data.rows}
+              columns={columns}
+              loading={loading}
+              size={density === 'consultation' ? 'middle' : 'small'}
+              scroll={{ x: 'max-content' }}
+              onChange={onTableChange}
+              locale={{
+                emptyText: (
+                  <EmptyState
+                    compact
+                    icon={icon}
+                    title={
+                      canReturn ? 'Aucune communication en cours' : 'Aucune communication terminée'
+                    }
+                  />
+                ),
+              }}
+              pagination={{
+                current: data.page,
+                pageSize: data.pageSize,
+                total: data.total,
+                showSizeChanger: true,
+                pageSizeOptions: ['10', '25', '50', '100'],
+                // Une ligne = un document communiqué.
+                showTotal: (t) => count(t, 'document', 'documents'),
+              }}
+            />
+          </ListBody>
         </Space>
       </Card>
     </div>

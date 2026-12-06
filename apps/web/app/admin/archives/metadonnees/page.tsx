@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { App, Button, Input, Popconfirm, Select, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
@@ -37,6 +37,7 @@ const EFFET_PLUSIEURS =
  */
 export default function MetaDatasPage() {
   const { message } = App.useApp();
+  const router = useRouter();
   const [rows, setRows] = useState<MetaDataRow[]>([]);
   const [labels, setLabels] = useState('');
   const [dataType, setDataType] = useState<number>(MetaDataType.Texte);
@@ -45,13 +46,18 @@ export default function MetaDatasPage() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Premier chargement (et relance) : tant que la réponse n'est pas là, pas de « vide ».
+  const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       setRows(await metaDatasApi.list());
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
   }, [message]);
 
@@ -135,14 +141,17 @@ export default function MetaDatasPage() {
               l'autre écran de tête. */}
           {r.dataType === MetaDataType.Liste && (
             <Tooltip title="Gérer les valeurs de cette liste">
-              <Link href={`/admin/archives/elements-listes?metaDataId=${r.metaDataId}`}>
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label="Gérer les valeurs de cette liste"
-                  icon={<icons.folderTree size={16} />}
-                />
-              </Link>
+              {/* Un seul arrêt de tabulation : bouton (et non lien enveloppant un bouton). La
+                  navigation reste interne, sans rechargement complet. */}
+              <Button
+                type="text"
+                size="small"
+                aria-label="Gérer les valeurs de cette liste"
+                icon={<icons.folderTree size={16} />}
+                onClick={() =>
+                  router.push(`/admin/archives/elements-listes?metaDataId=${r.metaDataId}`)
+                }
+              />
             </Tooltip>
           )}
           <Popconfirm
@@ -155,8 +164,8 @@ export default function MetaDatasPage() {
           >
             <Button
               type="text"
-              danger
               size="small"
+              className="da-ref-remove"
               aria-label="Désactiver cette métadonnée"
               icon={<icons.delete size={16} />}
             />
@@ -169,6 +178,7 @@ export default function MetaDatasPage() {
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      loading={loading && rows.length === 0}
       onRetry={load}
       icon="document"
       title="Gestion des métadonnées"
@@ -180,6 +190,8 @@ export default function MetaDatasPage() {
               table vers le bas à chaque coche. Le conteneur garde la hauteur d'un bouton `small`
               (controlHeightSM = 28) et se contente d'échanger son contenu. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 28 }}>
+            {/* Icône-corbeille neutre au repos, rouge au survol et au focus (la confirmation reste rouge). */}
+            <style>{`.ant-btn.da-ref-remove:not(:disabled):hover, .ant-btn.da-ref-remove:focus-visible { color: var(--ant-color-error); }`}</style>
             {selected.length > 0 ? (
               <>
                 <Typography.Text type="secondary">

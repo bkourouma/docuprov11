@@ -17,6 +17,14 @@ import { EmptyState } from '../EmptyState';
 import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
 import { loadPdfJs, PDFJS_ASSETS } from './pdfjs';
+import {
+  clampPage,
+  indexHasText,
+  isEditableTarget,
+  resolveViewerKey,
+  searchStatusLabel,
+  type TextIndexState,
+} from './pdf-viewer-logic';
 import './pdf-viewer.css';
 
 /**
@@ -47,6 +55,12 @@ export type PdfViewerProps = {
   empty?: ReactNode;
   /** Ouvre le panneau de vignettes dès l'affichage. */
   defaultThumbnails?: boolean;
+  /**
+   * Appelé quand l’utilisateur clique « Réessayer » après un échec d’ouverture du document.
+   * La visionneuse relance aussi, d’elle-même, la lecture de `src` ; ce rappel sert à
+   * l’appelant dont l’URL doit être régénérée (blob à recharger).
+   */
+  onRetry?: () => void;
   className?: string;
   style?: CSSProperties;
 };
@@ -65,6 +79,7 @@ export function PdfViewer({
   height = '100%',
   empty,
   defaultThumbnails = false,
+  onRetry,
   className,
   style,
 }: PdfViewerProps) {
@@ -91,8 +106,27 @@ export function PdfViewer({
   const [pageItems, setPageItems] = useState<string[][]>([]);
   const [query, setQuery] = useState('');
   const [matchPos, setMatchPos] = useState(0);
+  // Tant que l'extraction n'est pas finie, « aucun résultat » serait un mensonge.
+  const [indexState, setIndexState] = useState<TextIndexState>('extracting');
+  // Relance après un échec d'ouverture : fait rejouer l'effet de chargement.
+  const [attempt, setAttempt] = useState(0);
+  // Saisie du n° de page en cours : validée à Entrée ou à la sortie du champ seulement.
+  const [pageDraft, setPageDraft] = useState<number | null>(null);
+  const pageDraftRef = useRef<number | null>(null);
 
   // ---- Chargement du document ------------------------------------------------------
+
+  // Un autre document repart à zéro : page, rotation et zoom ne se transmettent pas d'un
+  // fichier à l'autre. L'ajustement à la largeur sur mobile est un état initial (cf. plus bas).
+  useEffect(() => {
+    setRotation(0);
+    setScale(1.25);
+    setFit(
+      typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+        ? 'width'
+        : null,
+    );
+  }, [src]);
 
   useEffect(() => {
     if (!src) {
@@ -106,6 +140,7 @@ export function PdfViewer({
     setDocError(null);
     setPageNum(1);
     setPageItems([]);
+    setIndexState('extracting');
 
     void (async () => {
       try {
@@ -138,7 +173,7 @@ export function PdfViewer({
       cancelled = true;
       void task?.destroy();
     };
-  }, [src]);
+  }, [src, attempt]);
 
   // Le document détient un worker : on le libère quand il est remplacé ou démonté.
   useEffect(() => {
@@ -168,15 +203,25 @@ export function PdfViewer({
   useEffect(() => {
     if (!doc) return;
     let cancelled = false;
+    setIndexState('extracting');
     void (async () => {
-      const all: string[][] = [];
-      for (let p = 1; p <= doc.numPages; p += 1) {
-        const page = await doc.getPage(p);
-        const content = await page.getTextContent();
-        if (cancelled) return;
-        all.push(content.items.map((it) => ('str' in it ? it.str : '')));
+      try {
+        const all: string[][] = [];
+        for (let p = 1; p <= doc.numPages; p += 1) {
+          const page = await doc.getPage(p);
+          const content = await page.getTextContent();
+          if (cancelled) return;
+          all.push(content.items.map((it) => ('str' in it ? it.str : '')));
+        }
+        if (!cancelled) {
+          setPageItems(all);
+          setIndexState('ready');
+        }
+      } catch {
+        // Extraction impossible : on n'annonce pas « aucun » pour autant (index vide ⇒ le
+        // compteur dit qu'il n'y a pas de texte à rechercher).
+        if (!cancelled) setIndexState('ready');
       }
-      if (!cancelled) setPageItems(all);
     })();
     return () => {
       cancelled = true;
@@ -250,6 +295,20 @@ export function PdfViewer({
     setPageNum(n);
   }, []);
 
+  const editPageDraft = useCallback((v: number | null) => {
+    pageDraftRef.current = v;
+    setPageDraft(v);
+  }, []);
+
+  /** Valide la saisie du n° de page (Entrée ou sortie du champ) ; l'invalide est abandonnée. */
+  const commitPageDraft = useCallback(() => {
+    const draft = pageDraftRef.current;
+    editPageDraft(null);
+    if (draft === null) return;
+    const n = clampPage(draft, doc?.numPages ?? 0);
+    if (n !== null) goToPage(n);
+  }, [doc, goToPage, editPageDraft]);
+
   // Page courante = la dernière dont le haut est passé au-dessus du tiers haut du viewport.
   useEffect(() => {
     const el = scrollRef.current;
@@ -301,6 +360,14 @@ export function PdfViewer({
   useEffect(() => setMatchPos(0), [query]);
 
   const current = matches[matchPos];
+
+  const statusLabel = searchStatusLabel({
+    query,
+    indexState,
+    hasText: indexHasText(pageItems),
+    total: matches.length,
+    position: matchPos,
+  });
 
   // Amener la page de l'occurrence courante à l'écran (le surlignage précis est ensuite
   // recentré par la page elle-même, une fois rendue).
@@ -363,38 +430,30 @@ export function PdfViewer({
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
-        if (e.key === 'Escape') (target as HTMLInputElement).blur();
+      // Un champ éditable garde ses touches (←/→, Début/Fin servent à y déplacer le curseur).
+      if (isEditableTarget(target)) {
+        if (e.key === 'Escape') {
+          if (pageDraftRef.current !== null) editPageDraft(null);
+          target.blur();
+        }
         return;
       }
-      const total = doc?.numPages ?? 1;
-      if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) {
-        e.preventDefault();
-        zoomStep(1);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '-') {
-        e.preventDefault();
-        zoomStep(-1);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        // Ciblage par ref : les <Select> d'Ant Design embarquent eux aussi un
-        // `input[type=search]` caché, qui serait trouvé en premier par un sélecteur CSS.
-        searchRef.current?.focus();
-      } else if (e.key === 'PageDown' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        goToPage(Math.min(pageNum + 1, total));
-      } else if (e.key === 'PageUp' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        goToPage(Math.max(pageNum - 1, 1));
-      } else if (e.key === 'Home') {
-        e.preventDefault();
-        goToPage(1);
-      } else if (e.key === 'End') {
-        e.preventDefault();
-        goToPage(total);
-      }
+      const cmd = resolveViewerKey(e, { page: pageNum, total: doc?.numPages ?? 1 });
+      if (!cmd) return;
+      e.preventDefault();
+      if (cmd.kind === 'zoom') zoomStep(cmd.dir);
+      // Ciblage par ref : les <Select> d'Ant Design embarquent eux aussi un
+      // `input[type=search]` caché, qui serait trouvé en premier par un sélecteur CSS.
+      else if (cmd.kind === 'search') searchRef.current?.focus();
+      else goToPage(cmd.page);
     },
-    [doc, pageNum, goToPage, zoomStep],
+    [doc, pageNum, goToPage, zoomStep, editPageDraft],
   );
+
+  const retryOpen = useCallback(() => {
+    setAttempt((n) => n + 1);
+    onRetry?.();
+  }, [onRetry]);
 
   // ---- Rendu -----------------------------------------------------------------------
 
@@ -417,7 +476,13 @@ export function PdfViewer({
       ref={rootRef}
       className={`da-pdf ${className ?? ''}`}
       style={{ height: fullscreen ? '100%' : height, ...style }}
-      tabIndex={-1}
+      // Atteignable au clavier (Tab) et focalisée au clic sur le canevas ou la barre : les
+      // raccourcis ←/→, PageUp/PageDown, Début/Fin n'attendent plus un premier clic. L'anneau
+      // de focus vient de la règle globale `:focus-visible` (globals.css), jamais au clic souris.
+      tabIndex={0}
+      role="group"
+      aria-label="Visionneuse de document"
+      aria-keyshortcuts="ArrowLeft ArrowRight PageUp PageDown Home End Control+F"
       onKeyDown={onKeyDown}
     >
       <div className="da-pdf__toolbar">
@@ -457,11 +522,13 @@ export function PdfViewer({
             size="small"
             min={1}
             max={Math.max(total, 1)}
-            value={pageNum}
+            value={pageDraft ?? pageNum}
             controls={false}
             aria-label="Numéro de page"
             style={{ width: 56 }}
-            onChange={(v) => typeof v === 'number' && goToPage(v)}
+            onChange={(v) => editPageDraft(typeof v === 'number' ? v : null)}
+            onPressEnter={commitPageDraft}
+            onBlur={commitPageDraft}
           />
           <Typography.Text type="secondary">/ {total || '—'}</Typography.Text>
         </Space>
@@ -538,16 +605,22 @@ export function PdfViewer({
             onChange={(e) => setQuery(e.target.value)}
             onPressEnter={(e) => stepMatch(e.shiftKey ? -1 : 1)}
           />
-          {query.trim() !== '' && (
+          {statusLabel !== null && (
             <>
               <Typography.Text
                 type="secondary"
                 // `aria-live` : le décompte est la seule restitution du résultat de la
                 // recherche pour un lecteur d'écran, la frappe ne déplaçant pas le focus.
                 aria-live="polite"
-                style={{ whiteSpace: 'nowrap', fontSize: fontSize.xs }}
+                style={{
+                  // Les messages d'état (extraction, PDF numérisé) sont des phrases : elles
+                  // se replient au lieu de déborder de la barre.
+                  whiteSpace: matches.length > 0 ? 'nowrap' : 'normal',
+                  maxWidth: 240,
+                  fontSize: fontSize.xs,
+                }}
               >
-                {matches.length === 0 ? 'aucun' : `${matchPos + 1} / ${matches.length}`}
+                {statusLabel}
               </Typography.Text>
               <Space.Compact size="small">
                 <Button
@@ -606,6 +679,7 @@ export function PdfViewer({
                 key={i + 1}
                 doc={doc}
                 pageNumber={i + 1}
+                total={total}
                 active={pageNum === i + 1}
                 onSelect={goToPage}
               />
@@ -620,13 +694,18 @@ export function PdfViewer({
                 <EmptyState
                   compact
                   icon="alert"
-                  title="Document illisible"
+                  title="Le document n’a pas pu être ouvert"
                   action={
-                    src ? (
-                      <Button size="small" onClick={download}>
-                        Télécharger le fichier
+                    <Space size={8} wrap style={{ justifyContent: 'center' }}>
+                      <Button size="small" type="primary" onClick={retryOpen}>
+                        Réessayer
                       </Button>
-                    ) : undefined
+                      {src && (
+                        <Button size="small" onClick={download}>
+                          Télécharger le fichier
+                        </Button>
+                      )}
+                    </Space>
                   }
                 />
               ) : (
@@ -856,11 +935,13 @@ function PdfPageView({
 function PdfThumb({
   doc,
   pageNumber,
+  total,
   active,
   onSelect,
 }: {
   doc: PDFDocumentProxy;
   pageNumber: number;
+  total: number;
   active: boolean;
   onSelect: (n: number) => void;
 }) {
@@ -894,6 +975,8 @@ function PdfThumb({
       type="button"
       className="da-pdf__thumb"
       data-active={active}
+      aria-label={`Page ${pageNumber} sur ${total}`}
+      aria-current={active ? 'page' : undefined}
       onClick={() => onSelect(pageNumber)}
     >
       <canvas ref={canvasRef} />

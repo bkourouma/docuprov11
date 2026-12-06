@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Alert,
-  App,
   Button,
   Card,
   Col,
@@ -13,7 +12,6 @@ import {
   Select,
   Space,
   Table,
-  Tag,
   Typography,
   TreeSelect,
 } from 'antd';
@@ -21,6 +19,10 @@ import type { TableColumnsType } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
+import { LoadFailure } from '../../components/LoadFailure';
+import { TableSkeleton } from '../../components/skeletons';
+import { useNotify } from '../../components/feedback';
+import { count } from '../../components/archives/wording';
 import { NewItemField } from '../../components/RefLayout';
 import type { TreeOption } from '../../components/editable';
 import { icons } from '../../theme/icons';
@@ -61,7 +63,7 @@ function dossierTree(rows: DossierOption[]): TreeOption[] {
  * proposait tout le dossier, ce qui laissait créer deux prêts concurrents sur la même pièce.
  */
 export default function CommuniquerPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const router = useRouter();
 
   const [dossiers, setDossiers] = useState<DossierOption[]>([]);
@@ -77,24 +79,36 @@ export default function CommuniquerPage() {
   const [projectedReturnDate, setProjectedReturnDate] = useState<Dayjs>(dayjs().add(15, 'day'));
 
   const [loadingDocs, setLoadingDocs] = useState(false);
+  // Échec de lecture des documents du dossier : jamais dit « aucun document communicable ».
+  const [docsFailed, setDocsFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Listes de choix (dossiers, motifs, bénéficiaires) : un échec laisserait trois champs vides.
+  const [lookupsLoading, setLookupsLoading] = useState(true);
+  const [lookupsFailed, setLookupsFailed] = useState(false);
+
+  const loadLookups = useCallback(async () => {
+    setLookupsLoading(true);
+    try {
+      const [d, m, a] = await Promise.all([
+        lookups.dossiers(),
+        lendingMotivesApi.list(),
+        lookups.actors(),
+      ]);
+      setDossiers(d);
+      setMotives(m);
+      setActors(a);
+      setLookupsFailed(false);
+    } catch (e) {
+      setLookupsFailed(true);
+      notify.error(e, 'Chargement des listes de choix impossible.');
+    } finally {
+      setLookupsLoading(false);
+    }
+  }, [notify]);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const [d, m, a] = await Promise.all([
-          lookups.dossiers(),
-          lendingMotivesApi.list(),
-          lookups.actors(),
-        ]);
-        setDossiers(d);
-        setMotives(m);
-        setActors(a);
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : 'Erreur de chargement');
-      }
-    })();
-  }, [message]);
+    void loadLookups();
+  }, [loadLookups]);
 
   /** Changer de dossier recharge la liste et remet la sélection à zéro (§3 du source). */
   const loadDocuments = useCallback(
@@ -103,20 +117,23 @@ export default function CommuniquerPage() {
       setDocumentIds([]);
       try {
         setDocuments(await lendingsApi.lendableDocuments(id));
+        setDocsFailed(false);
       } catch (e) {
-        message.error(e instanceof Error ? e.message : 'Chargement des documents impossible');
+        notify.error(e, 'Chargement des documents du dossier impossible.');
+        setDocsFailed(true);
         setDocuments([]);
       } finally {
         setLoadingDocs(false);
       }
     },
-    [message],
+    [notify],
   );
 
   const onDossierChange = (v: number | null) => {
     setDossierId(v);
     setDocuments([]);
     setDocumentIds([]);
+    setDocsFailed(false);
     if (v != null) void loadDocuments(v);
   };
 
@@ -158,21 +175,22 @@ export default function CommuniquerPage() {
     if (problems.length || userGroupId == null || lendingMotiveId == null) return;
     setSaving(true);
     try {
-      await lendingsApi.create({
+      const created = await lendingsApi.create({
         documentIds,
         userGroupId,
         lendingMotiveId,
         startDate: startDate.format('YYYY-MM-DD'),
         projectedReturnDate: projectedReturnDate.format('YYYY-MM-DD'),
       });
-      message.success(
-        documentIds.length > 1
-          ? `${documentIds.length} documents communiqués`
-          : 'Document communiqué',
+      const beneficiary = actorOptions.find((a) => a.value === userGroupId)?.label;
+      notify.success(
+        `${count(documentIds.length, 'document communiqué', 'documents communiqués')}${
+          beneficiary ? ` à ${beneficiary}` : ''
+        } — communication n° ${created.lendingDocumentId}`,
       );
       router.push('/archives/documents-communiques');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Communication impossible');
+      notify.error(e, 'Communication impossible.');
       // Le serveur refuse notamment les documents entre-temps prêtés par quelqu'un d'autre :
       // on rafraîchit la liste pour que l'écran cesse de proposer ce qui n'est plus disponible.
       if (dossierId != null) void loadDocuments(dossierId);
@@ -202,7 +220,7 @@ export default function CommuniquerPage() {
       title: 'Type',
       key: 'documentTypeName',
       width: 180,
-      render: (_, r) => (r.documentTypeName ? <Tag>{r.documentTypeName}</Tag> : dash),
+      render: (_, r) => r.documentTypeName ?? dash,
     },
     {
       title: 'Date',
@@ -216,9 +234,21 @@ export default function CommuniquerPage() {
     <div>
       <PageHeader icon="send" title="Communiquer un document" />
 
+      {lookupsFailed && (
+        <LoadFailure
+          variant="inline"
+          title="Les listes de choix (dossiers, motifs, bénéficiaires) n’ont pas pu être chargées."
+          onRetry={loadLookups}
+        />
+      )}
+
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={15}>
-          <Card title="Documents du dossier">
+          <Card
+            title="Documents du dossier"
+            className="da-flush-card"
+            styles={{ body: { padding: 0 } }}
+          >
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
               <NewItemField label="Dossier" required>
                 <TreeSelect
@@ -231,10 +261,22 @@ export default function CommuniquerPage() {
                   allowClear
                   treeNodeFilterProp="title"
                   placeholder="Sélectionner un dossier"
+                  loading={lookupsLoading}
+                  notFoundContent={
+                    lookupsFailed ? 'Liste non chargée — utilisez « Réessayer »' : undefined
+                  }
                 />
               </NewItemField>
               {dossierId == null ? (
                 <EmptyState icon="dossier" title="Choisissez un dossier" />
+              ) : loadingDocs && documents.length === 0 ? (
+                <TableSkeleton columns={3} label="Chargement des documents du dossier…" />
+              ) : docsFailed ? (
+                <LoadFailure
+                  compact
+                  title="Les documents du dossier n’ont pas pu être chargés"
+                  onRetry={() => loadDocuments(dossierId)}
+                />
               ) : (
                 <Table<LendableDocument>
                   rowKey="documentId"
@@ -261,7 +303,7 @@ export default function CommuniquerPage() {
                   pagination={{
                     pageSize: 10,
                     showSizeChanger: true,
-                    showTotal: (t) => `${t} document(s) communicable(s)`,
+                    showTotal: (t) => count(t, 'document communicable', 'documents communicables'),
                   }}
                 />
               )}
@@ -278,6 +320,7 @@ export default function CommuniquerPage() {
                   value={userGroupId ?? undefined}
                   onChange={(v) => setUserGroupId((v as number) ?? null)}
                   options={actorOptions}
+                  loading={lookupsLoading}
                   showSearch
                   optionFilterProp="label"
                   placeholder="À qui le document est-il remis ?"
@@ -289,10 +332,15 @@ export default function CommuniquerPage() {
                   value={lendingMotiveId ?? undefined}
                   onChange={(v) => setLendingMotiveId((v as number) ?? null)}
                   options={motiveOptions}
+                  loading={lookupsLoading}
                   showSearch
                   optionFilterProp="label"
                   placeholder="Pourquoi ce document sort-il ?"
-                  notFoundContent="Aucun motif — paramétrez-en dans « Motifs de prêt »"
+                  notFoundContent={
+                    lookupsFailed
+                      ? 'Liste non chargée — utilisez « Réessayer »'
+                      : 'Aucun motif — paramétrez-en dans « Motifs de prêt »'
+                  }
                 />
               </NewItemField>
               <NewItemField label="Date de début" required>
@@ -326,7 +374,7 @@ export default function CommuniquerPage() {
                 <Alert
                   type="success"
                   showIcon
-                  message={`Prêt à communiquer — ${documentIds.length} document(s) sélectionné(s)`}
+                  message={`Prêt à communiquer — ${count(documentIds.length, 'document sélectionné', 'documents sélectionnés')}`}
                 />
               )}
 
@@ -335,11 +383,24 @@ export default function CommuniquerPage() {
                 block
                 loading={saving}
                 disabled={problems.length > 0}
+                aria-describedby={problems.length > 0 ? 'communiquer-manque' : undefined}
                 icon={<icons.send size={16} />}
                 onClick={() => void submit()}
               >
                 Communiquer
               </Button>
+              {/* Pourquoi le bouton est grisé : le premier élément manquant, dit en toutes lettres
+                  (un bouton désactivé ne reçoit ni survol ni focus, une infobulle n'y serait pas lue). */}
+              {problems.length > 0 && (
+                <Typography.Text
+                  id="communiquer-manque"
+                  type="secondary"
+                  style={{ fontSize: fontSize.xs }}
+                >
+                  Pour communiquer : {problems[0]!.charAt(0).toLowerCase()}
+                  {problems[0]!.slice(1)}.
+                </Typography.Text>
+              )}
             </Space>
           </Card>
         </Col>

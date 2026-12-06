@@ -16,6 +16,10 @@ import { icons } from '../../theme/icons';
 const EFFET_SUPPRESSION =
   'Les sous-dossiers partent avec lui. Les documents déjà rangés restent lisibles, mais le dossier ne sera plus proposé au classement.';
 
+/** Corbeille neutre au repos : la couleur d'erreur ne sert qu'au survol et au focus clavier. */
+const CORBEILLE_NEUTRE =
+  '.da-ref-corbeille.ant-btn.ant-btn-text:hover,.da-ref-corbeille.ant-btn.ant-btn-text:focus-visible{color:var(--ant-color-error)}';
+
 // Un dossier ne porte plus ni localisation ni catégorie : les deux champs ont été retirés de
 // l'écran ET de la base (migration 20260731160000_drop_dossier_location_category). La
 // localisation reste une propriété du DOCUMENT, pas du dossier.
@@ -67,17 +71,21 @@ export default function DossiersPage() {
   const [busy, setBusy] = useState(false);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
-  // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
+  // Premier chargement (squelette, jamais « vide ») et échec de lecture (« Réessayer ») : cf. RefLayout.
+  const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       const d = await apiJson<Dossier[]>('/referentials/dossiers');
       setRows(d);
       setExpandedKeys(d.map((r) => r.dossierId)); // org-chart view: fully expanded
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
   }, [message]);
 
@@ -136,15 +144,15 @@ export default function DossiersPage() {
     try {
       await apiJson(`/referentials/dossiers/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Dossier supprimé');
+      message.success('Dossier désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
     }
   };
 
   const columns: TableColumnsType<DossierNode> = [
     {
-      title: "Nom de l'élément",
+      title: "Nom de l’élément",
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -170,28 +178,35 @@ export default function DossiersPage() {
       width: 56,
       align: 'center',
       render: (_, r) => (
-        <Popconfirm
-          title="Supprimer ce dossier et ses sous-dossiers ?"
-          description={EFFET_SUPPRESSION}
-          okText="Supprimer"
-          okButtonProps={{ danger: true }}
-          cancelText="Annuler"
-          onConfirm={() => void remove(r.dossierId)}
-        >
-          <Button
-            type="text"
-            danger
-            size="small"
-            aria-label="Supprimer ce dossier"
-            icon={<icons.delete size={16} />}
-          />
-        </Popconfirm>
+        <>
+          {/* Corbeille neutre au repos ; le rouge n'apparaît qu'au survol ou au focus clavier. */}
+          <style href="da-ref-corbeille" precedence="default">
+            {CORBEILLE_NEUTRE}
+          </style>
+          <Popconfirm
+            title="Désactiver ce dossier et ses sous-dossiers ?"
+            description={EFFET_SUPPRESSION}
+            okText="Désactiver"
+            okButtonProps={{ danger: true }}
+            cancelText="Annuler"
+            onConfirm={() => void remove(r.dossierId)}
+          >
+            <Button
+              type="text"
+              className="da-ref-corbeille"
+              size="small"
+              aria-label="Désactiver ce dossier"
+              icon={<icons.delete size={16} />}
+            />
+          </Popconfirm>
+        </>
       ),
     },
   ];
 
   return (
     <RefLayout
+      loading={loading && rows.length === 0}
       loadFailed={loadFailed && rows.length === 0}
       onRetry={load}
       icon="dossier"
@@ -224,7 +239,7 @@ export default function DossiersPage() {
             pageSizeOptions: ['10', '20', '50', '100'],
             // La pagination porte sur les RACINES : l'arbre étant déplié, « 10 » peut couvrir
             // beaucoup plus de lignes à l'écran — le compteur le dit plutôt que de le masquer.
-            showTotal: (total) => `${total} racine(s)`,
+            showTotal: (total) => `${total} racine${total > 1 ? 's' : ''}`,
           }}
           expandable={{
             expandedRowKeys: expandedKeys,
@@ -236,7 +251,7 @@ export default function DossiersPage() {
         // Ordre Nom → Code → Parent, identique aux deux autres arbres (plan de classement,
         // géolocalisation) : l'identité de l'élément d'abord, son emplacement ensuite.
         <NewItemForm>
-          <NewItemField label="Nom de l'élément" required>
+          <NewItemField label="Nom de l’élément" required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
