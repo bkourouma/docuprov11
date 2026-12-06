@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { App, Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, Input, Space, Table, Typography } from 'antd';
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { SorterResult } from 'antd/es/table/interface';
 import dayjs from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
+import { useNotify } from '../../components/feedback';
+import { ListBody } from '../../components/archives/ListBody';
+import { count } from '../../components/archives/wording';
 import { icons } from '../../theme/icons';
 import { complianceApi, type ComplianceResult, type ComplianceRow } from '../../lib/archives';
 
@@ -22,7 +25,7 @@ const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '�
  * ce qu'il reste à faire de chaque document.
  */
 export default function DocumentsEpuresPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const router = useRouter();
   const [data, setData] = useState<ComplianceResult>({
     total: 0,
@@ -32,6 +35,9 @@ export default function DocumentsEpuresPage() {
     rows: [],
   });
   const [loading, setLoading] = useState(true);
+  // Au moins une lecture a réussi : avant, squelette ; un échec n'est jamais dit « aucun document ».
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState({
     page: 1,
@@ -45,12 +51,15 @@ export default function DocumentsEpuresPage() {
     setLoading(true);
     try {
       setData(await complianceApi.purged(query));
+      setLoaded(true);
+      setLoadFailed(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoadFailed(true);
+      notify.error(e, 'Chargement de la liste impossible.');
     } finally {
       setLoading(false);
     }
-  }, [query, message]);
+  }, [query, notify]);
 
   useEffect(() => {
     void load();
@@ -96,7 +105,7 @@ export default function DocumentsEpuresPage() {
       key: 'documentType',
       width: 160,
       sorter: true,
-      render: (_, r) => (r.documentTypeName ? <Tag>{r.documentTypeName}</Tag> : dash),
+      render: (_, r) => r.documentTypeName ?? dash,
     },
     { title: 'Dossier', key: 'dossier', width: 170, render: (_, r) => r.dossierName ?? dash },
     {
@@ -132,9 +141,10 @@ export default function DocumentsEpuresPage() {
         }
       />
 
-      <Card>
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Input.Search
+            aria-label="Rechercher un document épuré"
             allowClear
             style={{ maxWidth: 420 }}
             placeholder="Rechercher un document, un n° de pièce, un type…"
@@ -142,41 +152,49 @@ export default function DocumentsEpuresPage() {
             onChange={(e) => setSearch(e.target.value)}
             onSearch={(v) => setQuery((q) => ({ ...q, search: v.trim() || undefined, page: 1 }))}
           />
-          <Table<ComplianceRow>
-            rowKey="documentId"
-            dataSource={data.rows}
-            columns={columns}
+          <ListBody
             loading={loading}
-            // Registre de consultation, faible volumétrie : densité aérée (cf. plan §5.3).
-            size="middle"
-            scroll={{ x: 'max-content' }}
-            onChange={onTableChange}
-            locale={{
-              emptyText: (
-                <EmptyState
-                  compact
-                  icon="delete"
-                  title="Aucun document épuré à ce jour"
-                  action={
-                    <Button
-                      icon={<icons.arrowRight size={16} />}
-                      onClick={() => router.push('/archives/dua-expirees')}
-                    >
-                      Voir les DUA expirés
-                    </Button>
-                  }
-                />
-              ),
-            }}
-            pagination={{
-              current: data.page,
-              pageSize: data.pageSize,
-              total: data.total,
-              showSizeChanger: true,
-              pageSizeOptions: ['10', '25', '50', '100'],
-              showTotal: (t) => `${t} document(s)`,
-            }}
-          />
+            loaded={loaded}
+            failed={loadFailed}
+            onRetry={load}
+            columns={columns.length}
+          >
+            <Table<ComplianceRow>
+              rowKey="documentId"
+              dataSource={data.rows}
+              columns={columns}
+              loading={loading}
+              // Registre de consultation, faible volumétrie : densité aérée (cf. plan §5.3).
+              size="middle"
+              scroll={{ x: 'max-content' }}
+              onChange={onTableChange}
+              locale={{
+                emptyText: (
+                  <EmptyState
+                    compact
+                    icon="delete"
+                    title="Aucun document épuré à ce jour"
+                    action={
+                      <Button
+                        icon={<icons.arrowRight size={16} />}
+                        onClick={() => router.push('/archives/dua-expirees')}
+                      >
+                        Voir les DUA expirés
+                      </Button>
+                    }
+                  />
+                ),
+              }}
+              pagination={{
+                current: data.page,
+                pageSize: data.pageSize,
+                total: data.total,
+                showSizeChanger: true,
+                pageSizeOptions: ['10', '25', '50', '100'],
+                showTotal: (t) => count(t, 'document', 'documents'),
+              }}
+            />
+          </ListBody>
         </Space>
       </Card>
     </div>

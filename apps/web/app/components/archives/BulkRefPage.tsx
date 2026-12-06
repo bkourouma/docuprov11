@@ -104,13 +104,18 @@ export function BulkRefPage<T>({
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Premier chargement (et relance) : tant que la réponse n'est pas là, pas de « vide ».
+  const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       setRows(await api.list());
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
     // `api` est un objet de module (une constante), son identité ne change pas d'un rendu à
     // l'autre : le citer en dépendance est exact et ne relance rien.
@@ -197,8 +202,8 @@ export function BulkRefPage<T>({
         >
           <Button
             type="text"
-            danger
             size="small"
+            className="da-ref-remove"
             aria-label={`Désactiver ${itemSingular}`}
             icon={<icons.delete size={16} />}
           />
@@ -210,6 +215,7 @@ export function BulkRefPage<T>({
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      loading={loading && rows.length === 0}
       onRetry={load}
       icon={icon}
       title={title}
@@ -222,6 +228,8 @@ export function BulkRefPage<T>({
               hauteur (celle d'un bouton `small`, controlHeightSM = 28) et se contente
               d'échanger son contenu ; au repos il porte l'affordance de la sélection. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 28 }}>
+            {/* Icône-corbeille neutre au repos, rouge au survol et au focus (la confirmation reste rouge). */}
+            <style>{`.ant-btn.da-ref-remove:not(:disabled):hover, .ant-btn.da-ref-remove:focus-visible { color: var(--ant-color-error); }`}</style>
             {selected.length > 0 ? (
               <>
                 <Typography.Text type="secondary">{selected.length} sélectionné(s)</Typography.Text>
