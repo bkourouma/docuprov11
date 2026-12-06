@@ -1,9 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Collapse, Drawer, Grid } from 'antd';
+import { Alert, App, Button, Card, Collapse, Drawer, Grid } from 'antd';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   WfDefinitionStatus,
@@ -71,6 +70,8 @@ import {
 import { mergeIssues, summarizeIssues, validateLive } from '../../../_lib/graph-issues';
 import { useWorkflowAccess } from '../../../_lib/useWorkflowAccess';
 import { AccessDenied } from '../../../instances/_components/AccessDenied';
+import { AccessCheckFailed } from '../../../_components/AccessCheckFailed';
+import { LoadFailure } from '../../../../components/LoadFailure';
 import { AuthoringBanner } from '../authoring/AuthoringBanner';
 import { IssuesPanel } from '../canvas/IssuesPanel';
 import { StepOutline } from '../canvas/StepOutline';
@@ -142,7 +143,7 @@ export function EditorView() {
   const definitionId = parseDefinitionId(params?.definitionId);
   const router = useRouter();
   const { message, modal } = App.useApp();
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const bp = Grid.useBreakpoint();
   const isDesktop = Boolean(bp.lg);
   const isMobile = !bp.md;
@@ -791,6 +792,15 @@ export function EditorView() {
   }, [focusTick, isDesktop]);
 
   // ----- Rendu -----
+  // Une panne de lecture du profil n’est pas un refus : elle passe avant tout « Accès refusé ».
+  if (accessError != null) {
+    return (
+      <div>
+        <PageHeader title="Conception du workflow" icon="tune" />
+        <AccessCheckFailed onRetry={retryAccess} />
+      </div>
+    );
+  }
   if (access === null) {
     return (
       <div>
@@ -820,11 +830,9 @@ export function EditorView() {
                 : 'Ce workflow est introuvable ou n’est plus accessible.'
             }
             action={
-              <Link href="/workflows/conception">
-                <Button type="primary" tabIndex={-1}>
-                  Retour à la liste des workflows
-                </Button>
-              </Link>
+              <Button type="primary" href="/workflows/conception">
+                Retour à la liste des workflows
+              </Button>
             }
           />
         </div>
@@ -835,16 +843,9 @@ export function EditorView() {
     return (
       <div>
         <PageHeader title="Conception du workflow" icon="tune" />
-        <Alert
-          type="error"
-          showIcon
-          message={load.message}
-          action={
-            <Button size="small" onClick={() => void loadAll()}>
-              Réessayer
-            </Button>
-          }
-        />
+        <Card>
+          <LoadFailure title={load.message} onRetry={loadAll} />
+        </Card>
       </div>
     );
   }

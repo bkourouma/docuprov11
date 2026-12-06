@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Tag } from 'antd';
+import { StateMark } from '../../../../components/StateMark';
 import type { WfTriggerDto } from '@archivage/types';
 import { workflowsApi } from '../../../../lib/workflows-api';
 import { formatDateTime } from '../../../_lib/format';
@@ -25,7 +25,7 @@ export function TriggersView({ triggers }: { triggers: WfTriggerDto[] | null | u
           <li key={t.wfTriggerId} className="wfp-trigger">
             <div className="wfp-trigger-head">
               <strong>{t.name}</strong>
-              <Tag>{t.isActive ? 'Actif' : 'Inactif'}</Tag>
+              <StateMark tone={t.isActive ? 'success' : 'neutral'}>{t.isActive ? 'Actif' : 'Inactif'}</StateMark>
             </div>
             <div className="wfp-hint">Événement : {t.eventType}</div>
             <div className="wfp-hint">

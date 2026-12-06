@@ -1,7 +1,9 @@
 'use client';
 
-import { Alert, Button, Tag } from 'antd';
+import { Alert, Button } from 'antd';
 import type { WfEvalCaseDto, WfEvalSetDto } from '@archivage/types';
+import { LoadFailure } from '../../../../components/LoadFailure';
+import { StateMark } from '../../../../components/StateMark';
 import { EVAL_MAX_ACTIVE_CASES, canAddCase } from '../../../_lib/eval-logic';
 import { activeCaseCount } from './evaluation-view-logic';
 
@@ -71,20 +73,7 @@ export function EvalCasesPanel(props: EvalCasesPanelProps) {
           : `${active} cas actif${active > 1 ? 's' : ''} sur ${EVAL_MAX_ACTIVE_CASES}.${canAdd ? '' : ' Limite atteinte : désactivez un cas pour en ajouter un autre.'}`}
       </p>
 
-      {error && (
-        <Alert
-          type="error"
-          showIcon
-          role="alert"
-          message={error}
-          style={{ marginBottom: 12 }}
-          action={
-            <Button size="small" onClick={props.onRetry}>
-              Réessayer
-            </Button>
-          }
-        />
-      )}
+      {error && <LoadFailure variant="inline" title={error} onRetry={props.onRetry} />}
       {actionError && <Alert type="error" showIcon role="alert" message={actionError} style={{ marginBottom: 12 }} />}
 
       {cases !== null && cases.length === 0 && !error ? (
@@ -110,7 +99,7 @@ export function EvalCasesPanel(props: EvalCasesPanelProps) {
                     </th>
                     <td>{c.weight}</td>
                     <td>
-                      <Tag>{c.isActive ? 'Actif' : 'Inactif'}</Tag>
+                      <StateMark tone={c.isActive ? 'success' : 'neutral'}>{c.isActive ? 'Actif' : 'Inactif'}</StateMark>
                     </td>
                     <td>{actions(c)}</td>
                   </tr>
@@ -124,7 +113,7 @@ export function EvalCasesPanel(props: EvalCasesPanelProps) {
               <li key={c.wfEvalCaseId} className="wf-card wfev-card">
                 <div className="wfev-card-head">
                   <h3 className="wfev-h3 wfev-text">{c.label}</h3>
-                  <Tag>{c.isActive ? 'Actif' : 'Inactif'}</Tag>
+                  <StateMark tone={c.isActive ? 'success' : 'neutral'}>{c.isActive ? 'Actif' : 'Inactif'}</StateMark>
                 </div>
                 <p className="wf-muted">Poids : {c.weight}</p>
                 {actions(c)}

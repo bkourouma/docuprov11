@@ -1,12 +1,12 @@
 'use client';
 
-import { Tag } from 'antd';
 import type { WfEvalRunDto } from '@archivage/types';
+import { StateMark, type MarkTone } from '../../../../components/StateMark';
 import { formatDateTime } from '../../../_lib/format';
 import { evalRunVerdict, formatAccuracy, perCaseResults, type VerdictTone } from '../../../_lib/eval-logic';
 import { formatCost } from './evaluation-view-logic';
 
-const TONE_COLOR: Record<VerdictTone, string> = { success: 'success', error: 'error', info: 'processing', warning: 'warning' };
+const VERDICT_TONE: Record<VerdictTone, MarkTone> = { success: 'success', error: 'danger', info: 'brand', warning: 'warning' };
 
 export interface RunsListProps {
   runs: readonly WfEvalRunDto[];
@@ -41,7 +41,9 @@ function Verdict({ run }: { run: WfEvalRunDto }) {
   const v = evalRunVerdict(run);
   return (
     <div>
-      <Tag color={TONE_COLOR[v.tone]}>{v.label}</Tag>
+      <StateMark tone={VERDICT_TONE[v.tone]} spinning={v.tone === 'info'}>
+        {v.label}
+      </StateMark>
       <span className="wfev-text wfev-verdict-detail">{v.detail}</span>
     </div>
   );

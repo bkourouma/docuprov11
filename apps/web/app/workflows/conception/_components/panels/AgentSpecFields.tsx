@@ -1,7 +1,8 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { Alert, Collapse, Input, InputNumber, Radio, Select, Slider, Tag } from 'antd';
+import { Alert, Collapse, Input, InputNumber, Radio, Select, Slider } from 'antd';
+import { StateMark } from '../../../../components/StateMark';
 import {
   WF_KEY_PATTERN,
   WF_TOOL_SIDE_EFFECT_LABELS,
@@ -77,7 +78,7 @@ export function AgentSpecFields({
     <fieldset className="wfp-section" aria-disabled={readOnly || undefined} disabled={readOnly}>
       <legend className="wfp-legend">Agent</legend>
 
-      <PanelField label="Objectif de l'agent">
+      <PanelField label="Objectif de l’agent">
         {({ controlId, describedBy }) => (
           <Input.TextArea
             id={controlId}
@@ -88,7 +89,7 @@ export function AgentSpecFields({
             value={spec.objective}
             disabled={readOnly}
             status={spec.objective.trim() === '' ? 'error' : undefined}
-            placeholder="Décrivez ce que l'agent doit accomplir."
+            placeholder="Décrivez ce que l’agent doit accomplir."
             onChange={(e) => onChange({ ...spec, objective: e.target.value })}
           />
         )}
@@ -97,7 +98,7 @@ export function AgentSpecFields({
       {tools === null ? (
         <PanelField
           label="Outils autorisés"
-          hint="Le catalogue d'outils n'est pas encore disponible : saisissez les clés d'outil."
+          hint="Le catalogue d’outils n’est pas encore disponible : saisissez les clés d’outil."
           error={toolError}
         >
           {({ controlId, describedBy }) => (
@@ -110,7 +111,7 @@ export function AgentSpecFields({
               open={false}
               value={spec.tools}
               disabled={readOnly}
-              placeholder="Clé d'outil puis Entrée"
+              placeholder="Clé d’outil puis Entrée"
               onChange={(values: string[]) => {
                 const clean: string[] = [];
                 let error: string | null = null;
@@ -118,7 +119,7 @@ export function AgentSpecFields({
                   const v = raw.trim();
                   if (v === '') continue;
                   if (v.length > 100 || !WF_KEY_PATTERN.test(v)) {
-                    error = `« ${v} » n'est pas une clé d'outil valide (minuscules, chiffres, _ et ., 100 caractères au plus).`;
+                    error = `« ${v} » n’est pas une clé d’outil valide (minuscules, chiffres, _ et ., 100 caractères au plus).`;
                   } else if (clean.includes(v)) {
                     error = `« ${v} » est déjà dans la liste.`;
                   } else clean.push(v);
@@ -130,7 +131,7 @@ export function AgentSpecFields({
           )}
         </PanelField>
       ) : (
-        <PanelField label="Outils autorisés" hint="Les outils grisés sont désactivés par l'administration.">
+        <PanelField label="Outils autorisés" hint="Les outils grisés sont désactivés par l’administration.">
           {({ controlId, describedBy }) => (
             <Select
               id={controlId}
@@ -150,8 +151,8 @@ export function AgentSpecFields({
                     <span>
                       {tool.label} <span className="wfp-hint">({tool.toolKey})</span>
                     </span>
-                    <Tag>{WF_TOOL_SIDE_EFFECT_LABELS[tool.sideEffect] ?? 'Effet inconnu'}</Tag>
-                    {tool.isEnabled ? null : <Tag>Désactivé</Tag>}
+                    <span className="wfp-hint">{WF_TOOL_SIDE_EFFECT_LABELS[tool.sideEffect] ?? 'Effet inconnu'}</span>
+                    {tool.isEnabled ? null : <StateMark tone="neutral">Désactivé</StateMark>}
                   </div>
                 );
               }}
@@ -199,7 +200,7 @@ export function AgentSpecFields({
 
       <div className="wfp-field" role="radiogroup" aria-labelledby={`${uid}-autonomy`}>
         <span id={`${uid}-autonomy`} className="wfp-label">
-          Niveau d&apos;autonomie
+          Niveau d’autonomie
         </span>
         <Radio.Group
           value={spec.autonomy}
@@ -238,7 +239,7 @@ export function AgentSpecFields({
           <Alert
             type="warning"
             showIcon
-            message="Cette étape est réglée sur « Autonome » alors que ce n'est plus permis : la publication sera refusée tant qu'un autre niveau n'est pas choisi."
+            message="Cette étape est réglée sur « Autonome » alors que ce n’est plus permis : la publication sera refusée tant qu’un autre niveau n’est pas choisi."
           />
         ) : null}
       </div>
@@ -267,7 +268,7 @@ export function AgentSpecFields({
                     />
                   )}
                 </PanelField>
-                <PanelField label="Nombre maximal d'étapes de l'agent" hint="Entre 1 et 50.">
+                <PanelField label="Nombre maximal d’étapes de l’agent" hint="Entre 1 et 50.">
                   {({ controlId, describedBy }) => (
                     <InputNumber
                       id={controlId}
@@ -284,7 +285,7 @@ export function AgentSpecFields({
                     />
                   )}
                 </PanelField>
-                <PanelField label="Coût maximal par exécution" hint="Zéro ou plus ; vide = aucune limite propre à l'étape.">
+                <PanelField label="Coût maximal par exécution" hint="Zéro ou plus ; vide = aucune limite propre à l’étape.">
                   {({ controlId, describedBy }) => (
                     <InputNumber
                       id={controlId}

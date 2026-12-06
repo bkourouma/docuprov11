@@ -223,3 +223,29 @@ export function formatCost(value: string | null | undefined): string | null {
   if (!Number.isFinite(n)) return null;
   return n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 }
+
+// ---------------------------------------------------------------------------
+// Chargement de base : lecture réussie ou non (jamais un vide trompeur)
+// ---------------------------------------------------------------------------
+
+export type BaseReadOutcome =
+  /** Au moins une étape agent connue : on affiche l'écran. */
+  | 'ready'
+  /** Lecture réussie et aucune étape agent : le message « aucune étape agent » est exact. */
+  | 'no-agent-step'
+  /** Une lecture a échoué et rien ne permet d'affirmer qu'il n'y a pas d'étape agent : « Réessayer ». */
+  | 'read-failed';
+
+/**
+ * Décide de l'affichage après lecture de la dernière version et des agents du brouillon.
+ * « Aucune étape agent » n'est dit que si TOUTES les lectures ont réussi ; un échec de lecture sans étape
+ * trouvée ailleurs est un échec, pas un vide.
+ */
+export function baseReadOutcome(input: {
+  stepCount: number;
+  versionReadFailed: boolean;
+  draftsReadFailed: boolean;
+}): BaseReadOutcome {
+  if (input.stepCount > 0) return 'ready';
+  return input.versionReadFailed || input.draftsReadFailed ? 'read-failed' : 'no-agent-step';
+}

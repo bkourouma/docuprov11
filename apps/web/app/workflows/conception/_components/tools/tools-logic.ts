@@ -34,7 +34,7 @@ export function rowError(row: EditRow): string | undefined {
   if (!row.granted) return undefined;
   if (!row.isEnabled) {
     return row.orphan
-      ? "Cet outil n'existe plus dans le catalogue : décochez-le pour pouvoir enregistrer."
+      ? "Cet outil n’existe plus dans le catalogue : décochez-le pour pouvoir enregistrer."
       : 'Cet outil est désactivé dans le catalogue : décochez-le pour pouvoir enregistrer.';
   }
   const res = validateMaxCalls(row.maxCallsText);
@@ -97,7 +97,7 @@ export function usedByIndex(graph: GraphLike | null | undefined): Map<string, st
 export function usedByLabel(stepNames: readonly string[]): string {
   if (stepNames.length === 0) return '';
   return stepNames.length === 1
-    ? `utilisé par l'étape « ${stepNames[0]} »`
+    ? `utilisé par l’étape « ${stepNames[0]} »`
     : `utilisé par les étapes ${stepNames.map((n) => `« ${n} »`).join(', ')}`;
 }
 

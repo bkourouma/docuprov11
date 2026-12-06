@@ -31,7 +31,7 @@ export function HoursInput({ label, value, disabled, hint, invalidMessage, onCom
 
   const invalid = draft !== null && !isValidHours(draft);
   const error = invalid
-    ? (invalidMessage ?? `Indiquez un nombre entier d'heures entre ${HOURS_MIN} et ${HOURS_MAX}.`)
+    ? (invalidMessage ?? `Indiquez un nombre entier d’heures entre ${HOURS_MIN} et ${HOURS_MAX}.`)
     : null;
 
   return (

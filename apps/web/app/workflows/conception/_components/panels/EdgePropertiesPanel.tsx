@@ -90,7 +90,7 @@ export function EdgePropertiesPanel({
       <p className="wfp-sentence">
         De <strong>{fromName}</strong> vers <strong>{toName}</strong>
       </p>
-      {readOnly ? <div className="wfp-hint">Cette version n&apos;est plus modifiable : lecture seule.</div> : null}
+      {readOnly ? <div className="wfp-hint">Cette version n’est plus modifiable : lecture seule.</div> : null}
 
       <PanelField label="Libellé de la transition">
         {({ controlId, describedBy }) => (
@@ -217,7 +217,7 @@ export function EdgePropertiesPanel({
 
       <div className="wfp-field">
         <span className="wfp-label">
-          Ordre d&apos;évaluation : {position} sur {count}
+          Ordre d’évaluation : {position} sur {count}
         </span>
         <div className="wfp-inline">
           <Button disabled={readOnly || position <= 1} onClick={() => onMove(-1)}>
@@ -228,7 +228,7 @@ export function EdgePropertiesPanel({
           </Button>
         </div>
         <div className="wfp-hint">
-          Les conditions sont évaluées dans l&apos;ordre ; la première vraie est suivie, sinon le repli.
+          Les conditions sont évaluées dans l’ordre ; la première vraie est suivie, sinon le repli.
         </div>
       </div>
 

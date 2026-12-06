@@ -34,7 +34,7 @@
 /* ---- Disposition ---- */
 .wfe-main { display: grid; gap: 12px; min-width: 0; }
 .wfe-main--stacked { grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 1024px) {
+@media (min-width: 992px) {
   .wfe-main { grid-template-columns: 200px minmax(0, 1fr) 360px; align-items: start; }
   .wfe-main--list { grid-template-columns: minmax(0, 1fr) 360px; }
 }
