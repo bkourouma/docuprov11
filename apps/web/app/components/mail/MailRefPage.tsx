@@ -1,14 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
-import { App, Button, Input, Popconfirm, Table } from 'antd';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Input, Popconfirm, Table } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { NewItemForm, RefLayout } from '../RefLayout';
+import { NewItemField, NewItemForm, RefLayout } from '../RefLayout';
 import { EditableText } from '../editable';
-import { EmptyState } from '../EmptyState';
-import { TableSkeleton } from '../skeletons';
+import type { Crumb } from '../PageHeader';
+import { useNotify } from '../feedback';
 import { icons, type IconName } from '../../theme/icons';
-import { fontSize, space } from '../../theme/tokens';
 
 export interface RefApi<T> {
   list: () => Promise<T[]>;
@@ -41,6 +40,7 @@ export function MailRefPage<T extends { label: string }>({
   api,
   idOf,
   canEdit = true,
+  breadcrumb,
 }: {
   icon: IconName;
   title: string;
@@ -51,14 +51,14 @@ export function MailRefPage<T extends { label: string }>({
   api: RefApi<T>;
   idOf: (row: T) => number;
   canEdit?: boolean;
+  /** Fil d'Ariane de l'en-tête : pour un écran hors menu, seul repère de localisation. */
+  breadcrumb?: Crumb[];
 }) {
-  const { message } = App.useApp();
-  const fieldId = useId();
+  const notify = useNotify();
   const [rows, setRows] = useState<T[]>([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [firstLoad, setFirstLoad] = useState(true);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
@@ -70,12 +70,11 @@ export function MailRefPage<T extends { label: string }>({
       setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      notify.error(e, 'Le référentiel n’a pas pu être chargé.');
     } finally {
       setLoading(false);
-      setFirstLoad(false);
     }
-  }, [api, message]);
+  }, [api, notify]);
 
   useEffect(() => {
     void load();
@@ -94,10 +93,10 @@ export function MailRefPage<T extends { label: string }>({
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success('Élément créé');
+      notify.success('Élément créé');
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible.');
     } finally {
       setBusy(false);
     }
@@ -107,9 +106,9 @@ export function MailRefPage<T extends { label: string }>({
     try {
       await api.update(id, { label: next });
       await load();
-      message.success('Modifié');
+      notify.success('Modifié');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, 'Modification impossible.');
       await load();
     }
   };
@@ -118,9 +117,9 @@ export function MailRefPage<T extends { label: string }>({
     try {
       await api.remove(id);
       await load();
-      message.success('Élément désactivé');
+      notify.success('Élément désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      notify.error(e, 'Désactivation impossible.');
     }
   };
 
@@ -175,63 +174,42 @@ export function MailRefPage<T extends { label: string }>({
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
       onRetry={load}
+      loading={loading && rows.length === 0}
+      breadcrumb={breadcrumb}
       icon={icon}
       title={title}
       tableTitle={title}
       formTitle={formTitle}
       table={
-        // Sans état de chargement, la table affichait « Aucune donnée » le temps du premier
-        // appel : squelette au premier chargement, voile de la table aux suivants.
-        firstLoad && loading ? (
-          <TableSkeleton rows={6} columns={2} />
-        ) : rows.length === 0 ? (
-          <EmptyState icon={icon} title="Aucun élément" />
-        ) : (
-          <Table<T>
-            rowKey={(r) => idOf(r)}
-            className={REF_TABLE_CLASS}
-            dataSource={rows}
-            columns={columns}
-            loading={loading}
-            size="middle"
-            scroll={{ x: 'max-content' }}
-            rowClassName={(r) => (idOf(r) === highlightId ? 'da-row-flash' : '')}
-            pagination={{
-              pageSize: 10,
-              showSizeChanger: true,
-              pageSizeOptions: ['10', '20', '50', '100'],
-              showTotal: (total) => `${total} élément(s)`,
-            }}
-          />
-        )
+        // Liste vide : l'état vide de RefLayout (« Ce référentiel est vide » + « Nouvel
+        // élément » sous 992 px). Premier chargement et échec : RefLayout (`loading`, `loadFailed`).
+        <Table<T>
+          rowKey={(r) => idOf(r)}
+          className={REF_TABLE_CLASS}
+          dataSource={rows}
+          columns={columns}
+          loading={loading}
+          size="middle"
+          scroll={{ x: 'max-content' }}
+          rowClassName={(r) => (idOf(r) === highlightId ? 'da-row-flash' : '')}
+          pagination={{
+            pageSize: 20,
+            showSizeChanger: true,
+            pageSizeOptions: ['10', '20', '50', '100'],
+            showTotal: (total) => `${total} ${total > 1 ? 'éléments' : 'élément'}`,
+          }}
+        />
       }
       renderForm={(close) => (
         <NewItemForm>
-          <div>
-            <label
-              htmlFor={fieldId}
-              style={{
-                display: 'block',
-                marginBottom: space.sm,
-                fontSize: fontSize.base,
-                fontWeight: 600,
-                color: 'var(--ant-color-text)',
-              }}
-            >
-              Libellé{' '}
-              <span aria-hidden style={{ color: 'var(--ant-color-text-secondary)' }}>
-                *
-              </span>
-            </label>
+          <NewItemField label="Libellé" required>
             <Input
-              id={fieldId}
-              aria-required
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
               placeholder={placeholder}
             />
-          </div>
+          </NewItemField>
           <Button
             type="primary"
             block
