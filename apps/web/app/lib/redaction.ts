@@ -12,7 +12,8 @@ import {
   type GedDraftTemplateDetail,
   type GedDraftTemplatesResponse,
 } from '@archivage/types';
-import { API_BASE } from './api';
+import { API_BASE, httpErrorMessage } from './api';
+import { handleSessionExpired } from './session';
 
 export {
   GED_DRAFT_EMPTY_TEMPLATE_ID,
@@ -68,17 +69,13 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
     throw new RedactionApiError('Le serveur est injoignable. Vérifiez votre connexion.', 0);
   }
   if (!res.ok) {
-    if (res.status === 401 && typeof window !== 'undefined') {
-      window.localStorage.removeItem('token');
-      if (window.location.pathname !== '/login') window.location.href = '/login';
-    }
+    if (res.status === 401) handleSessionExpired();
     const body = (await res.json().catch(() => ({}))) as { message?: unknown };
-    const msg = Array.isArray(body.message)
-      ? body.message.join(' ')
-      : typeof body.message === 'string'
-        ? body.message
-        : `HTTP ${res.status}`;
-    throw new RedactionApiError(msg, res.status, parseRetryAfter(res.headers.get('Retry-After')));
+    throw new RedactionApiError(
+      httpErrorMessage(res.status, body.message),
+      res.status,
+      parseRetryAfter(res.headers.get('Retry-After')),
+    );
   }
   return res;
 }

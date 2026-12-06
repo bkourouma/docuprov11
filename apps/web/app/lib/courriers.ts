@@ -1,6 +1,22 @@
 // Client API + types du module Docu-Courriers. Réutilise les constantes partagées de @archivage/types.
 import { MailStatus, MailType, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS } from '@archivage/types';
-import { API_BASE, apiJson } from './api';
+import { API_BASE, ApiError, apiErrorFromResponse, apiJson, downloadBlob } from './api';
+
+/**
+ * `fetch` d'un appel multipart/binaire : rend la réponse 2xx, sinon lève une `ApiError`
+ * (panne réseau = statut 0 ; une annulation `AbortError` est relancée telle quelle).
+ */
+async function fetchChecked(url: string, init: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError(0);
+  }
+  if (!res.ok) throw await apiErrorFromResponse(res);
+  return res;
+}
 
 export { MailStatus, MailType, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS };
 
@@ -372,15 +388,11 @@ export async function uploadScannedDocument(file: File): Promise<ScannedDocument
   const body = new FormData();
   body.append('file', file);
   const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  const res = await fetch(`${API_BASE}/courriers/documents-scannes`, {
+  const res = await fetchChecked(`${API_BASE}/courriers/documents-scannes`, {
     method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body,
   });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { message?: unknown };
-    throw new Error(typeof err.message === 'string' ? err.message : `HTTP ${res.status}`);
-  }
   return res.json() as Promise<ScannedDocumentRow>;
 }
 
@@ -408,15 +420,11 @@ export async function extractMailWithAi(file: File): Promise<MailAiExtraction> {
   const body = new FormData();
   body.append('file', file);
   const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  const res = await fetch(`${API_BASE}/courriers/extraction-ia`, {
+  const res = await fetchChecked(`${API_BASE}/courriers/extraction-ia`, {
     method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body,
   });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { message?: unknown };
-    throw new Error(typeof err.message === 'string' ? err.message : `HTTP ${res.status}`);
-  }
   return res.json() as Promise<MailAiExtraction>;
 }
 
@@ -454,14 +462,10 @@ export const setCustomValue = (body: {
 async function fetchFiche(mailId: number, format: 'pdf' | 'docx'): Promise<Blob> {
   const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
   const suffix = format === 'pdf' ? '/pdf' : '';
-  const res = await fetch(`${API_BASE}/courriers/${mailId}/fiche-imputation${suffix}`, {
+  const res = await fetchChecked(`${API_BASE}/courriers/${mailId}/fiche-imputation${suffix}`, {
     method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { message?: unknown };
-    throw new Error(typeof err.message === 'string' ? err.message : `HTTP ${res.status}`);
-  }
   return res.blob();
 }
 
@@ -472,12 +476,7 @@ export const ficheImputationPdfUrl = async (mailId: number): Promise<string> =>
 /** Téléchargement de la fiche en DOCX (§09) — le nom vient de l'en-tête du serveur. */
 export async function downloadFicheImputation(mailId: number): Promise<void> {
   const blob = await fetchFiche(mailId, 'docx');
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `FICHE_IMPUTATION_${mailId}.docx`;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, `FICHE_IMPUTATION_${mailId}.docx`);
 }
 
 /** Aperçu d'un scan : blob URL (le flux exige l'en-tête d'auth, donc pas d'`src` direct). */

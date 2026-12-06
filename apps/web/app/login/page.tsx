@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { Alert, Button, ConfigProvider, Form, Grid, Input, Typography } from 'antd';
 import { motion } from 'motion/react';
 import { API_BASE } from '../lib/api';
+import { postLoginPath } from '../lib/session';
+import { SessionNotice } from './SessionNotice';
 import { Logo } from '../components/BrandMark';
 import { CLIENT_BRAND } from '../theme/client-brand';
 import { icons } from '../theme/icons';
@@ -162,10 +164,12 @@ export default function LoginPage() {
       // En dev, navigation document (et non client) : si /dashboards se compile encore
       // à cet instant, une transition client pourrait être avalée par le rebuild HMR
       // et laisser l'utilisateur sur un spinner. En prod, router.replace (instantané).
+      // Retour à la page d'où la session a expiré (`?next=` validé), sinon /dashboards.
+      const target = postLoginPath(window.location.search);
       if (process.env.NODE_ENV === 'development') {
-        window.location.replace('/dashboards');
+        window.location.replace(target);
       } else {
-        router.replace('/dashboards');
+        router.replace(target);
       }
     } catch {
       setError('Connexion impossible — réessayez ou vérifiez que le serveur est démarré.');
@@ -250,6 +254,7 @@ export default function LoginPage() {
                   : "Accédez à votre espace d'archivage."}
               </Typography.Paragraph>
 
+              <SessionNotice />
               {error && (
                 <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />
               )}

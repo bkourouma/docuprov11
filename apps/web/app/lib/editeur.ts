@@ -9,7 +9,8 @@ import {
   type GedCollabSession,
   type GedDocumentVersionRow,
 } from '@archivage/types';
-import { API_BASE } from './api';
+import { API_BASE, httpErrorMessage } from './api';
+import { handleSessionExpired } from './session';
 import { colors } from '../theme/tokens';
 
 export { GED_COLLAB_STATE_EXTENSION };
@@ -44,23 +45,15 @@ function authHeader(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-/** Session expirée : même comportement que `lib/api.ts` (jeton effacé, retour à la connexion). */
+/** Session expirée (401) : sortie unique par `handleSessionExpired`. */
 function handleUnauthorized(status: number): void {
-  if (status === 401 && typeof window !== 'undefined') {
-    window.localStorage.removeItem('token');
-    if (window.location.pathname !== '/login') window.location.href = '/login';
-  }
+  if (status === 401) handleSessionExpired();
 }
 
 async function toError(res: Response): Promise<EditeurApiError> {
   handleUnauthorized(res.status);
   const body = (await res.json().catch(() => ({}))) as { message?: unknown };
-  const msg = Array.isArray(body.message)
-    ? body.message.join(' ')
-    : typeof body.message === 'string'
-      ? body.message
-      : `HTTP ${res.status}`;
-  return new EditeurApiError(msg, res.status);
+  return new EditeurApiError(httpErrorMessage(res.status, body.message), res.status);
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -240,15 +233,9 @@ export function docRecreation(kind: CollabCloseKind): 'immediate' | 'on-user-act
   return 'never';
 }
 
-/** Session expirée : même comportement que `handleUnauthorized` (jeton effacé, retour à la connexion). */
+/** Session expirée : délègue à `handleSessionExpired` (jeton effacé, retour à la connexion). */
 export function redirectToLogin(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem('token');
-  } catch {
-    /* stockage indisponible */
-  }
-  if (window.location.pathname !== '/login') window.location.href = '/login';
+  handleSessionExpired();
 }
 
 /** Couleurs de présence : uniquement des jetons du design system (sémantiques vives + primaire). */

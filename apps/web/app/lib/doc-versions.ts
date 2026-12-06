@@ -1,5 +1,5 @@
 import type { GedDocumentVersionRow } from '@archivage/types';
-import { API_BASE, apiJson } from './api';
+import { API_BASE, apiErrorFromResponse, apiJson } from './api';
 
 /**
  * Client des versions d'un document (historique, nouvelle version, restauration).
@@ -13,10 +13,9 @@ function authHeader(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-/** Message d'erreur de l'API (409 contenu identique, 403…) plutôt qu'un « HTTP 4xx » muet. */
+/** Erreur d'API en français (409 contenu identique, 403…), jamais un « HTTP 4xx » muet. */
 async function readError(res: Response): Promise<Error> {
-  const body = (await res.json().catch(() => ({}))) as { message?: unknown };
-  return new Error(typeof body.message === 'string' ? body.message : `HTTP ${res.status}`);
+  return apiErrorFromResponse(res);
 }
 
 const contentPath = (documentId: number, versionId: number, fileId: number) =>

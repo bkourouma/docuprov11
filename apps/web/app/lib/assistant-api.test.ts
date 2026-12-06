@@ -240,7 +240,8 @@ describe('erreurs', () => {
     assert.equal(e.status, 401);
     assert.equal(e.errorCode, null);
     assert.equal(store.token, undefined);
-    assert.equal(win.location.href, '/login');
+    // Redirection unique (lib/session.ts) : la page d'origine est gardée dans `next`.
+    assert.equal(win.location.href, '/login?next=%2Fassistant&expired=1');
     assert.match(assistantErrorMessage(e), /session a expiré/);
   });
 

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Drawer, Grid, Layout, Menu, Spin, type MenuProps } from 'antd';
 import { getBadges, type BadgeCounts } from '../lib/courriers';
 import { getMe, type Me } from '../lib/auth';
+import { loginUrlForCurrentPage, postLoginPath } from '../lib/session';
 import { icons } from '../theme/icons';
 import { MODULES, activeItem, placeOfPath, type NavItem, type NavModule } from './nav';
 import { Logo, LogoIcon } from './BrandMark';
@@ -250,11 +251,12 @@ export function AuthShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
     if (isLogin) {
-      if (token) gotoAuth(router, '/dashboards');
+      if (token) gotoAuth(router, postLoginPath(window.location.search));
       return;
     }
     if (!token) {
-      gotoAuth(router, '/login');
+      // Première visite sans jeton : on garde la page demandée pour y revenir après connexion.
+      gotoAuth(router, loginUrlForCurrentPage());
       return;
     }
     getMe()

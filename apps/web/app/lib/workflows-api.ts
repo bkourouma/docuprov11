@@ -32,7 +32,8 @@ import type {
   WfToolDto,
   WfTriggerDto,
 } from '@archivage/types';
-import { API_BASE } from './api';
+import { API_BASE, errorMessage } from './api';
+import { handleSessionExpired } from './session';
 
 // ---------------------------------------------------------------------------
 // Types propres à l'API
@@ -293,25 +294,19 @@ export function fieldsFromValidationMessage(message: string): string[] {
  */
 export function workflowErrorMessage(e: unknown): string {
   if (e instanceof WorkflowApiError) {
-    if (e.status === 401) return 'Votre session a expiré. Reconnectez-vous.';
-    if (e.status >= 500) return 'Le service est momentanément indisponible. Réessayez dans un instant.';
+    if (e.status === 401 || e.status >= 500 || e.status === 0) return errorMessage(e);
     if (e.status === 400) {
       const fields = fieldsFromValidationMessage(e.message);
       return fields.length > 0
         ? `Les informations envoyées sont refusées par le serveur (champs concernés : ${fields.join(', ')}). Corrigez-les puis réessayez.`
         : 'Les informations envoyées sont refusées par le serveur. Corrigez-les puis réessayez.';
     }
-    if (e.status === 0) return 'Le serveur est injoignable. Vérifiez votre connexion.';
     // Message brut du routeur (« Route GET /api/... not found ») : jamais montré tel quel.
     if (/^(Route|Cannot) [A-Z]+ /.test(e.message)) return 'Cette fonction n’est pas disponible sur ce serveur.';
     if (e.message && !/^HTTP \d+$/.test(e.message)) return e.message;
-    if (e.status === 403) return 'Votre niveau d’accès ne permet pas cette action.';
-    if (e.status === 404) return 'Élément introuvable ou hors de votre périmètre.';
-    if (e.status === 409) return 'L’état a changé entre-temps. Actualisez puis réessayez.';
-    if (e.status === 422) return 'Les informations saisies sont refusées.';
-    if (e.status === 429) return 'Trop de demandes en peu de temps. Patientez quelques instants puis réessayez.';
   }
-  return 'Une erreur est survenue. Réessayez.';
+  // 403/404/409/422/429 sans message utile, statut inconnu, erreur non-WorkflowApiError.
+  return errorMessage(e);
 }
 
 /** Identifiant BigInt décimal d'instance ou d'élément de boîte (même motif que l'API). */
@@ -393,14 +388,7 @@ async function toError(res: Response): Promise<WorkflowApiError> {
   } catch {
     /* corps vide ou non JSON */
   }
-  if (res.status === 401 && typeof window !== 'undefined') {
-    try {
-      window.localStorage.removeItem('token');
-      if (window.location.pathname !== '/login') window.location.href = '/login';
-    } catch {
-      /* stockage indisponible */
-    }
-  }
+  if (res.status === 401) handleSessionExpired();
   return new WorkflowApiError(
     res.status,
     messageOf(body) || `HTTP ${res.status}`,
