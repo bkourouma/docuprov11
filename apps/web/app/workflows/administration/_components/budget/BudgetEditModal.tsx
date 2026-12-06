@@ -75,7 +75,7 @@ export function BudgetEditModal({
 
   const err = (msg?: string) =>
     msg ? (
-      <p className="wfp-error" role="alert">
+      <p className="wfq-error" role="alert">
         {msg}
       </p>
     ) : null;
@@ -91,17 +91,17 @@ export function BudgetEditModal({
     >
       {form && target && (
         <form
-          className="wfp-form"
+          className="wfq-form"
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
             void submit(false);
           }}
         >
-          <div className="wfp-field">
-            <label htmlFor="wfp-cap">Plafond ({form.currencyRaw.trim() || 'devise'}), vide = pas de plafond</label>
+          <div className="wfq-field">
+            <label htmlFor="wfq-cap">Plafond ({form.currencyRaw.trim() || 'devise'}), vide = pas de plafond</label>
             <Input
-              id="wfp-cap"
+              id="wfq-cap"
               inputMode="decimal"
               value={form.capRaw}
               onChange={(e) => patch({ capRaw: e.target.value })}
@@ -111,10 +111,10 @@ export function BudgetEditModal({
             />
             {err(errors.cap)}
           </div>
-          <div className="wfp-field">
-            <label htmlFor="wfp-period">Période</label>
+          <div className="wfq-field">
+            <label htmlFor="wfq-period">Période</label>
             <Select
-              id="wfp-period"
+              id="wfq-period"
               value={form.periodKind}
               options={PERIOD_OPTIONS}
               onChange={(v) => patch({ periodKind: v })}
@@ -122,10 +122,10 @@ export function BudgetEditModal({
             />
             {err(errors.period)}
           </div>
-          <div className="wfp-field">
-            <label htmlFor="wfp-threshold">Seuil d’alerte (en %)</label>
+          <div className="wfq-field">
+            <label htmlFor="wfq-threshold">Seuil d’alerte (en %)</label>
             <Input
-              id="wfp-threshold"
+              id="wfq-threshold"
               inputMode="decimal"
               value={form.thresholdRaw}
               onChange={(e) => patch({ thresholdRaw: e.target.value })}
@@ -134,10 +134,10 @@ export function BudgetEditModal({
             />
             {err(errors.threshold)}
           </div>
-          <div className="wfp-field">
-            <label htmlFor="wfp-currency">Devise (3 lettres)</label>
+          <div className="wfq-field">
+            <label htmlFor="wfq-currency">Devise (3 lettres)</label>
             <Input
-              id="wfp-currency"
+              id="wfq-currency"
               value={form.currencyRaw}
               maxLength={3}
               onChange={(e) => patch({ currencyRaw: e.target.value.toUpperCase() })}
@@ -158,7 +158,7 @@ export function BudgetEditModal({
           )}
           {apiError && <Alert type="error" showIcon role="alert" message={apiError} />}
 
-          <div className="wfp-confirm-buttons">
+          <div className="wfq-confirm-buttons">
             <Button onClick={onClose} disabled={busy}>
               Annuler
             </Button>

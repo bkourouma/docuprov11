@@ -5,6 +5,10 @@ import { buildBudgetUpdate } from '../../../_lib/budget-logic';
 import {
   capBlocksImmediately,
   fieldErrors,
+  loadFailureVariant,
+  TOKEN_HELP,
+  workflowPickerPlaceholder,
+  workflowPickerState,
   formFromRow,
   progressPercent,
   progressText,
@@ -79,4 +83,25 @@ test('workflowsWithoutBudget exclut les lignes existantes et trie', () => {
 test('stopAuthorText', () => {
   assert.equal(stopAuthorText(12), 'utilisateur n° 12');
   assert.equal(stopAuthorText(null), 'auteur inconnu');
+});
+
+test('sélecteur de workflow : un échec de lecture n’est jamais présenté comme une liste vide', () => {
+  assert.equal(workflowPickerState('failed', 0), 'failed');
+  assert.equal(workflowPickerState('failed', 3), 'failed');
+  assert.equal(workflowPickerState('loading', 0), 'loading');
+  assert.equal(workflowPickerState('ok', 0), 'empty');
+  assert.equal(workflowPickerState('ok', 2), 'ready');
+  assert.equal(workflowPickerPlaceholder('empty'), 'Aucun workflow disponible');
+  assert.notEqual(workflowPickerPlaceholder('loading'), 'Aucun workflow disponible');
+  assert.equal(workflowPickerPlaceholder('ready'), 'Choisir un workflow');
+});
+
+test('échec de lecture : bandeau si des données sont déjà affichées, sinon état plein', () => {
+  assert.equal(loadFailureVariant(true), 'inline');
+  assert.equal(loadFailureVariant(false), 'block');
+});
+
+test('aide « jeton » : sans chemin de fichier ni nom de variable', () => {
+  assert.match(TOKEN_HELP, /unité de texte/);
+  assert.doesNotMatch(TOKEN_HELP, /docs\/|variable/i);
 });

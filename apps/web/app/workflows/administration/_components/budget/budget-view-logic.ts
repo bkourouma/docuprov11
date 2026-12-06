@@ -105,3 +105,33 @@ export function workflowsWithoutBudget(
 export function stopAuthorText(by: number | null | undefined): string {
   return typeof by === 'number' ? `utilisateur n° ${by}` : 'auteur inconnu';
 }
+
+/** Aide affichée là où « jetons » apparaît la première fois (le mot reste tel quel : c’est le terme du produit). */
+export const TOKEN_HELP = 'Un jeton est une unité de texte traitée par l’agent ; les plafonds en limitent le nombre.';
+
+/** État de la lecture de la liste des workflows (noms et sélecteur « Définir un plafond »). */
+export type DefinitionsStatus = 'loading' | 'ok' | 'failed';
+
+export type WorkflowPickerState = 'loading' | 'failed' | 'empty' | 'ready';
+
+/**
+ * Que montre le sélecteur de workflow ? « Aucun workflow disponible » (`empty`) seulement si la lecture a réussi :
+ * un échec de lecture se dit (`failed`) et se relance, il ne se présente jamais comme une liste vide.
+ */
+export function workflowPickerState(status: DefinitionsStatus, optionCount: number): WorkflowPickerState {
+  if (status === 'failed') return 'failed';
+  if (status === 'loading') return 'loading';
+  return optionCount === 0 ? 'empty' : 'ready';
+}
+
+/** Texte d’attente du sélecteur selon son état. */
+export function workflowPickerPlaceholder(state: WorkflowPickerState): string {
+  if (state === 'loading') return 'Chargement des workflows…';
+  if (state === 'empty') return 'Aucun workflow disponible';
+  return 'Choisir un workflow';
+}
+
+/** Échec de lecture du statut ou des budgets : bandeau au-dessus de données déjà affichées, sinon état plein écran. */
+export function loadFailureVariant(hasData: boolean): 'inline' | 'block' {
+  return hasData ? 'inline' : 'block';
+}
