@@ -2,6 +2,7 @@
 
 import { Button, Space, Typography } from 'antd';
 import { EmptyState } from './components/EmptyState';
+import { LinkButton } from './components/LinkButton';
 
 /**
  * Erreur imprévue d'un écran : le menu reste en place (cette frontière est dans AuthShell),
@@ -26,7 +27,7 @@ export default function ErrorPage({
               <Button type="primary" onClick={reset}>
                 Réessayer
               </Button>
-              <Button href="/dashboards">Retour à l’accueil</Button>
+              <LinkButton href="/dashboards">Retour à l’accueil</LinkButton>
             </Space>
             {error.digest && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>

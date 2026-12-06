@@ -41,7 +41,7 @@ export default function SuiviPage() {
 
   return (
     <div>
-      <PageHeader icon="pending" title="Suivi des courriers" />
+      <PageHeader title="Suivi des courriers" />
       {/* Consultation en page complète (onglets), comme le Contrôle — plus de popup. */}
       <MailWorklist
         load={load}

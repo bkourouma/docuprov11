@@ -14,8 +14,8 @@ import { space } from '../../theme/tokens';
  * Ton du bandeau par palier — le retard et le jour J appellent une action immédiate.
  *
  * Chaque ton d'`Alert` se sert dans le thème (`colorInfo`/`colorWarning`/`colorError`), donc dans
- * les dérivés FORTS AA de la palette (`info` #007e95, `warning` #dd2a00, `danger` #e50047) et
- * jamais dans les vives : la teinte porte l'icône et la bordure, pas le texte.
+ * les dérivés FORTS AA de la palette (`info`, `warning`, `danger` de `theme/tokens.ts`) et
+ * jamais dans les vives (`*-vivid`) : la teinte porte l'icône et la bordure, pas le texte.
  */
 const TYPE: Record<DateButoireAlert, 'info' | 'warning' | 'error'> = {
   PREMIERE_ALERTE: 'info',

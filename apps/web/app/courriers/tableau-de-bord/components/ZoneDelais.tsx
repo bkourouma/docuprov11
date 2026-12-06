@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Alert, Col, Progress, Row, Typography } from 'antd';
+import { Alert, Col, Grid, Progress, Row, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
 import { StateMark } from '../../../components/StateMark';
 import { fmtInt } from '../../../theme/charts';
@@ -114,22 +114,31 @@ function LigneDelai({
   attenue?: boolean;
 }) {
   const faible = (stat?.n ?? 0) > 0 && (stat?.n ?? 0) < EFFECTIF_MINIMAL;
+  // Sous 576 px : le libellé (pleine largeur, jamais coupé dans un mot) puis sa phrase ou sa valeur.
+  // `=== false` : avant la première mesure, `sm` est indéfini et on garde la mise en page large.
+  const empile = Grid.useBreakpoint().sm === false;
   return (
     <div
       style={{
         display: 'flex',
-        alignItems: 'baseline',
+        // Retour à la ligne et libellé non coupé : seulement en mode empilé (< 576 px).
+        ...(empile ? { flexWrap: 'wrap' as const } : {}),
+        alignItems: empile ? 'flex-start' : 'baseline',
+        flexDirection: empile ? 'column' : 'row',
         justifyContent: 'space-between',
-        gap: space.md,
+        gap: empile ? space.xs : space.md,
         padding: `${space.xs}px 0`,
       }}
     >
       <InfoTooltip title={aide}>
-        <Typography.Text style={{ fontSize: fontSize.sm }} type={attenue ? 'secondary' : undefined}>
+        <Typography.Text
+          style={empile ? { fontSize: fontSize.sm, minWidth: 'max-content' } : { fontSize: fontSize.sm }}
+          type={attenue ? 'secondary' : undefined}
+        >
           {libelle}
         </Typography.Text>
       </InfoTooltip>
-      <span style={{ flex: 'none', textAlign: 'right' }}>
+      <span style={empile ? { textAlign: 'left' } : { flex: 'none', textAlign: 'right' }}>
         {stat && stat.medianeJours !== null ? (
           <>
             <span className="da-mono" style={{ fontSize: fontSize.base, fontWeight: 600 }}>

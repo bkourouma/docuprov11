@@ -85,13 +85,13 @@ export default function RolesAdminPage() {
       setRoles(r);
       setMenus(m);
       setLoadFailed(false);
-    } catch (e) {
+    } catch {
+      // Pas de message flottant : l'échec est dit dans la carte (bloc vide ou bandeau).
       setLoadFailed(true);
-      notify.error(e, 'Chargement impossible.');
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -283,7 +283,7 @@ export default function RolesAdminPage() {
 
   return (
     <div>
-      <PageHeader icon="roles" title="Rôles" />
+      <PageHeader title="Rôles" />
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={12} md={8}>
@@ -313,32 +313,36 @@ export default function RolesAdminPage() {
             {loading && roles.length === 0 ? (
               <TableSkeleton columns={2} label="Chargement des rôles…" />
             ) : (
-              <Table<RoleDto>
-                rowKey="roleId"
-                dataSource={roles}
-                columns={columns}
-                size="middle"
-                scroll={{ x: 'max-content' }}
-                rowClassName={(r) => (r.roleId === highlightId ? 'da-row-flash' : '')}
-                // Rôle en cours d'édition : teinte du primaire posée sur la ligne, sans texte inversé.
-                onRow={(r) =>
-                  r.roleId === editingId
-                    ? { style: { background: 'var(--ant-color-primary-bg)' } }
-                    : {}
-                }
-                locale={{
-                  emptyText: failed ? (
-                    <LoadFailure title="Les rôles n’ont pas pu être chargés" onRetry={load} compact />
-                  ) : (
-                    <EmptyState icon="roles" compact title="Aucun rôle" />
-                  ),
-                }}
-                pagination={{
-                  pageSize: 10,
-                  showSizeChanger: false,
-                  showTotal: (t) => `${t} ${t > 1 ? 'rôles' : 'rôle'}`,
-                }}
-              />
+              <>
+                {/* Relecture manquée alors que des rôles sont déjà affichés : ils peuvent être périmés. */}
+                {loadFailed && roles.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+                <Table<RoleDto>
+                  rowKey="roleId"
+                  dataSource={roles}
+                  columns={columns}
+                  size="middle"
+                  scroll={{ x: 'max-content' }}
+                  rowClassName={(r) => (r.roleId === highlightId ? 'da-row-flash' : '')}
+                  // Rôle en cours d'édition : teinte du primaire posée sur la ligne, sans texte inversé.
+                  onRow={(r) =>
+                    r.roleId === editingId
+                      ? { style: { background: 'var(--ant-color-primary-bg)' } }
+                      : {}
+                  }
+                  locale={{
+                    emptyText: failed ? (
+                      <LoadFailure title="Les rôles n’ont pas pu être chargés" onRetry={load} compact />
+                    ) : (
+                      <EmptyState icon="roles" compact title="Aucun rôle" />
+                    ),
+                  }}
+                  pagination={{
+                    pageSize: 10,
+                    showSizeChanger: false,
+                    showTotal: (t) => `${t} ${t > 1 ? 'rôles' : 'rôle'}`,
+                  }}
+                />
+              </>
             )}
           </Card>
         </Col>

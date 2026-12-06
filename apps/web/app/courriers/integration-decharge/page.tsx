@@ -133,11 +133,11 @@ export default function IntegrationDechargePage() {
 
   return (
     <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-      <PageHeader icon="archive" title="Intégration décharge" />
+      <PageHeader title="Intégration décharge" />
 
       <Card>
         <Form<DechargeForm> form={form} layout="vertical" onFinish={(v) => setPending(v)}>
-          <FormSection first icon="mail" title="Courrier concerné">
+          <FormSection first title="Courrier concerné">
             {loadFailed && (
               <LoadFailure
                 variant="inline"
@@ -187,7 +187,7 @@ export default function IntegrationDechargePage() {
             </Row>
           </FormSection>
 
-          <FormSection icon="document" title="Décharge signée">
+          <FormSection title="Décharge signée">
             <Row gutter={16}>
               <Col xs={24}>
                 <Form.Item

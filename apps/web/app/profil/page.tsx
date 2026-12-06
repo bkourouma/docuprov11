@@ -23,6 +23,7 @@ import { fontSize, space } from '../theme/tokens';
 import { changeMyPassword, getMyProfile, type MyProfile } from '../lib/auth';
 import { LoadFailure } from '../components/LoadFailure';
 import { useNotify } from '../components/feedback';
+import { shouldShowRoleTag } from '../components/profile-tags';
 
 const { Text } = Typography;
 
@@ -102,7 +103,7 @@ export default function ProfilPage() {
   if (!profile) {
     return (
       <div style={{ maxWidth: 1100 }}>
-        <PageHeader icon="users" title="Mon profil" />
+        <PageHeader title="Mon profil" />
         <Card>
           <LoadFailure
             title="Le profil n’a pas pu être chargé"
@@ -118,7 +119,7 @@ export default function ProfilPage() {
 
   return (
     <div style={{ maxWidth: 1100 }}>
-      <PageHeader icon="users" title="Mon profil" />
+      <PageHeader title="Mon profil" />
 
       {profile.mustChangePwd && (
         <Alert
@@ -155,7 +156,9 @@ export default function ProfilPage() {
             </Text>
             <div style={{ marginTop: space.sm, display: 'flex', gap: space.sm, flexWrap: 'wrap' }}>
               {profile.isAdmin && <StateTag tone="brand">Administrateur</StateTag>}
-              {profile.role && <StateTag tone="info">{profile.role.name}</StateTag>}
+              {profile.role && shouldShowRoleTag(profile.isAdmin, profile.role.name) && (
+                <StateTag tone="info">{profile.role.name}</StateTag>
+              )}
               {profile.confidentialite ? (
                 <StateTag tone="warning">Habilitation : {profile.confidentialite.label}</StateTag>
               ) : (

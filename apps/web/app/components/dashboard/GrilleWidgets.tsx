@@ -11,6 +11,8 @@ import {
 import { icons, iconDefaults } from '../../theme/icons';
 import { EmptyState } from '../EmptyState';
 import { fontSize, radii, space } from '../../theme/tokens';
+import { HauteurImposee } from './HauteurImposee';
+import { styleCadre, styleContenu, styleEnveloppeCompacte } from './styleWidget';
 
 import 'react-grid-layout/css/styles.css';
 
@@ -100,6 +102,7 @@ export function GrilleWidgets<Ctx>({
   ctx,
   edition,
   onLayoutChange,
+  onInteraction,
   onRetirer,
   onDeplacer,
   videAction,
@@ -110,6 +113,12 @@ export function GrilleWidgets<Ctx>({
   ctx: Ctx;
   edition: boolean;
   onLayoutChange: (placements: PlacementWidget[]) => void;
+  /**
+   * Appelée quand l'utilisateur commence à glisser ou à redimensionner un widget. Permet à
+   * l'appelant de distinguer ce geste de la remise en forme que la grille applique d'elle-même
+   * (tassement vertical) à l'entrée en édition, et qui remonte aussi par `onLayoutChange`.
+   */
+  onInteraction?: () => void;
   onRetirer: (id: string) => void;
   /**
    * Alternative au glisser-déposer : avec `edition`, chaque cadre porte « Monter » et
@@ -223,32 +232,33 @@ export function GrilleWidgets<Ctx>({
   }
 
   if (compact) {
-    // La hauteur reprend la formule de RGL (lignes + gouttières) pour que chaque widget garde
-    // la taille que son auteur lui a donnée.
+    // Hauteur NATURELLE : le contenu s'empile et dépasse la hauteur de grille de l'auteur ; une
+    // hauteur fixe en cachait jusqu'aux deux tiers derrière un défilement interne. Rien n'est
+    // rogné, la page défile. Les cartes `fit` le savent par `HauteurImposee`.
     return (
-      <div
-        className={CLASSE_GRILLE}
-        style={{ display: 'flex', flexDirection: 'column', gap: MARGE[1] }}
-      >
-        {ordre.map((w, rang) => (
-          <div
-            key={w.id}
-            style={{ height: w.h * HAUTEUR_LIGNE + (w.h - 1) * MARGE[1], overflow: 'hidden' }}
-          >
-            <CadreWidget
-              widget={w}
-              ctx={ctx}
-              edition={edition}
-              onRetirer={onRetirer}
-              onDeplacer={deplacer}
-              rang={rang}
-              total={ordre.length}
-              rendre={rendre}
-              connu={connu}
-            />
-          </div>
-        ))}
-      </div>
+      <HauteurImposee.Provider value={false}>
+        <div
+          className={CLASSE_GRILLE}
+          style={{ display: 'flex', flexDirection: 'column', gap: MARGE[1] }}
+        >
+          {ordre.map((w, rang) => (
+            <div key={w.id} style={styleEnveloppeCompacte(true, w.h, HAUTEUR_LIGNE, MARGE[1])}>
+              <CadreWidget
+                widget={w}
+                ctx={ctx}
+                edition={edition}
+                onRetirer={onRetirer}
+                onDeplacer={deplacer}
+                rang={rang}
+                total={ordre.length}
+                rendre={rendre}
+                connu={connu}
+                compact
+              />
+            </div>
+          ))}
+        </div>
+      </HauteurImposee.Provider>
     );
   }
 
@@ -278,6 +288,8 @@ export function GrilleWidgets<Ctx>({
             cancel: `.${CLASSE_SANS_GLISSER}`,
           }}
           resizeConfig={{ enabled: edition }}
+          onDragStart={() => onInteraction?.()}
+          onResizeStart={() => onInteraction?.()}
           onLayoutChange={(courant: Layout) => {
             if (!edition) return;
             // `courant` EST la disposition qui vient de changer. La lire directement, au lieu de
@@ -318,7 +330,10 @@ function CadreWidget<Ctx>({
   total,
   rendre,
   connu,
+  compact = false,
 }: {
+  /** Empilement mobile : hauteur naturelle, sans défilement interne. */
+  compact?: boolean;
   widget: WidgetPlace;
   ctx: Ctx;
   edition: boolean;
@@ -336,7 +351,7 @@ function CadreWidget<Ctx>({
   const Bas = icons.arrowDown;
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div style={styleCadre(compact)}>
       {/* En-tête toujours visible (identifie le widget dans la grille) ; en mode édition, cette
           même zone devient la poignée de glissement + le bouton de retrait. */}
       {(edition || widget.titre) && (
@@ -433,7 +448,7 @@ function CadreWidget<Ctx>({
           (les colonnes compensent la marge par leur propre padding — rien n'est rogné en la
           masquant). Le contenu réellement trop large reste défilable : les tableaux Ant Design
           gèrent leur propre `.ant-table-body`, qui n'est pas concerné par cette règle. */}
-      <div style={{ flex: 1, minHeight: 0, overflowX: 'hidden', overflowY: 'auto' }}>
+      <div style={styleContenu(compact)}>
         {connu(widget.id) ? (
           rendre(widget.id, ctx)
         ) : (

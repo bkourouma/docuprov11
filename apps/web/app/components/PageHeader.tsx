@@ -6,6 +6,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -111,7 +112,7 @@ export function PageHeader({
     if (!moreOpen) cancelPendingClose();
   }, [moreOpen, cancelPendingClose]);
 
-  const onOverflowClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+  const onOverflowClick = (e: ReactMouseEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>) => {
     const target = e.target;
     if (!(target instanceof Element)) return;
     const hit = target.closest(OVERFLOW_ACTIVATABLE_SELECTOR);
@@ -177,7 +178,9 @@ export function PageHeader({
     <motion.header variants={fadeUp} initial="hidden" animate="show" style={{ marginBottom: 20 }}>
       {showBreadcrumb && (
         <Breadcrumb
-          style={{ marginBottom: 10, fontSize: fontSize.sm }}
+          // `anywhere` (et non `break-word`) réduit aussi la largeur minimale : un libellé d'un seul
+          // mot très long se coupe au lieu de faire défiler la page.
+          style={{ marginBottom: 10, fontSize: fontSize.sm, overflowWrap: 'anywhere' }}
           items={breadcrumb.map((c) => ({
             title: c.href ? <Link href={c.href}>{c.label}</Link> : c.label,
           }))}
@@ -192,10 +195,18 @@ export function PageHeader({
           alignItems: stacked ? 'stretch' : 'center',
           minHeight: stacked ? undefined : 36,
           justifyContent: 'space-between',
-          gap: 16,
+          // Rangée à passage à la ligne : quand titre et actions ne tiennent pas côte à côte, les
+          // actions passent SOUS le titre (alignées à gauche) au lieu d'écraser le titre.
+          flexWrap: 'wrap',
+          columnGap: 16,
+          rowGap: stacked ? 16 : 12,
         }}
       >
-        <div style={{ minWidth: 0 }}>
+        {/* Le titre part de sa largeur naturelle (texte sur une ligne). Il ne partage la rangée avec
+            les actions que si les deux tiennent ensemble (`flexWrap`) : il n'est donc jamais écrasé.
+            `minWidth: 0` + `maxWidth: 100%` : un mot plus long que la page (nom de fichier) se
+            coupe au lieu de la faire défiler. */}
+        <div style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%' }}>
           {/* Titre d'écran : Archivo étroit et gras (`.da-display`), 30 px — 24 px quand les
               actions passent dessous, pour qu'un titre long ne prenne pas trois lignes. */}
           <Typography.Title
@@ -203,6 +214,9 @@ export function PageHeader({
             className="da-display"
             style={{
               margin: 0,
+              // Un mot ne se coupe que s'il est seul sur sa ligne et plus large qu'elle.
+              overflowWrap: 'break-word',
+              wordBreak: 'normal',
               fontSize: stacked ? fontSize.xl : fontSize.xxl,
               fontWeight: 700,
               lineHeight: 1.1,
@@ -219,7 +233,11 @@ export function PageHeader({
               gap: 8,
               flexWrap: 'wrap',
               alignItems: 'center',
-              flex: 'none',
+              // Largeur naturelle tant qu'elle tient ; sinon l'ensemble passe sous le titre puis
+              // se replie sur plusieurs rangées (jamais plus large que la page).
+              flex: '0 1 auto',
+              minWidth: 0,
+              maxWidth: '100%',
             }}
           >
             {collapse && (
@@ -233,6 +251,17 @@ export function PageHeader({
                 popupRender={() => (
                   <div
                     onClick={onOverflowClick}
+                    // Entrée sur un élément de menu imbriqué : rc-menu n'émet pas de clic, on
+                    // passe par la même décision (les boutons natifs émettent déjà leur clic).
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        e.target instanceof Element &&
+                        e.target.closest('[role="menuitem"]')
+                      ) {
+                        onOverflowClick(e);
+                      }
+                    }}
                     style={{
                       display: 'flex',
                       flexDirection: 'column',

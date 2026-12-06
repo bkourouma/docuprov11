@@ -114,13 +114,13 @@ export default function UsersAdminPage() {
       setRoles(r.filter((x) => !x.isSystem));
       setConfidentialites(c);
       setLoadFailed(false);
-    } catch (e) {
+    } catch {
+      // Pas de message flottant : l'échec est dit dans la carte (bloc vide ou bandeau).
       setLoadFailed(true);
-      notify.error(e, 'Chargement impossible.');
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -169,6 +169,8 @@ export default function UsersAdminPage() {
     showErrors || values[f] !== '' ? errors[f] : undefined;
 
   const submit = async () => {
+    // Entrée dans le champ du mot de passe ne passe pas par le bouton (déjà en attente).
+    if (busy) return;
     const invalid = firstInvalidField(errors);
     if (invalid) {
       setShowErrors(true);
@@ -302,7 +304,7 @@ export default function UsersAdminPage() {
 
   return (
     <div>
-      <PageHeader icon="users" title="Utilisateurs" />
+      <PageHeader title="Utilisateurs" />
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={12} md={8}>
@@ -350,30 +352,34 @@ export default function UsersAdminPage() {
         {loading && rows.length === 0 ? (
           <TableSkeleton columns={5} label="Chargement des comptes…" />
         ) : (
-          <Table<User>
-            rowKey="userId"
-            dataSource={visibleRows}
-            columns={columns}
-            size="middle"
-            scroll={{ x: 'max-content' }}
-            rowClassName={(r) => (r.userId === highlightId ? 'da-row-flash' : '')}
-            locale={{
-              emptyText: failed ? (
-                <LoadFailure title="La liste des comptes n’a pas pu être chargée" onRetry={load} compact />
-              ) : (
-                <EmptyState
-                  icon="users"
-                  compact
-                  title={query ? 'Aucun compte trouvé' : 'Aucun compte'}
-                />
-              ),
-            }}
-            pagination={{
-              pageSize: 10,
-              showSizeChanger: false,
-              showTotal: (total) => `${total} ${total > 1 ? 'utilisateurs' : 'utilisateur'}`,
-            }}
-          />
+          <>
+            {/* Relecture manquée alors que des comptes sont déjà affichés : ils peuvent être périmés. */}
+            {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+            <Table<User>
+              rowKey="userId"
+              dataSource={visibleRows}
+              columns={columns}
+              size="middle"
+              scroll={{ x: 'max-content' }}
+              rowClassName={(r) => (r.userId === highlightId ? 'da-row-flash' : '')}
+              locale={{
+                emptyText: failed ? (
+                  <LoadFailure title="La liste des comptes n’a pas pu être chargée" onRetry={load} compact />
+                ) : (
+                  <EmptyState
+                    icon="users"
+                    compact
+                    title={query ? 'Aucun compte trouvé' : 'Aucun compte'}
+                  />
+                ),
+              }}
+              pagination={{
+                pageSize: 10,
+                showSizeChanger: false,
+                showTotal: (total) => `${total} ${total > 1 ? 'utilisateurs' : 'utilisateur'}`,
+              }}
+            />
+          </>
         )}
       </Card>
 

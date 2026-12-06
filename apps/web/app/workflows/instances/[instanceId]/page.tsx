@@ -5,6 +5,7 @@ import { Button, Card } from 'antd';
 import { useParams } from 'next/navigation';
 import { PageHeader } from '../../../components/PageHeader';
 import { EmptyState } from '../../../components/EmptyState';
+import { LinkButton } from '../../../components/LinkButton';
 import { LoadFailure } from '../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../components/skeletons';
 import { icons, iconDefaults } from '../../../theme/icons';
@@ -82,7 +83,7 @@ export default function InstanceDetailPage() {
   if (notFound || forbidden || !validId) {
     return (
       <div>
-        <PageHeader title={validId ? `Instance n° ${instanceId}` : 'Instance introuvable'} icon="pending" breadcrumb={crumbs} />
+        <PageHeader title={validId ? `Instance n° ${instanceId}` : 'Instance introuvable'} breadcrumb={crumbs} />
         {notFound || !validId ? (
           <Card>
             <div role="alert">
@@ -90,9 +91,9 @@ export default function InstanceDetailPage() {
                 icon="search"
                 title="Instance introuvable ou hors de votre périmètre."
                 action={
-                  <Button type="primary" href="/workflows/instances">
+                  <LinkButton type="primary" href="/workflows/instances">
                     Retour au suivi
-                  </Button>
+                  </LinkButton>
                 }
               />
             </div>
@@ -108,7 +109,6 @@ export default function InstanceDetailPage() {
     <div>
       <PageHeader
         title={detail ? detail.definitionName : `Instance n° ${instanceId}`}
-        icon="pending"
         breadcrumb={crumbs}
         actions={
           <>
@@ -139,13 +139,13 @@ export default function InstanceDetailPage() {
         ) : null
       ) : (
         <>
-          <InstanceHeader detail={detail} />
+          <InstanceHeader detail={detail} selfUserGroupId={access?.userGroupId ?? null} />
           <section className="wfi-section" aria-labelledby="wfi-steps-title">
             <Card>
               <h2 id="wfi-steps-title" className="wfi-section-title">
                 Étapes franchies
               </h2>
-              <StepsTimeline tasks={detail.tasks} inboxItems={detail.inboxItems} />
+              <StepsTimeline tasks={detail.tasks} inboxItems={detail.inboxItems} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>
           </section>
           <section className="wfi-section" aria-labelledby="wfi-journal-title">
@@ -153,7 +153,7 @@ export default function InstanceDetailPage() {
               <h2 id="wfi-journal-title" className="wfi-section-title">
                 Journal des événements
               </h2>
-              <EventJournal events={detail.events} />
+              <EventJournal events={detail.events} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>
           </section>
         </>

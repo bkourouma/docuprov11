@@ -17,7 +17,6 @@ export default function EditeurPage() {
     return (
       <div>
         <PageHeader
-          icon="document"
           title="Document inaccessible"
           breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: 'Éditeur' }]}
           actions={<Button onClick={() => goBackOr(router, '/search')}>Retour à la recherche</Button>}

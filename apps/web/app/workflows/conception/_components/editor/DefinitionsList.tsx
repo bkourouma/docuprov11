@@ -13,6 +13,7 @@ import {
 import { PageHeader } from '../../../../components/PageHeader';
 import { EmptyState } from '../../../../components/EmptyState';
 import { InfoTooltip } from '../../../../components/InfoTooltip';
+import { LinkButton } from '../../../../components/LinkButton';
 import { LoadFailure } from '../../../../components/LoadFailure';
 import { CardsSkeleton, TableSkeleton } from '../../../../components/skeletons';
 import { icons, iconDefaults } from '../../../../theme/icons';
@@ -125,7 +126,6 @@ export function DefinitionsList() {
   const header = (
     <PageHeader
       title="Conception des workflows"
-      icon="tune"
       actions={
         allowed ? (
           <div className="wfe-row-actions wf-touch">
@@ -167,9 +167,9 @@ export function DefinitionsList() {
   }
 
   const openLink = (d: WfDefinitionDto) => (
-    <Button href={`/workflows/conception/${d.wfDefinitionId}`} aria-label={`Ouvrir le workflow ${d.name}`}>
+    <LinkButton href={`/workflows/conception/${d.wfDefinitionId}`} aria-label={`Ouvrir le workflow ${d.name}`}>
       Ouvrir
-    </Button>
+    </LinkButton>
   );
   const archiveButton = (d: WfDefinitionDto) => (
     <Button
@@ -208,8 +208,10 @@ export function DefinitionsList() {
     {
       title: 'Actions',
       key: 'actions',
+      // Les deux actions tiennent sur une ligne (« Ouvrir » + « Archiver » ≈ 170 px) : la ligne garde sa hauteur normale.
+      width: 200,
       render: (_: unknown, d) => (
-        <div className="wfe-row-actions">
+        <div className="wfe-row-actions wfe-row-actions-inline">
           {openLink(d)}
           {archiveButton(d)}
         </div>
@@ -290,7 +292,7 @@ export function DefinitionsList() {
                   Effacer les filtres
                 </Button>
               ) : (
-                <Button type="primary" onClick={() => setCreating(true)}>
+                <Button onClick={() => setCreating(true)}>
                   Créer un workflow
                 </Button>
               )

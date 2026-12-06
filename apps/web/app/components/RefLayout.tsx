@@ -4,6 +4,7 @@ import { useCallback, useRef, useState, type ReactElement, type ReactNode } from
 import { App, Button, Card, Col, ConfigProvider, Drawer, Grid, Row, Space } from 'antd';
 import { PageHeader, type Crumb } from './PageHeader';
 import { EmptyState } from './EmptyState';
+import { AccessDenied } from './AccessDenied';
 import { TableSkeleton } from './skeletons';
 import { FormField } from './FieldLabel';
 import { ApiError, exportFile } from '../lib/api';
@@ -36,6 +37,7 @@ export function RefLayout({
   renderForm,
   tableSpan = 15,
   loadFailed = false,
+  accessDenied = false,
   onRetry,
   loading = false,
   breadcrumb,
@@ -52,6 +54,11 @@ export function RefLayout({
   tableSpan?: number;
   /** La lecture a échoué et la page n'a aucune ligne à montrer. */
   loadFailed?: boolean;
+  /**
+   * La lecture a été refusée (403) : la carte montre « accès refusé » (`AccessDenied`) à la place
+   * du rendu de panne, sans « Réessayer » (relire ne changerait rien). Prioritaire sur `loadFailed`.
+   */
+  accessDenied?: boolean;
   /** Relance la lecture depuis l'état d'échec ; la promesse rendue pilote l'attente du bouton. */
   onRetry?: () => void | Promise<void>;
   /**
@@ -135,7 +142,6 @@ export function RefLayout({
   return (
     <div>
       <PageHeader
-        icon={icon}
         title={title}
         breadcrumb={breadcrumb}
         actions={
@@ -186,7 +192,9 @@ export function RefLayout({
               className="da-ref-card"
               styles={{ body: { padding: 0 } }}
             >
-              {loadFailed ? (
+              {accessDenied ? (
+                <AccessDenied />
+              ) : loadFailed ? (
                 <EmptyState
                   icon="alert"
                   title="Le référentiel n’a pas pu être chargé"

@@ -4,7 +4,8 @@ import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Card, Skeleton, Typography } from 'antd';
 import { icons, iconDefaults, type IconName } from '../theme/icons';
-import { fmtInt, fmtPct } from '../theme/charts';
+import { fmtPct } from '../theme/charts';
+import { figureText } from './figure-format';
 import { fontSize, motion } from '../theme/tokens';
 import { InfoTooltip } from './InfoTooltip';
 import { TileFailure } from './TileFailure';
@@ -64,7 +65,7 @@ export function KpiCard({
   onRetry?: () => void | Promise<void>;
 }) {
   const couleur = COULEURS[tone];
-  const affichage = value === null ? '—' : typeof value === 'number' ? fmtInt(value) : value;
+  const affichage = figureText(value);
   const Glyph = icon ? icons[icon] : null;
   // Une tuile en échec n'est pas un lien : « Réessayer » est un bouton (pas d'interactif imbriqué).
   const cliquable = Boolean(href) && !error;

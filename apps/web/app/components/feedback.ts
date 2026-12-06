@@ -103,6 +103,8 @@ export interface ConfirmOptions {
   danger?: boolean;
   /** Libellé du bouton, à n'utiliser que si les trois libellés normalisés ne conviennent pas. */
   okText?: string;
+  /** Libellé du bouton de renoncement. Défaut : « Annuler » (`CANCEL_LABEL`). */
+  cancelText?: string;
   /**
    * Action à exécuter à la validation. Asynchrone : le bouton tourne pendant l'attente ; en cas
    * d'échec la modale RESTE OUVERTE et dit l'erreur (en français), pour réessayer ou annuler.
@@ -158,7 +160,7 @@ export function useConfirm() {
       const instance = modal.confirm({
         title: opts.title,
         okText: opts.okText ?? CONFIRM_LABELS[kind],
-        cancelText: CANCEL_LABEL,
+        cancelText: opts.cancelText ?? CANCEL_LABEL,
         ...view({}),
         // Un paramètre déclaré : AntD ne ferme alors pas la modale de lui-même (voir ActionButton) ;
         // on la ferme ici, seulement quand l'action a abouti.
@@ -189,7 +191,7 @@ export function useConfirm() {
           title: opts.title,
           content: opts.content,
           okText: opts.okText ?? CONFIRM_LABELS[kind],
-          cancelText: CANCEL_LABEL,
+          cancelText: opts.cancelText ?? CANCEL_LABEL,
           okButtonProps: { danger: opts.danger ?? kind === 'delete' },
           onOk: () => resolve(true),
           onCancel: () => resolve(false),

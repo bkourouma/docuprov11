@@ -96,6 +96,12 @@ export function StepPropertiesPanel({
   // Seul état local : la clé technique en cours de saisie (validée à la sortie du champ).
   const [draftKey, setDraftKey] = useState(step.key);
   const [keyError, setKeyError] = useState<string | null>(null);
+  // S'ouvre quand une erreur apparaît sur la clé, mais ne se referme jamais tout seul (ni à la correction de
+  // l'erreur, ni au changement d'étape) : seul l'utilisateur le referme, via `onToggle`.
+  const [techOpen, setTechOpen] = useState(false);
+  useEffect(() => {
+    if (keyError !== null) setTechOpen(true);
+  }, [keyError]);
 
   useEffect(() => {
     setDraftKey(step.key);
@@ -162,7 +168,11 @@ export function StepPropertiesPanel({
         )}
       </PanelField>
 
-      <details className="wfp-details" open={keyError !== null ? true : undefined}>
+      <details
+        className="wfp-details"
+        open={techOpen}
+        onToggle={(e) => setTechOpen(e.currentTarget.open)}
+      >
       <summary>Détails techniques</summary>
       <PanelField
         label="Clé technique"

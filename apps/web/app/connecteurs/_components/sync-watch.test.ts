@@ -9,6 +9,7 @@ import {
   markRequested,
   nextWatchState,
   recordReadFailure,
+  resolveBaseline,
   resumeWatch,
   shouldPoll,
   syncOutcome,
@@ -125,4 +126,23 @@ test('resumeWatch : relance un suivi interrompu', () => {
   assert.equal(r.running, true);
   assert.equal(r.failures, 0);
   assert.equal(resumeWatch(r), r);
+});
+
+test('resolveBaseline : une passe connue sert de référence, sans relecture nécessaire', () => {
+  const known = { ...markRequested(undefined, null, 0), lastRun: run(7, GedSyncRunStatus.Reussie) };
+  assert.equal(resolveBaseline(known, undefined), 7);
+  assert.equal(resolveBaseline(known, run(9, GedSyncRunStatus.Reussie)), 7);
+});
+
+test('resolveBaseline : sans passe connue, la relecture donne la référence', () => {
+  assert.equal(resolveBaseline(undefined, run(4, GedSyncRunStatus.Reussie)), 4);
+  assert.equal(resolveBaseline(undefined, null), null);
+});
+
+test('resolveBaseline : relecture ratée sur un connecteur jamais lu : référence inconnue', () => {
+  assert.equal(resolveBaseline(undefined, undefined), undefined);
+});
+
+test('resolveBaseline : relecture ratée mais « aucune passe » déjà lu : null', () => {
+  assert.equal(resolveBaseline({ ...markRequested(undefined, null, 0), lastRun: null }, undefined), null);
 });

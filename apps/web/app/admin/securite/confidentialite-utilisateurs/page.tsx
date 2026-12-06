@@ -13,7 +13,15 @@ import { PageHeader } from '../../../components/PageHeader';
 import { TableSkeleton } from '../../../components/skeletons';
 import { icons } from '../../../theme/icons';
 import { pluralFr } from '../../../lib/security';
-import { clearSelection, selectVisible, selectVisibleLabel, utilisateurs } from './selection';
+import {
+  clearSelection,
+  libelleConfirmation,
+  nombreMasques,
+  purgerSelection,
+  selectVisible,
+  selectVisibleLabel,
+  utilisateurs,
+} from './selection';
 
 const { Text } = Typography;
 
@@ -63,7 +71,15 @@ export default function ConfidentialiteUtilisateursPage() {
         apiJson<UserRow[]>('/users'),
         apiJson<ConfidentialiteOption[]>('/referentials/confidentialites'),
       ]);
-      setUsers(u.filter((row) => row.username !== PROTECTED_ADMIN));
+      const comptes = u.filter((row) => row.username !== PROTECTED_ADMIN);
+      setUsers(comptes);
+      // Un compte supprimé entre-temps ne doit pas rester compté dans « Appliquer (n) ».
+      setSelectedIds((cur) =>
+        purgerSelection(
+          cur,
+          comptes.map((c) => c.userId),
+        ),
+      );
       setNiveaux(n);
       setLoadFailed(false);
     } catch {
@@ -110,6 +126,10 @@ export default function ConfidentialiteUtilisateursPage() {
     );
   }, [users, query]);
 
+  const masques = nombreMasques(
+    selectedIds,
+    visibleUsers.map((u) => u.userId),
+  );
   const choixLabel = niveaux.find((n) => n.confidentialiteId === choix)?.label ?? null;
 
   const columns: TableColumnsType<UserRow> = [
@@ -135,7 +155,7 @@ export default function ConfidentialiteUtilisateursPage() {
 
   return (
     <div>
-      <PageHeader icon="lock" title="Confidentialité des utilisateurs" />
+      <PageHeader title="Confidentialité des utilisateurs" />
 
       <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         {/* Enfants directs de la carte : `.da-flush-card` leur donne la gouttière de 16 × 24 px. */}
@@ -185,7 +205,7 @@ export default function ConfidentialiteUtilisateursPage() {
           {/* L'opération écrase une habilitation existante sans retour possible : elle passe
               par une confirmation qui chiffre la portée et énonce la conséquence. */}
           <Popconfirm
-            title={`Appliquer à ${utilisateurs(selectedIds.length)} ?`}
+            title={libelleConfirmation(selectedIds.length, masques)}
             description={
               choixLabel
                 ? `Leur habilitation actuelle sera remplacée par « ${choixLabel} ».`

@@ -63,7 +63,7 @@ export function UserMenu({
       menu={{ items }}
       trigger={['click']}
       placement={onRail ? 'topLeft' : 'bottomRight'}
-      dropdownRender={(menu) => (
+      popupRender={(menu) => (
         <div
           style={{
             minWidth: 208,

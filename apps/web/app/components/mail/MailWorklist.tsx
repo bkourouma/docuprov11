@@ -8,6 +8,9 @@ import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { TableRowSelection } from 'antd/es/table/interface';
 import dayjs from 'dayjs';
 import { destinataireLabel, type MailListResult, type MailSummary } from '../../lib/courriers';
+import { ApiError } from '../../lib/api';
+import { SELECTION_COLUMN_WIDTH } from '../../theme/tokens';
+import { AccessDenied } from '../AccessDenied';
 import { CountBadge } from '../CountBadge';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
@@ -132,7 +135,11 @@ export function MailWorklist({
   const pathname = usePathname();
   // `md === false` et non `!screens.md` : au premier rendu le point de rupture est inconnu,
   // et un écran de bureau ne doit pas passer une image en mise en page étroite.
-  const narrow = Grid.useBreakpoint().md === false;
+  const screens = Grid.useBreakpoint();
+  const narrow = screens.md === false;
+  // Sous 576 px (palier `sm` d'Ant Design) les colonnes secondaires se masquent : le numéro,
+  // l'objet avec son échéance et l'état identifient la ligne, la fiche donne le reste.
+  const compact = screens.sm === false;
   const [rows, setRows] = useState<MailSummary[]>([]);
   const [total, setTotal] = useState(0);
   // Page et taille de page vivent dans l'URL (`?page=2&pageSize=50`, seulement l'écart au défaut) :
@@ -146,6 +153,8 @@ export function MailWorklist({
   const [firstLoad, setFirstLoad] = useState(true);
   // Échec du chargement : un registre qui n'a pas pu être lu ne doit pas s'annoncer vide.
   const [failed, setFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel, sans « Réessayer » (relancer ne changerait rien).
+  const [forbidden, setForbidden] = useState(false);
 
   useEffect(() => {
     const q = parseWorklistQuery(window.location.search);
@@ -186,9 +195,11 @@ export function MailWorklist({
       setRows(res.rows);
       setTotal(res.total);
       setFailed(false);
-    } catch {
+      setForbidden(false);
+    } catch (e) {
       // Ni toast ni message brut : l'échec est dit dans la carte (bloc ou bandeau) avec « Réessayer ».
       setFailed(true);
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       // Page recalée : le chargement de la bonne page suit, le tableau reste en attente.
       if (!moved) {
@@ -265,12 +276,14 @@ export function MailWorklist({
       dataIndex: 'mailType',
       key: 'mailType',
       width: 84,
+      responsive: ['sm' as const],
       render: (v: number) => <MailTypeTag mailType={v} />,
     },
     {
       title: 'Correspondant',
       key: 'externalEntity',
       width: 144,
+      responsive: ['sm' as const],
       ellipsis: true,
       render: (_, r) => r.externalEntity?.label || '—',
     },
@@ -278,6 +291,7 @@ export function MailWorklist({
       title: 'Destinataire',
       key: 'destinataire',
       width: 140,
+      responsive: ['sm' as const],
       ellipsis: true,
       render: (_, r) => destinataireLabel(r),
     },
@@ -301,6 +315,7 @@ export function MailWorklist({
             key: 'dateButoire',
             // « 19/11/2026 · retard 3 j » doit tenir sur une ligne.
             width: 168,
+            responsive: ['sm' as const],
             render: (v: string | null, r: MailSummary) => (
               <DateButoireCell iso={v} treated={r.dateTraited != null} />
             ),
@@ -323,8 +338,18 @@ export function MailWorklist({
   // les 926 px qu'offre la carte à 1280 px, panneau de navigation ouvert ; au-dessus, « Objet » absorbe la place restante,
   // en dessous le tableau défile au lieu d'écraser l'objet — et plus jamais il ne pousse la
   // date butoir hors de l'écran, comme le faisait `x: 'max-content'` sur un objet long.
-  const fixedWidth = columns.reduce((sum, c) => sum + (typeof c.width === 'number' ? c.width : 0), 0);
-  const minTableWidth = fixedWidth + 184 + (rowSelection ? 32 : 0);
+  // Colonnes réellement affichées : sous 576 px, celles marquées `responsive: ['sm']` n'y sont pas.
+  const visibleColumns = columns.filter((c) => !(compact && c.responsive?.includes('sm')));
+  const fixedWidth = visibleColumns.reduce(
+    (sum, c) => sum + (typeof c.width === 'number' ? c.width : 0),
+    0,
+  );
+  // Écran étroit : l'objet n'a besoin que de 120 px, il s'ellipse et l'échéance est sous lui.
+  const minTableWidth = fixedWidth + (compact ? 120 : 184) + (rowSelection ? SELECTION_COLUMN_WIDTH : 0);
+  // Pas de liste à montrer : refus d'accès (même avec des lignes périmées) ou lecture en échec
+  // sans aucune ligne.
+  const denied = forbidden && !loading;
+  const failedEmpty = failed && rows.length === 0 && !loading;
 
   const onChange = (pagination: TablePaginationConfig) => {
     goTo(pagination.current ?? 1, pagination.pageSize ?? DEFAULT_WORKLIST_PAGE_SIZE);
@@ -340,7 +365,7 @@ export function MailWorklist({
         // de la page sont annoncés ici, en tête : c'est ce que le décideur lit en premier.
         // Lecture en échec : pas de tête du tout — un comptage n'aurait aucun sens à côté du
         // message d'erreur.
-        failed && rows.length === 0 && !loading ? undefined : (
+        denied || failedEmpty ? undefined : (
           <span className="da-list-head">
             {firstLoad && loading ? (
               <CountBadge value="…" label="courriers" />
@@ -356,9 +381,14 @@ export function MailWorklist({
     >
       {firstLoad && loading ? (
         <div style={{ padding: 24 }}>
-          <TableSkeleton rows={8} columns={columns.length} />
+          <TableSkeleton rows={8} columns={visibleColumns.length} />
         </div>
-      ) : failed && rows.length === 0 && !loading ? (
+      ) : denied ? (
+        // Refus d'accès : ce n'est pas une panne, aucun « Réessayer ».
+        <div style={{ padding: 24 }}>
+          <AccessDenied />
+        </div>
+      ) : failedEmpty ? (
         // Échec de lecture : dit comme tel, avec de quoi relancer — jamais « aucun courrier ».
         <div style={{ padding: 24 }}>
           <LoadFailure title="La liste n’a pas pu être chargée" onRetry={fetchPage} />
@@ -396,7 +426,7 @@ export function MailWorklist({
                     <Table.Summary.Cell index={offset} className="da-marge">
                       {lignes(rows.length)}
                     </Table.Summary.Cell>
-                    <Table.Summary.Cell index={offset + 1} colSpan={columns.length - 1}>
+                    <Table.Summary.Cell index={offset + 1} colSpan={visibleColumns.length - 1}>
                       {carriedOver > 0 ? `${lignes(carriedOver)} à reporter` : 'Fin du registre'}
                     </Table.Summary.Cell>
                   </Table.Summary.Row>

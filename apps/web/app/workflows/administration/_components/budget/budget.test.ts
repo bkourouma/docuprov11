@@ -110,7 +110,7 @@ const activateButton = (html: string): string => {
 test('confirmation : bouton désactivé sans le mot, actif avec le mot', () => {
   const without = confirm('');
   assert.match(without, /Tous les workflows \(arrêt global\)/);
-  assert.match(without, /plus aucun appel au modèle d(?:'|&#x27;)IA/);
+  assert.match(without, /plus aucun appel au modèle d’IA/);
   assert.match(without, /saisissez le mot/);
   assert.match(activateButton(without), /disabled/);
   assert.match(activateButton(confirm('arret')), /^(?!.*disabled)/s);

@@ -6,18 +6,19 @@ import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableSelect, EditableText } from '../../../components/editable';
 import { EmptyState } from '../../../components/EmptyState';
+import { FieldLabel } from '../../../components/FieldLabel';
 import { LoadFailure } from '../../../components/LoadFailure';
 import { useConfirm, useNotify } from '../../../components/feedback';
 import { TableSkeleton } from '../../../components/skeletons';
 import { NewExternalEntityTypeModal } from '../../../components/mail/NewExternalEntityTypeModal';
 import { icons } from '../../../theme/icons';
-import { fontSize, space } from '../../../theme/tokens';
 import {
   externalEntitiesApi,
   externalEntityTypesApi,
   type ExternalEntityRow,
   type ExternalEntityTypeRow,
 } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
 
 /** Validation d'adresse alignée sur `z.string().email()` côté API — refus avant l'aller-retour. */
 const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
@@ -41,6 +42,8 @@ export default function ExternalEntitiesPage() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel par RefLayout, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -48,9 +51,10 @@ export default function ExternalEntitiesPage() {
       setRows(e);
       setTypes(t);
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
       setLoadFailed(true);
-      notify.error(e, 'Erreur de chargement');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
       setFirstLoad(false);
@@ -223,6 +227,7 @@ export default function ExternalEntitiesPage() {
       />
       <RefLayout
         loadFailed={loadFailed && rows.length === 0}
+        accessDenied={forbidden}
         onRetry={load}
         icon="users"
         title="Entités externes"
@@ -294,17 +299,7 @@ export default function ExternalEntitiesPage() {
                 direct, ici le conteneur Space.Compact — un <div> n'est pas étiquetable, le
                 libellé doit viser le Select lui-même. */}
             <div>
-              <label
-                htmlFor={typeFieldId}
-                style={{
-                  display: 'block',
-                  marginBottom: space.sm,
-                  fontSize: fontSize.base,
-                  color: 'var(--ant-color-text)',
-                }}
-              >
-                Type
-              </label>
+              <FieldLabel htmlFor={typeFieldId}>Type</FieldLabel>
               <Space.Compact style={{ width: '100%' }}>
                 <Select
                   id={typeFieldId}

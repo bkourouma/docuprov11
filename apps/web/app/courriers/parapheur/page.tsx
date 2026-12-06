@@ -13,7 +13,7 @@ export default function ParapheurPage() {
 
   return (
     <div>
-      <PageHeader icon="validated" title="Courriers Imputés" />
+      <PageHeader title="Courriers Imputés" />
       {/* Consultation en page complète (onglets), comme le Contrôle — plus de popup. */}
       <MailWorklist
         load={load}

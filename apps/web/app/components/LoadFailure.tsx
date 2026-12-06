@@ -52,7 +52,7 @@ export function LoadFailure({
         style={{ marginBottom: 16 }}
         action={
           onRetry ? (
-            <Button size="small" loading={retrying} onClick={() => void retry()}>
+            <Button loading={retrying} onClick={() => void retry()}>
               Réessayer
             </Button>
           ) : undefined

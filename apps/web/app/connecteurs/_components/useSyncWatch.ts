@@ -8,6 +8,7 @@ import {
   markRequested,
   nextWatchState,
   recordReadFailure,
+  resolveBaseline,
   resumeWatch,
   shouldPoll,
   syncOutcome,
@@ -18,10 +19,16 @@ import {
 export interface SyncWatch {
   /** Une synchronisation de ce connecteur est en cours (ou vient d'être demandée). */
   isSyncing: (id: number) => boolean;
-  /** Dernière passe connue AVANT une demande (la lit au besoin) : à passer à `requested`. */
-  baseline: (id: number) => Promise<number | null>;
-  /** À appeler quand l'API a accepté la demande de synchronisation. */
-  requested: (id: number, baselineRunId: number | null) => void;
+  /**
+   * Dernière passe connue AVANT une demande (la lit au besoin) : à passer à `requested`.
+   * `undefined` : ni connue ni relisible, la référence est inconnue.
+   */
+  baseline: (id: number) => Promise<number | null | undefined>;
+  /**
+   * À appeler quand l'API a accepté la demande de synchronisation. Référence inconnue
+   * (`undefined`) : le suivi ne démarre pas, aucune passe n'est annoncée.
+   */
+  requested: (id: number, baselineRunId: number | null | undefined) => void;
   /** Le suivi s'est arrêté après 5 relectures ratées d'affilée : l'état de la passe n'est plus connu. */
   isInterrupted: (id: number) => boolean;
   /** « Réessayer » : relance le suivi (relecture immédiate). */
@@ -85,7 +92,9 @@ export function useSyncWatch(
       const finished: { id: number; run: LastRun }[] = [];
       for (const [id, latest] of results) {
         if (latest === undefined) {
-          next[id] = recordReadFailure(next[id]);
+          // Première lecture ratée : on ne mémorise rien, le connecteur reste « pas encore lu »
+          // (il sera relu avant une synchronisation, voir `baseline`).
+          if (next[id] !== undefined) next[id] = recordReadFailure(next[id]);
           continue;
         }
         const r = nextWatchState(next[id], latest, now);
@@ -167,14 +176,19 @@ export function useSyncWatch(
   const baseline = useCallback(
     async (id: number) => {
       const known = statesRef.current[id];
-      if (known) return known.lastRun?.id ?? null;
-      return (await read(id))?.id ?? null;
+      // Une passe connue sert de référence ; sans passe connue (jamais lue ou aucune passe),
+      // on relit : sinon une ancienne passe serait annoncée comme nouvelle. Si la relecture
+      // échoue aussi, la décision (`resolveBaseline`) dit que la référence est inconnue.
+      const fresh = known?.lastRun ? undefined : await read(id);
+      return resolveBaseline(known, fresh);
     },
     [read],
   );
 
   const requested = useCallback(
-    (id: number, baselineRunId: number | null) => {
+    (id: number, baselineRunId: number | null | undefined) => {
+      // Référence inconnue : ne pas suivre, une ancienne passe passerait pour la nouvelle.
+      if (baselineRunId === undefined) return;
       commit({
         ...statesRef.current,
         [id]: markRequested(statesRef.current[id], baselineRunId, Date.now()),

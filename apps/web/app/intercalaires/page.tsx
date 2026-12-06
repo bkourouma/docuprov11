@@ -12,6 +12,7 @@ import { useNotify } from '../components/feedback';
 import { icons, type IconName } from '../theme/icons';
 import { fade } from '../theme/motion';
 import { fontSize, radii } from '../theme/tokens';
+import { toggleResultsLabel } from './selection-labels';
 
 const { Text, Paragraph } = Typography;
 
@@ -205,8 +206,8 @@ export default function IntercalairesPage() {
   }, [busy, category, selected, notify]);
 
   return (
-    <div style={{ paddingBottom: 80 }}>
-      <PageHeader icon="intercalaires" title="Génération d’intercalaires" />
+    <div>
+      <PageHeader title="Génération d’intercalaires" />
 
       <Row gutter={[16, 16]} align="top">
         {/* Sélecteur de catégorie */}
@@ -268,7 +269,7 @@ export default function IntercalairesPage() {
                     showZero={false}
                   />
                   <Button onClick={toggleAll}>
-                    {allFilteredSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+                    {toggleResultsLabel(query.trim() !== '', allFilteredSelected)}
                   </Button>
                 </Space>
               )
@@ -348,6 +349,48 @@ export default function IntercalairesPage() {
                 </motion.div>
               </>
             )}
+            {/* Barre d'action : au bas de la carte de la liste, et collée au bas de la fenêtre
+                quand la carte dépasse (jamais au milieu du contenu). */}
+            <div
+              style={{
+                position: 'sticky',
+                bottom: 0,
+                zIndex: 5,
+                marginTop: 16,
+                paddingTop: 12,
+                background: 'var(--ant-color-bg-container)',
+                borderTop: '1px solid var(--ant-color-border-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <Text type="secondary">
+                {isBlank
+                  ? 'Séparateur vierge — 1 feuille'
+                  : selected.length > 1
+                    ? `${selected.length} éléments sélectionnés`
+                    : `${selected.length} élément sélectionné`}
+              </Text>
+              <Space wrap>
+                {/* Vide TOUTE la sélection, y compris les éléments que le filtre masque (le bouton
+                    de la carte, lui, ne touche qu'aux éléments filtrés). */}
+                {!isBlank && selected.length > 0 && (
+                  <Button onClick={() => setSelected([])}>Tout désélectionner</Button>
+                )}
+                <Button
+                  type="primary"
+                  icon={<icons.qr size={18} />}
+                  disabled={!canGenerate}
+                  loading={busy}
+                  onClick={generate}
+                >
+                  Générer le PDF
+                </Button>
+              </Space>
+            </div>
           </Card>
         </Col>
 
@@ -370,29 +413,6 @@ export default function IntercalairesPage() {
           </Card>
         </Col>
       </Row>
-
-      {/* Barre d'action collante — le débord latéral suit la gouttière de .da-page
-          (variable --da-page-pad-x), sinon il se désynchronise du padding de page. */}
-      <div className="da-sticky-actions">
-        <Text type="secondary">
-          {isBlank
-            ? 'Séparateur vierge — 1 feuille'
-            : selected.length > 1
-              ? `${selected.length} éléments sélectionnés`
-              : `${selected.length} élément sélectionné`}
-        </Text>
-        <Space>
-          <Button
-            type="primary"
-            icon={<icons.qr size={18} />}
-            disabled={!canGenerate}
-            loading={busy}
-            onClick={generate}
-          >
-            Générer le PDF
-          </Button>
-        </Space>
-      </div>
     </div>
   );
 }

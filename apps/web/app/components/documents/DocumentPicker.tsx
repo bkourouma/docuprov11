@@ -117,12 +117,25 @@ export function DocumentPicker(props: SingleProps | MultiProps) {
   const selectedIds = props.mode === 'multiple' ? props.value : props.value === undefined ? [] : [props.value];
   // Numéro tapé : option « Document n° … » en tête (valeur = identifiant), avant les résultats par libellé.
   const typedId = props.allowDocumentNumber ? numericDocumentId(typed) : null;
-  if (typedId !== null && !known.current.has(typedId)) {
-    known.current.set(typedId, { documentId: typedId, label: `Document n° ${typedId}`, documentType: null, documentDate: null });
-  }
+  // Rien n'est écrit dans `known` pendant le rendu : la ligne « Document n° … » est dérivée ici,
+  // et mémorisée seulement à la sélection (`remember`).
+  const typedRow: DocumentSearchRow | null =
+    typedId === null
+      ? null
+      : (known.current.get(typedId) ?? {
+          documentId: typedId,
+          label: `Document n° ${typedId}`,
+          documentType: null,
+          documentDate: null,
+        });
+  const remember = (ids: number[]) => {
+    if (typedRow && ids.includes(typedRow.documentId) && !known.current.has(typedRow.documentId)) {
+      known.current.set(typedRow.documentId, typedRow);
+    }
+  };
   const rows = [...options];
   if (typedId !== null) {
-    const numberRow = known.current.get(typedId);
+    const numberRow = typedRow;
     const at = rows.findIndex((r) => r.documentId === typedId);
     if (at >= 0) rows.splice(at, 1);
     if (numberRow) rows.unshift(numberRow);
@@ -168,7 +181,26 @@ export function DocumentPicker(props: SingleProps | MultiProps) {
   };
 
   if (props.mode === 'multiple') {
-    return <Select {...common} mode="multiple" value={props.value} onChange={(v: number[]) => props.onChange(v)} />;
+    return (
+      <Select
+        {...common}
+        mode="multiple"
+        value={props.value}
+        onChange={(v: number[]) => {
+          remember(v);
+          props.onChange(v);
+        }}
+      />
+    );
   }
-  return <Select {...common} value={props.value} onChange={(v: number | undefined) => props.onChange(v)} />;
+  return (
+    <Select
+      {...common}
+      value={props.value}
+      onChange={(v: number | undefined) => {
+        if (v !== undefined) remember([v]);
+        props.onChange(v);
+      }}
+    />
+  );
 }

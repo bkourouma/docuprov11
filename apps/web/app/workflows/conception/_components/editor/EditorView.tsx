@@ -71,6 +71,7 @@ import { mergeIssues, summarizeIssues, validateLive } from '../../../_lib/graph-
 import { useWorkflowAccess } from '../../../_lib/useWorkflowAccess';
 import { AccessDenied } from '../../../instances/_components/AccessDenied';
 import { AccessCheckFailed } from '../../../_components/AccessCheckFailed';
+import { LinkButton } from '../../../../components/LinkButton';
 import { LoadFailure } from '../../../../components/LoadFailure';
 import { AuthoringBanner } from '../authoring/AuthoringBanner';
 import { IssuesPanel } from '../canvas/IssuesPanel';
@@ -796,7 +797,7 @@ export function EditorView() {
   if (accessError != null) {
     return (
       <div>
-        <PageHeader title="Conception du workflow" icon="tune" />
+        <PageHeader title="Conception du workflow" />
         <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
@@ -804,7 +805,7 @@ export function EditorView() {
   if (access === null) {
     return (
       <div>
-        <PageHeader title="Conception du workflow" icon="tune" />
+        <PageHeader title="Conception du workflow" />
         <CardsSkeleton count={2} />
       </div>
     );
@@ -812,7 +813,7 @@ export function EditorView() {
   if (!canDesign || load.kind === 'forbidden') {
     return (
       <div>
-        <PageHeader title="Conception du workflow" icon="tune" />
+        <PageHeader title="Conception du workflow" />
         <AccessDenied message="Accès refusé. Votre rôle ne permet pas de concevoir des workflows. Demandez l’accès à un administrateur." />
       </div>
     );
@@ -820,7 +821,7 @@ export function EditorView() {
   if (load.kind === 'invalid' || load.kind === 'notfound') {
     return (
       <div>
-        <PageHeader title="Conception du workflow" icon="tune" />
+        <PageHeader title="Conception du workflow" />
         <div role="alert">
           <EmptyState
             icon="alert"
@@ -830,9 +831,9 @@ export function EditorView() {
                 : 'Ce workflow est introuvable ou n’est plus accessible.'
             }
             action={
-              <Button type="primary" href="/workflows/conception">
+              <LinkButton type="primary" href="/workflows/conception">
                 Retour à la liste des workflows
-              </Button>
+              </LinkButton>
             }
           />
         </div>
@@ -842,7 +843,7 @@ export function EditorView() {
   if (load.kind === 'error') {
     return (
       <div>
-        <PageHeader title="Conception du workflow" icon="tune" />
+        <PageHeader title="Conception du workflow" />
         <Card>
           <LoadFailure title={load.message} onRetry={loadAll} />
         </Card>
@@ -852,7 +853,7 @@ export function EditorView() {
   if (load.kind === 'loading' || !editor || !definition || !version) {
     return (
       <div aria-busy="true">
-        <PageHeader title="Conception du workflow" icon="tune" />
+        <PageHeader title="Conception du workflow" />
         <CardsSkeleton count={2} />
       </div>
     );
@@ -988,7 +989,6 @@ export function EditorView() {
     <div className="wfe-root">
       <PageHeader
         title={displayName}
-        icon="tune"
         breadcrumb={[{ label: 'Conception des workflows', href: '/workflows/conception' }, { label: displayName }]}
       />
 

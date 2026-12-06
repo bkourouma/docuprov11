@@ -347,6 +347,7 @@ export function InboxDrawer({
                 serverError={formError}
                 submitLabel={mode === 'modify' ? 'Valider ma version' : 'Terminer la tâche'}
                 onSubmit={(r) => void submitForm(r)}
+                onValuesChange={() => setFormDirty(true)}
                 onCancel={() => {
                   setMode('closed');
                   setFormError(null);

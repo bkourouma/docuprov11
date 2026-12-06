@@ -142,7 +142,6 @@ function NouveauDocumentForm() {
   return (
     <div>
       <PageHeader
-        icon="document"
         title="Nouveau document"
         breadcrumb={[{ label: 'Espaces', href: '/espaces' }, { label: 'Nouveau document' }]}
       />

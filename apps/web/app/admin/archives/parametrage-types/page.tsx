@@ -40,6 +40,7 @@ import {
   type DossierOption,
   type PlanOption,
 } from '../../../lib/archives';
+import { isForbidden } from '../../../components/archives/forbidden';
 
 interface TreeNode {
   id: number;
@@ -161,6 +162,7 @@ export default function DocumentTypeSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -179,9 +181,11 @@ export default function DocumentTypeSettingsPage() {
       setConfidentialites(conf);
       setLoaded(true);
       setLoadFailed(false);
-    } catch {
+      setDenied(false);
+    } catch (e) {
       // Un échec ne se lit jamais comme « aucun paramétrage » : l'écran le dit et propose de réessayer.
       setLoadFailed(true);
+      setDenied(isForbidden(e));
     } finally {
       setLoading(false);
     }
@@ -369,7 +373,6 @@ export default function DocumentTypeSettingsPage() {
   return (
     <div>
       <PageHeader
-        icon="settings"
         title="Paramétrage des types de documents"
         actions={
           <FormAboveTrigger open={formOpen} label="Nouveau paramétrage" onClick={toggleForm} />
@@ -486,6 +489,7 @@ export default function DocumentTypeSettingsPage() {
           loading={loading}
           loaded={loaded}
           failed={loadFailed}
+          accessDenied={denied}
           onRetry={load}
           columns={5}
           failureTitle="Les paramétrages n’ont pas pu être chargés"

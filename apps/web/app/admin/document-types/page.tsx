@@ -7,6 +7,7 @@ import { apiJson } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
 import { icons } from '../../theme/icons';
+import { isForbidden } from '../../components/archives/forbidden';
 
 /**
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
@@ -30,15 +31,18 @@ export default function DocumentTypesPage() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   // Premier chargement (et relance) : tant que la réponse n'est pas là, pas de « vide ».
   const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
+    setDenied(false);
     try {
       setRows(await apiJson<DocType[]>('/referentials/document-types'));
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
       setLoading(false);
@@ -126,7 +130,7 @@ export default function DocumentTypesPage() {
             size="small"
             className="da-ref-remove"
             aria-label="Désactiver ce type de document"
-            icon={<icons.delete size={16} />}
+            icon={<icons.disable size={16} />}
           />
         </Popconfirm>
       ),
@@ -136,6 +140,7 @@ export default function DocumentTypesPage() {
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={denied && rows.length === 0}
       loading={loading && rows.length === 0}
       onRetry={load}
       icon="documentType"
@@ -147,8 +152,6 @@ export default function DocumentTypesPage() {
       formTitle="Nouveau type de document"
       table={
         <>
-          {/* Icône-corbeille neutre au repos, rouge au survol et au focus (la confirmation reste rouge). */}
-          <style>{`.ant-btn.da-ref-remove:not(:disabled):hover, .ant-btn.da-ref-remove:focus-visible { color: var(--ant-color-error); }`}</style>
           <Table<DocType>
             rowKey="documentTypeId"
             dataSource={rows}

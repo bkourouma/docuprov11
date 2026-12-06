@@ -23,25 +23,25 @@ export interface AutonomyBannerInfo {
 const BANNERS: Record<WfAutonomyKey, AutonomyBannerInfo> = {
   suggere: {
     tone: 'warning',
-    title: 'Rien n\'est appliqué',
+    title: 'Rien n’est appliqué',
     text:
-      'Niveau « suggère » : rien n\'est appliqué. L\'agent propose, la personne qui valide lit la proposition, ' +
-      'mais aucun effet (imputation, relance, brouillon…) n\'est exécuté. ' +
-      'Passez à « agit avec validation » pour que la validation applique l\'effet.',
+      'Niveau « suggère » : rien n’est appliqué. L’agent propose, la personne qui valide lit la proposition, ' +
+      'mais aucun effet (imputation, relance, brouillon…) n’est exécuté. ' +
+      'Passez à « agit avec validation » pour que la validation applique l’effet.',
   },
   agit_avec_validation: {
     tone: 'info',
-    title: 'L\'agent prépare, une personne applique',
+    title: 'L’agent prépare, une personne applique',
     text:
-      'Niveau « agit avec validation » : l\'agent prépare l\'effet (imputation, relance, brouillon…) et la ' +
-      'validation humaine l\'applique. Rien n\'est exécuté sans accord d\'une personne.',
+      'Niveau « agit avec validation » : l’agent prépare l’effet (imputation, relance, brouillon…) et la ' +
+      'validation humaine l’applique. Rien n’est exécuté sans accord d’une personne.',
   },
   autonome: {
     tone: 'success',
     title: 'Autonomie réservée au faible risque',
     text:
-      'Niveau « autonome » : réservé aux workflows à faible risque dont l\'évaluation a réussi. ' +
-      'Aucun effet irréversible n\'est appliqué sans validation humaine.',
+      'Niveau « autonome » : réservé aux workflows à faible risque dont l’évaluation a réussi. ' +
+      'Aucun effet irréversible n’est appliqué sans validation humaine.',
   },
 };
 
@@ -284,10 +284,10 @@ export function missingGrants(graph: GraphLike | null | undefined, grantedKeys: 
 /** Explication courte de la liste blanche d'outils. */
 export function grantsExplanation(): string {
   return (
-    'Chaque workflow dispose d\'une liste blanche d\'outils : sans autorisation, un outil n\'est pas utilisable ' +
+    'Chaque workflow dispose d’une liste blanche d’outils : sans autorisation, un outil n’est pas utilisable ' +
     'par les agents de ce workflow. ' +
     'Si une étape agent utilise un outil non autorisé, la publication est refusée avec le code ' +
-    'AGENT_TOOL_NOT_GRANTED : autorisez l\'outil ou retirez-le de l\'étape. ' +
-    'Un outil retiré de la liste après la publication devient indisponible à l\'exécution.'
+    'AGENT_TOOL_NOT_GRANTED : autorisez l’outil ou retirez-le de l’étape. ' +
+    'Un outil retiré de la liste après la publication devient indisponible à l’exécution.'
   );
 }

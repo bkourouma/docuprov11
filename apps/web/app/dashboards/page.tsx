@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Button, Skeleton, Space, Tooltip, Typography } from 'antd';
 import { PageHeader } from '../components/PageHeader';
+import { LinkButton } from '../components/LinkButton';
 import { HeroBanner } from '../components/HeroBanner';
 import { LoadFailure } from '../components/LoadFailure';
 import { DashboardSkeleton } from '../components/skeletons';
@@ -29,7 +30,12 @@ import {
   type WidgetPlacement,
   type WidgetResolu,
 } from './lib/api';
-import { agencementsIdentiques, deplacerWidget, type SensDeplacement } from './lib/agencement';
+import {
+  agencementsIdentiques,
+  deplacerWidget,
+  fusionnerPositions,
+  type SensDeplacement,
+} from './lib/agencement';
 import { libellePeriode } from './lib/periode';
 
 // react-grid-layout mesure le DOM au montage : jamais de rendu serveur.
@@ -61,6 +67,15 @@ export default function DashboardsPage() {
   const [agencementEchec, setAgencementEchec] = useState(false);
   /** Copie de travail du mode édition — le serveur n'est touché qu'à l'enregistrement. */
   const [brouillon, setBrouillon] = useState<WidgetResolu[] | null>(null);
+  /**
+   * Agencement de référence du mode édition, pour savoir s'il y a quelque chose à perdre. C'est
+   * l'agencement enregistré, remis en forme par la grille tant que l'utilisateur n'a rien touché
+   * (voir `majPositions`) : sans cela, le tassement que la grille applique à l'entrée en édition
+   * passait pour une modification.
+   */
+  const [reference, setReference] = useState<WidgetResolu[] | null>(null);
+  /** Vrai dès que l'utilisateur a agi sur la grille (glisser, redimensionner, déplacer, ajouter, retirer). */
+  const touche = useRef(false);
   const [edition, setEdition] = useState(false);
   const [modaleAjout, setModaleAjout] = useState(false);
   const [enregistrement, setEnregistrement] = useState(false);
@@ -96,11 +111,11 @@ export default function DashboardsPage() {
     setAgencementEchec(false);
     try {
       setAgencement(await fetchAgencement());
-    } catch (e) {
+    } catch {
+      // L'échec se dit dans l'écran (LoadFailure, avec « Réessayer ») : pas de message flottant en plus.
       setAgencementEchec(true);
-      notify.error(e, 'L’agencement du tableau de bord n’a pas pu être chargé.');
     }
-  }, [notify]);
+  }, []);
 
   useEffect(() => {
     void chargerAgencement();
@@ -124,14 +139,14 @@ export default function DashboardsPage() {
       setData(resultat);
       setFailed(false);
       setActualiseA(new Date());
-    } catch (e) {
+    } catch {
       if (seq !== seqRef.current) return;
+      // L'échec se dit dans l'écran (tuiles « Non chargé », cartes, bandeau) : pas de message flottant.
       setFailed(true);
-      notify.error(e, 'Le tableau de bord n’a pas pu être chargé.');
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [filter, notify]);
+  }, [filter]);
 
   useEffect(() => {
     void charger();
@@ -140,38 +155,40 @@ export default function DashboardsPage() {
   // --- Édition -------------------------------------------------------------
   const entrerEdition = () => {
     setBrouillon(agencement?.widgets ?? []);
+    setReference(agencement?.widgets ?? []);
+    touche.current = false;
     setEdition(true);
   };
 
   const annulerEdition = () => {
     setBrouillon(null);
+    setReference(null);
     setEdition(false);
   };
 
-  /** Positions renvoyées par la grille — fusionnées dans le brouillon sans perdre les métadonnées. */
-  const majPositions = useCallback((placements: WidgetPlacement[]) => {
-    setBrouillon((actuel) => {
-      if (!actuel) return actuel;
-      const parId = new Map(placements.map((p) => [p.id, p]));
-      let change = false;
-      const suivant = actuel.map((w) => {
-        const p = parId.get(w.id);
-        if (!p) return w;
-        if (p.x === w.x && p.y === w.y && p.w === w.w && p.h === w.h) return w;
-        change = true;
-        return { ...w, x: p.x, y: p.y, w: p.w, h: p.h };
-      });
-      // Sans ce garde-fou, react-grid-layout et React se relanceraient mutuellement en boucle.
-      return change ? suivant : actuel;
-    });
+  const marquerTouche = useCallback(() => {
+    touche.current = true;
   }, []);
 
-  const retirerWidget = (id: string) =>
+  /** Positions renvoyées par la grille — fusionnées dans le brouillon sans perdre les métadonnées. */
+  const majPositions = useCallback((placements: WidgetPlacement[]) => {
+    setBrouillon((actuel) => (actuel ? fusionnerPositions(actuel, placements) : actuel));
+    // Avant tout geste, la grille ne fait que remettre l'agencement en forme : la référence suit.
+    if (!touche.current) {
+      setReference((actuel) => (actuel ? fusionnerPositions(actuel, placements) : actuel));
+    }
+  }, []);
+
+  const retirerWidget = (id: string) => {
+    marquerTouche();
     setBrouillon((actuel) => (actuel ? actuel.filter((w) => w.id !== id) : actuel));
+  };
 
   /** Alternative clavier à la poignée : échange la place de lecture avec le voisin. */
-  const deplacer = (id: string, sens: SensDeplacement) =>
+  const deplacer = (id: string, sens: SensDeplacement) => {
+    marquerTouche();
     setBrouillon((actuel) => (actuel ? deplacerWidget(actuel, id, sens) : actuel));
+  };
 
   /** Ouvre la modale d'ajout ; hors édition, entre d'abord en édition (l'ajout va au brouillon). */
   const ouvrirAjout = () => {
@@ -180,6 +197,7 @@ export default function DashboardsPage() {
   };
 
   const ajouterWidget = (def: WidgetDefinition) => {
+    marquerTouche();
     setBrouillon((actuel) => {
       const liste = actuel ?? [];
       if (liste.some((w) => w.id === def.id)) return liste;
@@ -199,6 +217,7 @@ export default function DashboardsPage() {
       );
       setAgencement(a);
       setBrouillon(null);
+      setReference(null);
       setEdition(false);
       notify.success('Tableau de bord enregistré');
     } catch (e) {
@@ -215,6 +234,7 @@ export default function DashboardsPage() {
       const a = await resetAgencement();
       setAgencement(a);
       setBrouillon(null);
+      setReference(null);
       setEdition(false);
       notify.success('Agencement par défaut rétabli');
     } finally {
@@ -232,8 +252,11 @@ export default function DashboardsPage() {
       onOk: reinitialiser,
     });
 
-  // Brouillon non nul ET différent de l'agencement enregistré : sinon rien à perdre.
-  const dirty = brouillon !== null && !agencementsIdentiques(brouillon, agencement?.widgets ?? []);
+  // Brouillon non nul ET différent de la référence (l'agencement enregistré, tel que la grille
+  // l'affiche) : sinon rien à perdre.
+  const dirty =
+    brouillon !== null &&
+    !agencementsIdentiques(brouillon, reference ?? agencement?.widgets ?? []);
   useLeaveGuard(
     dirty,
     () =>
@@ -244,13 +267,6 @@ export default function DashboardsPage() {
       }),
     (href) => router.push(href),
   );
-
-  /** Lien interne rendu en vrai lien (`href`) mais suivi sans rechargement de la page. */
-  const aller = (href: string) => (e: MouseEvent) => {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    router.push(href);
-  };
 
   /** Sous « Aucun widget affiché » : de quoi repartir sans chercher dans l'en-tête. */
   const videAction = (
@@ -276,7 +292,6 @@ export default function DashboardsPage() {
   return (
     <div className="dash-readable" style={{ width: '100%' }}>
       <PageHeader
-        icon="dashboard"
         title="Tableaux de bord"
         actions={
           <Space wrap>
@@ -323,7 +338,7 @@ export default function DashboardsPage() {
         </div>
       )}
 
-      {!edition && failed && data !== null && <LoadFailure variant="inline" onRetry={charger} />}
+      {failed && data !== null && <LoadFailure variant="inline" onRetry={charger} />}
 
       {/* Bandeau d'accueil : hors grille, comme dans Docu-Courriers. Il ne porte pas de donnée
           analysable et servirait mal de widget — le masquer en édition rend la grille au premier
@@ -333,21 +348,19 @@ export default function DashboardsPage() {
           title="Bienvenue sur Docu-Archives"
           actions={
             <>
-              <Button
+              <LinkButton
                 type="primary"
                 href="/acquisition"
-                onClick={aller('/acquisition')}
                 icon={<icons.acquisition {...iconDefaults} size={16} />}
               >
                 Démarrer une acquisition
-              </Button>
-              <Button
+              </LinkButton>
+              <LinkButton
                 href="/search"
-                onClick={aller('/search')}
                 icon={<icons.search {...iconDefaults} size={16} />}
               >
                 Rechercher un document
-              </Button>
+              </LinkButton>
             </>
           }
         />
@@ -392,6 +405,7 @@ export default function DashboardsPage() {
           ctx={ctx}
           edition={edition}
           onLayoutChange={majPositions}
+          onInteraction={marquerTouche}
           onRetirer={retirerWidget}
           onDeplacer={deplacer}
           videAction={videAction}

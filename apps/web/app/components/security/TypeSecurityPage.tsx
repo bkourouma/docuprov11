@@ -9,14 +9,13 @@ import {
   Select,
   Space,
   Table,
-  Tag,
   Typography,
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { apiJson } from '../../lib/api';
 import { lookups, type DocumentTypeOption } from '../../lib/archives';
-import { actorTotalLabel, typePermissionsApi, type TypePermissionRow } from '../../lib/security';
+import { actorTotalLabel, pluralFr, typePermissionsApi, type TypePermissionRow } from '../../lib/security';
 import { filterByLabel } from '../../lib/filters';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
@@ -232,9 +231,7 @@ export function TypeSecurityPage({
       render: (_, g) => (
         <Space>
           <Text strong>{g.actor}</Text>
-          <Tag>
-            {g.items.length} droit{g.items.length > 1 ? 's' : ''}
-          </Tag>
+          <Text type="secondary">{pluralFr(g.items.length, 'droit')}</Text>
         </Space>
       ),
     },
@@ -319,7 +316,7 @@ export function TypeSecurityPage({
 
   return (
     <div>
-      <PageHeader icon={icon} title={title} />
+      <PageHeader title={title} />
       <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {/* Les libellés alignent leurs contrôles par le BAS (`align="end"`) : le bouton, qui

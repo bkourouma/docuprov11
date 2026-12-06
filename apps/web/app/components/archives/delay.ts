@@ -72,3 +72,19 @@ export function lateLabel(
   const days = daysUntil(projectedReturnIso, now);
   return days !== null && days < 0 ? `retard ${-days} j` : 'retard';
 }
+
+/**
+ * Délai écrit d’une échéance DUA sur l’écran « DUA expirés » : le serveur compte déjà une
+ * échéance du jour comme échue, l’écran l’écrit donc « échue aujourd’hui » en rouge. Les autres
+ * cas suivent `formatDelay` (l’ambre du jour reste la règle des autres écrans).
+ */
+export function formatDuaDelay(
+  iso: string | null | undefined,
+  now: Date | string | number = new Date(),
+): Delay | null {
+  const delay = formatDelay(iso, now);
+  if (delay && delay.kind === 'today') {
+    return { ...delay, kind: 'overdue', text: 'échue aujourd’hui', tone: 'danger' };
+  }
+  return delay;
+}

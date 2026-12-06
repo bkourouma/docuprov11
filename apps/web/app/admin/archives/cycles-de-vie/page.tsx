@@ -40,6 +40,7 @@ import {
   type FinalFateRow,
 } from '../../../lib/archives';
 import { InfoTooltip } from '../../../components/InfoTooltip';
+import { isForbidden } from '../../../components/archives/forbidden';
 
 /**
  * Le serveur stocke et calcule les échéances en MOIS (`domain/dua.ts`, SQL `make_interval`,
@@ -107,6 +108,7 @@ export default function LifeCyclesPage() {
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -123,9 +125,11 @@ export default function LifeCyclesPage() {
       setDestructionModes(dm);
       setLoaded(true);
       setLoadFailed(false);
-    } catch {
+      setDenied(false);
+    } catch (e) {
       // Un échec ne se lit jamais comme « aucune règle » : l'écran le dit et propose de réessayer.
       setLoadFailed(true);
+      setDenied(isForbidden(e));
     } finally {
       setLoading(false);
     }
@@ -300,7 +304,6 @@ export default function LifeCyclesPage() {
   return (
     <div>
       <PageHeader
-        icon="refresh"
         title="Cycles de vie des documents"
         actions={<FormAboveTrigger open={formOpen} label="Nouvelle règle" onClick={toggleForm} />}
       />
@@ -423,6 +426,7 @@ export default function LifeCyclesPage() {
           loading={loading}
           loaded={loaded}
           failed={loadFailed}
+          accessDenied={denied}
           onRetry={load}
           columns={6}
           failureTitle="Les règles n’ont pas pu être chargées"

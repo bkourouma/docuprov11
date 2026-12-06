@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Skeleton } from 'antd';
 import { icons, iconDefaults, type IconName } from '../theme/icons';
-import { fmtInt } from '../theme/charts';
+import { figureText } from './figure-format';
 import { fontSize, radii, type TileTone } from '../theme/tokens';
 import { TileFailure } from './TileFailure';
 
@@ -90,7 +90,7 @@ export function Tile({
   onRetry?: () => void | Promise<void>;
 }) {
   const Glyph = icon ? icons[icon] : null;
-  const affichage = value === null ? '—' : typeof value === 'number' ? fmtInt(value) : value;
+  const affichage = figureText(value);
   const secondary = 'var(--ant-color-text-secondary)';
 
   const body = (

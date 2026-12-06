@@ -356,7 +356,7 @@ export function ConnectorFormModal({
         onClose();
       }}
       onOk={() => form.submit()}
-      destroyOnClose
+      destroyOnHidden
       forceRender
     >
       <Form form={form} layout="vertical" onFinish={submit} requiredMark={requiredMark}>

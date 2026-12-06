@@ -55,7 +55,7 @@ export default function LaunchPage() {
   if (access === null) {
     return (
       <div>
-        <PageHeader title="Lancer un workflow" icon="send" />
+        <PageHeader title="Lancer un workflow" />
         <CardsSkeleton count={3} />
       </div>
     );
@@ -63,7 +63,7 @@ export default function LaunchPage() {
   if (accessError) {
     return (
       <div>
-        <PageHeader title="Lancer un workflow" icon="send" />
+        <PageHeader title="Lancer un workflow" />
         <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
@@ -71,7 +71,7 @@ export default function LaunchPage() {
   if (!allowed || forbidden) {
     return (
       <div>
-        <PageHeader title="Lancer un workflow" icon="send" />
+        <PageHeader title="Lancer un workflow" />
         <AccessDenied message="Accès refusé. Votre rôle ne permet pas de lancer des workflows. Demandez l’accès à un administrateur." />
       </div>
     );
@@ -79,7 +79,7 @@ export default function LaunchPage() {
 
   return (
     <div>
-      <PageHeader title="Lancer un workflow" icon="send" />
+      <PageHeader title="Lancer un workflow" />
 
       <div className="wf-toolbar">
         <div className="wf-field" style={{ minWidth: 260 }}>

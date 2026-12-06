@@ -25,6 +25,8 @@ import type { SorterResult } from 'antd/es/table/interface';
 import { AnimatePresence, motion } from 'motion/react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { apiDownload, apiJson } from '../lib/api';
+import { AccessDenied } from '../components/AccessDenied';
+import { isForbidden } from '../components/archives/forbidden';
 import { PageHeader } from '../components/PageHeader';
 import { CountBadge } from '../components/CountBadge';
 import { EmptyState } from '../components/EmptyState';
@@ -235,6 +237,7 @@ function SearchContent() {
   );
 
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -245,14 +248,17 @@ function SearchContent() {
       setRows(res.rows);
       setTotal(res.total);
       setLoadFailed(false);
+      setDenied(false);
     } catch (e) {
+      // L'échec est dit dans la zone des résultats (« Réessayer » ou « accès refusé ») : pas de
+      // message flottant en plus.
       setLoadFailed(true);
-      notify.error(e, 'Erreur de recherche');
+      setDenied(isForbidden(e));
     } finally {
       setLoading(false);
       setFirstLoad(false);
     }
-  }, [applied, page, pageSize, sort, notify]);
+  }, [applied, page, pageSize, sort]);
 
   useEffect(() => {
     void load();
@@ -473,7 +479,7 @@ function SearchContent() {
 
   return (
     <div>
-      <PageHeader icon="search" title="Recherche" />
+      <PageHeader title="Recherche" />
 
       <Card style={{ marginBottom: 16 }}>
         <Row gutter={[12, 12]} align="middle">
@@ -511,6 +517,17 @@ function SearchContent() {
           </Col>
         </Row>
 
+        {/* Hors du panneau replié : l'échec se voit sans ouvrir « Filtres avancés ». */}
+        {refsFailed && (
+          <div style={{ marginTop: 12 }}>
+            <LoadFailure
+              compact
+              title="Certaines listes de choix n’ont pas pu être chargées"
+              onRetry={loadRefs}
+            />
+          </div>
+        )}
+
         <Collapse
           ghost
           // Déplié seulement si des filtres AVANCÉS sont déjà posés (la recherche
@@ -533,15 +550,6 @@ function SearchContent() {
               ),
               children: (
                 <>
-                {refsFailed && (
-                  <div style={{ marginBottom: 16 }}>
-                    <LoadFailure
-                      compact
-                      title="Certaines listes de choix n’ont pas pu être chargées"
-                      onRetry={loadRefs}
-                    />
-                  </div>
-                )}
                 <Row gutter={[16, 16]}>
                   <Col xs={24} md={12} lg={8}>
                     <FormField label="Type de document">
@@ -694,6 +702,8 @@ function SearchContent() {
       >
         {firstLoad && loading ? (
           <TableSkeleton rows={8} columns={6} />
+        ) : denied && !loading ? (
+          <AccessDenied compact />
         ) : loadFailed && total === 0 && !loading ? (
           <LoadFailure title="La recherche n’a pas pu aboutir" onRetry={load} />
         ) : total === 0 && !loading ? (
@@ -710,6 +720,12 @@ function SearchContent() {
             animate="show"
             style={{ margin: 0 }}
           >
+            {loadFailed && !loading && (
+              // Actualisation manquée : les lignes affichées sont celles de la recherche précédente.
+              <div style={{ padding: '0 24px 12px' }}>
+                <LoadFailure variant="inline" onRetry={load} />
+              </div>
+            )}
             <Table<Row>
               rowKey="documentId"
               columns={columns}

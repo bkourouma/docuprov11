@@ -86,6 +86,7 @@ export function ZoneRetards({
           title="Retards les plus anciens"
           subtitle="Cliquez un titre pour ouvrir le courrier."
           height={240}
+          flush
           loading={enAttente}
           failed={failed}
           onRetry={onRetry}

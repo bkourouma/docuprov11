@@ -39,6 +39,16 @@ export function libelleLegende(name: string, value: number): string {
   return `${name} — ${entier(value)}`;
 }
 
+/**
+ * Libellé d'axe tronqué proprement par une ellipse (« Ressources humaines — dossiers d… ») pour
+ * qu'il ne soit jamais rogné par le bord d'un petit écran. `max` compte les caractères, ellipse
+ * comprise ; un libellé qui tient est rendu tel quel.
+ */
+export function tronquerLibelle(texte: string, max: number): string {
+  if (max < 2 || texte.length <= max) return texte;
+  return `${texte.slice(0, max - 1).trimEnd()}…`;
+}
+
 /** Part d'une valeur dans un total, en pour cent (« 64 % »), ou « 0 % » si le total est nul. */
 export function partEnPourcent(value: number, total: number): string {
   if (!(total > 0)) return '0 %';
@@ -116,4 +126,21 @@ export function tableauCroissance(points: PointCumul[]): TableauChiffres {
       cellules: [dateFr(p.bucket), entier(p.count), entier(p.cumulative)],
     })),
   };
+}
+
+/** Hauteur minimale d'un graphique : en dessous, il reste lisible et la carte défile. */
+export const HAUTEUR_GRAPHIQUE_MIN = 120;
+
+/**
+ * Hauteur à donner à un graphique pour qu'il tienne dans la place mesurée de sa carte, une fois
+ * déduit ce qui l'accompagne (`reserve` : le lien « Voir les chiffres »). Sans mesure
+ * (`disponible` nul ou invalide), la hauteur de repli est rendue telle quelle.
+ */
+export function hauteurGraphique(
+  disponible: number | null | undefined,
+  reserve: number,
+  repli: number,
+): number {
+  if (disponible == null || !Number.isFinite(disponible) || disponible <= 0) return repli;
+  return Math.max(HAUTEUR_GRAPHIQUE_MIN, Math.floor(disponible - reserve));
 }

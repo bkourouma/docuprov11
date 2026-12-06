@@ -89,7 +89,6 @@ function Inaccessible({ onBack, message }: { onBack: () => void; message?: strin
   return (
     <div>
       <PageHeader
-        icon="document"
         title="Document inaccessible"
         breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: 'Éditeur' }]}
         actions={<Button onClick={onBack}>Retour</Button>}
@@ -145,7 +144,6 @@ export function EditorShell({ documentId }: { documentId: number }) {
     return (
       <div>
         <PageHeader
-          icon="document"
           title="Éditeur indisponible"
           breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: 'Éditeur' }]}
           actions={<Button onClick={backToSearch}>Retour</Button>}
@@ -610,7 +608,7 @@ function EditorCanvas({
   if (built.error) {
     return (
       <div>
-        <PageHeader icon="document" title={session.label} actions={<Button onClick={onBack}>Retour à la fiche</Button>} />
+        <PageHeader title={session.label} actions={<Button onClick={onBack}>Retour à la fiche</Button>} />
         <Alert type="error" showIcon message="L’éditeur n’a pas pu démarrer." description={built.error} />
       </div>
     );
@@ -645,7 +643,6 @@ function EditorCanvas({
   return (
     <div className={styles.shell} data-editeur-root>
       <PageHeader
-        icon="document"
         title={session.label}
         breadcrumb={[{ label: `#${documentId}`, href: `/documents/${documentId}` }, { label: 'Éditeur' }]}
         actions={
@@ -752,7 +749,10 @@ function EditorCanvas({
             </StateMark>
             {kind && (
               <>
-                <span>{' · '}</span>
+                {/* Les espaces donnent le texte « Connecté · Enregistré » (textContent) ; à l'écran
+                    ceux de début et de fin d'un élément flex ne s'affichent pas : l'écart est celui
+                    du `gap` du conteneur, une seule fois. */}
+                <span aria-hidden="true">{' · '}</span>
                 {kind === 'saved' && (
                   <StateMark tone="success" icon={<Check size={14} aria-hidden="true" />}>
                     {savedLabel(savedAt)}

@@ -10,7 +10,7 @@ import { apiJson } from '../lib/api';
 import type { Me } from '../lib/auth';
 import { loginUrlForCurrentPage, postLoginPath } from '../lib/session';
 import { icons } from '../theme/icons';
-import { MODULES, activeItem, placeOfPath, type NavItem, type NavModule } from './nav';
+import { MODULES, activeItem, moduleOfPath, type NavItem, type NavModule } from './nav';
 import { Logo, LogoIcon } from './BrandMark';
 import { TopBar } from './TopBar';
 import { UserMenu } from './UserMenu';
@@ -240,7 +240,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
   // arriverait sur un panneau qui ne montre pas où l'on est. Cliquer un autre module du rail
   // FEUILLETTE ses écrans sans naviguer : on ne quitte l'écran courant qu'en choisissant le
   // suivant.
-  const routeModuleId = placeOfPath(pathname)?.module.id;
+  const routeModuleId = moduleOfPath(pathname)?.id;
   const [browsedId, setBrowsedId] = useState<string | undefined>(routeModuleId);
 
   // Navigation vers un autre module (lien direct, palette de commandes…) : le panneau suit.
@@ -284,6 +284,18 @@ export function AuthShell({ children }: { children: ReactNode }) {
     [collapsed, setCollapsedPersisted],
   );
 
+  // Jeton changé dans un AUTRE onglet (événement `storage`, jamais émis dans l'onglet qui écrit) :
+  // on rejoue tout de suite les deux effets de session ci-dessous, ceux qui tournent déjà à chaque
+  // changement de route (garde d'authentification, `observeToken` / `identityIsStale`).
+  const [tokenTick, setTokenTick] = useState(0);
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'token') setTokenTick((n) => n + 1);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   // Auth guard : jeton absent ou écran de connexion (comportement conservé à l'identique).
   useEffect(() => {
     const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
@@ -295,7 +307,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       // Première visite sans jeton : on garde la page demandée pour y revenir après connexion.
       gotoAuth(router, loginUrlForCurrentPage());
     }
-  }, [pathname, isLogin, router]);
+  }, [pathname, isLogin, router, tokenTick]);
 
   // Garde de session des lectures de /auth/me : chaque lecture est estampillée de la session
   // (jeton + génération) de son départ, et sa réponse n'agit que si la session n'a pas changé
@@ -402,7 +414,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       cancelled = true;
       read.controller.abort();
     };
-  }, [pathname, isLogin, currentSession, startMeRead, dropIdentity]);
+  }, [pathname, tokenTick, isLogin, currentSession, startMeRead, dropIdentity]);
 
   // Après un changement d'écran (pas au premier rendu), le focus revient au contenu : le clavier
   // et les lecteurs d'écran repartent du contenu, pas du menu qui vient d'être activé.

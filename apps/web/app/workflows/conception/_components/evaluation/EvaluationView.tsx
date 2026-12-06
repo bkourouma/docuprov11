@@ -5,6 +5,7 @@ import { Alert, App, Button, Card, Grid, Select } from 'antd';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import type { WfAgentConfigDetailDto, WfEvalCaseDto, WfEvalRunDto, WfEvalSetDto } from '@archivage/types';
 import { PageHeader } from '../../../../components/PageHeader';
+import { LinkButton } from '../../../../components/LinkButton';
 import { LoadFailure } from '../../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../../components/skeletons';
 import { workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
@@ -425,16 +426,15 @@ export function EvaluationView() {
   const header = (
     <PageHeader
       title="Évaluation des agents"
-      icon="tune"
       breadcrumb={[
         { label: 'Conception', href: '/workflows/conception' },
         ...(name && definitionId !== null ? [{ label: name, href: editorHref }] : []),
         { label: 'Évaluation' },
       ]}
       actions={
-        <Button href={editorHref} aria-label="Retour à l’éditeur du workflow">
+        <LinkButton href={editorHref} aria-label="Retour à l’éditeur du workflow">
           Retour à l’éditeur
-        </Button>
+        </LinkButton>
       }
     />
   );

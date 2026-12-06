@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agencementsIdentiques, agencementValide, deplacerWidget, type Place } from './agencement';
+import {
+  agencementsIdentiques,
+  agencementValide,
+  deplacerWidget,
+  fusionnerPositions,
+  type Place,
+} from './agencement';
 
 const p = (id: string, x: number, y: number, w: number, h: number): Place => ({ id, x, y, w, h });
 
@@ -87,4 +93,23 @@ test('agencementsIdentiques : ignore l’ordre, voit un déplacement, un retrait
   assert.equal(agencementsIdentiques(base, [a, p('b', 6, 1, 6, 2)]), false);
   assert.equal(agencementsIdentiques(base, [a, p('b', 6, 0, 6, 3)]), false);
   assert.equal(agencementsIdentiques(base, [a, a]), false);
+});
+
+test('fusionnerPositions : rend le même tableau quand rien ne change', () => {
+  const liste = [{ id: 'a', x: 0, y: 0, w: 6, h: 4, titre: 'A' }];
+  assert.equal(fusionnerPositions(liste, [{ id: 'a', x: 0, y: 0, w: 6, h: 4 }]), liste);
+});
+
+test('fusionnerPositions : reporte positions et tailles, garde le reste, ignore les inconnus', () => {
+  const liste = [
+    { id: 'a', x: 0, y: 0, w: 6, h: 4, titre: 'A' },
+    { id: 'b', x: 6, y: 0, w: 6, h: 4, titre: 'B' },
+  ];
+  const r = fusionnerPositions(liste, [
+    { id: 'b', x: 0, y: 4, w: 12, h: 3 },
+    { id: 'zzz', x: 1, y: 1, w: 1, h: 1 },
+  ]);
+  assert.notEqual(r, liste);
+  assert.deepEqual(r[0], liste[0]);
+  assert.deepEqual(r[1], { id: 'b', x: 0, y: 4, w: 12, h: 3, titre: 'B' });
 });

@@ -8,6 +8,8 @@ import { asText, formatConfidence, formatDateTime } from '../../_lib/format';
 import {
   EVENT_FAMILIES,
   describeEvent,
+  inSentence,
+  userLabel,
   filterEvents,
   orderEvents,
   readDecisionSummary,
@@ -18,7 +20,7 @@ import {
  * Journal lisible : une ligne = QUI / QUOI / QUAND, plus les détails présents (confiance, valideur, autonomie,
  * modèle, explication, étape). Tout est rendu en texte brut (React échappe) ; aucun JSON n'est affiché.
  */
-export function EventJournal({ events }: { events: WfEventLogDto[] }) {
+export function EventJournal({ events, selfUserGroupId }: { events: WfEventLogDto[]; selfUserGroupId?: number | null }) {
   const [family, setFamily] = useState<EventFamilyFilter>('all');
   const [newestFirst, setNewestFirst] = useState(false);
 
@@ -52,7 +54,7 @@ export function EventJournal({ events }: { events: WfEventLogDto[] }) {
       ) : (
         <ol className="wfi-journal" aria-label="Journal des événements">
           {shown.map((e) => {
-            const d = describeEvent(e);
+            const d = describeEvent(e, selfUserGroupId);
             const confidence = formatConfidence(e.confidence);
             const explanation = asText(e.explanation);
             const model = asText(e.model);
@@ -82,10 +84,10 @@ export function EventJournal({ events }: { events: WfEventLogDto[] }) {
                     {formatDateTime(e.occurredAt)}
                   </time>
                 </div>
-                {e.validatedBy !== null && (
+                {e.validatedBy != null && (
                   <p className="wfi-event-details" style={{ margin: 0 }}>
                     <span>
-                      Validé par Utilisateur n° {e.validatedBy}
+                      Validé par {inSentence(userLabel(e.validatedBy, selfUserGroupId))}
                       {e.validatedAt ? (
                         <>
                           {' '}

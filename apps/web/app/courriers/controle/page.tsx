@@ -23,7 +23,7 @@ export default function ControlePage() {
 
   return (
     <div>
-      <PageHeader icon="mail" title="Courriers arrivés" />
+      <PageHeader title="Courriers arrivés" />
       <MailWorklist
         load={load}
         getHref={(m) => `/courriers/controle/${m.mailId}`}

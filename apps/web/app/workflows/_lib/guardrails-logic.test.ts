@@ -20,7 +20,7 @@ import {
 test('bandeau « suggère » : avertissement explicite', () => {
   const b = autonomyBanner('suggere');
   assert.equal(b.tone, 'warning');
-  assert.match(b.text, /rien n'est appliqué/);
+  assert.match(b.text, /rien n’est appliqué/);
   assert.match(b.text, /aucun effet/);
   assert.match(b.text, /Passez à « agit avec validation »/);
 });
@@ -170,5 +170,5 @@ test('grantsExplanation : liste blanche, code d’erreur, outil retiré', () => 
   const t = grantsExplanation();
   assert.match(t, /liste blanche/);
   assert.match(t, /AGENT_TOOL_NOT_GRANTED/);
-  assert.match(t, /indisponible à l'exécution/);
+  assert.match(t, /indisponible à l’exécution/);
 });

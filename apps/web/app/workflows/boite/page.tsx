@@ -307,7 +307,6 @@ export default function BoitePage() {
     <div className="wfb-page">
       <PageHeader
         title="Boîte de tâches"
-        icon="acquisition"
         actions={
           <Button icon={<icons.refresh {...iconDefaults} />} loading={refreshing} onClick={() => void refresh({ announce: true })}>
             Actualiser

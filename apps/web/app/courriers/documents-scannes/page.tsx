@@ -1,16 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Card, Modal, Space, Table, Upload } from 'antd';
+import { App, Button, Card, Grid, Modal, Space, Table, Typography, Upload } from 'antd';
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
-import { useRouter } from 'next/navigation';
 import dayjs from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { CountBadge } from '../../components/CountBadge';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { useNotify } from '../../components/feedback';
-import { errorMessage } from '../../lib/api';
+import { ApiError, errorMessage } from '../../lib/api';
+import { AccessDenied } from '../../components/AccessDenied';
 import { fontSize } from '../../theme/tokens';
 import { PdfViewer } from '../../components/viewer/PdfViewer';
 import { TableSkeleton } from '../../components/skeletons';
@@ -28,7 +29,6 @@ const ACCEPT = '.pdf,.jpg,.jpeg,.png,.tiff,.tif';
 export default function DocumentsScannesPage() {
   const { message } = App.useApp();
   const notify = useNotify();
-  const router = useRouter();
   const [rows, setRows] = useState<ScannedDocumentRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -37,6 +37,8 @@ export default function DocumentsScannesPage() {
   const [firstLoad, setFirstLoad] = useState(true);
   // Échec de lecture de la file : dit à l'écran (jamais « aucun document en attente ») et relançable.
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<{ scan: ScannedDocumentRow; url: string | null } | null>(
     null,
@@ -50,8 +52,10 @@ export default function DocumentsScannesPage() {
       setRows(res.rows);
       setTotal(res.total);
       setLoadFailed(false);
-    } catch {
+      setForbidden(false);
+    } catch (e) {
       setLoadFailed(true);
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
       setFirstLoad(false);
@@ -96,8 +100,9 @@ export default function DocumentsScannesPage() {
                 {ok > 0
                   ? `${ok} sur ${files.length} documents déposés.`
                   : `Aucun des ${files.length} documents n’a pu être déposé.`}
-                {failures.map((f) => (
-                  <div key={f.name}>
+                {failures.map((f, i) => (
+                  // Deux fichiers déposés peuvent porter le même nom : l'indice rend la clé unique.
+                  <div key={`${i}-${f.name}`}>
                     {f.name} : {f.reason}
                   </div>
                 ))}
@@ -141,60 +146,78 @@ export default function DocumentsScannesPage() {
     });
   }, []);
 
-  const columns: TableColumnsType<ScannedDocumentRow> = [
-    {
-      title: 'Fichier',
-      dataIndex: 'fileName',
-      key: 'fileName',
-      ellipsis: true,
-      render: (v: string | null) => (v ? <span className="da-mono">{v}</span> : '—'),
-    },
-    {
-      title: 'Scanné le',
-      dataIndex: 'dateScanned',
-      key: 'dateScanned',
-      width: 170,
-      render: (v: string) => dayjs(v).format('DD/MM/YYYY HH:mm'),
-    },
-    {
-      title: '',
-      key: 'actions',
-      width: 260,
-      align: 'right',
-      render: (_, r) => {
-        const href = `/courriers/enregistrement?scanId=${r.mailScannedDocumentId}`;
-        return (
-          // Cibles de 40 px (action de ligne) ; « Enregistrer » est un seul lien (un seul arrêt
-          // de tabulation), navigué sans rechargement au clic simple.
-          <Space>
-            <Button
-              style={{ minHeight: 40 }}
-              loading={
-                previewLoading && preview?.scan.mailScannedDocumentId === r.mailScannedDocumentId
-              }
-              disabled={previewLoading}
-              onClick={() => void openPreview(r)}
-            >
-              Consulter
-            </Button>
-            <Button
-              type="primary"
-              style={{ minHeight: 40 }}
-              href={href}
-              icon={<icons.add size={15} />}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                router.push(href);
-              }}
-            >
-              Enregistrer
-            </Button>
-          </Space>
-        );
-      },
-    },
-  ];
+  // Sous 768 px : une seule colonne, chaque ligne empile le fichier, la date de scan et les deux
+  // actions (trois colonnes + « Enregistrer » ne tiennent pas entre 576 et 767 px). À partir de
+  // 768 px, trois colonnes. (`screens.md` est indéfini avant la mesure : on reste alors sur la
+  // disposition large.)
+  const screens = Grid.useBreakpoint();
+  const compact = screens.md === false;
+
+  // Cibles de 40 px (action de ligne), 44 px en disposition étroite ; « Enregistrer » est un seul
+  // lien (un seul arrêt de tabulation), navigué sans rechargement au clic simple.
+  const renderActions = (r: ScannedDocumentRow, minHeight: number) => (
+    <Space wrap>
+      <Button
+        type="link"
+        style={{ minHeight }}
+        loading={previewLoading && preview?.scan.mailScannedDocumentId === r.mailScannedDocumentId}
+        disabled={previewLoading}
+        onClick={() => void openPreview(r)}
+      >
+        Consulter
+      </Button>
+      <LinkButton
+        style={{ minHeight }}
+        href={`/courriers/enregistrement?scanId=${r.mailScannedDocumentId}`}
+        icon={<icons.add size={15} />}
+      >
+        Enregistrer
+      </LinkButton>
+    </Space>
+  );
+
+  const columns: TableColumnsType<ScannedDocumentRow> = compact
+    ? [
+        {
+          title: 'Fichier',
+          key: 'fileName',
+          render: (_, r) => (
+            <Space direction="vertical" size={4} style={{ width: '100%' }}>
+              {/* Chasse fixe : la coupure est permise à l'intérieur du nom. */}
+              <span className="da-mono" style={{ overflowWrap: 'anywhere' }}>
+                {r.fileName ?? '—'}
+              </span>
+              <Typography.Text type="secondary">
+                {dayjs(r.dateScanned).format('DD/MM/YYYY HH:mm')}
+              </Typography.Text>
+              {renderActions(r, 44)}
+            </Space>
+          ),
+        },
+      ]
+    : [
+        {
+          title: 'Fichier',
+          dataIndex: 'fileName',
+          key: 'fileName',
+          ellipsis: true,
+          render: (v: string | null) => (v ? <span className="da-mono">{v}</span> : '—'),
+        },
+        {
+          title: 'Scanné le',
+          dataIndex: 'dateScanned',
+          key: 'dateScanned',
+          width: 170,
+          render: (v: string) => dayjs(v).format('DD/MM/YYYY HH:mm'),
+        },
+        {
+          title: '',
+          key: 'actions',
+          width: 260,
+          align: 'right',
+          render: (_, r) => renderActions(r, 40),
+        },
+      ];
 
   const onChange = (pagination: TablePaginationConfig) => {
     setPage(pagination.current ?? 1);
@@ -204,16 +227,23 @@ export default function DocumentsScannesPage() {
   return (
     <div>
       <PageHeader
-        icon="scan"
         title="Documents scannés"
         actions={
-          <Space size={16} align="center" wrap>
+          // Rangée qui se replie : la phrase passe à la ligne si la place manque (`flex: 1 1 auto`,
+          // `minWidth: 0`), le bouton reste entier (`flexShrink: 0`).
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', minWidth: 0 }}>
             <span
               id="depot-formats"
-              style={{ fontSize: fontSize.sm, color: 'var(--ant-color-text-secondary)' }}
+              style={{
+                flex: '1 1 auto',
+                minWidth: 0,
+                fontSize: fontSize.sm,
+                color: 'var(--ant-color-text-secondary)',
+              }}
             >
               Formats acceptés : PDF, JPG, PNG, TIFF. Plusieurs fichiers à la fois.
             </span>
+            <span style={{ flexShrink: 0, display: 'inline-flex' }}>
             <Upload
               accept={ACCEPT}
               multiple
@@ -235,7 +265,8 @@ export default function DocumentsScannesPage() {
                 Déposer un document
               </Button>
             </Upload>
-          </Space>
+            </span>
+          </div>
         }
       />
       <Card
@@ -261,6 +292,8 @@ export default function DocumentsScannesPage() {
       >
         {firstLoad && loading ? (
           <TableSkeleton rows={6} columns={3} />
+        ) : forbidden ? (
+          <AccessDenied />
         ) : loadFailed && rows.length === 0 ? (
           <LoadFailure
             title="La file des documents scannés n’a pas pu être chargée."
@@ -287,7 +320,7 @@ export default function DocumentsScannesPage() {
               loading={loading && !firstLoad}
               // Écran de production : densité resserrée.
               size="small"
-              scroll={{ x: 'max-content' }}
+              scroll={compact ? undefined : { x: 'max-content' }}
               pagination={{
                 current: page,
                 pageSize,
