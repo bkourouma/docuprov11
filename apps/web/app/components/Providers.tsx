@@ -14,6 +14,7 @@ import { App, ConfigProvider } from 'antd';
 import frFR from 'antd/locale/fr_FR';
 import { MotionConfig } from 'motion/react';
 import { buildTheme } from '../theme/antdTheme';
+import { MESSAGE_DURATION_S } from './notify-config';
 
 type Mode = 'light' | 'dark';
 
@@ -38,7 +39,7 @@ export function useThemeMode(): ThemeCtx {
  * Messages éphémères d'Ant : jamais plus de trois à l'écran, et laissés assez longtemps pour être
  * lus (4 s au lieu de 3 s ; AntD 5 n'accepte qu'une durée pour tous les types de message).
  */
-const MESSAGE_CONFIG = { maxCount: 3, duration: 4 } as const;
+const MESSAGE_CONFIG = { maxCount: 3, duration: MESSAGE_DURATION_S } as const;
 
 /**
  * Fournisseurs globaux : thème AntD (clair uniquement — le sombre n'est plus
