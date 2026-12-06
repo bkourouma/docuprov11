@@ -1,26 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  App,
-  Button,
-  Card,
-  Input,
-  Popconfirm,
-  Select,
-  Space,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
+import { Alert, Button, Card, Input, Popconfirm, Select, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { apiJson } from '../../../lib/api';
 import { filterByLabel, normalizeText } from '../../../lib/filters';
 import { EmptyState } from '../../../components/EmptyState';
+import { FormField } from '../../../components/FieldLabel';
+import { useNotify } from '../../../components/feedback';
+import { LoadFailure } from '../../../components/LoadFailure';
 import { PageHeader } from '../../../components/PageHeader';
+import { TableSkeleton } from '../../../components/skeletons';
 import { icons } from '../../../theme/icons';
-import { colors, fontSize, space } from '../../../theme/tokens';
+import { pluralFr } from '../../../lib/security';
+import { clearSelection, selectVisible, selectVisibleLabel, utilisateurs } from './selection';
 
 const { Text } = Typography;
 
@@ -41,23 +34,6 @@ interface ConfidentialiteOption {
   rank: number;
 }
 
-/** Libellé de champ de la barre d'octroi : le placeholder seul disparaît dès la saisie. */
-function FieldLabel({ htmlFor, children }: { htmlFor: string; children: string }) {
-  return (
-    <label
-      htmlFor={htmlFor}
-      style={{
-        display: 'block',
-        marginBottom: space.xs,
-        fontSize: fontSize.sm,
-        color: 'var(--ant-color-text-secondary)',
-      }}
-    >
-      {children}
-    </label>
-  );
-}
-
 /**
  * Sécurité Documentaire — « Confidentialité des utilisateurs » : affecte un niveau de
  * confidentialité à plusieurs utilisateurs en une seule opération (legacy `UpdateConfidentiality`).
@@ -69,10 +45,12 @@ function FieldLabel({ htmlFor, children }: { htmlFor: string; children: string }
  * de passe. L'endpoint dédié n'expose que le champ de cet écran, et accepte donc ce menu-ci.
  */
 export default function ConfidentialiteUtilisateursPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [niveaux, setNiveaux] = useState<ConfidentialiteOption[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture : la table ne doit pas s'annoncer « Aucun compte à habiliter ».
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [choix, setChoix] = useState<number | null>(null);
   const [query, setQuery] = useState('');
@@ -87,12 +65,13 @@ export default function ConfidentialiteUtilisateursPage() {
       ]);
       setUsers(u.filter((row) => row.username !== PROTECTED_ADMIN));
       setNiveaux(n);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -100,7 +79,7 @@ export default function ConfidentialiteUtilisateursPage() {
 
   const apply = async () => {
     if (selectedIds.length === 0) {
-      message.warning('Sélectionnez au moins un utilisateur.');
+      notify.warning('Sélectionnez au moins un utilisateur.');
       return;
     }
     setBusy(true);
@@ -109,19 +88,19 @@ export default function ConfidentialiteUtilisateursPage() {
         method: 'PATCH',
         body: JSON.stringify({ userIds: selectedIds, confidentialiteId: choix }),
       });
-      message.success(`Niveau appliqué à ${updated} utilisateur(s).`);
+      notify.success(`Niveau appliqué à ${utilisateurs(updated)}.`);
       setSelectedIds([]);
       await load();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec de la mise à jour');
+      notify.error(e, 'Mise à jour impossible.');
     } finally {
       setBusy(false);
     }
   };
 
   /**
-   * Recherche d'appoint : elle ne restreint QUE l'affichage. « Sélectionner tout le monde »
-   * continue de porter sur l'annuaire entier, sans quoi le libellé du bouton mentirait.
+   * Recherche d'appoint : elle restreint l'affichage ET la portée de « Sélectionner tout le
+   * monde », dont le libellé chiffre les comptes affichés.
    */
   const visibleUsers = useMemo(() => {
     const q = normalizeText(query.trim());
@@ -148,16 +127,9 @@ export default function ConfidentialiteUtilisateursPage() {
       title: 'Confidentialité actuelle',
       key: 'confidentialite',
       width: 240,
-      // Badge plein : le niveau est une donnée de classement, pas une alerte (même motif que
-      // « Sécurité type document par… »). Le blanc posé par AntD passe à 9,25:1 sur le primaire.
+      // Le niveau est une donnée de classement, pas un état : texte simple.
       render: (_, r) =>
-        r.confidentialite ? (
-          <Tag color={colors.primary} style={{ fontWeight: 600 }}>
-            {r.confidentialite.label}
-          </Tag>
-        ) : (
-          <Text type="secondary">Aucune</Text>
-        ),
+        r.confidentialite ? r.confidentialite.label : <Text type="secondary">Aucune</Text>,
     },
   ];
 
@@ -165,10 +137,11 @@ export default function ConfidentialiteUtilisateursPage() {
     <div>
       <PageHeader icon="lock" title="Confidentialité des utilisateurs" />
 
-      <Card>
-        <Space wrap align="end" size="middle" style={{ marginBottom: space.lg }}>
-          <div>
-            <FieldLabel htmlFor="conf-niveau">Niveau à appliquer</FieldLabel>
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
+        {/* Enfants directs de la carte : `.da-flush-card` leur donne la gouttière de 16 × 24 px. */}
+        <div>
+          <Space wrap align="end" size="middle">
+          <FormField label="Niveau à appliquer">
             <Select
               id="conf-niveau"
               style={{ minWidth: 260 }}
@@ -180,9 +153,8 @@ export default function ConfidentialiteUtilisateursPage() {
               filterOption={filterByLabel}
               placeholder="Aucun — retirer l’habilitation"
             />
-          </div>
-          <div>
-            <FieldLabel htmlFor="conf-recherche">Rechercher</FieldLabel>
+          </FormField>
+          <FormField label="Rechercher">
             <Input
               id="conf-recherche"
               allowClear
@@ -192,18 +164,28 @@ export default function ConfidentialiteUtilisateursPage() {
               prefix={<icons.search size={14} />}
               placeholder="Nom ou identifiant"
             />
-          </div>
+          </FormField>
           <Button
             icon={<icons.check size={16} />}
-            disabled={users.length === 0}
-            onClick={() => setSelectedIds(users.map((u) => u.userId))}
+            disabled={visibleUsers.length === 0}
+            onClick={() =>
+              setSelectedIds((cur) =>
+                selectVisible(
+                  cur,
+                  visibleUsers.map((u) => u.userId),
+                ),
+              )
+            }
           >
-            Sélectionner tout le monde ({users.length})
+            {selectVisibleLabel(visibleUsers.length)}
+          </Button>
+          <Button disabled={selectedIds.length === 0} onClick={() => setSelectedIds(clearSelection())}>
+            Tout désélectionner
           </Button>
           {/* L'opération écrase une habilitation existante sans retour possible : elle passe
               par une confirmation qui chiffre la portée et énonce la conséquence. */}
           <Popconfirm
-            title={`Appliquer à ${selectedIds.length} utilisateur(s) ?`}
+            title={`Appliquer à ${utilisateurs(selectedIds.length)} ?`}
             description={
               choixLabel
                 ? `Leur habilitation actuelle sera remplacée par « ${choixLabel} ».`
@@ -224,7 +206,8 @@ export default function ConfidentialiteUtilisateursPage() {
               Appliquer ({selectedIds.length})
             </Button>
           </Popconfirm>
-        </Space>
+          </Space>
+        </div>
 
         {/* La sémantique destructive du niveau vide était portée par le seul placeholder :
             elle s'affiche dès qu'une sélection est prête à partir sans niveau. */}
@@ -232,38 +215,48 @@ export default function ConfidentialiteUtilisateursPage() {
           <Alert
             type="warning"
             showIcon
-            style={{ marginBottom: space.lg }}
             message="Aucun niveau sélectionné"
-            description={`Appliquer maintenant RETIRERA l’habilitation de ${selectedIds.length} utilisateur(s), qui perdront l’accès à tout document porteur d’un niveau de confidentialité.`}
+            description={`Appliquer maintenant RETIRERA l’habilitation de ${utilisateurs(selectedIds.length)}, qui perdront l’accès à tout document porteur d’un niveau de confidentialité.`}
           />
         )}
 
-        <Table<UserRow>
-          rowKey="userId"
-          dataSource={visibleUsers}
-          columns={columns}
-          loading={loading}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          locale={{
-            emptyText: (
-              <EmptyState
-                icon="users"
-                compact
-                title={query ? 'Aucun utilisateur trouvé' : 'Aucun compte à habiliter'}
-              />
-            ),
-          }}
-          rowSelection={{
-            selectedRowKeys: selectedIds,
-            onChange: (keys) => setSelectedIds(keys as number[]),
-          }}
-          pagination={{
-            pageSize: 20,
-            showSizeChanger: true,
-            showTotal: (t) => `${t} utilisateur(s)`,
-          }}
-        />
+        {loading && users.length === 0 && !loadFailed ? (
+          <TableSkeleton rows={6} columns={3} />
+        ) : loadFailed && users.length === 0 ? (
+          <LoadFailure onRetry={load} />
+        ) : (
+          <>
+            {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
+            <Table<UserRow>
+              rowKey="userId"
+              dataSource={visibleUsers}
+              columns={columns}
+              size="middle"
+              scroll={{ x: 'max-content' }}
+              locale={{
+                emptyText: (
+                  <EmptyState
+                    icon="users"
+                    compact
+                    title={query ? 'Aucun utilisateur trouvé' : 'Aucun compte à habiliter'}
+                  />
+                ),
+              }}
+              rowSelection={{
+                selectedRowKeys: selectedIds,
+                // Les comptes cochés puis masqués par la recherche restent cochés : le compteur
+                // « Appliquer (n) » les compte.
+                preserveSelectedRowKeys: true,
+                onChange: (keys) => setSelectedIds(keys as number[]),
+              }}
+              pagination={{
+                pageSize: 20,
+                showSizeChanger: true,
+                showTotal: (t) => pluralFr(t, 'utilisateur'),
+              }}
+            />
+          </>
+        )}
       </Card>
     </div>
   );

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  App,
   Button,
   Card,
   DatePicker,
@@ -17,13 +16,15 @@ import type { TableColumnsType } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { apiJson } from '../../lib/api';
 import { lookups, type DocumentTypeOption } from '../../lib/archives';
-import { typePermissionsApi, type TypePermissionRow } from '../../lib/security';
+import { actorTotalLabel, typePermissionsApi, type TypePermissionRow } from '../../lib/security';
 import { filterByLabel } from '../../lib/filters';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
-import { useThemeMode } from '../Providers';
+import { LoadFailure } from '../LoadFailure';
+import { useNotify } from '../feedback';
+import { TableSkeleton } from '../skeletons';
 import { icons, type IconName } from '../../theme/icons';
-import { colors, colorsDark, fontSize, space } from '../../theme/tokens';
+import { fontSize, space } from '../../theme/tokens';
 
 const { Text } = Typography;
 
@@ -104,17 +105,20 @@ export function TypeSecurityPage({
   actorPlaceholder: string;
   actorsLoader: () => Promise<ActorRow[]>;
 }) {
-  const { message } = App.useApp();
-  const { mode } = useThemeMode();
-  // Fond des lignes de groupe : le ton d'en-tête de table (#f8f9fb / #1e1e20), qui détache le
-  // repli de la carte blanche sans lui donner le poids d'une ligne de données.
-  const groupBg = (mode === 'dark' ? colorsDark : colors).theadBg;
+  const notify = useNotify();
+  // Fond des lignes de groupe : le ton d'en-tête de table, identique au fond de carte dans les
+  // deux thèmes (theadBg === bgContainer) : la variable du thème suffit, sans branche claire/sombre.
+  const groupBg = 'var(--ant-color-bg-container)';
 
   const [rows, setRows] = useState<TypePermissionRow[]>([]);
   const [types, setTypes] = useState<DocumentTypeOption[]>([]);
   const [actors, setActors] = useState<ActorRow[]>([]);
   const [levels, setLevels] = useState<LevelRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échecs de lecture : les droits (tableau) et les listes de choix (barre d'octroi) se disent
+  // séparément et se relancent, au lieu de laisser un tableau ou des listes vides.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [lookupsFailed, setLookupsFailed] = useState(false);
 
   const [actorIds, setActorIds] = useState<number[]>([]);
   const [typeIds, setTypeIds] = useState<number[]>([]);
@@ -128,32 +132,36 @@ export function TypeSecurityPage({
     try {
       const all = await typePermissionsApi.list();
       setRows(all.filter((r) => r.scope === scope));
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [message, scope]);
+  }, [scope]);
+
+  const loadLookups = useCallback(async () => {
+    const results = await Promise.allSettled([
+      lookups.documentTypes(),
+      actorsLoader(),
+      apiJson<LevelRow[]>('/referentials/permission-levels'),
+    ]);
+    if (results[0].status === 'fulfilled') setTypes(results[0].value);
+    if (results[1].status === 'fulfilled') setActors(results[1].value);
+    if (results[2].status === 'fulfilled') setLevels(results[2].value);
+    setLookupsFailed(results.some((r) => r.status === 'rejected'));
+    // `actorsLoader` est stable côté appelant (fonction module-level) : ne pas le mettre en
+    // dépendance éviterait une boucle si un appelant en passait une nouvelle à chaque rendu.
+  }, []);
 
   useEffect(() => {
     void load();
-    void lookups
-      .documentTypes()
-      .then(setTypes)
-      .catch(() => undefined);
-    void actorsLoader()
-      .then(setActors)
-      .catch(() => undefined);
-    void apiJson<LevelRow[]>('/referentials/permission-levels')
-      .then(setLevels)
-      .catch(() => setLevels([]));
-    // `actorsLoader` est stable côté appelant (fonction module-level) : ne pas le mettre en
-    // dépendance éviterait une boucle si un appelant en passait une nouvelle à chaque rendu.
-  }, [load]);
+    void loadLookups();
+  }, [load, loadLookups]);
 
   const grant = async () => {
     if (actorIds.length === 0 || typeIds.length === 0 || levelId == null) {
-      message.warning('Choisissez au moins un bénéficiaire, un type et un niveau.');
+      notify.warning('Choisissez au moins un bénéficiaire, un type et un niveau.');
       return;
     }
     setBusy(true);
@@ -171,7 +179,7 @@ export function TypeSecurityPage({
           ),
         ),
       );
-      message.success(`Droit accordé (${actorIds.length} × ${typeIds.length}).`);
+      notify.success(`Droit accordé (${actorIds.length} × ${typeIds.length}).`);
       setActorIds([]);
       setTypeIds([]);
       setLevelId(null);
@@ -179,7 +187,7 @@ export function TypeSecurityPage({
       setEndDate(null);
       await load();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec de l’octroi');
+      notify.error(e, 'Octroi impossible.');
     } finally {
       setBusy(false);
     }
@@ -192,10 +200,10 @@ export function TypeSecurityPage({
   const revoke = async (ids: number[]) => {
     try {
       await Promise.all(ids.map((id) => typePermissionsApi.revoke(id)));
-      message.success(ids.length > 1 ? `${ids.length} droits retirés.` : 'Droit retiré.');
+      notify.success(ids.length > 1 ? `${ids.length} droits retirés.` : 'Droit retiré.');
       await load();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec');
+      notify.error(e, 'Retrait impossible.');
     }
   };
 
@@ -251,7 +259,7 @@ export function TypeSecurityPage({
           cancelText="Annuler"
           onConfirm={() => void revoke(g.items.map((i) => i.documentTypePermissionId))}
         >
-          <Button danger size="small" icon={<icons.delete size={14} />}>
+          <Button danger icon={<icons.delete size={14} />}>
             Tout retirer
           </Button>
         </Popconfirm>
@@ -266,14 +274,8 @@ export function TypeSecurityPage({
       title: 'Niveau',
       key: 'level',
       width: 190,
-      // Badge plein : le niveau est une donnée de classement, pas une alerte — il prend le
-      // primaire (blanc dessus, 9,25:1) posé par AntD via `ant-tag-has-color`. La taille 11 px
-      // vient du thème (`Tag.fontSizeSM`), seule la graisse est à forcer.
-      render: (_, r) => (
-        <Tag color={colors.primary} style={{ fontWeight: 600 }}>
-          {r.permissionLevelName}
-        </Tag>
-      ),
+      // Le niveau est une donnée de classement, pas un état : texte simple, sans étiquette pleine.
+      render: (_, r) => r.permissionLevelName,
     },
     {
       title: 'Période',
@@ -302,7 +304,14 @@ export function TypeSecurityPage({
           cancelText="Annuler"
           onConfirm={() => void revoke([r.documentTypePermissionId])}
         >
-          <Button type="text" danger size="small" icon={<icons.delete size={16} />} />
+          <Button
+            type="text"
+            danger
+            aria-label="Retirer ce droit"
+            // Cible portée par la boîte du bouton, pas par la taille de l'icône.
+            style={{ height: 40, minWidth: 40 }}
+            icon={<icons.delete size={16} />}
+          />
         </Popconfirm>
       ),
     },
@@ -311,7 +320,7 @@ export function TypeSecurityPage({
   return (
     <div>
       <PageHeader icon={icon} title={title} />
-      <Card>
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {/* Les libellés alignent leurs contrôles par le BAS (`align="end"`) : le bouton, qui
               n'en porte pas, reste sur la même ligne de base que les champs. */}
@@ -383,21 +392,32 @@ export function TypeSecurityPage({
             </Button>
           </Space>
 
-          {!loading && rows.length === 0 ? (
+          {/* Un échec de lecture ne s'annonce jamais « Aucun droit » : il se dit et se relance. */}
+          {lookupsFailed && (
+            <LoadFailure
+              compact
+              title="Les listes de choix n’ont pas pu être chargées"
+              onRetry={loadLookups}
+            />
+          )}
+
+          {loading && rows.length === 0 && !loadFailed ? (
+            <TableSkeleton rows={6} columns={2} />
+          ) : loadFailed && rows.length === 0 ? (
+            <LoadFailure onRetry={load} />
+          ) : rows.length === 0 ? (
             <EmptyState compact icon={icon} title="Aucun droit" />
           ) : (
-            // Le wrapper capture le débordement horizontal dans SA propre zone de défilement
-            // (même patron que « Paramétrage des types de documents ») : sur un petit écran, la
-            // largeur cumulée des colonnes dépasse la carte, `scroll.x` seul suffit déjà à
-            // contenir la table, ce `div` évite qu'un dépassement résiduel gagne toute la page.
-            <div style={{ overflowX: 'auto' }}>
+            // La table est enfant direct de son élément d'espace : `.da-flush-card` la porte alors
+            // bord à bord. `scroll.x` suffit à contenir la largeur cumulée des colonnes.
+            <>
+              {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
               {/* Un bénéficiaire = une ligne d'en-tête repliée par défaut ; on déplie ceux qu'on
                   veut inspecter, plutôt que d'imposer tous les droits d'un coup. */}
               <Table<ActorGroup>
                 rowKey="key"
                 dataSource={groupedByActor}
                 columns={outerColumns}
-                loading={loading}
                 size="middle"
                 scroll={{ x: 'max-content' }}
                 onRow={() => ({ style: { background: groupBg } })}
@@ -405,9 +425,9 @@ export function TypeSecurityPage({
                   pageSize: 20,
                   showSizeChanger: true,
                   // La pagination porte sur les lignes d'EN-TÊTE, donc sur les bénéficiaires et non
-                  // sur les droits — le total le dit, sinon « 3 droit(s) » pour trente lignes
+                  // sur les droits — le total le dit, sinon « 3 droits » pour trente lignes
                   // dépliées serait faux.
-                  showTotal: (t) => `${t} ${actorLabel.toLowerCase()}(s) — ${rows.length} droit(s)`,
+                  showTotal: (t) => actorTotalLabel(t, actorLabel, rows.length),
                 }}
                 expandable={{
                   expandedRowRender: (g) => (
@@ -422,7 +442,7 @@ export function TypeSecurityPage({
                   ),
                 }}
               />
-            </div>
+            </>
           )}
         </Space>
       </Card>
