@@ -146,7 +146,7 @@ export function errorMessage(e: GovernanceApiError, context: 'load' | 'review' |
       return 'Cette décision abaisse la confidentialité : une confirmation explicite est nécessaire.';
     case 'invalid':
       return context === 'analyze'
-        ? 'Les numéros de documents ne sont pas valides. Vérifiez la saisie et réessayez.'
+        ? 'Les documents choisis ne sont pas valides. Vérifiez la sélection et réessayez.'
         : 'La demande n’a pas pu être traitée. Réessayez.';
     case 'unavailable':
       return 'Le service est momentanément indisponible. Réessayez dans un instant.';
