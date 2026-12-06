@@ -1,19 +1,26 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Col, Form, Input, Row, Space, Typography, Upload } from 'antd';
+import { useRouter } from 'next/navigation';
+import { Button, Card, Col, Form, Input, Row, Space, Typography, Upload } from 'antd';
 import type { UploadProps } from 'antd';
 // Le VRAI gabarit, pas une réplique : une copie dans l'écran dériverait au premier
 // changement du modèle d'e-mail. Import direct du module compilé (le paquet n'a pas
 // de carte `exports`), qui est pur — il n'entraîne pas `nodemailer` dans le bundle.
 import { renderNotificationEmail } from '@archivage/mailer/dist/template';
 import { PageHeader } from '../../../components/PageHeader';
-import { useFeedback } from '../../../components/feedback';
+import { useConfirm, useFeedback, useNotify } from '../../../components/feedback';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { StateMark } from '../../../components/StateMark';
+import { CardsSkeleton } from '../../../components/skeletons';
+import { useLeaveGuard } from '../../../lib/useLeaveGuard';
 import { colors, fontSize, radii } from '../../../theme/tokens';
 import {
   deleteEmailLogo,
   emailLogoPreviewUrl,
+  emailSettingsState,
   getEmailTemplate,
+  mergeLogoOnly,
   saveEmailTemplate,
   uploadEmailLogo,
   type EmailTemplatePayload,
@@ -66,11 +73,15 @@ const EXEMPLE_NOTIFICATION = {
 };
 
 export default function ParametrageEmailPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const router = useRouter();
   const { confirm } = useFeedback();
+  const { ask } = useConfirm();
   const [form] = Form.useForm<FormValues>();
   const [setting, setSetting] = useState<EmailTemplateSetting | null>(null);
   const [loading, setLoading] = useState(true);
+  // Lecture non réussie : le formulaire reste vide, il ne doit ni s'afficher ni s'enregistrer.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   // Change à chaque remplacement du logo : la route publique est mise en cache une heure, sans quoi
   // l'aperçu continuerait d'afficher l'ancienne image.
@@ -96,30 +107,38 @@ export default function ParametrageEmailPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      // « Pas encore de réglages » n'est pas une erreur : l'API répond 200 avec des champs à `null`.
       apply(await getEmailTemplate());
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [apply, message]);
+  }, [apply]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Garde de sortie : fermeture d'onglet ou rechargement avec une saisie en attente.
-  useEffect(() => {
-    if (!dirty) return;
-    const guard = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, [dirty]);
+  // Garde de sortie : rechargement, fermeture d'onglet ou clic sur un lien interne avec une saisie
+  // en attente.
+  useLeaveGuard(
+    dirty,
+    () =>
+      ask({
+        title: 'Quitter sans enregistrer ?',
+        content: 'Les modifications non enregistrées seront perdues.',
+        okText: 'Quitter',
+      }),
+    router.push,
+  );
+
+  const state = emailSettingsState({ loading, loadFailed, hasSetting: setting !== null });
 
   const submit = async (values: FormValues) => {
+    // Jamais d'enregistrement de valeurs vides issues d'une lecture non réussie.
+    if (state !== 'ready') return;
     setSaving(true);
     try {
       const payload: EmailTemplatePayload = {
@@ -128,9 +147,9 @@ export default function ParametrageEmailPage() {
         websiteUrl: norm(values.websiteUrl),
       };
       apply(await saveEmailTemplate(payload));
-      message.success('Paramétrage enregistré');
+      notify.success('Paramétrage enregistré');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : "Erreur à l'enregistrement");
+      notify.error(e, 'Enregistrement impossible.');
     } finally {
       setSaving(false);
     }
@@ -145,11 +164,14 @@ export default function ParametrageEmailPage() {
     beforeUpload: (file) => {
       void (async () => {
         try {
-          apply(await uploadEmailLogo(file as File));
+          // Le logo est enregistré tout de suite par l'API : on ne met à jour que lui, sans
+          // toucher à la saisie en cours ni au repère « non enregistré ».
+          const next = await uploadEmailLogo(file as File);
+          setSetting((prev) => mergeLogoOnly(prev, next));
           setLogoVersion((v) => v + 1);
-          message.success('Logo mis à jour');
+          notify.success('Logo mis à jour');
         } catch (e) {
-          message.error(e instanceof Error ? e.message : 'Envoi du logo impossible');
+          notify.error(e, 'Envoi du logo impossible.');
         }
       })();
       return false;
@@ -164,11 +186,12 @@ export default function ParametrageEmailPage() {
       okText: 'Retirer',
       onOk: async () => {
         try {
-          apply(await deleteEmailLogo());
+          const next = await deleteEmailLogo();
+          setSetting((prev) => mergeLogoOnly(prev, next));
           setLogoVersion((v) => v + 1);
-          message.success('Logo retiré');
+          notify.success('Logo retiré');
         } catch (e) {
-          message.error(e instanceof Error ? e.message : 'Suppression impossible');
+          notify.error(e, 'Retrait du logo impossible.');
         }
       },
     });
@@ -201,35 +224,34 @@ export default function ParametrageEmailPage() {
         breadcrumb={[{ label: 'Administration' }, { label: 'Paramétrage e-mail' }]}
         actions={
           <Space size={8}>
-            {dirty && (
-              // Badge plein AA (blanc à 4,77:1) : la mention doit se voir depuis les champs,
-              // à l'autre bout de l'écran.
-              <span
-                className="da-pill"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  padding: '0 10px',
-                  height: 24,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  background: colors.warning,
-                  color: 'var(--ant-color-white)',
-                }}
+            {/* Marque d'état sans fond plein : la mention se voit depuis les champs, à l'autre
+                bout de l'écran, sans étiquette blanche sur ambre. */}
+            {dirty && <StateMark tone="warning">Modifications non enregistrées</StateMark>}
+            {/* Absent après un échec de lecture : rien à enregistrer tant que les valeurs
+                du serveur ne sont pas lues. */}
+            {state !== 'failed' && (
+              <Button
+                type="primary"
+                loading={saving}
+                disabled={state !== 'ready'}
+                onClick={() => void form.submit()}
               >
-                Modifications non enregistrées
-              </span>
+                Enregistrer
+              </Button>
             )}
-            <Button type="primary" loading={saving} onClick={() => void form.submit()}>
-              Enregistrer
-            </Button>
           </Space>
         }
       />
 
+      {state === 'loading' && <CardsSkeleton count={2} />}
+      {state === 'failed' && <LoadFailure title="Le chargement du paramétrage a échoué" onRetry={load} />}
+
       <Form<FormValues>
         form={form}
         layout="vertical"
+        // Le formulaire reste monté (l'instance doit rester reliée) mais n'apparaît qu'une fois
+        // les valeurs du serveur lues.
+        style={state === 'ready' ? undefined : { display: 'none' }}
         disabled={loading}
         onFieldsChange={() => setDirty(form.isFieldsTouched())}
         onFinish={(v) => void submit(v)}
@@ -314,7 +336,7 @@ export default function ParametrageEmailPage() {
 
       <Card
         title="Aperçu de l’e-mail"
-        style={{ marginTop: 16 }}
+        style={{ marginTop: 16, ...(state === 'ready' ? {} : { display: 'none' }) }}
         extra={
           <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
             Notification d’exemple — rendu réel du gabarit
@@ -339,7 +361,7 @@ export default function ParametrageEmailPage() {
             height: 620,
             border: `1px solid var(--ant-color-border, ${colors.border})`,
             borderRadius: radii.card,
-            background: '#ffffff',
+            background: 'var(--ant-color-bg-container)',
           }}
         />
       </Card>
