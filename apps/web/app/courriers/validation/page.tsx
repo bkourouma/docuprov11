@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { App, Button, Popconfirm, Space, Typography } from 'antd';
+import { Button, Space, Typography } from 'antd';
 import type { TableRowSelection } from 'antd/es/table/interface';
 import { PageHeader } from '../../components/PageHeader';
 import { MailWorklist } from '../../components/mail/MailWorklist';
 import { MailViewer } from '../../components/mail/MailViewer';
+import { useConfirm, useNotify } from '../../components/feedback';
 import { icons } from '../../theme/icons';
 import {
   listValidationDirection,
@@ -14,7 +15,8 @@ import {
 } from '../../lib/courriers';
 
 export default function ValidationPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const [refresh, setRefresh] = useState(0);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
@@ -25,20 +27,33 @@ export default function ValidationPage() {
     [],
   );
 
-  const doBatch = useCallback(async () => {
-    if (selected.length === 0) return;
-    setBusy(true);
-    try {
-      const { updated } = await validationDirection(selected);
-      message.success(`${updated} courrier(s) marqué(s) comme traité(s).`);
-      setSelected([]);
-      setRefresh((r) => r + 1);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Validation impossible');
-    } finally {
-      setBusy(false);
-    }
-  }, [selected, message]);
+  const doBatch = useCallback(() => {
+    // Confirmation : l'imputation close ne peut pas être rouverte depuis l'application. Double
+    // soumission impossible : le bouton tourne pendant l'envoi (modale ou bouton) et la garde
+    // ci-dessous couvre un second clic arrivé avant le rendu.
+    if (selected.length === 0 || busy) return;
+    const ids = selected;
+    const n = ids.length;
+    confirm({
+      title: n > 1 ? `Marquer ${n} courriers comme traités ?` : 'Marquer 1 courrier comme traité ?',
+      content: `Les imputations ${n > 1 ? 'de ces courriers seront closes' : 'de ce courrier seront closes'} : il ne sera plus possible de les rouvrir depuis l’application.`,
+      okText: 'Marquer comme traité',
+      onOk: async () => {
+        setBusy(true);
+        try {
+          // L'échec remonte : la modale reste ouverte et le dit.
+          const { updated } = await validationDirection(ids);
+          notify.success(
+            `${updated} courrier${updated > 1 ? 's' : ''} marqué${updated > 1 ? 's' : ''} comme traité${updated > 1 ? 's' : ''}.`,
+          );
+          setSelected([]);
+          setRefresh((r) => r + 1);
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  }, [selected, busy, confirm, notify]);
 
   const rowSelection: TableRowSelection<MailSummary> = {
     selectedRowKeys: selected,
@@ -63,29 +78,22 @@ export default function ValidationPage() {
       <div className="da-sticky-actions">
         <Typography.Text type="secondary">
           {count > 0
-            ? `${count} courrier(s) sélectionné(s)`
+            ? `${count} courrier${count > 1 ? 's' : ''} sélectionné${count > 1 ? 's' : ''}`
             : 'Sélectionnez des courriers à marquer comme traités.'}
         </Typography.Text>
         <Space>
           {count > 0 && <Button onClick={() => setSelected([])}>Tout désélectionner</Button>}
-          <Popconfirm
-            // Action irréversible : la clôture des imputations est annoncée avant, pas après.
-            title={`Marquer ${count} courrier${count > 1 ? 's' : ''} comme traité${count > 1 ? 's' : ''} ?`}
-            description="Leurs imputations seront clôturées."
-            okText="Marquer comme traité"
-            cancelText="Annuler"
+          {/* En lot, l'action ferme des imputations sans retour possible : confirmation (le
+              « Marquer traité » à l'unité de la fiche reste en un clic). */}
+          <Button
+            type="primary"
+            icon={<icons.check size={16} />}
             disabled={count === 0}
-            onConfirm={() => void doBatch()}
+            loading={busy}
+            onClick={doBatch}
           >
-            <Button
-              type="primary"
-              icon={<icons.check size={16} />}
-              disabled={count === 0}
-              loading={busy}
-            >
-              Marquer comme traité
-            </Button>
-          </Popconfirm>
+            Marquer comme traité
+          </Button>
         </Space>
       </div>
       <MailViewer

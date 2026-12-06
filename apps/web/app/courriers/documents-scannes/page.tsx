@@ -1,13 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Card, Modal, Space, Table, Tooltip, Upload } from 'antd';
+import { App, Button, Card, Modal, Space, Table, Upload } from 'antd';
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import dayjs from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
 import { CountBadge } from '../../components/CountBadge';
 import { EmptyState } from '../../components/EmptyState';
+import { LoadFailure } from '../../components/LoadFailure';
+import { useNotify } from '../../components/feedback';
+import { errorMessage } from '../../lib/api';
+import { fontSize } from '../../theme/tokens';
 import { PdfViewer } from '../../components/viewer/PdfViewer';
 import { TableSkeleton } from '../../components/skeletons';
 import { icons } from '../../theme/icons';
@@ -23,12 +27,16 @@ const ACCEPT = '.pdf,.jpg,.jpeg,.png,.tiff,.tif';
 
 export default function DocumentsScannesPage() {
   const { message } = App.useApp();
+  const notify = useNotify();
+  const router = useRouter();
   const [rows, setRows] = useState<ScannedDocumentRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [loading, setLoading] = useState(true);
   const [firstLoad, setFirstLoad] = useState(true);
+  // Échec de lecture de la file : dit à l'écran (jamais « aucun document en attente ») et relançable.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<{ scan: ScannedDocumentRow; url: string | null } | null>(
     null,
@@ -41,33 +49,70 @@ export default function DocumentsScannesPage() {
       const res = await listScannedDocuments({ page, pageSize });
       setRows(res.rows);
       setTotal(res.total);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
       setFirstLoad(false);
     }
-  }, [page, pageSize, message]);
+  }, [page, pageSize]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  // Dépôt d'un ou plusieurs fichiers : un par un (même appel qu'un dépôt unique), séquentiellement.
+  // Un fichier refusé ne bloque pas les suivants ; le bilan nomme chaque échec (fichier : motif).
   const doUpload = useCallback(
-    async (file: File) => {
+    async (files: File[]) => {
+      if (files.length === 0) return;
       setUploading(true);
       try {
-        await uploadScannedDocument(file);
-        message.success(`« ${file.name} » déposé.`);
-        setPage(1);
-        await load();
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : 'Dépôt impossible');
+        let ok = 0;
+        const failures: Array<{ name: string; reason: string }> = [];
+        for (const file of files) {
+          try {
+            await uploadScannedDocument(file);
+            ok += 1;
+          } catch (e) {
+            failures.push({ name: file.name, reason: errorMessage(e, 'Dépôt impossible.') });
+          }
+        }
+        if (failures.length === 0) {
+          message.success(
+            files.length === 1
+              ? `« ${files[0]?.name ?? 'Document'} » déposé.`
+              : `${ok} documents déposés.`,
+          );
+        } else if (files.length === 1) {
+          message.error(failures[0]?.reason ?? 'Dépôt impossible.');
+        } else {
+          message.open({
+            type: ok > 0 ? 'warning' : 'error',
+            duration: 10,
+            content: (
+              <div style={{ textAlign: 'left' }}>
+                {ok > 0
+                  ? `${ok} sur ${files.length} documents déposés.`
+                  : `Aucun des ${files.length} documents n’a pu être déposé.`}
+                {failures.map((f) => (
+                  <div key={f.name}>
+                    {f.name} : {f.reason}
+                  </div>
+                ))}
+              </div>
+            ),
+          });
+        }
+        // Un seul chargement : changer `page` relance déjà le chargement (effet ci-dessus).
+        if (ok > 0 && page !== 1) setPage(1);
+        else await load();
       } finally {
         setUploading(false);
       }
     },
-    [load, message],
+    [load, message, page],
   );
 
   // Aperçu (§07) : blob révoqué à la fermeture pour ne pas fuiter le binaire en mémoire.
@@ -79,11 +124,14 @@ export default function DocumentsScannesPage() {
         const url = await fetchScannedBlobUrl(scan.mailScannedDocumentId);
         if (!url) message.error('Aperçu indisponible (fichier introuvable).');
         setPreview({ scan, url });
+      } catch (e) {
+        setPreview(null);
+        notify.error(e, 'Aperçu impossible.');
       } finally {
         setPreviewLoading(false);
       }
     },
-    [message],
+    [message, notify],
   );
 
   const closePreview = useCallback(() => {
@@ -111,20 +159,40 @@ export default function DocumentsScannesPage() {
     {
       title: '',
       key: 'actions',
-      width: 230,
+      width: 260,
       align: 'right',
-      render: (_, r) => (
-        <Space>
-          <Button size="small" onClick={() => void openPreview(r)}>
-            Consulter
-          </Button>
-          <Link href={`/courriers/enregistrement?scanId=${r.mailScannedDocumentId}`}>
-            <Button type="primary" size="small" icon={<icons.add size={15} />}>
+      render: (_, r) => {
+        const href = `/courriers/enregistrement?scanId=${r.mailScannedDocumentId}`;
+        return (
+          // Cibles de 40 px (action de ligne) ; « Enregistrer » est un seul lien (un seul arrêt
+          // de tabulation), navigué sans rechargement au clic simple.
+          <Space>
+            <Button
+              style={{ minHeight: 40 }}
+              loading={
+                previewLoading && preview?.scan.mailScannedDocumentId === r.mailScannedDocumentId
+              }
+              disabled={previewLoading}
+              onClick={() => void openPreview(r)}
+            >
+              Consulter
+            </Button>
+            <Button
+              type="primary"
+              style={{ minHeight: 40 }}
+              href={href}
+              icon={<icons.add size={15} />}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                router.push(href);
+              }}
+            >
               Enregistrer
             </Button>
-          </Link>
-        </Space>
-      ),
+          </Space>
+        );
+      },
     },
   ];
 
@@ -139,63 +207,98 @@ export default function DocumentsScannesPage() {
         icon="scan"
         title="Documents scannés"
         actions={
-          <Upload
-            accept={ACCEPT}
-            showUploadList={false}
-            maxCount={1}
-            beforeUpload={(file) => {
-              void doUpload(file as unknown as File);
-              return Upload.LIST_IGNORE; // dépôt géré à la main : pas de requête AntD ni de liste
-            }}
-          >
-            <Tooltip title="Formats acceptés : PDF, JPG, PNG, TIFF">
-              <Button type="primary" loading={uploading} icon={<icons.add size={16} />}>
+          <Space size={16} align="center" wrap>
+            <span
+              id="depot-formats"
+              style={{ fontSize: fontSize.sm, color: 'var(--ant-color-text-secondary)' }}
+            >
+              Formats acceptés : PDF, JPG, PNG, TIFF. Plusieurs fichiers à la fois.
+            </span>
+            <Upload
+              accept={ACCEPT}
+              multiple
+              disabled={uploading}
+              showUploadList={false}
+              beforeUpload={(file, fileList) => {
+                // Appelé une fois par fichier déposé : seul le premier lance le dépôt de toute la
+                // sélection (un par un, dans l'ordre).
+                if (file === fileList[0]) void doUpload(fileList as unknown as File[]);
+                return Upload.LIST_IGNORE; // dépôt géré à la main : pas de requête AntD ni de liste
+              }}
+            >
+              <Button
+                type="primary"
+                loading={uploading}
+                aria-describedby="depot-formats"
+                icon={<icons.add size={16} />}
+              >
                 Déposer un document
               </Button>
-            </Tooltip>
-          </Upload>
+            </Upload>
+          </Space>
         }
       />
       <Card
+        className="da-flush-card"
+        styles={{ body: { padding: 0 } }}
         title={
           firstLoad && loading ? (
             'Chargement…'
+          ) : loadFailed && rows.length === 0 ? (
+            'Documents en attente'
           ) : (
-            <CountBadge value={total} label="document(s) en attente" />
+            <CountBadge
+              value={total}
+              label={total > 1 ? 'documents en attente' : 'document en attente'}
+            />
           )
         }
         extra={
-          <Button size="small" icon={<icons.refresh size={15} />} onClick={() => void load()}>
+          <Button icon={<icons.refresh size={15} />} onClick={() => void load()}>
             Rafraîchir
           </Button>
         }
       >
         {firstLoad && loading ? (
           <TableSkeleton rows={6} columns={3} />
+        ) : loadFailed && rows.length === 0 ? (
+          <LoadFailure
+            title="La file des documents scannés n’a pas pu être chargée."
+            onRetry={load}
+          />
         ) : total === 0 && !loading ? (
           <EmptyState icon="scan" title="Aucun document scanné en attente" />
         ) : (
-          // Un seul niveau d'explication : la description de page (et l'infobulle du dépôt pour
-          // les formats) disent déjà à quoi sert « Enregistrer » — pas de rappel au-dessus de la
+          // Un seul niveau d'explication : la description de page (et le rappel des formats près
+          // du dépôt) disent déjà à quoi sert « Enregistrer » — pas de rappel au-dessus de la
           // table.
-          <Table<ScannedDocumentRow>
-            rowKey="mailScannedDocumentId"
-            columns={columns}
-            dataSource={rows}
-            loading={loading && !firstLoad}
-            // Écran de production : densité resserrée.
-            size="small"
-            scroll={{ x: 'max-content' }}
-            pagination={{
-              current: page,
-              pageSize,
-              total,
-              showSizeChanger: true,
-              pageSizeOptions: [10, 25, 50, 100],
-              showTotal: (t) => `${t} document(s)`,
-            }}
-            onChange={onChange}
-          />
+          <>
+            {loadFailed && (
+              <LoadFailure
+                variant="inline"
+                title="L’actualisation de la file a échoué. La liste affichée peut ne plus être à jour."
+                onRetry={load}
+              />
+            )}
+            <Table<ScannedDocumentRow>
+              rowKey="mailScannedDocumentId"
+              columns={columns}
+              dataSource={rows}
+              loading={loading && !firstLoad}
+              // Écran de production : densité resserrée.
+              size="small"
+              scroll={{ x: 'max-content' }}
+              pagination={{
+                current: page,
+                pageSize,
+                total,
+                showSizeChanger: true,
+                pageSizeOptions: [10, 25, 50, 100],
+                showTotal: (t) => `${t} ${t > 1 ? 'documents' : 'document'}`,
+              }}
+              onChange={onChange}
+            />
+          </>
         )}
       </Card>
 
@@ -233,7 +336,7 @@ export default function DocumentsScannesPage() {
             flex: 'none',
             padding: '16px 24px',
             marginBottom: 0,
-            borderBottom: '1px solid var(--ant-color-border-secondary, #d9e2ea)',
+            borderBottom: '1px solid var(--ant-color-border-secondary)',
           },
           body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
         }}

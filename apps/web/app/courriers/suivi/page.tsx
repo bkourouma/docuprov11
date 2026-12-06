@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { Button, Tooltip } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
@@ -11,7 +10,6 @@ import { icons } from '../../theme/icons';
 import { listSuivi, type MailSummary } from '../../lib/courriers';
 
 export default function SuiviPage() {
-  const router = useRouter();
   const [ficheId, setFicheId] = useState<number | null>(null);
   const load = useCallback((page: number, pageSize: number) => listSuivi({ page, pageSize }), []);
 
@@ -48,7 +46,7 @@ export default function SuiviPage() {
       <MailWorklist
         load={load}
         extraColumns={ficheColumn}
-        onOpen={(m) => router.push(`/courriers/suivi/${m.mailId}`)}
+        getHref={(m) => `/courriers/suivi/${m.mailId}`}
         emptyTitle="Aucun courrier en cours"
         hideStatusColumn
       />
