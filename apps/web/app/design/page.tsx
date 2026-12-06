@@ -23,12 +23,12 @@ import {
   Select,
   Space,
   Table,
-  Tag,
   Tooltip,
   Typography,
 } from 'antd';
 import { PageHeader } from '../components/PageHeader';
 import { StatTile } from '../components/StatTile';
+import { StateMark } from '../components/StateMark';
 import { StatusTile } from '../components/StatusTile';
 import { icons } from '../theme/icons';
 import { colors, colorsDark, fontSize, radii } from '../theme/tokens';
@@ -223,9 +223,9 @@ export default function DesignPage() {
             <Button type="primary">Enregistrer</Button>
           </RadiusSample>
           <RadiusSample label={`Badge — ${radii.base} px`}>
-            <Tag color={colors.success} style={{ color: '#fff', fontWeight: 600, fontSize: 11 }}>
+            <StateMark tone="success" icon={<icons.validated size={14} aria-hidden />}>
               Validé
-            </Tag>
+            </StateMark>
           </RadiusSample>
           <RadiusSample label={`Infobulle / Popover — ${radii.card} px`}>
             <Space>
@@ -254,13 +254,18 @@ export default function DesignPage() {
             <Button onClick={() => setModalOpen(true)}>Ouvrir la modale</Button>
           </RadiusSample>
           <RadiusSample label="Pilule — 50 px">
-            <Tag
+            <span
               className="da-pill"
-              color={colors.primary}
-              style={{ color: '#fff', fontWeight: 600 }}
+              style={{
+                background: 'var(--ant-color-primary)',
+                color: 'var(--ant-color-text-light-solid)',
+                fontWeight: 600,
+                fontSize: fontSize.xs,
+                padding: '2px 10px',
+              }}
             >
               12 résultats
-            </Tag>
+            </span>
           </RadiusSample>
           <RadiusSample label="Avatar — cercle">
             <Avatar style={{ background: colors.primary }}>AD</Avatar>
