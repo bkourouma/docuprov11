@@ -207,8 +207,9 @@ export function PageHeader({
             `minWidth: 0` + `maxWidth: 100%` : un mot plus long que la page (nom de fichier) se
             coupe au lieu de la faire défiler. */}
         <div style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%' }}>
-          {/* Titre d'écran : Archivo étroit et gras (`.da-display`), 30 px — 24 px quand les
-              actions passent dessous, pour qu'un titre long ne prenne pas trois lignes. */}
+          {/* Titre d'écran : Archivo étroit et gras (`.da-display`), 30 px — 24 px sous 576 px
+              (`stacked`), quand la rangée passe en colonne, pour qu'un titre long ne prenne pas
+              trois lignes. */}
           <Typography.Title
             level={1}
             className="da-display"

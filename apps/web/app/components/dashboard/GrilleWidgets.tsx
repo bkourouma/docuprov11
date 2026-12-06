@@ -12,7 +12,7 @@ import { icons, iconDefaults } from '../../theme/icons';
 import { EmptyState } from '../EmptyState';
 import { fontSize, radii, space } from '../../theme/tokens';
 import { HauteurImposee } from './HauteurImposee';
-import { styleCadre, styleContenu, styleEnveloppeCompacte } from './styleWidget';
+import { styleCadre, styleContenu } from './styleWidget';
 
 import 'react-grid-layout/css/styles.css';
 
@@ -242,7 +242,7 @@ export function GrilleWidgets<Ctx>({
           style={{ display: 'flex', flexDirection: 'column', gap: MARGE[1] }}
         >
           {ordre.map((w, rang) => (
-            <div key={w.id} style={styleEnveloppeCompacte(true, w.h, HAUTEUR_LIGNE, MARGE[1])}>
+            <div key={w.id}>
               <CadreWidget
                 widget={w}
                 ctx={ctx}
