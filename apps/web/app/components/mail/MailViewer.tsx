@@ -5,7 +5,6 @@ import {
   Button,
   Col,
   Descriptions,
-  Empty,
   Grid,
   List,
   Modal,
@@ -239,10 +238,7 @@ export function MailViewer({
                           </div>
                         )}
                         {mail.inputations.length === 0 ? (
-                          <Empty
-                            image={Empty.PRESENTED_IMAGE_SIMPLE}
-                            description="Aucune imputation"
-                          />
+                          <EmptyState compact icon="users" title="Aucune imputation" />
                         ) : (
                           <List
                             size="small"

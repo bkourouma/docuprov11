@@ -64,7 +64,7 @@ export default function ValidationPage() {
 
   return (
     <div>
-      <PageHeader icon="check" title="Validation" />
+      <PageHeader title="Validation" />
       <MailWorklist
         load={load}
         refreshSignal={refresh}

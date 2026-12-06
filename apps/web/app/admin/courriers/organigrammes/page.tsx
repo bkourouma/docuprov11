@@ -18,6 +18,7 @@ import {
   updateOrganigramme,
   type OrganigrammeNode,
 } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
 
 /** Construit les options TreeSelect depuis la liste plate (parentId). */
 function buildTree(rows: OrganigrammeNode[]): TreeOption[] {
@@ -75,14 +76,17 @@ export default function OrganigrammesPage() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel par RefLayout, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await listOrganigramme());
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
       setLoadFailed(true);
-      notify.error(e, 'Erreur de chargement');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
       setFirstLoad(false);
@@ -217,6 +221,7 @@ export default function OrganigrammesPage() {
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={forbidden}
       onRetry={load}
       icon="organigramme"
       title="Organigrammes"

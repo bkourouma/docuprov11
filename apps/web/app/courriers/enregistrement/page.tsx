@@ -411,7 +411,7 @@ function EnregistrementForm() {
 
   return (
     <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-      <PageHeader icon="add" title="Enregistrement d'un courrier" />
+      <PageHeader title="Enregistrement d'un courrier" />
 
       <NewExternalEntityModal
         open={newEntityOpen}
@@ -517,7 +517,7 @@ function EnregistrementForm() {
                 modifiables), puis les boutons. Aucun `order` CSS : ordre visuel = ordre de tabulation
                 = ordre du DOM. */}
             <div>
-              <FormSection first icon="mail" title="Identification du courrier">
+              <FormSection first title="Identification du courrier">
                 <Row gutter={16}>
                   <Col xs={24} md={12}>
                     <Form.Item
@@ -545,7 +545,7 @@ function EnregistrementForm() {
               </FormSection>
 
               <div>
-                <FormSection icon="users" title="Expéditeur et destinataire">
+                <FormSection title="Expéditeur et destinataire">
                   <Row gutter={16}>
                     <Col xs={24} md={12}>
                       <Form.Item
@@ -635,7 +635,7 @@ function EnregistrementForm() {
                   </Row>
                 </FormSection>
 
-                <FormSection icon="document" title="Pièce jointe et description">
+                <FormSection title="Pièce jointe et description">
                   <Row gutter={16}>
                     <Col xs={24} md={12}>
                       <Form.Item

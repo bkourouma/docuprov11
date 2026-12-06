@@ -5,6 +5,7 @@ import { Alert, Card, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
 import { EditableLocation, type TreeOption } from '../../../components/editable';
+import { AccessDenied } from '../../../components/AccessDenied';
 import { LoadFailure } from '../../../components/LoadFailure';
 import { StateMark } from '../../../components/StateMark';
 import { useNotify } from '../../../components/feedback';
@@ -16,6 +17,7 @@ import {
   type OrganigrammeNode,
   type RoleAssignmentRow,
 } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
 
 function buildTree(rows: OrganigrammeNode[]): TreeOption[] {
   const byId = new Map<number, TreeOption>();
@@ -37,6 +39,8 @@ export default function RoleOrganigrammePage() {
   const [loading, setLoading] = useState(true);
   // Échec de lecture mémorisé : l'écran ne doit jamais l'annoncer comme « aucun rôle ».
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -45,9 +49,11 @@ export default function RoleOrganigrammePage() {
       setRoles(r);
       setNodes(n);
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
+      // Pas de message flottant : l'échec est dit dans la carte.
       setLoadFailed(true);
-      notify.error(e, 'Erreur de chargement');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
     }
@@ -98,7 +104,7 @@ export default function RoleOrganigrammePage() {
 
   return (
     <div>
-      <PageHeader icon="roles" title="Rôles ↔ organigramme" />
+      <PageHeader title="Rôles ↔ organigramme" />
       <Alert
         type="info"
         showIcon
@@ -111,6 +117,8 @@ export default function RoleOrganigrammePage() {
           <div>
             <TableSkeleton rows={6} columns={2} />
           </div>
+        ) : forbidden ? (
+          <AccessDenied />
         ) : loadFailed && roles.length === 0 ? (
           <LoadFailure title="Les rôles n’ont pas pu être chargés" onRetry={load} />
         ) : (

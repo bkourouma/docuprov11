@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { useRouter } from 'next/navigation';
 import { Alert, Button, Skeleton, Space, Tooltip } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { HeroBanner } from '../../components/HeroBanner';
 import { DashboardSkeleton } from '../../components/skeletons';
 import { LoadFailure } from '../../components/LoadFailure';
@@ -79,20 +79,6 @@ const DONNEES_VIDES: DonneesWidgets = {
  *     accidentel ne modifie pas une mise en page qu'on croit stable.
  */
 export default function TableauDeBordCourriersPage() {
-  const router = useRouter();
-  /**
-   * Le `href` reste (ouvrir dans un nouvel onglet, copier le lien) ; le clic simple passe par le
-   * routeur plutôt que de recharger la page. Ctrl / Cmd / Maj / Alt et le clic du milieu sont laissés
-   * au navigateur.
-   */
-  const aller = (href: string) => ({
-    href,
-    onClick: (e: MouseEvent<HTMLElement>) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      router.push(href);
-    },
-  });
   const notify = useNotify();
   const { confirm } = useConfirm();
 
@@ -304,7 +290,6 @@ export default function TableauDeBordCourriersPage() {
   return (
     <div className="dash-readable" style={{ width: '100%' }}>
       <PageHeader
-        icon="analytics"
         title="Tableau de bord courrier"
         actions={
           <Space wrap>
@@ -350,25 +335,25 @@ export default function TableauDeBordCourriersPage() {
               title="Bienvenue sur Docu-Courriers"
               actions={
                 <>
-                  <Button
+                  <LinkButton
                     type="primary"
-                    {...aller('/courriers/enregistrement')}
+                    href="/courriers/enregistrement"
                     icon={<icons.add {...iconDefaults} size={16} />}
                   >
                     Enregistrer un courrier
-                  </Button>
-                  <Button
-                    {...aller('/courriers/controle')}
+                  </LinkButton>
+                  <LinkButton
+                    href="/courriers/controle"
                     icon={<icons.mail {...iconDefaults} size={16} />}
                   >
                     Courriers arrivés
-                  </Button>
-                  <Button
-                    {...aller('/courriers/recherche')}
+                  </LinkButton>
+                  <LinkButton
+                    href="/courriers/recherche"
                     icon={<icons.search {...iconDefaults} size={16} />}
                   >
                     Rechercher un courrier
-                  </Button>
+                  </LinkButton>
                 </>
               }
             />

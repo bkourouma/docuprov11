@@ -221,7 +221,7 @@ export default function DepartPage() {
 
   return (
     <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-      <PageHeader icon="send" title="Courrier de départ" />
+      <PageHeader title="Courrier de départ" />
 
       <Card>
         {lookupsFailed && (
@@ -232,7 +232,7 @@ export default function DepartPage() {
           />
         )}
         <Form<DepartForm> form={form} layout="vertical" onFinish={onFinish}>
-          <FormSection first icon="mail" title="Identification">
+          <FormSection first title="Identification">
             <Row gutter={16}>
               <Col xs={24} md={12}>
                 <Form.Item
@@ -285,7 +285,7 @@ export default function DepartPage() {
             </Row>
           </FormSection>
 
-          <FormSection icon="users" title="Destinataire et courrier lié">
+          <FormSection title="Destinataire et courrier lié">
             <Row gutter={16}>
               <Col xs={24} md={12}>
                 <Form.Item name="externalEntityId" label="Destinataire externe">
@@ -343,7 +343,7 @@ export default function DepartPage() {
             </Row>
           </FormSection>
 
-          <FormSection icon="document" title="Pièce jointe">
+          <FormSection title="Pièce jointe">
             <Row gutter={16}>
               <Col xs={24} md={12}>
                 <Form.Item label="Courrier à envoyer (PDF, facultatif)">

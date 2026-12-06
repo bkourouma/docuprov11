@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { Col, Row, Typography } from 'antd';
 import { StatTile } from '../../../components/StatTile';
 import { StateMark } from '../../../components/StateMark';
-import { LoadFailure } from '../../../components/LoadFailure';
 import { fontSize } from '../../../theme/tokens';
 import type { FileCompteur, FilesResponse, MailScope } from '../lib/api';
 import type { IconName } from '../../../theme/icons';
@@ -86,9 +85,9 @@ export function ZoneFiles({
     );
   };
 
-  if (failed && !data) {
-    return <LoadFailure compact title="Les files n’ont pas pu être chargées" onRetry={onRetry} />;
-  }
+  // Un compteur qui n'a pas pu être lu ne s'affiche jamais « 0 » ni « — » : chaque tuile dit
+  // « Non chargé » et propose « Réessayer ».
+  const echec = Boolean(failed) && !data;
 
   return (
     <Row gutter={[16, 16]}>
@@ -108,7 +107,9 @@ export function ZoneFiles({
               // Un simple compte : pas de teinte d'état (l'ancienneté se lit dans la précision).
               tone="ink"
               href={t.href}
-              loading={loading && !data}
+              loading={loading && !data && !echec}
+              error={echec}
+              onRetry={onRetry}
             />
           </Col>
         );

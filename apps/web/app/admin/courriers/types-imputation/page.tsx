@@ -6,10 +6,12 @@ import type { TableColumnsType } from 'antd';
 import { MailInputationTypeId } from '@archivage/types';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableText } from '../../../components/editable';
+import { LoadFailure } from '../../../components/LoadFailure';
 import { useNotify } from '../../../components/feedback';
 import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
 import { inputationTypesApi, type MailInputationTypeRow } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
 
 /** Types « système » référencés en dur par le domaine : ne pas désactiver. */
 const SYSTEM_IDS: number[] = Object.values(MailInputationTypeId);
@@ -28,14 +30,17 @@ export default function MailInputationTypesPage() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel par RefLayout, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await inputationTypesApi.list());
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
       setLoadFailed(true);
-      notify.error(e, 'Le référentiel n’a pas pu être chargé.');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
     }
@@ -176,6 +181,7 @@ export default function MailInputationTypesPage() {
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={forbidden}
       onRetry={load}
       loading={loading && rows.length === 0}
       icon="documentType"
@@ -184,20 +190,25 @@ export default function MailInputationTypesPage() {
       formTitle="Nouveau type d'imputation"
       table={
         // Liste vide, premier chargement et échec : états de RefLayout.
-        <Table<MailInputationTypeRow>
-          rowKey="mailInputationTypeId"
-          dataSource={rows}
-          columns={columns}
-          loading={loading}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          rowClassName={(r) => (r.mailInputationTypeId === highlightId ? 'da-row-flash' : '')}
-          pagination={{
-            pageSize: 20,
-            showSizeChanger: true,
-            showTotal: (t) => `${t} ${t > 1 ? 'éléments' : 'élément'}`,
-          }}
-        />
+        <>
+          {/* Relecture manquée alors que des lignes sont déjà affichées : elles peuvent être périmées. */}
+          {/* Directement dans la carte : `.da-ref-card` lui rend sa gouttière. */}
+          {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+          <Table<MailInputationTypeRow>
+            rowKey="mailInputationTypeId"
+            dataSource={rows}
+            columns={columns}
+            loading={loading}
+            size="middle"
+            scroll={{ x: 'max-content' }}
+            rowClassName={(r) => (r.mailInputationTypeId === highlightId ? 'da-row-flash' : '')}
+            pagination={{
+              pageSize: 20,
+              showSizeChanger: true,
+              showTotal: (t) => `${t} ${t > 1 ? 'éléments' : 'élément'}`,
+            }}
+          />
+        </>
       }
       renderForm={(close) => (
         <NewItemForm>

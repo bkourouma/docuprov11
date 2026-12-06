@@ -8,6 +8,7 @@ import {
   Card,
   Col,
   DatePicker,
+  Grid,
   Input,
   Row,
   Select,
@@ -21,6 +22,8 @@ import type { SorterResult } from 'antd/es/table/interface';
 import { AnimatePresence, motion } from 'motion/react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
+import { AccessDenied } from '../../components/AccessDenied';
+import { ApiError } from '../../lib/api';
 import { CountBadge } from '../../components/CountBadge';
 import { EmptyState } from '../../components/EmptyState';
 import { FormField } from '../../components/FieldLabel';
@@ -90,6 +93,8 @@ function RechercheCourrier() {
   const [loading, setLoading] = useState(true);
   const [firstLoad, setFirstLoad] = useState(true);
   const [failed, setFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const requestId = useRef(0);
 
   const loadLookups = useCallback(async () => {
@@ -128,6 +133,7 @@ function RechercheCourrier() {
     const id = ++requestId.current;
     setLoading(true);
     setFailed(false);
+    setForbidden(false);
     try {
       const res = await searchMails({ ...applied, page, pageSize, sort });
       if (id !== requestId.current) return;
@@ -135,9 +141,10 @@ function RechercheCourrier() {
       setTotal(res.total);
       // Page demandée au-delà du dernier résultat (URL périmée) : retour à la première page.
       if (res.rows.length === 0 && res.total > 0 && page > 1) setPage(1);
-    } catch {
+    } catch (e) {
       if (id !== requestId.current) return;
       setFailed(true);
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       if (id === requestId.current) {
         setLoading(false);
@@ -243,16 +250,18 @@ function RechercheCourrier() {
     });
 
   // Tri contrôlé : la flèche de l'en-tête reflète le tri restauré depuis l'URL.
+  // Sous 576 px : numéro réduit à « N° », objet ellipsé, statut — le reste se lit sur la fiche.
+  const compact = Grid.useBreakpoint().sm === false;
   const sortOrder = (key: string) =>
     sort[0]?.field === key ? (sort[0].dir === 'asc' ? ('ascend' as const) : ('descend' as const)) : null;
 
   const columns: TableColumnsType<MailSearchRow> = [
     {
-      title: 'N° enregistrement',
+      title: compact ? 'N°' : 'N° enregistrement',
       dataIndex: 'nReference',
       key: 'nReference',
       // Assez large pour le libellé + la flèche de tri : sans cela l'en-tête passe sur deux lignes.
-      width: 190,
+      width: compact ? 116 : 190,
       // Le N° d'enregistrement tient la marge du registre, comme dans les files de courriers.
       className: 'da-marge',
       onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
@@ -274,6 +283,8 @@ function RechercheCourrier() {
       dataIndex: 'mailType',
       key: 'mailType',
       width: 100,
+      // Colonnes secondaires : masquées sous 576 px (la fiche les donne).
+      responsive: ['sm'],
       sorter: true,
       sortOrder: sortOrder('mailType'),
       render: (v: number) => <MailTypeTag mailType={v} />,
@@ -283,6 +294,7 @@ function RechercheCourrier() {
       dataIndex: 'externalEntity',
       key: 'externalEntity',
       width: 190,
+      responsive: ['sm'],
       ellipsis: true,
       render: (v) => v || '—',
     },
@@ -291,6 +303,7 @@ function RechercheCourrier() {
       dataIndex: 'destinataire',
       key: 'destinataire',
       width: 190,
+      responsive: ['sm'],
       ellipsis: true,
       render: (v) => v || '—',
     },
@@ -306,6 +319,7 @@ function RechercheCourrier() {
       dataIndex: 'date',
       key: 'date',
       width: 130,
+      responsive: ['sm'],
       sorter: true,
       sortOrder: sortOrder('date'),
       render: (v: string | null) => (v ? dayjs(v).format('DD/MM/YYYY') : '—'),
@@ -331,7 +345,7 @@ function RechercheCourrier() {
 
   return (
     <div>
-      <PageHeader icon="search" title="Recherche courrier" />
+      <PageHeader title="Recherche courrier" />
 
       <Card style={{ marginBottom: 16 }}>
         {lookupsFailed && (
@@ -503,7 +517,11 @@ function RechercheCourrier() {
       >
         {failed ? (
           <div style={gutter}>
-            <LoadFailure title="La recherche a échoué" onRetry={load} />
+            {forbidden ? (
+              <AccessDenied />
+            ) : (
+              <LoadFailure title="La recherche a échoué" onRetry={load} />
+            )}
           </div>
         ) : firstLoad ? (
           <div style={gutter}>
@@ -521,7 +539,7 @@ function RechercheCourrier() {
             loading={loading}
             // Écran de production : densité resserrée pour balayer un volume de résultats.
             size="small"
-            scroll={{ x: 'max-content' }}
+            scroll={{ x: compact ? undefined : 'max-content' }}
             pagination={{
               current: page,
               pageSize,

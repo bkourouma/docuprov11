@@ -6,7 +6,9 @@ import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../RefLayout';
 import { EditableText } from '../editable';
 import type { Crumb } from '../PageHeader';
+import { LoadFailure } from '../LoadFailure';
 import { useNotify } from '../feedback';
+import { ApiError } from '../../lib/api';
 import { icons, type IconName } from '../../theme/icons';
 
 export interface RefApi<T> {
@@ -15,13 +17,6 @@ export interface RefApi<T> {
   update: (id: number, body: Record<string, unknown>) => Promise<T>;
   remove: (id: number) => Promise<unknown>;
 }
-
-/**
- * Le crayon d'édition est rendu par `editable.tsx` (composant partagé, hors de ce lot) et
- * hérite de `currentColor` : le passer au primaire sans toucher au composant impose une règle
- * descendante portée par le tableau.
- */
-const REF_TABLE_CLASS = '[&_.da-editable-pen]:text-[color:var(--ant-color-primary)]';
 
 /**
  * Page de référentiel courrier « libellé seul » (natures, types de départ, types d'entité externe,
@@ -63,18 +58,22 @@ export function MailRefPage<T extends { label: string }>({
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : RefLayout le dit comme tel, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await api.list());
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
+      // Pas de message flottant : l'échec est dit dans la carte (RefLayout) ou par le bandeau.
       setLoadFailed(true);
-      notify.error(e, 'Le référentiel n’a pas pu être chargé.');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
     }
-  }, [api, notify]);
+  }, [api]);
 
   useEffect(() => {
     void load();
@@ -173,6 +172,7 @@ export function MailRefPage<T extends { label: string }>({
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={forbidden}
       onRetry={load}
       loading={loading && rows.length === 0}
       breadcrumb={breadcrumb}
@@ -183,22 +183,25 @@ export function MailRefPage<T extends { label: string }>({
       table={
         // Liste vide : l'état vide de RefLayout (« Ce référentiel est vide » + « Nouvel
         // élément » sous 992 px). Premier chargement et échec : RefLayout (`loading`, `loadFailed`).
-        <Table<T>
-          rowKey={(r) => idOf(r)}
-          className={REF_TABLE_CLASS}
-          dataSource={rows}
-          columns={columns}
-          loading={loading}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          rowClassName={(r) => (idOf(r) === highlightId ? 'da-row-flash' : '')}
-          pagination={{
-            pageSize: 20,
-            showSizeChanger: true,
-            pageSizeOptions: ['10', '20', '50', '100'],
-            showTotal: (total) => `${total} ${total > 1 ? 'éléments' : 'élément'}`,
-          }}
-        />
+        <>
+          {/* Relecture manquée alors que des lignes sont déjà affichées : elles peuvent être périmées. */}
+          {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+          <Table<T>
+            rowKey={(r) => idOf(r)}
+            dataSource={rows}
+            columns={columns}
+            loading={loading}
+            size="middle"
+            scroll={{ x: 'max-content' }}
+            rowClassName={(r) => (idOf(r) === highlightId ? 'da-row-flash' : '')}
+            pagination={{
+              pageSize: 20,
+              showSizeChanger: true,
+              pageSizeOptions: ['10', '20', '50', '100'],
+              showTotal: (total) => `${total} ${total > 1 ? 'éléments' : 'élément'}`,
+            }}
+          />
+        </>
       }
       renderForm={(close) => (
         <NewItemForm>

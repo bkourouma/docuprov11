@@ -44,6 +44,7 @@ export function ZoneCharge({
               : undefined
           }
           height={280}
+          flush
           loading={enAttente}
           failed={failed}
           onRetry={onRetry}

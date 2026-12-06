@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { Alert, App, Button, Card, Descriptions, Drawer, Empty, List, Space, Tabs, Timeline, Typography } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Drawer, List, Space, Tabs, Timeline, Typography } from 'antd';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
@@ -145,7 +145,6 @@ export function MailDetailPage({
       return (
         <div>
           <PageHeader
-            icon="mail"
             title="Courrier"
             breadcrumb={[{ label: listLabel, href: listHref }, { label: 'Courrier' }]}
             actions={backButton}
@@ -165,7 +164,6 @@ export function MailDetailPage({
     return (
       <div>
         <PageHeader
-          icon="mail"
           title="Courrier introuvable"
           breadcrumb={[{ label: listLabel, href: listHref }, { label: 'Introuvable' }]}
           actions={backButton}
@@ -180,7 +178,6 @@ export function MailDetailPage({
   return (
     <div>
       <PageHeader
-        icon="mail"
         title={mail.title}
         breadcrumb={[
           { label: listLabel, href: listHref },
@@ -303,7 +300,7 @@ export function MailDetailPage({
                     </div>
                   ) : null}
                   {mail.inputations.length === 0 ? (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Aucune imputation" />
+                    <EmptyState compact icon="users" title="Aucune imputation" />
                   ) : (
                     <List
                       size="small"
@@ -412,10 +409,7 @@ export function MailDetailPage({
                     label: `Fichiers (${mail.documents.length})`,
                     children:
                       mail.documents.length === 0 ? (
-                        <Empty
-                          image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="Aucun fichier rattaché"
-                        />
+                        <EmptyState compact icon="document" title="Aucun fichier rattaché" />
                       ) : (
                         <List
                           size="small"
