@@ -1,15 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Input, Popconfirm, Table } from 'antd';
+import { Button, Input, Popconfirm, Table } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableText } from '../../../components/editable';
 import { EmptyState } from '../../../components/EmptyState';
+import { useNotify } from '../../../components/feedback';
 import { TableSkeleton } from '../../../components/skeletons';
 import { icons } from '../../../theme/icons';
 import { colors, fontSize } from '../../../theme/tokens';
-import { confidentialitesArchivesApi, type ConfidentialiteArchiveRow } from '../../../lib/security';
+import {
+  confidentialitesArchivesApi,
+  pluralFr,
+  type ConfidentialiteArchiveRow,
+} from '../../../lib/security';
 
 /**
  * Rang d'un niveau : pastille numérotée + jauge de gradation. C'est l'ORDRE qui porte la règle
@@ -75,7 +80,7 @@ function RankCell({ rank, max }: { rank: number; max: number }) {
  * Table de CONSULTATION (`size="middle"`, volumétrie faible).
  */
 export default function SecuriteConfidentialitesPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [rows, setRows] = useState<ConfidentialiteArchiveRow[]>([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,14 +95,14 @@ export default function SecuriteConfidentialitesPage() {
     try {
       setRows(await confidentialitesArchivesApi.list());
       setLoadFailed(false);
-    } catch (e) {
+    } catch {
+      // Dit par RefLayout (`loadFailed`) avec « Réessayer » : pas de message en plus.
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
       setLoading(false);
       setFirstLoad(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -117,10 +122,10 @@ export default function SecuriteConfidentialitesPage() {
         setHighlightId(created.confidentialiteId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success('Élément créé');
+      notify.success('Élément créé');
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible.');
     } finally {
       setBusy(false);
     }
@@ -130,9 +135,9 @@ export default function SecuriteConfidentialitesPage() {
     try {
       await confidentialitesArchivesApi.update(id, { label: next });
       await load();
-      message.success('Modifié');
+      notify.success('Modifié');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, 'Modification impossible.');
       await load();
     }
   };
@@ -141,9 +146,9 @@ export default function SecuriteConfidentialitesPage() {
     try {
       await confidentialitesArchivesApi.remove(id);
       await load();
-      message.success('Élément désactivé');
+      notify.success('Élément désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      notify.error(e, 'Désactivation impossible.');
     }
   };
 
@@ -212,9 +217,6 @@ export default function SecuriteConfidentialitesPage() {
         ) : (
           <Table<ConfidentialiteArchiveRow>
             rowKey="confidentialiteId"
-            // Le crayon d'édition hérite de `currentColor` : la règle descendante le passe au
-            // primaire sans toucher au composant partagé.
-            className="[&_.da-editable-pen]:text-[color:var(--ant-color-primary)]"
             dataSource={rows}
             columns={columns}
             loading={loading}
@@ -225,7 +227,7 @@ export default function SecuriteConfidentialitesPage() {
               pageSize: 10,
               showSizeChanger: true,
               pageSizeOptions: ['10', '20', '50', '100'],
-              showTotal: (total) => `${total} niveau(x)`,
+              showTotal: (total) => pluralFr(total, 'niveau', 'niveaux'),
             }}
           />
         )

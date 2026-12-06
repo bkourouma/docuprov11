@@ -16,14 +16,14 @@ export interface PeriodState {
   period: Period;
 }
 
-const OPTIONS: { label: string; value: PeriodPreset }[] = [
-  { label: "Aujourd'hui", value: 'today' },
-  { label: '7 j', value: '7d' },
-  { label: '30 j', value: '30d' },
-  { label: 'Mois', value: 'month' },
-  { label: 'Trim.', value: 'quarter' },
-  { label: 'Année', value: 'year' },
-  { label: 'Perso.', value: 'custom' },
+const OPTIONS: { label: string; value: PeriodPreset; title: string }[] = [
+  { label: 'Aujourd’hui', value: 'today', title: 'Aujourd’hui' },
+  { label: '7 j', value: '7d', title: 'Les 7 derniers jours' },
+  { label: '30 j', value: '30d', title: 'Les 30 derniers jours' },
+  { label: 'Mois', value: 'month', title: 'Depuis le début du mois' },
+  { label: 'Trimestre', value: 'quarter', title: 'Depuis le début du trimestre' },
+  { label: 'Année', value: 'year', title: 'Depuis le début de l’année' },
+  { label: 'Personnalisée', value: 'custom', title: 'Choisir les dates de début et de fin' },
 ];
 
 /** Calcule les bornes (incluses) d'un préset, sans plugin dayjs externe. */
@@ -61,7 +61,7 @@ export function PeriodFilter({
   return (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
       <Segmented<PeriodPreset>
-        size="small"
+        aria-label="Période affichée"
         options={OPTIONS}
         value={value.preset}
         onChange={(p) =>
@@ -74,7 +74,6 @@ export function PeriodFilter({
       />
       {value.preset === 'custom' && (
         <RangePicker
-          size="small"
           format="DD/MM/YYYY"
           allowClear={false}
           value={[dayjs(value.period.from), dayjs(value.period.to)]}

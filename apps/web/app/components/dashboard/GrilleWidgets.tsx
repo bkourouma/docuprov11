@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Tooltip, Typography } from 'antd';
 import {
   ResponsiveGridLayout,
@@ -10,7 +10,7 @@ import {
 } from 'react-grid-layout';
 import { icons, iconDefaults } from '../../theme/icons';
 import { EmptyState } from '../EmptyState';
-import { fontSize, radii } from '../../theme/tokens';
+import { fontSize, radii, space } from '../../theme/tokens';
 
 import 'react-grid-layout/css/styles.css';
 
@@ -51,6 +51,8 @@ const POINTS_DE_RUPTURE = { [RUPTURE]: 0 } as const;
 const COLONNES = { [RUPTURE]: COLONNES_PERSISTEES } as const;
 const HAUTEUR_LIGNE = 30;
 const MARGE: readonly [number, number] = [16, 16];
+/** Zone d'un cadre où un clic ne doit jamais amorcer un glissement (boutons du cadre d'édition). */
+const CLASSE_SANS_GLISSER = 'tdb-sans-glisser';
 /** Classe du conteneur : elle borne les correctifs de style ci-dessous à cette grille. */
 const CLASSE_GRILLE = 'da-grille-widgets';
 
@@ -99,6 +101,8 @@ export function GrilleWidgets<Ctx>({
   edition,
   onLayoutChange,
   onRetirer,
+  onDeplacer,
+  videAction,
   rendre,
   connu,
 }: {
@@ -107,6 +111,14 @@ export function GrilleWidgets<Ctx>({
   edition: boolean;
   onLayoutChange: (placements: PlacementWidget[]) => void;
   onRetirer: (id: string) => void;
+  /**
+   * Alternative au glisser-déposer : avec `edition`, chaque cadre porte « Monter » et
+   * « Descendre » (ordre de lecture : de haut en bas, puis de gauche à droite). C'est à
+   * l'appelant de recalculer les positions. Sans cette prop, aucun bouton n'est ajouté.
+   */
+  onDeplacer?: (id: string, sens: 'monter' | 'descendre') => void;
+  /** Action proposée sous « Aucun widget affiché » (ex. « Ajouter un widget »). */
+  videAction?: ReactNode;
   /** Vue d'un widget. Le module appelant est seul à connaître ses données. */
   rendre: (id: string, ctx: Ctx) => ReactNode;
   /** L'identifiant est-il rendu par CETTE version du frontend ? */
@@ -157,6 +169,37 @@ export function GrilleWidgets<Ctx>({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
+  // Ordre de lecture : de haut en bas, puis de gauche à droite. Sert au mode compact et aux
+  // boutons « Monter » / « Descendre ».
+  const ordre = useMemo(() => [...widgets].sort((a, b) => a.y - b.y || a.x - b.x), [widgets]);
+
+  /**
+   * Après un déplacement, le focus doit rester sur le bouton actionné. La clé React d'un widget
+   * est son id (stable), mais en mode compact la liste change d'ordre et le navigateur peut
+   * perdre le focus quand le nœud est déplacé : on le redonne au bouton, ou, si celui-ci vient de
+   * se désactiver (premier ou dernier rang), à son jumeau.
+   */
+  const dernierGeste = useRef<{ id: string; sens: 'monter' | 'descendre' } | null>(null);
+  useEffect(() => {
+    const g = dernierGeste.current;
+    if (!g) return;
+    dernierGeste.current = null;
+    const trouver = (sens: string) =>
+      document.querySelector<HTMLButtonElement>(
+        `.${CLASSE_GRILLE} button[data-deplacer="${CSS.escape(`${g.id}:${sens}`)}"]`,
+      );
+    const voulu = trouver(g.sens);
+    const cible = voulu && !voulu.disabled ? voulu : trouver(g.sens === 'monter' ? 'descendre' : 'monter');
+    if (cible && !cible.disabled && document.activeElement !== cible) cible.focus();
+  }, [widgets]);
+
+  const deplacer = onDeplacer
+    ? (id: string, sens: 'monter' | 'descendre') => {
+        dernierGeste.current = { id, sens };
+        onDeplacer(id, sens);
+      }
+    : undefined;
+
   const layouts: ResponsiveLayouts<string> = useMemo(
     () => ({
       [RUPTURE]: widgets.map((w) => ({
@@ -176,20 +219,18 @@ export function GrilleWidgets<Ctx>({
   );
 
   if (widgets.length === 0) {
-    return <EmptyState icon="analytics" title="Aucun widget affiché" />;
+    return <EmptyState icon="analytics" title="Aucun widget affiché" action={videAction} />;
   }
 
   if (compact) {
-    // Ordre de lecture de la grille : de haut en bas, puis de gauche à droite. La hauteur
-    // reprend la formule de RGL (lignes + gouttières) pour que chaque widget garde la taille
-    // que son auteur lui a donnée.
-    const ordre = [...widgets].sort((a, b) => a.y - b.y || a.x - b.x);
+    // La hauteur reprend la formule de RGL (lignes + gouttières) pour que chaque widget garde
+    // la taille que son auteur lui a donnée.
     return (
       <div
         className={CLASSE_GRILLE}
         style={{ display: 'flex', flexDirection: 'column', gap: MARGE[1] }}
       >
-        {ordre.map((w) => (
+        {ordre.map((w, rang) => (
           <div
             key={w.id}
             style={{ height: w.h * HAUTEUR_LIGNE + (w.h - 1) * MARGE[1], overflow: 'hidden' }}
@@ -199,6 +240,9 @@ export function GrilleWidgets<Ctx>({
               ctx={ctx}
               edition={edition}
               onRetirer={onRetirer}
+              onDeplacer={deplacer}
+              rang={rang}
+              total={ordre.length}
               rendre={rendre}
               connu={connu}
             />
@@ -229,6 +273,9 @@ export function GrilleWidgets<Ctx>({
             // Poignée dédiée : sans elle, tout clic dans un widget (un onglet, un lien) amorcerait
             // un glissement et l'écran deviendrait inutilisable en mode édition.
             handle: '.tdb-poignee',
+            // Les boutons du cadre (Monter, Descendre, Retirer) sont DANS la poignée : on les
+            // exclut du glissement, sinon un clic dessus amorcerait un déplacement.
+            cancel: `.${CLASSE_SANS_GLISSER}`,
           }}
           resizeConfig={{ enabled: edition }}
           onLayoutChange={(courant: Layout) => {
@@ -247,6 +294,9 @@ export function GrilleWidgets<Ctx>({
                 ctx={ctx}
                 edition={edition}
                 onRetirer={onRetirer}
+                onDeplacer={deplacer}
+                rang={ordre.indexOf(w)}
+                total={ordre.length}
                 rendre={rendre}
                 connu={connu}
               />
@@ -263,6 +313,9 @@ function CadreWidget<Ctx>({
   ctx,
   edition,
   onRetirer,
+  onDeplacer,
+  rang,
+  total,
   rendre,
   connu,
 }: {
@@ -270,11 +323,17 @@ function CadreWidget<Ctx>({
   ctx: Ctx;
   edition: boolean;
   onRetirer: (id: string) => void;
+  onDeplacer?: (id: string, sens: 'monter' | 'descendre') => void;
+  /** Rang du widget dans l'ordre de lecture (0 = premier). */
+  rang: number;
+  total: number;
   rendre: (id: string, ctx: Ctx) => ReactNode;
   connu: (id: string) => boolean;
 }) {
   const Deplacer = icons.expand;
   const Fermer = icons.close;
+  const Haut = icons.arrowUp;
+  const Bas = icons.arrowDown;
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -329,15 +388,40 @@ function CadreWidget<Ctx>({
           </Typography.Text>
         )}
         {edition && (
-          <Tooltip title="Retirer du tableau de bord">
-            <Button
-              type="text"
-              size="small"
-              aria-label={`Retirer ${widget.titre}`}
-              onClick={() => onRetirer(widget.id)}
-              icon={<Fermer {...iconDefaults} size={14} />}
-            />
-          </Tooltip>
+          <span className={CLASSE_SANS_GLISSER} style={{ display: 'flex', alignItems: 'center', gap: space.xs }}>
+            {onDeplacer && (
+              <>
+                <Tooltip title="Monter">
+                  <Button
+                    type="text"
+                    aria-label={`Monter ${widget.titre}`}
+                    data-deplacer={`${widget.id}:monter`}
+                    disabled={rang <= 0}
+                    onClick={() => onDeplacer(widget.id, 'monter')}
+                    icon={<Haut {...iconDefaults} size={14} />}
+                  />
+                </Tooltip>
+                <Tooltip title="Descendre">
+                  <Button
+                    type="text"
+                    aria-label={`Descendre ${widget.titre}`}
+                    data-deplacer={`${widget.id}:descendre`}
+                    disabled={rang >= total - 1}
+                    onClick={() => onDeplacer(widget.id, 'descendre')}
+                    icon={<Bas {...iconDefaults} size={14} />}
+                  />
+                </Tooltip>
+              </>
+            )}
+            <Tooltip title="Retirer du tableau de bord">
+              <Button
+                type="text"
+                aria-label={`Retirer ${widget.titre}`}
+                onClick={() => onRetirer(widget.id)}
+                icon={<Fermer {...iconDefaults} size={14} />}
+              />
+            </Tooltip>
+          </span>
         )}
       </div>
       )}

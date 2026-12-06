@@ -1,4 +1,4 @@
-import { API_BASE, apiJson } from '../../lib/api';
+import { apiBlob, apiJson, downloadBlob } from '../../lib/api';
 
 // Contrat consommé depuis l'API NestJS (module analytics). Garder synchronisé
 // avec apps/api/src/modules/analytics/analytics.service.ts.
@@ -164,24 +164,18 @@ export function fetchTargets(query: TargetsQuery): Promise<TargetRow[]> {
 
 /**
  * Export de la synthèse (endpoint POST → on poste le corps puis on déclenche un
- * « Enregistrer sous ». Renvoie false en cas d'échec pour afficher un toast.
+ * « Enregistrer sous »). Rend `true` une fois le fichier enregistré ; un échec lève une
+ * `ApiError` dont le message est une phrase française prête à afficher.
  */
 export async function downloadOverviewExport(
   filter: AnalyticsFilter,
   format: 'xlsx' | 'csv' | 'pdf' | 'docx',
 ): Promise<boolean> {
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  const res = await fetch(`${API_BASE}/analytics/export`, {
+  const blob = await apiBlob('/analytics/export', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...filter, format }),
   });
-  if (!res.ok) return false;
-  const url = URL.createObjectURL(await res.blob());
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `tableau-de-bord.${format}`;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, `tableau-de-bord.${format}`);
   return true;
 }
