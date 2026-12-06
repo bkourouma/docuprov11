@@ -1,26 +1,47 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getMe, type Me } from '../../lib/auth';
 import { computeWorkflowAccess, type WfAccess } from './access';
 
+export interface WorkflowAccessState {
+  me: Me | null;
+  /** Droits d'affichage (`null` tant que le profil n'est pas lu). */
+  access: WfAccess | null;
+  loading: boolean;
+  /**
+   * Échec de lecture du profil (panne, réseau) : à afficher comme un échec avec « Réessayer », JAMAIS comme un
+   * refus d'accès (sans profil, `access` ne porte aucun droit : le serveur reste le seul juge).
+   */
+  error: unknown | null;
+  /** Relit le profil. */
+  retry: () => void;
+}
+
 /** Charge `/auth/me` une fois et en déduit les droits d'affichage (`access` nul tant que non chargé). */
-export function useWorkflowAccess(): { me: Me | null; access: WfAccess | null; loading: boolean } {
+export function useWorkflowAccess(): WorkflowAccessState {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
+    setLoading(true);
+    setError(null);
     getMe()
       .then((m) => {
         if (alive) setMe(m);
       })
-      .catch(() => undefined) // sans profil : aucun droit d'affichage (le serveur reste juge)
+      .catch((e: unknown) => {
+        if (alive) setError(e ?? new Error('profile'));
+      })
       .finally(() => {
         if (alive) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, []);
-  return { me, access: loading ? null : computeWorkflowAccess(me), loading };
+  }, [attempt]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { me, access: loading ? null : computeWorkflowAccess(me), loading, error, retry };
 }
