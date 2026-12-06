@@ -1,13 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Breadcrumb, Button, Input, InputNumber, Popconfirm, Table } from 'antd';
+import { Button, Input, InputNumber, Popconfirm, Table } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableText } from '../../../components/editable';
-import { TableSkeleton } from '../../../components/skeletons';
+import { useNotify } from '../../../components/feedback';
 import { icons } from '../../../theme/icons';
-import { colors, fontSize, radii } from '../../../theme/tokens';
+import { colors, radii } from '../../../theme/tokens';
 import { mailObjetsApi, type MailObjetRow } from '../../../lib/courriers';
 
 /**
@@ -25,7 +25,8 @@ function DurationCell({
 }: {
   value: number;
   label: string;
-  onSave: (v: number) => Promise<void>;
+  /** Rend `true` si l'enregistrement a abouti. */
+  onSave: (v: number) => Promise<boolean>;
 }) {
   const [v, setV] = useState(value);
   const [flash, setFlash] = useState(false);
@@ -33,7 +34,12 @@ function DurationCell({
 
   const commit = async () => {
     if (v === value) return;
-    await onSave(v);
+    const saved = await onSave(v);
+    if (!saved) {
+      // Échec dit par `onSave` : la valeur affichée redevient celle qui est enregistrée.
+      setV(value);
+      return;
+    }
     setFlash(true);
     setTimeout(() => setFlash(false), 1200);
   };
@@ -66,14 +72,13 @@ function DurationCell({
 }
 
 export default function MailObjetsPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [rows, setRows] = useState<MailObjetRow[]>([]);
   const [label, setLabel] = useState('');
   const [ext, setExt] = useState<number>(0);
   const [int, setInt] = useState<number>(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [firstLoad, setFirstLoad] = useState(true);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
@@ -85,12 +90,11 @@ export default function MailObjetsPage() {
       setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      notify.error(e, 'Le référentiel n’a pas pu être chargé.');
     } finally {
       setLoading(false);
-      setFirstLoad(false);
     }
-  }, [message]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
@@ -113,23 +117,25 @@ export default function MailObjetsPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success('Objet créé');
+      notify.success('Objet créé');
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible.');
     } finally {
       setBusy(false);
     }
   };
 
-  const patch = async (id: number, body: Record<string, unknown>) => {
+  const patch = async (id: number, body: Record<string, unknown>): Promise<boolean> => {
     try {
       await mailObjetsApi.update(id, body);
       await load();
-      message.success('Modifié');
+      notify.success('Modifié');
+      return true;
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, 'Modification impossible.');
       await load();
+      return false;
     }
   };
 
@@ -137,9 +143,9 @@ export default function MailObjetsPage() {
     try {
       await mailObjetsApi.remove(id);
       await load();
-      message.success('Objet désactivé');
+      notify.success('Objet désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      notify.error(e, 'Désactivation impossible.');
     }
   };
 
@@ -149,7 +155,13 @@ export default function MailObjetsPage() {
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
-        <EditableText value={r.label} required onSave={(v) => patch(r.mailObjetId, { label: v })} />
+        <EditableText
+          value={r.label}
+          required
+          onSave={async (v) => {
+            await patch(r.mailObjetId, { label: v });
+          }}
+        />
       ),
     },
     {
@@ -209,81 +221,69 @@ export default function MailObjetsPage() {
   ];
 
   return (
-    <>
-      {/* Écran hors menu : la barre latérale n'a aucun item sélectionné et la TopBar retombe
-          sur la section par défaut. Le fil d'Ariane est donc le seul repère de localisation
-          pour qui arrive par URL directe. Il est posé ici — au gabarit de celui de PageHeader —
-          parce que RefLayout n'expose pas la prop `breadcrumb`. */}
-      <Breadcrumb
-        style={{ marginBottom: 10, fontSize: fontSize.sm }}
-        items={[{ title: 'Paramétrage Courrier' }, { title: 'Objets de courrier' }]}
-      />
-      <RefLayout
-        loadFailed={loadFailed && rows.length === 0}
-        onRetry={load}
-        icon="document"
-        title="Objets de courrier"
-        tableTitle="Objets de courrier"
-        formTitle="Nouvel objet"
-        table={
-          // Sans état de chargement, la table affichait « Aucune donnée » le temps du premier appel.
-          firstLoad && loading ? (
-            <TableSkeleton rows={6} columns={4} />
-          ) : (
-            <Table<MailObjetRow>
-              rowKey="mailObjetId"
-              dataSource={rows}
-              columns={columns}
-              loading={loading}
-              size="middle"
-              scroll={{ x: 'max-content' }}
-              rowClassName={(r) => (r.mailObjetId === highlightId ? 'da-row-flash' : '')}
-              pagination={{
-                pageSize: 10,
-                showSizeChanger: true,
-                showTotal: (t) => `${t} élément(s)`,
-              }}
+    <RefLayout
+      loadFailed={loadFailed && rows.length === 0}
+      onRetry={load}
+      loading={loading && rows.length === 0}
+      breadcrumb={[{ label: 'Paramétrage Courrier' }, { label: 'Objets de courrier' }]}
+      icon="document"
+      title="Objets de courrier"
+      tableTitle="Objets de courrier"
+      formTitle="Nouvel objet"
+      table={
+        // Liste vide, premier chargement et échec : états de RefLayout.
+        <Table<MailObjetRow>
+          rowKey="mailObjetId"
+          dataSource={rows}
+          columns={columns}
+          loading={loading}
+          size="middle"
+          scroll={{ x: 'max-content' }}
+          rowClassName={(r) => (r.mailObjetId === highlightId ? 'da-row-flash' : '')}
+          pagination={{
+            pageSize: 20,
+            showSizeChanger: true,
+            showTotal: (t) => `${t} ${t > 1 ? 'éléments' : 'élément'}`,
+          }}
+        />
+      }
+      renderForm={(close) => (
+        <NewItemForm>
+          <NewItemField label="Libellé" required>
+            <Input
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              onPressEnter={() => label.trim() && void create(close)}
+              placeholder="Ex. Demande de subvention"
             />
-          )
-        }
-        renderForm={(close) => (
-          <NewItemForm>
-            <NewItemField label="Libellé" required>
-              <Input
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                onPressEnter={() => label.trim() && void create(close)}
-                placeholder="Ex. Demande de subvention"
-              />
-            </NewItemField>
-            <NewItemField label="Durée de suivi externe (jours)">
-              <InputNumber
-                min={0}
-                value={ext}
-                onChange={(v) => setExt(Number(v ?? 0))}
-                style={{ width: '100%' }}
-              />
-            </NewItemField>
-            <NewItemField label="Durée de suivi interne (jours)">
-              <InputNumber
-                min={0}
-                value={int}
-                onChange={(v) => setInt(Number(v ?? 0))}
-                style={{ width: '100%' }}
-              />
-            </NewItemField>
-            <Button
-              type="primary"
-              block
-              loading={busy}
-              disabled={!label.trim()}
-              onClick={() => void create(close)}
-            >
-              Ajouter
-            </Button>
-          </NewItemForm>
-        )}
-      />
-    </>
+          </NewItemField>
+          <NewItemField label="Durée de suivi externe (jours)">
+            <InputNumber
+              min={0}
+              value={ext}
+              onChange={(v) => setExt(Number(v ?? 0))}
+              style={{ width: '100%' }}
+            />
+          </NewItemField>
+          <NewItemField label="Durée de suivi interne (jours)">
+            <InputNumber
+              min={0}
+              value={int}
+              onChange={(v) => setInt(Number(v ?? 0))}
+              style={{ width: '100%' }}
+            />
+          </NewItemField>
+          <Button
+            type="primary"
+            block
+            loading={busy}
+            disabled={!label.trim()}
+            onClick={() => void create(close)}
+          >
+            Ajouter
+          </Button>
+        </NewItemForm>
+      )}
+    />
   );
 }

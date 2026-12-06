@@ -1,11 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { App, Button, Input, Popconfirm, Select, Space, Table, Tooltip } from 'antd';
+import { Button, Input, Select, Space, Table, Tooltip } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableSelect, EditableText } from '../../../components/editable';
 import { EmptyState } from '../../../components/EmptyState';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { useConfirm, useNotify } from '../../../components/feedback';
 import { TableSkeleton } from '../../../components/skeletons';
 import { NewExternalEntityTypeModal } from '../../../components/mail/NewExternalEntityTypeModal';
 import { icons } from '../../../theme/icons';
@@ -21,7 +23,8 @@ import {
 const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
 export default function ExternalEntitiesPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const typeFieldId = useId();
   const [rows, setRows] = useState<ExternalEntityRow[]>([]);
   const [types, setTypes] = useState<ExternalEntityTypeRow[]>([]);
@@ -47,12 +50,12 @@ export default function ExternalEntitiesPage() {
       setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      notify.error(e, 'Erreur de chargement');
     } finally {
       setLoading(false);
       setFirstLoad(false);
     }
-  }, [message]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
@@ -104,10 +107,10 @@ export default function ExternalEntitiesPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success('Entité externe créée');
+      notify.success('Entité externe créée');
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible');
     } finally {
       setBusy(false);
     }
@@ -117,22 +120,27 @@ export default function ExternalEntitiesPage() {
     try {
       await externalEntitiesApi.update(id, body);
       await load();
-      message.success('Modifié');
+      notify.success('Modifié');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, 'Modification impossible');
       await load();
     }
   };
 
-  const remove = async (id: number) => {
-    try {
-      await externalEntitiesApi.remove(id);
-      await load();
-      message.success('Entité externe désactivée');
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
-    }
-  };
+  // La désactivation ne se défait pas depuis l'écran : confirmation au verbe de l'action ; en cas
+  // d'échec la modale reste ouverte et le dit (voir useConfirm).
+  const remove = (r: ExternalEntityRow) =>
+    confirm({
+      title: 'Désactiver ce correspondant ?',
+      content:
+        'Il ne sera plus proposé comme expéditeur ni comme destinataire ; les courriers existants le conservent.',
+      kind: 'deactivate',
+      onOk: async () => {
+        await externalEntitiesApi.remove(r.externalEntityId);
+        await load();
+        notify.success('Entité externe désactivée');
+      },
+    });
 
   const columns: TableColumnsType<ExternalEntityRow> = [
     {
@@ -194,23 +202,14 @@ export default function ExternalEntitiesPage() {
       // la cible tactile de 40 px.
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) => (
-        <Popconfirm
-          title="Désactiver ce correspondant ?"
-          description="Il ne sera plus proposé comme expéditeur ni comme destinataire ; les courriers existants le conservent."
-          okText="Désactiver"
-          cancelText="Annuler"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => void remove(r.externalEntityId)}
-        >
-          <Button
-            type="text"
-            danger
-            size="small"
-            aria-label={`Désactiver ${r.label}`}
-            style={{ height: 40, minWidth: 40 }}
-            icon={<icons.delete size={16} />}
-          />
-        </Popconfirm>
+        <Button
+          type="text"
+          danger
+          aria-label={`Désactiver ${r.label}`}
+          style={{ height: 40, minWidth: 40 }}
+          icon={<icons.delete size={16} />}
+          onClick={() => remove(r)}
+        />
       ),
     },
   ];
@@ -235,6 +234,8 @@ export default function ExternalEntitiesPage() {
             <TableSkeleton rows={8} columns={5} />
           ) : (
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+              {/* Relecture manquée alors que des lignes sont déjà affichées : elles peuvent être périmées. */}
+              {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
               {/* Barre d'outils hors du gabarit « large » (RefLayout ne l'applique qu'au
                   formulaire) : elle garde la hauteur standard de 36 px. */}
               <Input
@@ -274,7 +275,7 @@ export default function ExternalEntitiesPage() {
                   pageSize: 20,
                   showSizeChanger: true,
                   pageSizeOptions: ['20', '50', '100'],
-                  showTotal: (t) => `${t} correspondant(s)`,
+                  showTotal: (t) => `${t} ${t > 1 ? 'correspondants' : 'correspondant'}`,
                 }}
               />
             </Space>
@@ -327,7 +328,7 @@ export default function ExternalEntitiesPage() {
                 </Tooltip>
               </Space.Compact>
             </div>
-            <NewItemField label="E-mail">
+            <NewItemField label="E-mail" error={emailInvalid ? 'Adresse e-mail invalide' : undefined}>
               <Input
                 type="email"
                 value={email}
