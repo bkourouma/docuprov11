@@ -12,6 +12,7 @@ import type {
   GovernanceReviewResponse,
 } from '@archivage/types';
 import { API_BASE } from '../lib/api';
+import { handleSessionExpired } from '../lib/session';
 
 export type GovernanceErrorKind =
   | 'forbidden'
@@ -82,15 +83,7 @@ async function request<T>(
     throw new GovernanceApiError('generic');
   }
   if (res.ok) return (await res.json()) as T;
-  if (res.status === 401 && typeof window !== 'undefined') {
-    // Session expirée : même comportement que lib/api.ts.
-    try {
-      window.localStorage.removeItem('token');
-    } catch {
-      /* stockage indisponible */
-    }
-    if (window.location.pathname !== '/login') window.location.href = '/login';
-  }
+  if (res.status === 401) handleSessionExpired();
   if (res.status === 403) throw new GovernanceApiError('forbidden');
   if (res.status === 404) throw new GovernanceApiError('not_found');
   if (res.status === 409) {

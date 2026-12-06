@@ -1093,3 +1093,42 @@ a:not([href]) {
     linear-gradient(rgba(18, 32, 27, 0.16), transparent) top / 100% 8px no-repeat scroll,
     linear-gradient(transparent, rgba(18, 32, 27, 0.16)) bottom / 100% 8px no-repeat scroll;
 }
+
+/* ==== Fondations partagées (lot 0 UI/UX) : début ==== */
+/* Carte à tableau bord à bord : mêmes règles que `.da-ref-card`, réutilisables hors RefLayout. */
+.da-flush-card > .ant-card-body > :not(.ant-table-wrapper):not(.ant-space) {
+  margin: 16px 24px;
+}
+.da-flush-card > .ant-card-body > .ant-space {
+  padding-top: 16px;
+}
+.da-flush-card > .ant-card-body > .ant-space > .ant-space-item:not(:has(> .ant-table-wrapper)) {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+.da-flush-card .ant-table-pagination.ant-pagination {
+  padding: 0 16px;
+}
+.da-flush-card .ant-table-thead > tr > th:first-child,
+.da-flush-card .ant-table-tbody > tr > td:first-child {
+  padding-left: 24px !important;
+}
+.da-flush-card .ant-table-thead > tr > th:last-child,
+.da-flush-card .ant-table-tbody > tr > td:last-child {
+  padding-right: 24px !important;
+}
+
+/* Texte réservé aux lecteurs d'écran. */
+.da-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* ==== Fondations partagées (lot 0 UI/UX) : fin ==== */

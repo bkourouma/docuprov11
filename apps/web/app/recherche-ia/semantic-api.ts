@@ -6,6 +6,7 @@ import type {
   GedSemanticSearchResponse,
 } from '@archivage/types';
 import { API_BASE } from '../lib/api';
+import { handleSessionExpired } from '../lib/session';
 
 export type { GedAskResponse, GedSemanticSearchResponse };
 
@@ -57,15 +58,7 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
     throw new SemanticApiError('generic');
   }
   if (res.ok) return (await res.json()) as T;
-  if (res.status === 401 && typeof window !== 'undefined') {
-    // Session expirée : même comportement que lib/api.ts.
-    try {
-      window.localStorage.removeItem('token');
-    } catch {
-      /* stockage indisponible */
-    }
-    if (window.location.pathname !== '/login') window.location.href = '/login';
-  }
+  if (res.status === 401) handleSessionExpired();
   if (res.status === 403) throw new SemanticApiError('forbidden');
   if (res.status === 429) throw new SemanticApiError('rate_limited', parseRetryAfter(res.headers.get('Retry-After')));
   if (res.status === 503) throw new SemanticApiError('unavailable');

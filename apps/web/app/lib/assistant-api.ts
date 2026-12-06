@@ -20,6 +20,7 @@ import {
   type AsstRouteKey,
 } from '@archivage/types';
 import { API_BASE } from './api';
+import { handleSessionExpired } from './session';
 
 export type {
   AsstConfirmProposalResponse,
@@ -209,19 +210,7 @@ async function request<T>(
     return (await res.json()) as T;
   }
 
-  if (res.status === 401 && typeof window !== 'undefined') {
-    // Session expirée : même comportement que lib/api.ts.
-    try {
-      window.localStorage.removeItem('token');
-    } catch {
-      /* stockage indisponible */
-    }
-    try {
-      if (window.location.pathname !== '/login') window.location.href = '/login';
-    } catch {
-      /* navigation indisponible */
-    }
-  }
+  if (res.status === 401) handleSessionExpired();
 
   const raw: unknown = await res.json().catch(() => ({}));
   const body = isRecord(raw) ? raw : {};

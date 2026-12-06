@@ -128,10 +128,15 @@ export const connecteursApi = {
 };
 
 /**
- * `apiJson` ne conserve que le message d'erreur, pas le code HTTP : on reconnaît le refus d'accès
- * à son texte (garde « Réservé aux administrateurs » / « Vous n'avez pas accès », ou repli « HTTP 403 »).
+ * Refus d'accès (403). `apiJson` lève une `ApiError` qui porte le statut (et dont le message est
+ * réécrit en français) : on se fie au STATUT. Une erreur sans statut (autre client, ancien repli)
+ * est reconnue à son texte (garde « Réservé aux administrateurs » / « Vous n'avez pas accès »,
+ * repli « HTTP 403 », « forbidden »).
  */
 export function isForbiddenError(e: unknown): boolean {
+  if (typeof e === 'object' && e !== null && typeof (e as { status?: unknown }).status === 'number') {
+    return (e as { status: number }).status === 403;
+  }
   if (!(e instanceof Error)) return false;
   const m = e.message.toLowerCase();
   return (

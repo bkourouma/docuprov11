@@ -1,6 +1,7 @@
 'use client';
 
 import type { CSSProperties, ReactNode } from 'react';
+import { icons } from '../theme/icons';
 
 /**
  * Marque d'état du registre : une pastille (ou un glyphe) suivie du libellé, à l'encre de
@@ -22,21 +23,48 @@ const TONE_COLOR: Record<MarkTone, string> = {
   neutral: 'var(--ant-color-text-secondary)',
 };
 
+const SPIN = 'da-spin 1s linear infinite';
+
+/**
+ * Marque d'état : pastille ou glyphe suivi du libellé ; `spinning` la fait tourner (cercle
+ * rotatif à la place de la pastille) et `title` ajoute une infobulle native.
+ *
+ * @example <StateMark tone="brand" spinning title="Traitement en cours">En cours</StateMark>
+ */
 export function StateMark({
   tone,
   children,
   icon,
   style,
+  spinning = false,
+  title,
 }: {
   tone: MarkTone;
   children: ReactNode;
   /** Glyphe à la place de la pastille (états porteurs d'une icône : validé, échec…). */
   icon?: ReactNode;
   style?: CSSProperties;
+  /** Rotation continue (neutralisée par prefers-reduced-motion dans globals.css). */
+  spinning?: boolean;
+  /** Infobulle native sur la marque. */
+  title?: string;
 }) {
+  const Spinner = icons.spinner;
+  let mark: ReactNode;
+  if (icon != null) {
+    mark = spinning ? (
+      <span style={{ display: 'inline-flex', animation: SPIN }}>{icon}</span>
+    ) : (
+      icon
+    );
+  } else if (spinning) {
+    mark = <Spinner size={14} strokeWidth={2} aria-hidden style={{ flex: 'none', animation: SPIN }} />;
+  } else {
+    mark = <span className="da-state-dot" aria-hidden />;
+  }
   return (
-    <span className="da-state" style={{ color: TONE_COLOR[tone], ...style }}>
-      {icon ?? <span className="da-state-dot" aria-hidden />}
+    <span className="da-state" title={title} style={{ color: TONE_COLOR[tone], ...style }}>
+      {mark}
       {children}
     </span>
   );

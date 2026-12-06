@@ -1,19 +1,13 @@
 'use client';
 
-import {
-  cloneElement,
-  useCallback,
-  useId,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
+import { useCallback, useState, type ReactElement, type ReactNode } from 'react';
 import { App, Button, Card, Col, ConfigProvider, Drawer, Grid, Row, Space } from 'antd';
-import { PageHeader } from './PageHeader';
+import { PageHeader, type Crumb } from './PageHeader';
 import { EmptyState } from './EmptyState';
-import { downloadExport } from '../lib/api';
+import { TableSkeleton } from './skeletons';
+import { FormField } from './FieldLabel';
+import { ApiError, exportFile } from '../lib/api';
 import { icons, type IconName } from '../theme/icons';
-import { fontSize, space } from '../theme/tokens';
 
 /**
  * Patron commun des pages de référentiels : PageHeader + exports (Excel/PDF),
@@ -43,6 +37,8 @@ export function RefLayout({
   tableSpan = 15,
   loadFailed = false,
   onRetry,
+  loading = false,
+  breadcrumb,
 }: {
   icon: IconName;
   title: string;
@@ -58,6 +54,14 @@ export function RefLayout({
   loadFailed?: boolean;
   /** Relance la lecture depuis l'état d'échec ; la promesse rendue pilote l'attente du bouton. */
   onRetry?: () => void | Promise<void>;
+  /**
+   * Premier chargement : la page n'a encore aucune ligne à montrer (les pages passent
+   * `loading && rows.length === 0`). Tant qu'elle est vraie et que `loadFailed` est faux, la
+   * carte affiche un squelette de tableau — jamais « Ce référentiel est vide » avant la réponse.
+   */
+  loading?: boolean;
+  /** Fil d'Ariane transmis à l'en-tête de page. */
+  breadcrumb?: Crumb[];
 }) {
   const { message } = App.useApp();
   const screens = Grid.useBreakpoint();
@@ -75,10 +79,23 @@ export function RefLayout({
     }
   };
 
+  // Format en cours de téléchargement : son bouton tourne, l'autre est grisé (pas de double clic).
+  const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
+
   const onExport = async (format: 'xlsx' | 'pdf') => {
-    if (!exportPath) return;
-    const ok = await downloadExport(exportPath, format, exportFilename ?? 'export');
-    if (!ok) message.error('Export impossible — réessayez.');
+    if (!exportPath || exporting) return;
+    setExporting(format);
+    try {
+      await exportFile(exportPath, format, exportFilename ?? 'export');
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) {
+        message.error('Export refusé : votre niveau d’accès ne permet pas cet export.');
+      } else {
+        message.error('Export impossible — réessayez.');
+      }
+    } finally {
+      setExporting(null);
+    }
   };
 
   /**
@@ -108,7 +125,7 @@ export function RefLayout({
           }
         />
       ) : undefined,
-    [icon, formTitle, isWide],
+    [icon, isWide],
   );
 
   return (
@@ -116,6 +133,7 @@ export function RefLayout({
       <PageHeader
         icon={icon}
         title={title}
+        breadcrumb={breadcrumb}
         actions={
           <>
             {exportPath && (
@@ -124,10 +142,20 @@ export function RefLayout({
                     au coup d'œil. `icons.tsx` n'expose pas de picto « tableur »,
                     on oppose donc le téléchargement de données (Excel) au
                     fichier document (PDF). */}
-                <Button icon={<icons.download size={16} />} onClick={() => void onExport('xlsx')}>
+                <Button
+                  icon={<icons.download size={16} />}
+                  loading={exporting === 'xlsx'}
+                  disabled={exporting === 'pdf'}
+                  onClick={() => void onExport('xlsx')}
+                >
                   Excel
                 </Button>
-                <Button icon={<icons.document size={16} />} onClick={() => void onExport('pdf')}>
+                <Button
+                  icon={<icons.document size={16} />}
+                  loading={exporting === 'pdf'}
+                  disabled={exporting === 'xlsx'}
+                  onClick={() => void onExport('pdf')}
+                >
                   PDF
                 </Button>
               </>
@@ -166,6 +194,11 @@ export function RefLayout({
                     ) : undefined
                   }
                 />
+              ) : loading ? (
+                // Enfant direct de la carte : `.da-ref-card` lui rend sa gouttière.
+                <div>
+                  <TableSkeleton rows={6} columns={4} />
+                </div>
               ) : (
                 table
               )}
@@ -210,48 +243,34 @@ export function NewItemForm({ children }: { children: ReactNode }) {
 }
 
 /**
- * Champ étiqueté des formulaires « Nouvel élément » : un VRAI `<label>` associé
- * au champ, là où le patron simulait l'étiquette avec un `Typography.Text` (rien
- * d'annonçable au lecteur d'écran, et le clic sur le libellé ne donnait pas le
- * focus).
- *
- * L'identifiant est généré ici et injecté dans l'enfant : aucun appelant n'a à
- * inventer d'id unique, et un `id` déjà posé sur le champ est respecté.
+ * Champ étiqueté des formulaires « Nouvel élément » : habillage compatible de `FormField`
+ * (VRAI `<label>` associé au champ, identifiant généré, `Space.Compact` étiqueté comme groupe).
+ * Pour les usages simples, le DOM reste `<div><label for>libellé *</label>{champ}</div>`.
  */
 export function NewItemField({
   label,
   required = false,
+  optional,
+  help,
+  error,
   children,
 }: {
   label: string;
   /** Ajoute l'astérisque visuelle et `aria-required` sur le champ. */
   required?: boolean;
+  /** Ajoute « (facultatif) » après le libellé. */
+  optional?: boolean;
+  /** Aide sous le champ, reliée par `aria-describedby`. */
+  help?: ReactNode;
+  /** Message d'erreur sous le champ, annoncé et relié au champ. */
+  error?: ReactNode;
   // `aria-required` suit le type `Booleanish` des attributs ARIA de React : le
   // restreindre à `boolean` rendrait les props d'Input/TextArea non assignables.
   children: ReactElement<{ id?: string; 'aria-required'?: boolean | 'true' | 'false' }>;
 }) {
-  const generatedId = useId();
-  const fieldId = children.props.id ?? generatedId;
-
   return (
-    <div>
-      <label
-        htmlFor={fieldId}
-        style={{
-          display: 'block',
-          marginBottom: space.sm,
-          fontSize: fontSize.base,
-          color: 'var(--ant-color-text)',
-        }}
-      >
-        {label}
-        {required && (
-          <span aria-hidden style={{ marginLeft: 4, color: 'var(--ant-color-text-secondary)' }}>
-            *
-          </span>
-        )}
-      </label>
-      {cloneElement(children, { id: fieldId, 'aria-required': required || undefined })}
-    </div>
+    <FormField label={label} required={required} optional={optional} help={help} error={error}>
+      {children}
+    </FormField>
   );
 }

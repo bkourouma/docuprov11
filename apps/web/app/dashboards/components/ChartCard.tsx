@@ -1,7 +1,7 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { Card, Skeleton, Typography } from 'antd';
+import { useState, type ReactNode } from 'react';
+import { Button, Card, Skeleton, Typography } from 'antd';
 import { EmptyState } from '../../components/EmptyState';
 import { fontSize } from '../../theme/tokens';
 
@@ -18,6 +18,10 @@ export function ChartCard({
   empty,
   emptyText = 'Aucune donnée pour cette période.',
   height = 300,
+  failed = false,
+  onRetry,
+  failedText = 'Les données n’ont pas pu être chargées',
+  ariaLabel,
   children,
 }: {
   title: string;
@@ -27,10 +31,34 @@ export function ChartCard({
   empty?: boolean;
   emptyText?: string;
   height?: number;
+  /** La lecture a échoué : affiche l'échec (jamais « Aucune donnée ») après le squelette. */
+  failed?: boolean;
+  /** Relance la lecture ; la promesse rendue pilote l'attente du bouton « Réessayer ». */
+  onRetry?: () => void | Promise<void>;
+  /** Texte de l'état d'échec. */
+  failedText?: string;
+  /** Nom accessible du groupe (la carte) ; le titre par défaut. */
+  ariaLabel?: string;
   children: ReactNode;
 }) {
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => {
+    if (!onRetry) return;
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   return (
-    <Card styles={{ body: { padding: 16 } }} style={{ height: '100%' }}>
+    <Card
+      role="group"
+      aria-label={ariaLabel ?? title}
+      styles={{ body: { padding: 16 } }}
+      style={{ height: '100%' }}
+    >
       <div
         style={{
           display: 'flex',
@@ -55,9 +83,22 @@ export function ChartCard({
         </div>
         {extra && <div style={{ flex: 'none' }}>{extra}</div>}
       </div>
-      <div style={{ minHeight: height }}>
+      <div style={{ minHeight: height }} aria-busy={loading || undefined}>
         {loading ? (
           <Skeleton active paragraph={{ rows: 5 }} />
+        ) : failed ? (
+          <EmptyState
+            compact
+            icon="alert"
+            title={failedText}
+            action={
+              onRetry ? (
+                <Button loading={retrying} onClick={() => void retry()}>
+                  Réessayer
+                </Button>
+              ) : undefined
+            }
+          />
         ) : empty ? (
           <EmptyState compact icon="analytics" title={emptyText} />
         ) : (
