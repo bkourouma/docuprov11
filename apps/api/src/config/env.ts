@@ -30,8 +30,8 @@ export const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().default('1d'),
 
   // --- Limiteur de débit de la connexion (POST /auth/login) ---
-  // Seuils À VALIDER (décision de produit) ; chaque essai compte, réussi ou non. Une LIMITE à 0
-  // désactive la limite correspondante. Détail dans `modules/auth/login-throttle.ts`.
+  // Seuils validés le 2026-12-07 (décision de produit). Chaque essai compte, réussi ou non. Une
+  // LIMITE à 0 désactive la limite correspondante. Détail dans `modules/auth/login-throttle.ts`.
   /** Essais de connexion par fenêtre et par adresse IP. */
   AUTH_LOGIN_IP_LIMIT: emptyAsAbsent(
     z.coerce

@@ -128,7 +128,7 @@ Trois mécanismes coexistent. **Le contrôle effectif repose aujourd'hui sur le 
 | Mécanisme | Portée | État |
 |---|---|---|
 | **JWT global** (`JwtAuthGuard` en `APP_GUARD`) | Toutes les routes sauf `@Public()` (`/auth/login` seul) | ✅ actif |
-| **Limiteur de débit de la connexion** (`LoginThrottlerGuard`, `@nestjs/throttler`) | `POST /auth/login` : par adresse IP et par identifiant soumis, 429 + `Retry-After` au-delà. Seuils `AUTH_LOGIN_*` (voir `.env.example`), **à valider**. | ✅ actif |
+| **Limiteur de débit de la connexion** (`LoginThrottlerGuard`, `@nestjs/throttler`) | `POST /auth/login` : par adresse IP et par identifiant soumis, 429 + `Retry-After` au-delà. Seuils `AUTH_LOGIN_*` (voir `.env.example`), validés le 2026-12-07. | ✅ actif |
 | **RBAC de menus** (`MenuPermissionGuard`) | Règle « accès au menu ⟹ accès aux données ». `effectiveMenuKeys()` est partagé par `/auth/me` et le guard, pour éviter toute dérive entre ce qui s'affiche et ce qui est accessible. | ✅ actif — **c'est le contrôle réel** |
 | **ACL documentaire** (`document_permission` / `document_type_permission`, 5 niveaux) | Par document / par type | ⚠️ **modélisée et alimentée, mais court-circuitée** |
 

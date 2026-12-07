@@ -18,7 +18,7 @@ Conventions : les valeurs entre chevrons (`<...>`) sont des espaces réservés. 
 4. **Modèle local et `localhost`.** Le repli `http://localhost:11434/v1` du worker vise le conteneur lui-même, pas la machine hôte. Un endpoint joignable depuis le conteneur doit être fourni (section 2).
 5. **Dossier surveillé.** Le connecteur « dossier surveillé » lit le système de fichiers du conteneur `worker`. Aucun volume source n'est monté dans le compose de production.
 6. **Pas de retour arrière d'images.** `deploy.sh` construit des images taguées `:latest`, qui écrasent la version précédente. Une migration n'a pas de version de retour (section 4.4).
-7. **Ajustements sécurité à décider.** `CORS_ORIGIN` restreint aussi l'origine acceptée par le WebSocket, et `GED_WHATSAPP_TRUST_PROXY` / `COLLAB_TRUST_PROXY` / `AUTH_LOGIN_TRUST_PROXY` dépendent du nombre réel de proxys traversés (sections 2.5 et 7). Les seuils du limiteur de débit de la connexion (`AUTH_LOGIN_*`, section 2.2) sont à valider.
+7. **Ajustements sécurité à décider.** `CORS_ORIGIN` restreint aussi l'origine acceptée par le WebSocket, et `GED_WHATSAPP_TRUST_PROXY` / `COLLAB_TRUST_PROXY` / `AUTH_LOGIN_TRUST_PROXY` dépendent du nombre réel de proxys traversés (sections 2.5 et 7). Les seuils du limiteur de débit de la connexion (`AUTH_LOGIN_*`, section 2.2) ont été validés le 2026-12-07 ; seul `AUTH_LOGIN_TRUST_PROXY` reste à régler.
 
 ---
 
@@ -133,9 +133,9 @@ Dans la colonne « Obligatoire ? », la mention « Démarrage » signale une val
 | `OPENAI_API_KEY` | API, worker | Clé du cloud OpenAI. Lue seulement en mode cloud, fournisseur `openai`, hôte `api.openai.com` en https. Ignorée ailleurs, erreur si référencée hors de ce cas. | Non | Absente |
 | `OPENAI_MODEL` | API | Déclarée avec un défaut, mais aucun code ne la lit : le modèle vient de `ged_ai_setting.model`. Ne pas s'appuyer dessus. | Non (sans effet) | `gpt-5.6-terra` |
 | `COLLAB_TRUST_PROXY` | API | Nombre de proxys de confiance devant l'API pour lire `X-Forwarded-For` (0 à 10). Valeur invalide : avertissement et 0. | Non | `0` |
-| `AUTH_LOGIN_IP_LIMIT` | API | Essais de connexion (`POST /api/auth/login`) par fenêtre et par adresse IP, de 0 à 100 000. `0` : limite désactivée. Seuil à valider. | Non. Démarrage : une valeur hors plage empêche le démarrage. | `30` |
+| `AUTH_LOGIN_IP_LIMIT` | API | Essais de connexion (`POST /api/auth/login`) par fenêtre et par adresse IP, de 0 à 100 000. `0` : limite désactivée. Seuil validé le 2026-12-07. | Non. Démarrage : une valeur hors plage empêche le démarrage. | `30` |
 | `AUTH_LOGIN_IP_WINDOW_SECONDS` | API | Durée de la fenêtre par adresse IP, de 1 à 86 400 secondes. C'est aussi la durée du blocage (429 + `Retry-After`). | Non. Démarrage : idem. | `60` |
-| `AUTH_LOGIN_ID_LIMIT` | API | Essais de connexion par fenêtre et par identifiant soumis, de 0 à 100 000. `0` : limite désactivée. Seuil à valider. | Non. Démarrage : idem. | `10` |
+| `AUTH_LOGIN_ID_LIMIT` | API | Essais de connexion par fenêtre et par identifiant soumis, de 0 à 100 000. `0` : limite désactivée. Seuil validé le 2026-12-07. | Non. Démarrage : idem. | `10` |
 | `AUTH_LOGIN_ID_WINDOW_SECONDS` | API | Durée de la fenêtre par identifiant, de 1 à 86 400 secondes. C'est aussi la durée du blocage. | Non. Démarrage : idem. | `900` |
 | `AUTH_LOGIN_TRUST_PROXY` | API | Nombre de proxys de confiance devant l'API pour lire l'adresse du client dans `X-Forwarded-For` (0 à 10, même règle que `COLLAB_TRUST_PROXY`). `0` : en-tête ignoré, la limite par adresse IP porte sur l'adresse du proxy et est partagée par tous les utilisateurs. | Recommandé derrière nginx : `1` (voir section 7.7). Démarrage : idem. | `0` |
 | `NEXT_PUBLIC_COLLAB_WS_URL` | web, **build** | URL WebSocket de la collaboration, inlinée au build. Vide : dérivée de la page (`wss://<hôte>/api/collab`). | Non. Sans effet tant que l'image n'est pas construite avec ce build arg (section 3.4). | Dérivée de la page |

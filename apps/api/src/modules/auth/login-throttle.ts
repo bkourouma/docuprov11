@@ -30,8 +30,8 @@ export const LOGIN_THROTTLE_MAX_LIMIT = 100_000;
 export const LOGIN_THROTTLE_MAX_WINDOW_SECONDS = 86_400;
 
 /**
- * Valeurs par défaut — À VALIDER : ce sont des décisions de produit, réglables par variable
- * d'environnement (voir `.env.example`).
+ * Valeurs par défaut, validées le 2026-12-07 : ce sont des décisions de produit, réglables par
+ * variable d'environnement (voir `.env.example`).
  *
  * - Par identifiant : 10 essais par quart d'heure. Quelques fautes de frappe passent ; un compte
  *   donné ne peut pas être essayé plus d'une dizaine de fois par quart d'heure.
