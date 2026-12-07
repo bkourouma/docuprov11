@@ -170,9 +170,12 @@ export function docRecreation(kind: CollabCloseKind): 'immediate' | 'on-user-act
   return 'never';
 }
 
-/** Session expirée : délègue à `handleSessionExpired` (jeton effacé, retour à la connexion). */
-export function redirectToLogin(): void {
-  handleSessionExpired();
+/**
+ * Session expirée : délègue à `handleSessionExpired` (jeton effacé, retour à la connexion).
+ * `sentToken` : jeton présenté à la connexion temps réel qui vient d'être refusée.
+ */
+export function redirectToLogin(sentToken: string | null): void {
+  handleSessionExpired(sentToken);
 }
 
 /** Couleurs de présence : uniquement des jetons du design system (sémantiques vives + primaire). */

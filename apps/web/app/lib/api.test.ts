@@ -10,6 +10,9 @@ import {
   errorMessage,
   filenameFromDisposition,
   httpErrorMessage,
+  loginErrorMessage,
+  retryAfterSeconds,
+  waitText,
 } from './api';
 
 /** Rien de technique ne doit jamais atteindre l'écran. */
@@ -104,12 +107,72 @@ test('apiErrorFromResponse : lit le message du serveur et le code texte', async 
     status: 400,
     headers: { 'Content-Type': 'application/json' },
   });
-  const e = await apiErrorFromResponse(res);
+  const e = await apiErrorFromResponse(res, null);
   assert.equal(e.status, 400);
   assert.equal(e.code, 'FIELD_REQUIRED');
   assert.equal(e.message, 'Le champ est requis.');
-  const empty = await apiErrorFromResponse(new Response('<html>', { status: 502 }));
+  const empty = await apiErrorFromResponse(new Response('<html>', { status: 502 }), null);
   assert.match(empty.message, /momentanément/);
+});
+
+// --- Retry-After et messages de l'écran de connexion ---------------------------------------------
+
+test('retryAfterSeconds : secondes entières, date HTTP, valeurs écartées', () => {
+  assert.equal(retryAfterSeconds('120'), 120);
+  assert.equal(retryAfterSeconds(' 1 '), 1);
+  assert.equal(retryAfterSeconds('86400'), 86400);
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  assert.equal(retryAfterSeconds('Sun, 06 Dec 2026 10:02:00 GMT', now), 120);
+  assert.equal(retryAfterSeconds('Sun, 06 Dec 2026 10:00:00 GMT', now + 500), null, 'date passée');
+  for (const bad of [null, undefined, '', '  ', '0', '-5', '1.5', '1e3', 'bientôt', '86401', '999999999']) {
+    assert.equal(retryAfterSeconds(bad), null, `écarté : ${JSON.stringify(bad)}`);
+  }
+});
+
+test('waitText : secondes, minutes, heures, toujours arrondi vers le haut', () => {
+  assert.equal(waitText(1), '1 seconde');
+  assert.equal(waitText(45), '45 secondes');
+  assert.equal(waitText(59), '59 secondes');
+  assert.equal(waitText(60), '1 minute');
+  assert.equal(waitText(61), '2 minutes');
+  assert.equal(waitText(900), '15 minutes');
+  assert.equal(waitText(3541), '1 heure');
+  assert.equal(waitText(3600), '1 heure');
+  assert.equal(waitText(3601), '2 heures');
+  assert.equal(waitText(0), '1 seconde');
+});
+
+test('loginErrorMessage : 429 = trop d’essais, avec le délai annoncé', () => {
+  assert.equal(loginErrorMessage(429, '900'), 'Trop d’essais. Réessayez dans 15 minutes.');
+  assert.equal(loginErrorMessage(429, '60'), 'Trop d’essais. Réessayez dans 1 minute.');
+  assert.equal(loginErrorMessage(429, '42'), 'Trop d’essais. Réessayez dans 42 secondes.');
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  assert.equal(
+    loginErrorMessage(429, 'Sun, 06 Dec 2026 10:05:00 GMT', now),
+    'Trop d’essais. Réessayez dans 5 minutes.',
+  );
+  // Sans délai exploitable : le message reste celui des essais, sans durée inventée.
+  for (const header of [null, undefined, '', 'bientôt', '0']) {
+    assert.equal(loginErrorMessage(429, header), 'Trop d’essais. Patientez quelques minutes puis réessayez.');
+  }
+});
+
+test('loginErrorMessage : le 429 ne se confond ni avec des identifiants refusés ni avec une panne', () => {
+  const refused = loginErrorMessage(401);
+  const incomplete = loginErrorMessage(400);
+  const tooMany = loginErrorMessage(429, '900');
+  const down = loginErrorMessage(503);
+  assert.match(refused, /^Identifiants invalides/);
+  assert.match(incomplete, /^Saisissez/);
+  assert.match(down, /ne répond pas/);
+  assert.equal(new Set([refused, incomplete, tooMany, down]).size, 4);
+  assert.doesNotMatch(tooMany, /Identifiants|session|ne répond pas/);
+  // Sur l'écran de connexion, un 401 n'est jamais « session expirée » ; un Retry-After n'y change rien.
+  assert.doesNotMatch(refused, /session/);
+  assert.equal(loginErrorMessage(401, '900'), refused);
+  // Panne (statut 0, 5xx, statut inattendu) : même phrase.
+  for (const status of [0, 500, 502, 404, 418]) assert.equal(loginErrorMessage(status), down);
+  for (const msg of [refused, incomplete, tooMany, down]) assertClean(msg);
 });
 
 test('filenameFromDisposition : nom simple, encodé, absent', () => {

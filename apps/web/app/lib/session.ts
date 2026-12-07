@@ -3,8 +3,12 @@
  *
  * Avant ce module, la même logique (purge du jeton, rechargement vers /login) était copiée dans
  * huit clients d'API et perdait la page d'origine. Tout client qui reçoit un 401 appelle
- * `handleSessionExpired()` ; l'écran de connexion lit `?next=` et `?expired=1` pour dire
- * pourquoi on est revenu et pour ramener l'utilisateur où il était.
+ * `handleSessionExpired(jetonDEnvoi)` ; l'écran de connexion lit `?next=` et `?expired=1` pour
+ * dire pourquoi on est revenu et pour ramener l'utilisateur où il était.
+ *
+ * Un client lit le jeton UNE fois avant d'envoyer (`readSessionToken()`), l'utilise pour
+ * l'en-tête `Authorization`, puis le rend à `handleSessionExpired` si la réponse est un 401 :
+ * la sortie de session ne vaut que pour la session qui a émis la requête.
  *
  * Module sans dépendance (ni React ni Next) : utilisable dans les tests Node comme dans le
  * navigateur.
@@ -12,6 +16,23 @@
 
 /** Chemin de l'écran de connexion. */
 export const LOGIN_PATH = '/login';
+
+/** Clé du jeton de session dans `localStorage`. */
+const TOKEN_KEY = 'token';
+
+/**
+ * Jeton de session en place, ou `null` (aucun jeton, hors navigateur, stockage indisponible).
+ * À lire juste avant d'envoyer une requête : c'est le « jeton d'envoi » attendu par
+ * `handleSessionExpired`.
+ */
+export function readSessionToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
 
 /** Destination après connexion quand aucun `next` valide n'est fourni. */
 export const DEFAULT_AFTER_LOGIN = '/dashboards';
@@ -93,23 +114,33 @@ function currentPath(): string | null {
  * Session expirée ou invalide (401) : efface le jeton puis recharge vers
  * `/login?next=<page courante>&expired=1`. Idempotent : sur l'écran de connexion, ne fait
  * rien de plus que purger le jeton.
+ *
+ * `sentToken` est le jeton avec lequel la requête refusée est PARTIE (`readSessionToken()` lu
+ * avant l'envoi ; `null` si elle est partie sans jeton). S'il n'est plus celui en place, la
+ * session a changé pendant le trajet de la requête (déconnexion, connexion d'une autre personne,
+ * ici ou dans un autre onglet) : ce 401 répond à une session qui n'existe plus, il ne retire
+ * rien et ne redirige pas.
+ *
+ * @returns `true` si la session en place a été close, `false` si le 401 a été ignoré.
  */
-export function handleSessionExpired(): void {
-  if (typeof window === 'undefined') return;
+export function handleSessionExpired(sentToken: string | null): boolean {
+  if (typeof window === 'undefined') return false;
+  if (readSessionToken() !== sentToken) return false;
   try {
-    window.localStorage.removeItem('token');
+    window.localStorage.removeItem(TOKEN_KEY);
   } catch {
     /* stockage indisponible */
   }
   const { pathname } = window.location;
-  if (pathname === LOGIN_PATH || pathname.startsWith(`${LOGIN_PATH}/`)) return;
+  if (pathname === LOGIN_PATH || pathname.startsWith(`${LOGIN_PATH}/`)) return true;
   try {
-    // Plusieurs requêtes en vol peuvent échouer ensemble : affecter deux fois la même adresse
-    // est sans effet (une seule navigation).
+    // Plusieurs requêtes en vol peuvent échouer ensemble : la première ferme la session, les
+    // suivantes voient un jeton absent et s'arrêtent plus haut.
     window.location.href = loginUrl({ next: currentPath(), expired: true });
   } catch {
     /* navigation indisponible */
   }
+  return true;
 }
 
 /**

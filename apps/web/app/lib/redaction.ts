@@ -13,7 +13,7 @@ import {
   type GedDraftTemplatesResponse,
 } from '@archivage/types';
 import { API_BASE, authHeaders, httpErrorMessage } from './api';
-import { handleSessionExpired } from './session';
+import { handleSessionExpired, readSessionToken } from './session';
 
 export {
   GED_DRAFT_EMPTY_TEMPLATE_ID,
@@ -49,18 +49,19 @@ export function parseRetryAfter(value: string | null | undefined): number | null
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { ...authHeaders(), ...(init.headers ?? {}) },
+      headers: { ...authHeaders(sentToken), ...(init.headers ?? {}) },
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     throw new RedactionApiError('Le serveur est injoignable. Vérifiez votre connexion.', 0);
   }
   if (!res.ok) {
-    if (res.status === 401) handleSessionExpired();
+    if (res.status === 401) handleSessionExpired(sentToken);
     const body = (await res.json().catch(() => ({}))) as { message?: unknown };
     throw new RedactionApiError(
       httpErrorMessage(res.status, body.message),

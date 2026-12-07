@@ -11,8 +11,8 @@ import type {
   GovernanceProposalPage,
   GovernanceReviewResponse,
 } from '@archivage/types';
-import { API_BASE } from '../lib/api';
-import { handleSessionExpired } from '../lib/session';
+import { API_BASE, authHeaders } from '../lib/api';
+import { handleSessionExpired, readSessionToken } from '../lib/session';
 
 export type GovernanceErrorKind =
   | 'forbidden'
@@ -43,15 +43,6 @@ export interface ProposalFilters {
 
 const LOWERING_PREFIX = 'LOWERING_CONFIRMATION_REQUIRED';
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Lit le message d'une réponse d'erreur, uniquement pour reconnaître l'abaissement à confirmer. */
 async function readMessage(res: Response): Promise<string> {
   try {
@@ -70,12 +61,13 @@ async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method,
       signal,
-      headers: { 'Content-Type': 'application/json', ...authHeader() },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(sentToken) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
@@ -83,7 +75,7 @@ async function request<T>(
     throw new GovernanceApiError('generic');
   }
   if (res.ok) return (await res.json()) as T;
-  if (res.status === 401) handleSessionExpired();
+  if (res.status === 401) handleSessionExpired(sentToken);
   if (res.status === 403) throw new GovernanceApiError('forbidden');
   if (res.status === 404) throw new GovernanceApiError('not_found');
   if (res.status === 409) {
