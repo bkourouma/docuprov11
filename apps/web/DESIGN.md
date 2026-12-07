@@ -313,6 +313,8 @@ Aucun préfixe responsive Tailwind n'est utilisé : le responsive transverse vit
 
 **La règle du retard à toutes les largeurs.** Un retard reste visible quelle que soit la largeur : numéro de marge en rouge dans la colonne qui ne défile pas hors de vue, rappel sous l'objet quand la colonne de date est hors écran.
 
+**La règle du widget entier.** Sur un tableau de bord, un widget ne cache pas son contenu derrière un défilement interne. Hors édition, sa cellule grandit avec lui et pousse ce qui est dessous : la hauteur réglée à la poignée est un plancher, pas une hauteur exacte. Seul le mode édition garde des cellules fixes, celles que l'on compose et que l'on enregistre. Une liste sans borne (agents, services, retards) montre ses 6 premières lignes, puis un lien « Voir tout (n) » la déplie sur place ; jusqu'à 8 lignes, elle s'affiche en entier.
+
 ## Elevation & Depth
 
 Le registre est plat. Aucune carte, aucun tableau, aucun bouton ne porte d'ombre : c'est le filet qui sépare et la teinte du papier qui étage (fond de page teinté, papier de marge, papier blanc). Seules les surfaces qui flottent réellement au-dessus de la page — menus, popovers, modales, tiroirs — portent une ombre douce, teintée à l'encre.

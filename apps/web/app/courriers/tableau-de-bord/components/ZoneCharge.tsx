@@ -2,6 +2,7 @@
 
 import { Col, Progress, Row, Table, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
+import { useListePlafonnee } from '../../../components/dashboard/VoirTout';
 import { fmtInt } from '../../../theme/charts';
 import { fontSize, space } from '../../../theme/tokens';
 import type { AgentCharge, ChargeResponse, ServiceCharge } from '../lib/api';
@@ -32,6 +33,10 @@ export function ZoneCharge({
 }) {
   const enAttente = loading && !data;
   const maxService = Math.max(1, ...(data?.services.map((s) => s.ouvertes) ?? [1]));
+  // Ni les agents ni les services ne sont bornés par le serveur : chaque liste montre ses
+  // premières lignes et « Voir tout » déplie le reste, au lieu d'un défilement dans la carte.
+  const agents = useListePlafonnee(data?.agents ?? []);
+  const services = useListePlafonnee(data?.services ?? []);
 
   return (
     <Row gutter={[16, 16]}>
@@ -52,11 +57,15 @@ export function ZoneCharge({
           emptyText="Aucune imputation sur la période."
         >
           <Table<AgentCharge>
+            id={agents.idRegion}
             size="small"
             rowKey="userGroupId"
             pagination={false}
-            scroll={{ y: 260 }}
-            dataSource={data?.agents ?? []}
+            // Largeur minimale du tableau : en dessous (téléphone), il défile en largeur dans sa
+            // carte au lieu d'élargir la page. Pas de hauteur imposée (`scroll.y`) : toutes les
+            // lignes affichées sont visibles.
+            scroll={{ x: 600 }}
+            dataSource={agents.visibles}
             columns={[
               { title: 'Agent', dataIndex: 'label', ellipsis: true },
               {
@@ -107,6 +116,9 @@ export function ZoneCharge({
               },
             ]}
           />
+          {agents.lien && (
+            <div style={{ padding: `${space.xs}px ${space.xl}px` }}>{agents.lien}</div>
+          )}
         </ChartCard>
       </Col>
 
@@ -121,11 +133,12 @@ export function ZoneCharge({
           empty={!enAttente && (data?.services.length ?? 0) === 0}
           emptyText="Aucun rattachement organisationnel."
         >
-          <div style={{ maxHeight: 260, overflowY: 'auto' }}>
-            {data?.services.map((s) => (
+          <div id={services.idRegion}>
+            {services.visibles.map((s) => (
               <LigneService key={s.organigrammeId ?? 'null'} service={s} max={maxService} />
             ))}
           </div>
+          {services.lien}
         </ChartCard>
       </Col>
     </Row>

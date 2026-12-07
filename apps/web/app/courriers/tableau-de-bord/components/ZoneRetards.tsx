@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Alert, Col, Progress, Row, Table, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
+import { useListePlafonnee } from '../../../components/dashboard/VoirTout';
 import { StateMark } from '../../../components/StateMark';
 import { fmtInt } from '../../../theme/charts';
 import { fontSize, space } from '../../../theme/tokens';
@@ -30,6 +31,9 @@ export function ZoneRetards({
   const enAttente = loading && !data;
   const totalPaliers = data?.paliers.reduce((a, b) => a + b.count, 0) ?? 0;
   const totalAge = data?.anciennete.reduce((a, b) => a + b.count, 0) ?? 0;
+  // Le serveur renvoie jusqu'à 20 retards, les plus anciens d'abord : les premiers suffisent à la
+  // lecture d'ensemble, « Voir tout » déplie le reste sans défilement dans la carte.
+  const top = useListePlafonnee(data?.top ?? []);
 
   return (
     <>
@@ -94,11 +98,15 @@ export function ZoneRetards({
           emptyText="Aucun courrier en retard."
         >
           <Table<TopRetard>
+            id={top.idRegion}
             size="small"
             rowKey="mailId"
             pagination={false}
-            scroll={{ y: 240 }}
-            dataSource={data?.top ?? []}
+            // Largeur minimale du tableau : en dessous (téléphone), il défile en largeur dans sa
+            // carte au lieu d'élargir la page. Pas de hauteur imposée (`scroll.y`) : toutes les
+            // lignes affichées sont visibles.
+            scroll={{ x: 480 }}
+            dataSource={top.visibles}
             columns={[
               {
                 title: 'Courrier',
@@ -122,6 +130,7 @@ export function ZoneRetards({
               },
             ]}
           />
+          {top.lien && <div style={{ padding: `${space.xs}px ${space.xl}px` }}>{top.lien}</div>}
         </ChartCard>
       </div>
     </>

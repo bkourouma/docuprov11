@@ -95,7 +95,9 @@ export function ZoneRepartition({
           empty={vide}
           emptyText="Aucun courrier sur la période."
         >
-          <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+          {/* Pas de plafond ici : le serveur borne déjà la liste (8 valeurs, « Autres », puis la
+              tranche non renseignée), et cette dernière doit rester visible. */}
+          <div>
             {data?.tranches.map((t) => {
               const part = data.total > 0 ? t.valeur / data.total : 0;
               const nonRenseigne = t.label.startsWith('—');
