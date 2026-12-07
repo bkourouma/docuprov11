@@ -1,11 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { Badge, Button, Dropdown, Empty, List, Spin, Tooltip, Typography } from 'antd';
+import { Badge, Button, Dropdown, List, Spin, Tooltip, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { icons } from '../theme/icons';
-import { radii } from '../theme/tokens';
+import { colors, radii, shadows } from '../theme/tokens';
+import { EmptyState } from './EmptyState';
+import { LoadFailure } from './LoadFailure';
+import { useNotify } from './feedback';
 import {
   listNotifications,
   markAllNotificationsRead,
@@ -18,17 +21,38 @@ import {
 const POLL_MS = 60_000;
 
 /**
+ * Description de la cloche pour les lecteurs d'écran (« 3 non lues ») : le badge seul n'est pas
+ * annoncé. Elle complète le nom « Notifications » sans le changer (les tests de bout en bout
+ * cherchent le bouton par ce nom exact) ; lu « Notifications, bouton, 3 non lues ».
+ */
+function unreadDescription(unread: number): string {
+  if (unread <= 0) return 'Aucune non lue';
+  return `${unread} non ${unread === 1 ? 'lue' : 'lues'}`;
+}
+
+/**
  * Cloche de notifications : badge « non lues » rafraîchi par polling + inbox déroulante.
  * Chaque acteur ne voit que ses propres notifications (le back filtre sur son user_group).
+ *
+ * Un échec de lecture de la liste se dit comme tel (jamais « Aucune notification ») ; marquer
+ * lu ne change l'état affiché qu'une fois l'appel abouti, et un échec est dit en français.
  */
 export function NotificationsBell() {
   const router = useRouter();
+  const notify = useNotify();
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<NotificationRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
+  /** Notifications dont le marquage est en cours : évite deux appels pour un double clic. */
+  const marking = useRef(new Set<number>());
+  const descriptionId = useId();
 
   const refreshCount = useCallback(async () => {
+    // Sondage du badge en arrière-plan : un échec garde le dernier compte connu, sans message
+    // toutes les minutes ; la liste, elle, dit son échec à l'ouverture.
     const res = await unreadNotificationCount().catch(() => null);
     if (res) setUnread(res.count);
   }, []);
@@ -45,8 +69,9 @@ export function NotificationsBell() {
       const res = await listNotifications({ page: 1, pageSize: 10 });
       setRows(res.rows);
       setUnread(res.unread);
+      setFailed(false);
     } catch {
-      setRows([]);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -58,12 +83,19 @@ export function NotificationsBell() {
   };
 
   const readOne = async (n: NotificationRow) => {
-    if (n.isRead) return;
-    await markNotificationRead(n.notificationId).catch(() => undefined);
-    setRows((rs) =>
-      rs.map((r) => (r.notificationId === n.notificationId ? { ...r, isRead: true } : r)),
-    );
-    setUnread((u) => Math.max(0, u - 1));
+    if (n.isRead || marking.current.has(n.notificationId)) return;
+    marking.current.add(n.notificationId);
+    try {
+      await markNotificationRead(n.notificationId);
+      setRows((rs) =>
+        rs.map((r) => (r.notificationId === n.notificationId ? { ...r, isRead: true } : r)),
+      );
+      setUnread((u) => Math.max(0, u - 1));
+    } catch (e) {
+      notify.error(e, 'La notification n’a pas pu être marquée comme lue.');
+    } finally {
+      marking.current.delete(n.notificationId);
+    }
   };
 
   /** Destination d'une notification : seul un document de l'éditeur en a une (les autres : comportement inchangé). */
@@ -77,9 +109,17 @@ export function NotificationsBell() {
   };
 
   const readAll = async () => {
-    await markAllNotificationsRead().catch(() => undefined);
-    setRows((rs) => rs.map((r) => ({ ...r, isRead: true })));
-    setUnread(0);
+    if (markingAll) return;
+    setMarkingAll(true);
+    try {
+      await markAllNotificationsRead();
+      setRows((rs) => rs.map((r) => ({ ...r, isRead: true })));
+      setUnread(0);
+    } catch (e) {
+      notify.error(e, 'Les notifications n’ont pas pu être marquées comme lues.');
+    } finally {
+      setMarkingAll(false);
+    }
   };
 
   const panel = (
@@ -88,10 +128,11 @@ export function NotificationsBell() {
         width: 360,
         // Laisse le panneau rétrécir dans le conteneur ramené à la fenêtre sur mobile.
         maxWidth: '100%',
-        background: 'var(--ant-color-bg-elevated, #fff)',
+        background: `var(--ant-color-bg-elevated, ${colors.bgElevated})`,
         borderRadius: radii.card,
-        border: '1px solid var(--ant-color-border-secondary, #d9e2ea)',
-        boxShadow: 'var(--da-shadow-popover, 0 3px 21px rgba(0,0,0,0.2))',
+        border: `1px solid var(--ant-color-border-secondary, ${colors.borderSecondary})`,
+        // Surface flottante : seule ombre admise par le Registre (popover).
+        boxShadow: `var(--da-shadow-popover, ${shadows.popover})`,
         overflow: 'hidden',
       }}
     >
@@ -105,18 +146,29 @@ export function NotificationsBell() {
         }}
       >
         <Typography.Text strong>Notifications</Typography.Text>
-        <Button type="link" size="small" disabled={unread === 0} onClick={() => void readAll()}>
+        <Button
+          type="link"
+          size="small"
+          disabled={unread === 0}
+          loading={markingAll}
+          onClick={() => void readAll()}
+        >
           Tout marquer lu
         </Button>
       </div>
       {loading ? (
-        <div style={{ display: 'grid', placeItems: 'center', padding: 32 }}>
+        <div role="status" style={{ display: 'grid', placeItems: 'center', padding: 32 }}>
           <Spin size="small" />
+          <span className="da-sr-only">Chargement…</span>
         </div>
+      ) : failed ? (
+        <LoadFailure
+          compact
+          title="Les notifications n’ont pas pu être chargées"
+          onRetry={loadList}
+        />
       ) : rows.length === 0 ? (
-        <div style={{ padding: 24 }}>
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Aucune notification" />
-        </div>
+        <EmptyState compact icon="notifications" title="Aucune notification" />
       ) : (
         <List
           size="small"
@@ -124,35 +176,51 @@ export function NotificationsBell() {
           dataSource={rows}
           renderItem={(n) => {
             const href = destinationOf(n);
+            const activate = () => (href ? openNotification(n, href) : void readOne(n));
+            // Une notification agit si elle mène à un écran (lien) ou si elle est encore non
+            // lue (bouton « marquer lue ») : elle est alors atteignable et activable au clavier.
+            const interactive = href != null || !n.isRead;
             const onKeyDown = (e: KeyboardEvent) => {
-              if (href && (e.key === 'Enter' || e.key === ' ')) {
+              if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                openNotification(n, href);
+                activate();
               }
             };
+            const a11y = href
+              ? { role: 'link', tabIndex: 0, onKeyDown, 'aria-label': n.message }
+              : interactive
+                ? {
+                    role: 'button',
+                    tabIndex: 0,
+                    onKeyDown,
+                    'aria-label': `${n.message} — marquer comme lue`,
+                  }
+                : {};
             return (
-            <List.Item
-              onClick={() => (href ? openNotification(n, href) : void readOne(n))}
-              {...(href ? { role: 'link', tabIndex: 0, onKeyDown, 'aria-label': n.message } : {})}
-              style={{
-                cursor: href || !n.isRead ? 'pointer' : 'default',
-                padding: '10px 12px',
-                background: n.isRead ? undefined : 'var(--ant-color-primary-bg, #e3efe7)',
-              }}
-            >
-              <List.Item.Meta
-                title={
-                  <Typography.Text style={{ fontWeight: n.isRead ? 400 : 600, fontSize: 13 }}>
-                    {n.message}
-                  </Typography.Text>
-                }
-                description={
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {dayjs(n.createdAt).format('DD/MM/YYYY HH:mm')}
-                  </Typography.Text>
-                }
-              />
-            </List.Item>
+              <List.Item
+                onClick={activate}
+                {...a11y}
+                style={{
+                  cursor: interactive ? 'pointer' : 'default',
+                  padding: '10px 12px',
+                  background: n.isRead
+                    ? undefined
+                    : `var(--ant-color-primary-bg, ${colors.primarySoft})`,
+                }}
+              >
+                <List.Item.Meta
+                  title={
+                    <Typography.Text style={{ fontWeight: n.isRead ? 400 : 600, fontSize: 13 }}>
+                      {n.message}
+                    </Typography.Text>
+                  }
+                  description={
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {dayjs(n.createdAt).format('DD/MM/YYYY HH:mm')}
+                    </Typography.Text>
+                  }
+                />
+              </List.Item>
             );
           }}
         />
@@ -161,28 +229,37 @@ export function NotificationsBell() {
   );
 
   return (
-    <Dropdown
-      open={open}
-      onOpenChange={onOpenChange}
-      trigger={['click']}
-      placement="bottomRight"
-      // Sous 768 px, le panneau est ramené à la largeur de l'écran par `globals.css` : aligné
-      // sur la cloche (bord droit à 288 px sur un 360), ses 360 px partaient sinon 56 px hors
-      // de l'écran À GAUCHE — `autoAdjustOverflow` d'AntD bascule le placement mais ne traite
-      // pas le cas « plus large que la fenêtre ». Le débordement d'un popup ne fait pas défiler
-      // la page : il coupe le contenu en silence.
-      rootClassName="da-notif-dropdown"
-      popupRender={() => panel}
-    >
-      <Tooltip title="Notifications">
-        <Badge count={unread} size="small" offset={[-2, 2]}>
-          <Button
-            type="text"
-            aria-label="Notifications"
-            icon={<icons.notifications size={19} strokeWidth={1.75} />}
-          />
-        </Badge>
-      </Tooltip>
-    </Dropdown>
+    <>
+      <Dropdown
+        open={open}
+        onOpenChange={onOpenChange}
+        trigger={['click']}
+        placement="bottomRight"
+        // Sous 768 px, le panneau est ramené à la largeur de l'écran par `globals.css` : aligné
+        // sur la cloche (bord droit à 288 px sur un 360), ses 360 px partaient sinon 56 px hors
+        // de l'écran À GAUCHE — `autoAdjustOverflow` d'AntD bascule le placement mais ne traite
+        // pas le cas « plus large que la fenêtre ». Le débordement d'un popup ne fait pas défiler
+        // la page : il coupe le contenu en silence.
+        rootClassName="da-notif-dropdown"
+        popupRender={() => panel}
+      >
+        {/* Panneau ouvert : l'infobulle se retire, elle recouvrirait « Tout marquer lu ». */}
+        <Tooltip title="Notifications" open={open ? false : undefined}>
+          <Badge count={unread} size="small" offset={[-2, 2]}>
+            <Button
+              type="text"
+              aria-label="Notifications"
+              aria-describedby={descriptionId}
+              aria-expanded={open}
+              icon={<icons.notifications size={19} strokeWidth={1.75} />}
+            />
+          </Badge>
+        </Tooltip>
+      </Dropdown>
+      {/* `hidden` : hors rendu et hors flux de la barre, mais toujours lu via aria-describedby. */}
+      <span id={descriptionId} hidden>
+        {unreadDescription(unread)}
+      </span>
+    </>
   );
 }

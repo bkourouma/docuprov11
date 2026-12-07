@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Tag, Typography } from 'antd';
+import { Typography } from 'antd';
 import {
   GOVERNANCE_KIND_LABELS,
   GOVERNANCE_PII_ENTITY_LABELS,
@@ -12,8 +12,9 @@ import {
   type GovernanceSensitivityReason,
   type GovernanceStatus,
 } from '@archivage/types';
+import { StateMark } from '../../components/StateMark';
 import { icons } from '../../theme/icons';
-import { fontSize, space } from '../../theme/tokens';
+import { fontSize } from '../../theme/tokens';
 
 const { Text } = Typography;
 
@@ -77,22 +78,26 @@ export function docName(id: number | null, label: string | null): string {
   return id != null ? `Document n° ${id}` : 'Document inconnu';
 }
 
-const KIND_COLOR: Record<GovernanceKind, string> = {
-  [GovernanceKind.DoublonExact]: 'blue',
-  [GovernanceKind.QuasiDoublon]: 'geekblue',
-  [GovernanceKind.DonneesPersonnelles]: 'purple',
-  [GovernanceKind.Sensibilite]: 'gold',
-};
-
+/** Nature d'une proposition : une catégorie sans valeur d'état, donc du texte simple. */
 export function KindTag({ kind }: { kind: GovernanceKind }) {
-  return <Tag color={KIND_COLOR[kind]}>{GOVERNANCE_KIND_LABELS[kind]}</Tag>;
+  return <Text>{GOVERNANCE_KIND_LABELS[kind]}</Text>;
 }
 
-const STATUS_COLOR: Record<GovernanceStatus, string> = { 0: 'processing', 1: 'success', 2: 'default' };
-
-/** Statut : texte toujours présent (la couleur ne porte jamais seule le sens). */
+/**
+ * Statut : marque d'état avec son libellé (la couleur ne porte jamais seule le sens). Le rouge
+ * est réservé au problème : une proposition rejetée est une décision, pas une erreur.
+ */
 export function StatusTag({ status }: { status: GovernanceStatus }) {
-  return <Tag color={STATUS_COLOR[status]}>{GOVERNANCE_STATUS_LABELS[status]}</Tag>;
+  const label = GOVERNANCE_STATUS_LABELS[status];
+  if (status === 1) {
+    const Ok = icons.check;
+    return (
+      <StateMark tone="success" icon={<Ok size={fontSize.base} aria-hidden style={{ flex: 'none' }} />}>
+        {label}
+      </StateMark>
+    );
+  }
+  return <StateMark tone={status === 0 ? 'info' : 'neutral'}>{label}</StateMark>;
 }
 
 /** Libellés d'action selon la nature de la proposition. */
@@ -129,11 +134,11 @@ export function directionTag(view: GovernanceProposalView): ReactNode {
   if (view.output.kind !== GovernanceKind.Sensibilite) return null;
   const raise = view.output.direction === 'raise';
   const Glyph = raise ? icons.chevronUp : icons.chevronDown;
+  // Un abaissement de confidentialité demande de l'attention (warning) ; une élévation est neutre.
   return (
-    <Tag color={raise ? 'success' : 'warning'}>
-      <Glyph size={fontSize.xs} style={{ verticalAlign: 'text-bottom', marginInlineEnd: space.xs }} />
+    <StateMark tone={raise ? 'neutral' : 'warning'} icon={<Glyph size={fontSize.base} aria-hidden style={{ flex: 'none' }} />}>
       {raise ? 'Élévation' : 'Abaissement'}
-    </Tag>
+    </StateMark>
   );
 }
 

@@ -77,7 +77,7 @@ test('AgentSpecFields : « Autonome » grisé avec son motif tant que non permis
       onChange: () => {},
     }),
   );
-  assert.match(html, /Le catalogue d(&#x27;|')outils n(&#x27;|')est pas encore disponible/);
+  assert.match(html, /Le catalogue d’outils n’est pas encore disponible/);
   assert.match(html, /faible risque par un administrateur/);
   assert.match(html, /aria-describedby="[^"]*autonomy-reason/);
 });
@@ -104,11 +104,11 @@ test('StepPropertiesPanel et EdgePropertiesPanel : rendu sans erreur, blocs selo
       step: { key: 'a', name: 'Saisie', type: 'formulaire', next: [], config: { fields: [{ key: 'montant', required: true }] } },
     }),
   );
-  assert.match(form, /Propriétés de l(&#x27;|')étape/);
+  assert.match(form, /Propriétés de l’étape/);
   assert.match(form, /1 problème sur cette étape/);
   assert.match(form, /Champs du formulaire/);
   assert.match(form, /Escalade/);
-  assert.match(form, /Supprimer l(&#x27;|')étape/);
+  assert.match(form, /Supprimer l’étape/);
   const agent = render(
     createElement(StepPropertiesPanel, {
       ...base,
@@ -116,7 +116,7 @@ test('StepPropertiesPanel et EdgePropertiesPanel : rendu sans erreur, blocs selo
     }),
   );
   assert.doesNotMatch(agent, /Escalader si/);
-  assert.match(agent, /Niveau d(&#x27;|')autonomie/);
+  assert.match(agent, /Niveau d’autonomie/);
 
   const edge = render(
     createElement(EdgePropertiesPanel, {

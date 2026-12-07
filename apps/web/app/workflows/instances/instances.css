@@ -23,6 +23,10 @@
 .wfi-fact dt { font-size: 12px; font-weight: 600; color: var(--ant-color-text-secondary); }
 .wfi-fact dd { margin: 0; overflow-wrap: anywhere; }
 .wfi-section { margin-bottom: 16px; }
+.wfi-tech { font-size: 13px; color: var(--ant-color-text-secondary); }
+.wfi-tech summary { cursor: pointer; width: fit-content; border-radius: var(--ant-border-radius-sm); }
+.wfi-tech summary:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
+.wfi-tech[open] summary { margin-bottom: 6px; }
 .wfi-section-title { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
 
 /* Étapes franchies */
@@ -33,8 +37,7 @@
   background: var(--ant-color-bg-container);
 }
 .wfi-step-current {
-  border-color: var(--ant-color-primary); background: var(--ant-color-primary-bg);
-  box-shadow: inset 3px 0 0 var(--ant-color-primary);
+  border-color: var(--ant-color-primary); border-left-width: 4px; background: var(--ant-color-primary-bg);
 }
 .wfi-step-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .wfi-step-name { font-weight: 600; overflow-wrap: anywhere; }

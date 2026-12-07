@@ -7,6 +7,7 @@ import { apiJson } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
 import { icons } from '../../theme/icons';
+import { isForbidden } from '../../components/archives/forbidden';
 
 /**
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
@@ -63,17 +64,24 @@ export default function GeolocalisationPage() {
   const [busy, setBusy] = useState(false);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
-  // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
+  // Premier chargement (squelette, jamais « vide ») et échec de lecture (« Réessayer ») : cf. RefLayout.
+  const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    setDenied(false);
     try {
       const data = await apiJson<Loc[]>('/referentials/locations');
       setRows(data);
       setExpandedKeys(data.map((r) => r.locationId)); // org-chart view: fully expanded
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
   }, [message]);
 
@@ -132,15 +140,15 @@ export default function GeolocalisationPage() {
     try {
       await apiJson(`/referentials/locations/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Élément supprimé');
+      message.success('Élément désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
     }
   };
 
   const columns: TableColumnsType<LocNode> = [
     {
-      title: "Nom de l'élément",
+      title: "Nom de l’élément",
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -172,19 +180,19 @@ export default function GeolocalisationPage() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Supprimer cet élément et ses sous-éléments ?"
+          title="Désactiver cet élément et ses sous-éléments ?"
           description={EFFET_SUPPRESSION}
-          okText="Supprimer"
+          okText="Désactiver"
           okButtonProps={{ danger: true }}
           cancelText="Annuler"
           onConfirm={() => void remove(r.locationId)}
         >
           <Button
             type="text"
-            danger
+            className="da-ref-remove"
             size="small"
-            aria-label="Supprimer cet élément"
-            icon={<icons.delete size={16} />}
+            aria-label="Désactiver cet élément"
+            icon={<icons.disable size={16} />}
           />
         </Popconfirm>
       ),
@@ -193,12 +201,14 @@ export default function GeolocalisationPage() {
 
   return (
     <RefLayout
+      loading={loading && rows.length === 0}
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={denied && rows.length === 0}
       onRetry={load}
       icon="geolocalisation"
       title="Gestion de la géolocalisation"
-      // Écran hors menu : rien d'autre ne signale à l'utilisateur arrivé par lien direct où il se
-      // trouve (le fil d'Ariane demandé par l'audit suppose une prop de RefLayout qui n'existe pas).
+      // Écran hors menu : pas de fil d'Ariane ici (la prop `breadcrumb` de RefLayout existe), faute
+      // de rubrique de menu à nommer ; l'en-tête de page porte seul le titre de l'écran.
       exportPath="/referentials/locations/export"
       exportFilename="geolocalisation"
       tableTitle="Éléments de géolocalisation"
@@ -227,7 +237,7 @@ export default function GeolocalisationPage() {
             pageSizeOptions: ['10', '20', '50', '100'],
             // La pagination porte sur les RACINES : l'arbre étant déplié, « 10 » peut couvrir
             // beaucoup plus de lignes à l'écran — le compteur le dit plutôt que de le masquer.
-            showTotal: (total) => `${total} racine(s)`,
+            showTotal: (total) => `${total} racine${total > 1 ? 's' : ''}`,
           }}
           expandable={{
             expandedRowKeys: expandedKeys,
@@ -239,7 +249,7 @@ export default function GeolocalisationPage() {
         // Ordre Nom → Code → Parent, identique aux deux autres arbres (plan de classement,
         // dossiers) : l'identité de l'élément d'abord, son emplacement ensuite.
         <NewItemForm>
-          <NewItemField label="Nom de l'élément" required>
+          <NewItemField label="Nom de l’élément" required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}

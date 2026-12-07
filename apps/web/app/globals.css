@@ -160,6 +160,8 @@ body {
 /* Chiffres tabulaires partout dans les tableaux : alignement net. */
 .ant-table-cell {
   font-variant-numeric: tabular-nums lining-nums;
+  /* Sépare les milliers (« 11 020 ») : l'espace insécable de `figureText` est trop serrée en 72 %. */
+  word-spacing: 0.08em;
 }
 
 /* Focus net et visible partout (accessibilité WCAG). */
@@ -201,7 +203,7 @@ body {
   color: var(--da-on-topbar-muted);
   white-space: nowrap;
 }
-.da-crumbs > span {
+.da-crumbs > li {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -267,14 +269,14 @@ body {
 }
 .da-rail-btn:hover {
   background: var(--da-rail-hover);
-  color: #ffffff;
+  color: var(--da-on-brand);
 }
 .da-rail-btn[aria-current='true'] {
   background: var(--da-rail-active-bg);
   color: var(--da-rail-active-fg);
 }
 .da-rail-btn:focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--da-on-brand);
   outline-offset: 2px;
 }
 /* Cumul des compteurs d'un module : sans lui, quitter le module masquerait l'alerte. */
@@ -288,7 +290,7 @@ body {
   display: grid;
   place-items: center;
   border-radius: var(--da-radius-pill);
-  background: #ffffff;
+  background: var(--da-on-brand);
   color: var(--da-rail-active-fg);
   box-shadow: 0 0 0 2px var(--da-rail-bg);
   font-size: 11px;
@@ -298,7 +300,7 @@ body {
 }
 .da-rail-btn[aria-current='true'] .da-rail-count {
   background: var(--da-rail-bg);
-  color: #ffffff;
+  color: var(--da-on-brand);
   box-shadow: 0 0 0 2px var(--da-rail-active-bg);
 }
 
@@ -612,6 +614,21 @@ a:not([href]) {
     .ant-btn.ant-btn-icon-only,
     .ant-btn.ant-btn-sm.ant-btn-icon-only {
       min-width: 44px !important; /* AntD pose `min-width` ET `width` sur les boutons icône. */
+    }
+    /* Pagination : pages, précédent, suivant. Le lien interne remplit la cible. */
+    .ant-pagination .ant-pagination-item,
+    .ant-pagination .ant-pagination-prev,
+    .ant-pagination .ant-pagination-next,
+    .ant-pagination .ant-pagination-jump-prev,
+    .ant-pagination .ant-pagination-jump-next {
+      min-width: 44px;
+      height: 44px;
+      line-height: 44px;
+    }
+    .ant-pagination .ant-pagination-prev .ant-pagination-item-link,
+    .ant-pagination .ant-pagination-next .ant-pagination-item-link {
+      min-width: 44px;
+      height: 44px;
     }
   }
 }
@@ -933,7 +950,7 @@ a:not([href]) {
   padding: 4px;
 }
 .da-rail-user:focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--da-on-brand);
   outline-offset: 2px;
 }
 .da-bar-user {
@@ -970,7 +987,7 @@ a:not([href]) {
 /* L'écran courant est un aplat de toile : son compteur passe en blanc (AntD teinte `extra`
    en gris, illisible sur la toile). */
 .da-panel .ant-menu-item-selected .da-count {
-  color: #ffffff;
+  color: var(--da-on-brand);
 }
 
 /* Liste de registre posée bord à bord dans sa carte (`da-registre`) : la pagination, elle,
@@ -1059,6 +1076,16 @@ a:not([href]) {
 .da-ref-card .ant-table-tbody > tr > td:last-child {
   padding-right: 24px !important;
 }
+/* Colonne de sélection (case à cocher) d'un tableau bord à bord : elle est la première cellule, donc
+   elle reprend les 24 px de gouttière à gauche. Sans remplissage à droite, la case (16 px) tient dans
+   la colonne de 48 px (jeton `selectionColumnWidth`) et laisse au moins 12 px avant le texte de la
+   colonne suivante (8 px + son remplissage de 8 px en size="small", 16 px sinon). */
+.da-flush-card .ant-table-thead > tr > th.ant-table-selection-column,
+.da-flush-card .ant-table-tbody > tr > td.ant-table-selection-column,
+.da-ref-card .ant-table-thead > tr > th.ant-table-selection-column,
+.da-ref-card .ant-table-tbody > tr > td.ant-table-selection-column {
+  padding-right: 0 !important;
+}
 
 /* Tuiles de synthèse (StatTile, StatusTile) : du papier bordé d'un filet. Une tuile qui mène
    quelque part le dit au survol et au focus par son filet, qui passe à la toile. */
@@ -1093,3 +1120,160 @@ a:not([href]) {
     linear-gradient(rgba(18, 32, 27, 0.16), transparent) top / 100% 8px no-repeat scroll,
     linear-gradient(transparent, rgba(18, 32, 27, 0.16)) bottom / 100% 8px no-repeat scroll;
 }
+
+/* ==== Fondations partagées (lot 0 UI/UX) : début ==== */
+/* Carte à tableau bord à bord : mêmes règles que `.da-ref-card`, réutilisables hors RefLayout. */
+.da-flush-card > .ant-card-body > :not(.ant-table-wrapper):not(.ant-space) {
+  margin: 16px 24px;
+}
+.da-flush-card > .ant-card-body > .ant-space {
+  padding-top: 16px;
+}
+.da-flush-card > .ant-card-body > .ant-space > .ant-space-item:not(:has(> .ant-table-wrapper)) {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+.da-flush-card .ant-table-pagination.ant-pagination {
+  padding: 0 16px;
+}
+.da-flush-card .ant-table-thead > tr > th:first-child,
+.da-flush-card .ant-table-tbody > tr > td:first-child {
+  padding-left: 24px !important;
+}
+.da-flush-card .ant-table-thead > tr > th:last-child,
+.da-flush-card .ant-table-tbody > tr > td:last-child {
+  padding-right: 24px !important;
+}
+
+/* Colonnes figées et défilement horizontal des tableaux de carte : pas d'ombre (contrat Registre),
+   un filet de 1 px en bordure secondaire, visible seulement tant que du contenu passe dessous. */
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-right-first::after,
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-right-last::after,
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-left-last::after,
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-left-first::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-right-first::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-right-last::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-left-last::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-left-first::after {
+  box-shadow: none !important;
+  width: 1px;
+  background: transparent;
+}
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-right-first::after,
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-right-last::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-right-first::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-right-last::after {
+  left: 0;
+  transform: none;
+}
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-left-last::after,
+.da-flush-card .ant-table-wrapper .ant-table-cell-fix-left-first::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-left-last::after,
+.da-ref-card .ant-table-wrapper .ant-table-cell-fix-left-first::after {
+  right: 0;
+  transform: none;
+}
+.da-flush-card .ant-table-wrapper .ant-table-ping-right .ant-table-cell-fix-right-first::after,
+.da-flush-card .ant-table-wrapper .ant-table-ping-right .ant-table-cell-fix-right-last::after,
+.da-flush-card .ant-table-wrapper .ant-table-ping-left .ant-table-cell-fix-left-last::after,
+.da-flush-card .ant-table-wrapper .ant-table-ping-left .ant-table-cell-fix-left-first::after,
+.da-ref-card .ant-table-wrapper .ant-table-ping-right .ant-table-cell-fix-right-first::after,
+.da-ref-card .ant-table-wrapper .ant-table-ping-right .ant-table-cell-fix-right-last::after,
+.da-ref-card .ant-table-wrapper .ant-table-ping-left .ant-table-cell-fix-left-last::after,
+.da-ref-card .ant-table-wrapper .ant-table-ping-left .ant-table-cell-fix-left-first::after {
+  background: var(--ant-color-border-secondary);
+}
+/* Sans colonne figée, l'ombre du conteneur (ping) devient le même filet. */
+.da-flush-card .ant-table-wrapper .ant-table-ping-left:not(.ant-table-has-fix-left) > .ant-table-container::before,
+.da-flush-card .ant-table-wrapper .ant-table-ping-right:not(.ant-table-has-fix-right) > .ant-table-container::after,
+.da-ref-card .ant-table-wrapper .ant-table-ping-left:not(.ant-table-has-fix-left) > .ant-table-container::before,
+.da-ref-card .ant-table-wrapper .ant-table-ping-right:not(.ant-table-has-fix-right) > .ant-table-container::after {
+  box-shadow: none !important;
+  width: 1px;
+  background: var(--ant-color-border-secondary);
+}
+/* Cellule figée : fond opaque (celui de la ligne, y compris au survol et à la sélection). */
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-left,
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-right,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-left,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-fix-right {
+  background: var(--ant-color-bg-container);
+}
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-left,
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-right,
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-row-hover.ant-table-cell-fix-left,
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-row-hover.ant-table-cell-fix-right,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-left,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-right,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-row-hover.ant-table-cell-fix-left,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr > td.ant-table-cell-row-hover.ant-table-cell-fix-right {
+  background: var(--ant-table-row-hover-bg);
+}
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td.ant-table-cell-fix-left,
+.da-flush-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td.ant-table-cell-fix-right,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td.ant-table-cell-fix-left,
+.da-ref-card .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td.ant-table-cell-fix-right {
+  background: var(--ant-table-row-selected-bg);
+}
+
+/* Bouton de retrait d'une ligne des référentiels : rouge au survol et au focus clavier (reprend
+   le `<style>` qui était dupliqué dans chaque écran). */
+.ant-btn.da-ref-remove:not(:disabled):hover,
+.ant-btn.da-ref-remove:focus-visible {
+  color: var(--ant-color-error);
+}
+
+/* Entrées de menu déroulant : cible tactile de 44 px au pointeur grossier (tout écran). */
+@media (pointer: coarse) {
+  .ant-dropdown-menu-item {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+}
+
+/* Texte réservé aux lecteurs d'écran. */
+.da-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* ==== Fondations partagées (lot 0 UI/UX) : fin ==== */
+
+/* ==== Socle (lot 1 UI/UX) ==== */
+/* Lien d'évitement « Aller au contenu » : hors écran, visible seulement au focus clavier. */
+.da-skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 3000;
+  padding: 10px 16px;
+  border: 1px solid var(--ant-color-border, #d9e2ea);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container, #ffffff);
+  color: var(--ant-color-text, #12201b);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+.da-skip-link:focus,
+.da-skip-link:focus-visible {
+  transform: translateY(0);
+}
+/* Cible du lien d'évitement : reçoit le focus par programme, sans contour parasite. */
+.da-main-target:focus {
+  outline: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .da-skip-link {
+    transition: transform 0.12s ease-out;
+  }
+}
+/* ==== Socle (lot 1 UI/UX) : fin ==== */

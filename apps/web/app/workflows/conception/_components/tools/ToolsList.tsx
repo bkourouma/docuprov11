@@ -53,7 +53,7 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
           <th scope="col">Effet</th>
           <th scope="col">Validation humaine</th>
           <th scope="col">Statut</th>
-          <th scope="col">Plafond d&apos;appels par instance</th>
+          <th scope="col">Plafond d’appels par instance</th>
         </tr>
       </thead>
       <tbody>
@@ -85,7 +85,7 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
                   onChange={(e) => onToggle(r.toolKey, e.target.checked)}
                 />
                 <label htmlFor={`${id}-check`} className="wft-check-label">
-                  Autoriser<span className="wf-sr-only"> l&apos;outil {r.label}</span>
+                  Autoriser<span className="wf-sr-only"> l’outil {r.label}</span>
                 </label>
               </td>
               <th scope="row" data-label="Outil" className="wft-cell-tool">
@@ -100,8 +100,8 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
                 ) : null}
                 {cannotGrant ? (
                   <span id={`${id}-why`} className="wft-note">
-                    Désactivé dans le catalogue : cet outil ne peut pas être autorisé tant qu&apos;un administrateur ne
-                    l&apos;a pas réactivé.
+                    Désactivé dans le catalogue : cet outil ne peut pas être autorisé tant qu’un administrateur ne
+                    l’a pas réactivé.
                   </span>
                 ) : null}
                 {availabilityError ? (
@@ -133,9 +133,9 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
                   </span>
                 )}
               </td>
-              <td data-label="Plafond d'appels par instance">
+              <td data-label="Plafond d’appels par instance">
                 <label htmlFor={`${id}-max`} className="wf-sr-only">
-                  Plafond d&apos;appels par instance pour {r.label} (vide : illimité)
+                  Plafond d’appels par instance pour {r.label} (vide : illimité)
                 </label>
                 <input
                   id={`${id}-max`}

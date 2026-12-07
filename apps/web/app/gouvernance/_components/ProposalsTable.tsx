@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { Button, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { GovernanceKind, type GovernanceProposalPage, type GovernanceProposalView } from '@archivage/types';
-import { icons } from '../../theme/icons';
+import { icons, iconDefaults } from '../../theme/icons';
+import { count } from '../gouvernance-text';
 import { ReviewActions } from './ReviewActions';
 import { KindTag, ProposalSummary, StatusTag, docName, formatDateTime, percent } from './labels';
 
@@ -20,6 +21,7 @@ export function ProposalsTable({
   data,
   loading,
   busyId,
+  busyAction,
   onPage,
   onOpen,
   onValidate,
@@ -30,6 +32,8 @@ export function ProposalsTable({
   data: GovernanceProposalPage;
   loading: boolean;
   busyId: string | null;
+  /** Action en cours sur la proposition `busyId`. */
+  busyAction?: 'validate' | 'reject' | null;
   onPage: (page: number, pageSize: number) => void;
   onOpen: (view: GovernanceProposalView) => void;
   onValidate: (view: GovernanceProposalView) => void;
@@ -69,9 +73,9 @@ export function ProposalsTable({
           {r.groupKey && (r.kind === GovernanceKind.DoublonExact || r.kind === GovernanceKind.QuasiDoublon) && (
             <Button
               type="link"
-              size="small"
+              size="large"
               style={{ paddingInline: 0 }}
-              icon={<Group size={14} />}
+              icon={<Group size={iconDefaults.size} />}
               onClick={(e) => {
                 stop(e);
                 onGroup(r.groupKey as string);
@@ -109,6 +113,7 @@ export function ProposalsTable({
           <ReviewActions
             view={r}
             busy={busyId === r.id}
+            busyAction={busyId === r.id ? busyAction : null}
             onValidate={onValidate}
             onReject={onReject}
             onAskLowering={onAskLowering}
@@ -131,7 +136,7 @@ export function ProposalsTable({
         total: data.total,
         showSizeChanger: true,
         pageSizeOptions: [10, 25, 50],
-        showTotal: (total) => `${total} proposition(s)`,
+        showTotal: (total) => count(total, 'proposition'),
         onChange: onPage,
       }}
       onRow={(r) => ({

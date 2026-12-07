@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Select, Skeleton } from 'antd';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { icons } from '../../theme/icons';
+import { LoadFailure } from '../LoadFailure';
 import {
   GED_DRAFT_INSTRUCTION_MAX_CHARS,
   RedactionApiError,
@@ -72,8 +73,10 @@ export function DraftingPanel({ editor, documentId, readOnly }: Props) {
   });
   const range = selectionRange(selection);
 
+  const [catalogTry, setCatalogTry] = useState(0);
   useEffect(() => {
     let alive = true;
+    setCatalogError(null);
     redactionApi
       .listTemplates()
       .then((c) => {
@@ -85,7 +88,7 @@ export function DraftingPanel({ editor, documentId, readOnly }: Props) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [catalogTry]);
 
   const aiOff = catalog ? !catalog.aiEnabled || disabledMessage !== null : false;
 
@@ -187,7 +190,7 @@ export function DraftingPanel({ editor, documentId, readOnly }: Props) {
   if (catalogError) {
     return (
       <div className={styles.root}>
-        <Alert type="error" showIcon role="alert" message={catalogError} />
+        <LoadFailure compact title={catalogError} onRetry={() => setCatalogTry((n) => n + 1)} />
         {live}
       </div>
     );
@@ -223,7 +226,6 @@ export function DraftingPanel({ editor, documentId, readOnly }: Props) {
                 <span className={styles.hint}>{t.description}</span>
                 <div>
                   <Button
-                    size="small"
                     disabled={readOnly}
                     loading={skeletonBusy === t.id}
                     aria-label={`Insérer le modèle vide « ${t.label} » au curseur`}

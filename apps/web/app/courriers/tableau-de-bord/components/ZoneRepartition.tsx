@@ -3,6 +3,7 @@
 import { Col, Row, Select, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
 import { fmtInt } from '../../../theme/charts';
+import { fontSize, space } from '../../../theme/tokens';
 import { RepartitionAnneau, RepartitionBarres } from './charts';
 import type { RepartitionDimension, RepartitionResponse } from '../lib/api';
 
@@ -28,11 +29,16 @@ const ANNEAU: RepartitionDimension[] = ['type', 'statut', 'confidentialite'];
 export function ZoneRepartition({
   data,
   loading,
+  failed,
+  onRetry,
   dimension,
   onDimensionChange,
 }: {
   data: RepartitionResponse | null;
   loading: boolean;
+  /** La lecture de ce widget a échoué : les cartes disent l'échec, jamais « Aucun courrier ». */
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
   dimension: RepartitionDimension;
   onDimensionChange: (d: RepartitionDimension) => void;
 }) {
@@ -55,6 +61,8 @@ export function ZoneRepartition({
           }
           height={260}
           loading={loading && !data}
+          failed={failed}
+          onRetry={onRetry}
           empty={vide}
           emptyText="Aucun courrier sur la période."
           extra={
@@ -82,10 +90,14 @@ export function ZoneRepartition({
           subtitle="La tranche « non renseignée » est toujours affichée en dernier, jamais fondue dans « Autres »."
           height={260}
           loading={loading && !data}
+          failed={failed}
+          onRetry={onRetry}
           empty={vide}
           emptyText="Aucun courrier sur la période."
         >
-          <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+          {/* Pas de plafond ici : le serveur borne déjà la liste (8 valeurs, « Autres », puis la
+              tranche non renseignée), et cette dernière doit rester visible. */}
+          <div>
             {data?.tranches.map((t) => {
               const part = data.total > 0 ? t.valeur / data.total : 0;
               const nonRenseigne = t.label.startsWith('—');
@@ -96,22 +108,22 @@ export function ZoneRepartition({
                     display: 'flex',
                     alignItems: 'baseline',
                     justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '4px 0',
+                    gap: space.md,
+                    padding: `${space.xs}px 0`,
                   }}
                 >
                   <Typography.Text
                     ellipsis={{ tooltip: t.label }}
                     type={nonRenseigne ? 'secondary' : undefined}
-                    style={{ fontSize: 13, minWidth: 0 }}
+                    style={{ fontSize: fontSize.sm, minWidth: 0 }}
                   >
                     {t.label}
                   </Typography.Text>
                   <span style={{ flex: 'none' }}>
-                    <span className="da-mono" style={{ fontSize: 13 }}>
+                    <span className="da-mono" style={{ fontSize: fontSize.sm }}>
                       {fmtInt(t.valeur)}
                     </span>
-                    <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 6 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: fontSize.xs, marginLeft: space.sm }}>
                       {(part * 100).toFixed(0)} %
                     </Typography.Text>
                   </span>

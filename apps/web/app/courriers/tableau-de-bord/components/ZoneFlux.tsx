@@ -3,7 +3,8 @@
 import { Col, Row, Segmented, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
 import { fmtInt } from '../../../theme/charts';
-import { BacklogAire, FluxColonnes } from './charts';
+import { fontSize } from '../../../theme/tokens';
+import { EncoursAire, FluxColonnes } from './charts';
 import type { FluxResponse, Granularity } from '../lib/api';
 
 const PAS: { label: string; value: Granularity }[] = [
@@ -22,11 +23,16 @@ const PAS: { label: string; value: Granularity }[] = [
 export function ZoneFlux({
   data,
   loading,
+  failed,
+  onRetry,
   granularity,
   onGranularityChange,
 }: {
   data: FluxResponse | null;
   loading: boolean;
+  /** La lecture de ce widget a échoué : les cartes disent l'échec, jamais « Aucune donnée ». */
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
   granularity: Granularity;
   onGranularityChange: (g: Granularity) => void;
 }) {
@@ -39,9 +45,11 @@ export function ZoneFlux({
       <Col xs={24} lg={14}>
         <ChartCard
           title="Entrées et sorties"
-          subtitle="Courriers enregistrés vs archivés sur la période"
+          subtitle="Courriers enregistrés et courriers archivés sur la période"
           height={260}
           loading={loading && !data}
+          failed={failed}
+          onRetry={onRetry}
           empty={vide}
           extra={
             <Segmented<Granularity>
@@ -68,7 +76,7 @@ export function ZoneFlux({
                     {' · '}
                     <Typography.Text
                       style={{
-                        fontSize: 12,
+                        fontSize: fontSize.xs,
                         // Un encours qui grossit est une mauvaise nouvelle, quel que soit le volume traité.
                         color:
                           evolution > 0
@@ -88,9 +96,11 @@ export function ZoneFlux({
           }
           height={200}
           loading={loading && !data}
+          failed={failed}
+          onRetry={onRetry}
           empty={vide}
         >
-          {data && <BacklogAire points={data.points} />}
+          {data && <EncoursAire points={data.points} />}
         </ChartCard>
       </Col>
     </Row>

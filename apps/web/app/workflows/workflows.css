@@ -5,8 +5,8 @@
 .wf-field { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
 .wf-field > label { font-size: 12px; font-weight: 600; color: var(--ant-color-text-secondary); }
 .wf-card {
-  padding: 14px 16px; background: var(--ant-color-bg-container);
-  border: 1px solid var(--ant-color-border); border-radius: var(--ant-border-radius-lg);
+  padding: var(--ant-padding-sm) var(--ant-padding); background: var(--ant-color-bg-container);
+  border: 1px solid var(--ant-color-border); border-radius: var(--ant-border-radius);
 }
 .wf-pre {
   margin: 0; padding: 10px 12px; font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);

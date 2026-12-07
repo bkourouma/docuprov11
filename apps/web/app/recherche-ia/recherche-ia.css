@@ -1,40 +1,47 @@
 /* Recherche IA : uniquement des variables AntD / design system (clair et sombre). */
-.ria-counter { font-size: 12px; color: var(--ant-color-text-secondary); }
-.ria-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.ria-counter { font-size: var(--ant-font-size-sm); color: var(--ant-color-text-secondary); }
+.ria-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ant-margin-sm); }
 .ria-item {
-  padding: 12px 14px;
+  padding: var(--ant-padding-sm) var(--ant-padding);
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: var(--ant-border-radius);
   background: var(--ant-color-bg-container);
   outline: none;
 }
 .ria-item:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
-.ria-item-head { display: flex; gap: 10px; align-items: flex-start; }
+.ria-item-head { display: flex; gap: var(--ant-margin-xs); align-items: flex-start; }
 .ria-badge {
   flex: none; display: grid; place-items: center; width: 24px; height: 24px;
   border-radius: var(--da-radius-pill);
   background: var(--ant-color-primary-bg); color: var(--ant-color-primary);
-  font-size: 12px; font-weight: 600;
+  font-size: var(--ant-font-size-sm); font-weight: 600;
 }
 .ria-marker {
-  display: inline; padding: 0 2px; margin: 0 1px; border: 0; background: none; cursor: pointer;
+  display: inline; position: relative; padding: 0 2px; margin: 0 1px; border: 0; background: none; cursor: pointer;
   color: var(--ant-color-primary); font: inherit; font-weight: 600; text-decoration: underline;
   border-radius: 2px;
+}
+/* Pointeur grossier (doigt) : zone cliquable de 44 px par un pseudo-élément, sans toucher à la ligne de texte. */
+@media (pointer: coarse) {
+  .ria-marker::after {
+    content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    min-width: 44px; min-height: 44px;
+  }
 }
 .ria-marker:hover { color: var(--ant-color-primary-hover); }
 .ria-marker:focus-visible, .ria-example:focus-visible {
   outline: 2px solid var(--ant-color-primary); outline-offset: 2px;
 }
 .ria-example {
-  text-align: left; padding: 10px 14px; cursor: pointer; font: inherit;
+  text-align: left; padding: var(--ant-padding-xs) var(--ant-padding); cursor: pointer; font: inherit;
   color: var(--ant-color-text); background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border-secondary); border-radius: var(--ant-border-radius);
   transition: border-color 0.15s, background-color 0.15s;
 }
 .ria-example:hover { border-color: var(--ant-color-primary); background: var(--ant-color-primary-bg); }
-.ria-examples { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.ria-examples { display: grid; gap: var(--ant-margin-xs); grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .ria-unknown {
-  display: flex; gap: 14px; align-items: flex-start; padding: 16px;
+  display: flex; gap: var(--ant-margin-sm); align-items: flex-start; padding: var(--ant-padding);
   background: var(--ant-color-fill-quaternary); border-radius: var(--ant-border-radius);
 }
 .ria-unknown-icon {
@@ -42,8 +49,10 @@
   border-radius: var(--da-radius-pill);
   background: var(--ant-color-primary-bg); color: var(--ant-color-primary);
 }
-.ria-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-top: 12px; }
-.ria-section-title { margin: 20px 0 12px; font-size: 16px; font-weight: 700; }
+.ria-actions { display: flex; flex-wrap: wrap; gap: var(--ant-margin-xs); align-items: center; justify-content: space-between; margin-top: var(--ant-margin-sm); }
+.ria-section-title { margin: var(--ant-margin) 0 var(--ant-margin-sm); font-size: var(--ant-font-size-lg); font-weight: 700; }
+.ria-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ant-margin-sm); }
+.ria-status-text { flex: 1 1 240px; min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
   .ria-example { transition: none; }
 }

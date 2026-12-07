@@ -1,5 +1,6 @@
-// Docu-Flow — libellés et teintes des états. Les libellés viennent de @archivage/types (source unique) ;
-// ce fichier n'ajoute que les teintes AntD et les accès par clé de graphe.
+// Docu-Flow — libellés et tons des états. Les libellés viennent de @archivage/types (source unique) ;
+// ce fichier n'ajoute que les tons des marques d'état (StateMark) et les accès par clé de graphe.
+import type { MarkTone } from '../../components/StateMark';
 import {
   WF_INBOX_ITEM_STATUS_LABELS,
   WF_INSTANCE_STATUS_LABELS,
@@ -13,28 +14,27 @@ import {
   type WfTaskTypeKey,
 } from '@archivage/types';
 
-/** Teintes AntD (`Tag color`). Toujours accompagnées du libellé : la couleur ne porte jamais seule l'état. */
-export type TagColor = 'default' | 'processing' | 'success' | 'warning' | 'error' | 'orange';
-
-export const INSTANCE_STATUS_COLOR: Record<WfInstanceStatus, TagColor> = {
-  0: 'processing',
+/** Tons des marques d'état (`StateMark`). Toujours accompagnés du libellé : la couleur ne porte jamais seule l'état. */
+export const INSTANCE_STATUS_TONE: Record<WfInstanceStatus, MarkTone> = {
+  0: 'brand',
   1: 'warning',
   2: 'success',
-  3: 'error',
-  4: 'default',
-  5: 'orange',
+  3: 'danger',
+  4: 'neutral',
+  5: 'warning',
 };
 
-export const INBOX_STATUS_COLOR: Record<WfInboxItemStatus, TagColor> = {
-  0: 'processing',
+export const INBOX_STATUS_TONE: Record<WfInboxItemStatus, MarkTone> = {
+  0: 'brand',
   1: 'warning',
   2: 'success',
-  3: 'error',
-  4: 'orange',
-  5: 'default',
+  3: 'danger',
+  4: 'warning',
+  5: 'neutral',
 };
 
-export const PRIORITY_COLOR: Record<WfTaskPriority, TagColor> = { 0: 'default', 1: 'processing', 2: 'error' };
+/** La priorité haute reste en « warning » : le rouge est réservé au retard et à l'erreur. */
+export const PRIORITY_TONE: Record<WfTaskPriority, MarkTone> = { 0: 'neutral', 1: 'info', 2: 'warning' };
 
 export const instanceStatusLabel = (s: WfInstanceStatus) => WF_INSTANCE_STATUS_LABELS[s] ?? `Statut ${s}`;
 export const inboxStatusLabel = (s: WfInboxItemStatus) => WF_INBOX_ITEM_STATUS_LABELS[s] ?? `Statut ${s}`;

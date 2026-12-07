@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Grid, Input, Select, Table } from 'antd';
+import { App, Button, Card, Grid, Input, Select, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import Link from 'next/link';
 import {
@@ -12,31 +12,45 @@ import {
 } from '@archivage/types';
 import { PageHeader } from '../../../../components/PageHeader';
 import { EmptyState } from '../../../../components/EmptyState';
+import { InfoTooltip } from '../../../../components/InfoTooltip';
+import { LinkButton } from '../../../../components/LinkButton';
+import { LoadFailure } from '../../../../components/LoadFailure';
 import { CardsSkeleton, TableSkeleton } from '../../../../components/skeletons';
 import { icons, iconDefaults } from '../../../../theme/icons';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
 import { formatDateTime } from '../../../_lib/format';
 import { useWorkflowAccess } from '../../../_lib/useWorkflowAccess';
 import { AccessDenied } from '../../../instances/_components/AccessDenied';
+import { AccessCheckFailed } from '../../../_components/AccessCheckFailed';
 import { DescribeNeedButton } from '../authoring/DescribeNeedModal';
 import { TemplateButton } from '../authoring/TemplatePickerModal';
 import { CreateDefinitionModal } from './CreateDefinitionModal';
 import { DefinitionStatusTag } from './DefinitionStatusTags';
+import { loadDefinitionsFilters, saveDefinitionsFilters } from './definitions-persist';
 import '../../../workflows.css';
 import '../authoring/authoring.css';
 import './editeur.css';
+
+const PAGE_SIZE = 25;
+
+/** Explication de la colonne « Faible risque » (même règle que le marquage dans la fiche du workflow). */
+const LOW_RISK_HELP =
+  'Un workflow à faible risque peut contenir des étapes agent autonomes ; seul un administrateur peut le décider.';
 
 const STATUS_OPTIONS = WF_DEFINITION_STATUS_VALUES.map((v) => ({ value: v, label: WF_DEFINITION_STATUS_LABELS[v] }));
 
 /** Liste des workflows de conception : filtre par statut, recherche, création, ouverture, archivage. */
 export function DefinitionsList() {
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const { modal, message } = App.useApp();
   const screens = Grid.useBreakpoint();
   const isDesktop = Boolean(screens.md);
 
   const [status, setStatus] = useState<number | undefined>();
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  // Filtres relus de la session dans un effet (pas d’écart d’hydratation) : le premier chargement les attend.
+  const [restored, setRestored] = useState(false);
   const [items, setItems] = useState<WfDefinitionDto[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,8 +74,20 @@ export function DefinitionsList() {
   }, [status]);
 
   useEffect(() => {
-    if (allowed) void load();
-  }, [allowed, load]);
+    const saved = loadDefinitionsFilters();
+    setStatus(saved.status);
+    setSearch(saved.search);
+    setPage(saved.page);
+    setRestored(true);
+  }, []);
+
+  useEffect(() => {
+    if (restored) saveDefinitionsFilters({ status, search, page });
+  }, [restored, status, search, page]);
+
+  useEffect(() => {
+    if (allowed && restored) void load();
+  }, [allowed, restored, load]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase('fr');
@@ -100,7 +126,6 @@ export function DefinitionsList() {
   const header = (
     <PageHeader
       title="Conception des workflows"
-      icon="tune"
       actions={
         allowed ? (
           <div className="wfe-row-actions wf-touch">
@@ -115,6 +140,15 @@ export function DefinitionsList() {
     />
   );
 
+  // Une panne de lecture du profil n’est pas un refus : elle passe avant tout « Accès refusé ».
+  if (accessError != null) {
+    return (
+      <div>
+        {header}
+        <AccessCheckFailed onRetry={retryAccess} />
+      </div>
+    );
+  }
   if (access === null) {
     return (
       <div>
@@ -133,9 +167,9 @@ export function DefinitionsList() {
   }
 
   const openLink = (d: WfDefinitionDto) => (
-    <Link href={`/workflows/conception/${d.wfDefinitionId}`} aria-label={`Ouvrir le workflow ${d.name}`}>
-      <Button tabIndex={-1}>Ouvrir</Button>
-    </Link>
+    <LinkButton href={`/workflows/conception/${d.wfDefinitionId}`} aria-label={`Ouvrir le workflow ${d.name}`}>
+      Ouvrir
+    </LinkButton>
   );
   const archiveButton = (d: WfDefinitionDto) => (
     <Button
@@ -165,13 +199,19 @@ export function DefinitionsList() {
       render: (v: string | null) => v ?? <span className="wf-muted">Aucune description</span>,
     },
     { title: 'Statut', dataIndex: 'status', render: (s: WfDefinitionStatus) => <DefinitionStatusTag status={s} /> },
-    { title: 'Faible risque', dataIndex: 'isLowRisk', render: (v: boolean) => (v ? 'Oui' : 'Non') },
+    {
+      title: <InfoTooltip title={LOW_RISK_HELP}>Faible risque</InfoTooltip>,
+      dataIndex: 'isLowRisk',
+      render: (v: boolean) => (v ? 'Oui' : 'Non'),
+    },
     { title: 'Mis à jour', dataIndex: 'updatedAt', render: (v: string) => formatDateTime(v) },
     {
       title: 'Actions',
       key: 'actions',
+      // Les deux actions tiennent sur une ligne (« Ouvrir » + « Archiver » ≈ 170 px) : la ligne garde sa hauteur normale.
+      width: 200,
       render: (_: unknown, d) => (
-        <div className="wfe-row-actions">
+        <div className="wfe-row-actions wfe-row-actions-inline">
           {openLink(d)}
           {archiveButton(d)}
         </div>
@@ -180,6 +220,8 @@ export function DefinitionsList() {
   ];
 
   const filtersActive = status !== undefined || search.trim() !== '';
+  const lastPage = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, lastPage);
 
   return (
     <div>
@@ -192,7 +234,10 @@ export function DefinitionsList() {
             id="wfe-search"
             allowClear
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder="Nom ou description"
           />
         </div>
@@ -203,36 +248,35 @@ export function DefinitionsList() {
             allowClear
             placeholder="Tous les statuts"
             value={status}
-            onChange={(v: number | undefined) => setStatus(v)}
+            onChange={(v: number | undefined) => {
+              setStatus(v);
+              setPage(1);
+            }}
             options={STATUS_OPTIONS}
           />
         </div>
       </div>
 
       <div aria-live="polite">
-        {error && (
-          <Alert
-            type="error"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message={error}
-            action={
-              <Button size="small" onClick={() => void load()}>
-                Réessayer
-              </Button>
-            }
-          />
-        )}
+        {error && items !== null && <LoadFailure variant="inline" title={error} onRetry={load} />}
       </div>
 
-      {loading && items === null ? (
+      {error && items === null ? (
+        <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
+          <LoadFailure title={error} onRetry={load} />
+        </Card>
+      ) : loading && items === null ? (
         isDesktop ? (
-          <TableSkeleton />
+          <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
+            <div>
+              <TableSkeleton />
+            </div>
+          </Card>
         ) : (
           <CardsSkeleton count={3} />
         )
-      ) : filtered.length === 0 && !error ? (
-        <Card>
+      ) : filtered.length === 0 ? (
+        <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
           <EmptyState
             icon="tune"
             title={filtersActive ? 'Aucun workflow ne correspond à ces critères.' : 'Aucun workflow pour le moment.'}
@@ -242,12 +286,13 @@ export function DefinitionsList() {
                   onClick={() => {
                     setSearch('');
                     setStatus(undefined);
+                    setPage(1);
                   }}
                 >
                   Effacer les filtres
                 </Button>
               ) : (
-                <Button type="primary" onClick={() => setCreating(true)}>
+                <Button onClick={() => setCreating(true)}>
                   Créer un workflow
                 </Button>
               )
@@ -255,13 +300,20 @@ export function DefinitionsList() {
           />
         </Card>
       ) : isDesktop ? (
-        <Table<WfDefinitionDto>
-          rowKey="wfDefinitionId"
-          columns={columns}
-          dataSource={filtered}
-          loading={loading}
-          pagination={filtered.length > 25 ? { pageSize: 25, showSizeChanger: false } : false}
-        />
+        <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
+          <Table<WfDefinitionDto>
+            size="middle"
+            rowKey="wfDefinitionId"
+            columns={columns}
+            dataSource={filtered}
+            loading={loading}
+            pagination={
+              filtered.length > PAGE_SIZE
+                ? { pageSize: PAGE_SIZE, current: currentPage, onChange: setPage, showSizeChanger: false }
+                : false
+            }
+          />
+        </Card>
       ) : (
         <ul className="wfe-cards" aria-busy={loading}>
           {filtered.map((d) => (
@@ -275,7 +327,8 @@ export function DefinitionsList() {
                 </div>
                 {d.description && <p className="wfe-card-desc">{d.description}</p>}
                 <div className="wf-muted">
-                  Faible risque : {d.isLowRisk ? 'oui' : 'non'} · Mis à jour {formatDateTime(d.updatedAt)}
+                  <InfoTooltip title={LOW_RISK_HELP}>Faible risque</InfoTooltip> : {d.isLowRisk ? 'oui' : 'non'} · Mis à jour{' '}
+                  {formatDateTime(d.updatedAt)}
                 </div>
                 <div className="wfe-row-actions wf-touch">
                   {openLink(d)}

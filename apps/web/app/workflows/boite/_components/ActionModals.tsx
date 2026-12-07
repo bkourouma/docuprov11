@@ -2,6 +2,9 @@
 
 import { useId, useState } from 'react';
 import { Alert, Input, Modal } from 'antd';
+import { useConfirm } from '../../../components/feedback';
+import { KEEP_EDITING_LABEL } from '../../../components/abandon-labels';
+import { ABANDON_CONTENT, ABANDON_OK, ABANDON_TITLE, hasTypedInput } from '../../_lib/inbox-dirty';
 import { parseComment, parseDelegateInput } from '../../_lib/inbox-logic';
 
 const { TextArea } = Input;
@@ -27,6 +30,23 @@ export function RejectModal({
   const uid = useId();
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { confirm } = useConfirm();
+
+  /** Échap ou croix : confirmation si un commentaire a été saisi (le bouton « Annuler » ferme sans confirmer). */
+  const cancel = () => {
+    if (!hasTypedInput([comment])) {
+      onCancel();
+      return;
+    }
+    confirm({
+      title: ABANDON_TITLE,
+      content: ABANDON_CONTENT,
+      kind: 'confirm',
+      okText: ABANDON_OK,
+      cancelText: KEEP_EDITING_LABEL,
+      onOk: onCancel,
+    });
+  };
 
   const submit = async () => {
     const c = parseComment(comment);
@@ -46,9 +66,9 @@ export function RejectModal({
       okText="Confirmer le refus"
       okButtonProps={{ danger: true, loading: busy }}
       cancelText="Annuler"
-      cancelButtonProps={{ disabled: busy }}
+      cancelButtonProps={{ disabled: busy, onClick: onCancel }}
       onOk={submit}
-      onCancel={busy ? undefined : onCancel}
+      onCancel={busy ? undefined : cancel}
       maskClosable={false}
       keyboard={!busy}
       destroyOnHidden
@@ -105,6 +125,23 @@ export function DelegateModal({
   const [userText, setUserText] = useState('');
   const [comment, setComment] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
+  const { confirm } = useConfirm();
+
+  /** Échap ou croix : confirmation si un numéro ou un commentaire a été saisi (le bouton « Annuler » ferme sans confirmer). */
+  const cancel = () => {
+    if (!hasTypedInput([userText, comment])) {
+      onCancel();
+      return;
+    }
+    confirm({
+      title: ABANDON_TITLE,
+      content: ABANDON_CONTENT,
+      kind: 'confirm',
+      okText: ABANDON_OK,
+      cancelText: KEEP_EDITING_LABEL,
+      onOk: onCancel,
+    });
+  };
 
   const submit = async () => {
     const parsed = parseDelegateInput(userText, comment, selfUserGroupId);
@@ -124,9 +161,9 @@ export function DelegateModal({
       okText="Déléguer"
       okButtonProps={{ loading: busy }}
       cancelText="Annuler"
-      cancelButtonProps={{ disabled: busy }}
+      cancelButtonProps={{ disabled: busy, onClick: onCancel }}
       onOk={submit}
-      onCancel={busy ? undefined : onCancel}
+      onCancel={busy ? undefined : cancel}
       maskClosable={false}
       keyboard={!busy}
       destroyOnHidden

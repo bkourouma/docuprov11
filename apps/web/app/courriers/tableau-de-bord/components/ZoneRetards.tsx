@@ -3,7 +3,10 @@
 import Link from 'next/link';
 import { Alert, Col, Progress, Row, Table, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
+import { useListePlafonnee } from '../../../components/dashboard/VoirTout';
+import { StateMark } from '../../../components/StateMark';
 import { fmtInt } from '../../../theme/charts';
+import { fontSize, space } from '../../../theme/tokens';
 import type { RetardsBucket, RetardsResponse, TopRetard } from '../lib/api';
 
 /**
@@ -13,10 +16,24 @@ import type { RetardsBucket, RetardsResponse, TopRetard } from '../lib/api';
  * celles de `bucketAnciennete`. Aucune borne n'est réécrite ici : les deux définitions ne peuvent
  * donc pas diverger.
  */
-export function ZoneRetards({ data, loading }: { data: RetardsResponse | null; loading: boolean }) {
+export function ZoneRetards({
+  data,
+  loading,
+  failed,
+  onRetry,
+}: {
+  data: RetardsResponse | null;
+  loading: boolean;
+  /** La lecture de ce widget a échoué : les cartes disent l'échec, jamais « Aucun courrier ». */
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
+}) {
   const enAttente = loading && !data;
   const totalPaliers = data?.paliers.reduce((a, b) => a + b.count, 0) ?? 0;
   const totalAge = data?.anciennete.reduce((a, b) => a + b.count, 0) ?? 0;
+  // Le serveur renvoie jusqu'à 20 retards, les plus anciens d'abord : les premiers suffisent à la
+  // lecture d'ensemble, « Voir tout » déplie le reste sans défilement dans la carte.
+  const top = useListePlafonnee(data?.top ?? []);
 
   return (
     <>
@@ -24,9 +41,11 @@ export function ZoneRetards({ data, loading }: { data: RetardsResponse | null; l
         <Col xs={24} lg={12}>
           <ChartCard
             title="Échéances des courriers en cours"
-            subtitle="Les relances automatiques ne se déclenchent qu'à J-7, J-3, J-1 et J0 : tout le reste est muet."
+            subtitle="Les relances automatiques ne se déclenchent que dans 7 jours, dans 3 jours, dans 1 jour et le jour même : tout le reste est muet."
             height={200}
             loading={enAttente}
+            failed={failed}
+            onRetry={onRetry}
             empty={!enAttente && totalPaliers === 0}
             emptyText="Aucun courrier en cours avec une échéance."
           >
@@ -36,10 +55,12 @@ export function ZoneRetards({ data, loading }: { data: RetardsResponse | null; l
 
         <Col xs={24} lg={12}>
           <ChartCard
-            title="Ancienneté du backlog"
+            title="Ancienneté des courriers en attente"
             subtitle="Indépendante de l'échéance — seul filet pour les courriers qui n'en ont pas."
             height={200}
             loading={enAttente}
+            failed={failed}
+            onRetry={onRetry}
             empty={!enAttente && totalAge === 0}
             emptyText="Aucun courrier en cours."
           >
@@ -48,14 +69,15 @@ export function ZoneRetards({ data, loading }: { data: RetardsResponse | null; l
         </Col>
       </Row>
 
-      {data && data.sansEcheance > 0 && (
+      {!failed && data && data.sansEcheance > 0 && (
         <Alert
-          style={{ marginTop: 16 }}
+          style={{ marginTop: space.lg }}
           type="warning"
           showIcon
           message={
             <>
-              <strong>{fmtInt(data.sansEcheance)}</strong> courrier(s) en cours{' '}
+              <strong>{fmtInt(data.sansEcheance)}</strong>{' '}
+              {data.sansEcheance > 1 ? 'courriers en cours' : 'courrier en cours'}{' '}
               <strong>sans date butoir</strong>
             </>
           }
@@ -63,21 +85,28 @@ export function ZoneRetards({ data, loading }: { data: RetardsResponse | null; l
         />
       )}
 
-      <div style={{ marginTop: 16 }}>
+      <div style={{ marginTop: space.lg }}>
         <ChartCard
           title="Retards les plus anciens"
-          subtitle="Cliquez une ligne pour ouvrir le courrier."
+          subtitle="Cliquez un titre pour ouvrir le courrier."
           height={240}
+          flush
           loading={enAttente}
+          failed={failed}
+          onRetry={onRetry}
           empty={!enAttente && (data?.top.length ?? 0) === 0}
           emptyText="Aucun courrier en retard."
         >
           <Table<TopRetard>
+            id={top.idRegion}
             size="small"
             rowKey="mailId"
             pagination={false}
-            scroll={{ y: 240 }}
-            dataSource={data?.top ?? []}
+            // Largeur minimale du tableau : en dessous (téléphone), il défile en largeur dans sa
+            // carte au lieu d'élargir la page. Pas de hauteur imposée (`scroll.y`) : toutes les
+            // lignes affichées sont visibles.
+            scroll={{ x: 480 }}
+            dataSource={top.visibles}
             columns={[
               {
                 title: 'Courrier',
@@ -91,16 +120,17 @@ export function ZoneRetards({ data, loading }: { data: RetardsResponse | null; l
               {
                 title: 'Retard',
                 dataIndex: 'joursRetard',
-                width: 100,
+                width: 130,
                 align: 'right',
                 render: (j: number) => (
-                  <span className="da-mono" style={{ color: 'var(--ant-color-error)' }}>
-                    {fmtInt(j)} j
-                  </span>
+                  <StateMark tone="danger">
+                    retard <span className="da-mono">{fmtInt(j)} j</span>
+                  </StateMark>
                 ),
               },
             ]}
           />
+          {top.lien && <div style={{ padding: `${space.xs}px ${space.xl}px` }}>{top.lien}</div>}
         </ChartCard>
       </div>
     </>
@@ -126,14 +156,14 @@ function Barres({
         const part = total > 0 ? b.count / total : 0;
         const alerte = alerteSur.includes(b.cle) && b.count > 0;
         return (
-          <div key={b.cle} style={{ marginBottom: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <Typography.Text style={{ fontSize: 12 }} type={alerte ? undefined : 'secondary'}>
+          <div key={b.cle} style={{ marginBottom: space.md }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: space.sm }}>
+              <Typography.Text style={{ fontSize: fontSize.xs }} type={alerte ? undefined : 'secondary'}>
                 {b.label}
               </Typography.Text>
               <span
                 className="da-mono"
-                style={{ fontSize: 12, color: alerte ? 'var(--ant-color-error)' : undefined }}
+                style={{ fontSize: fontSize.xs, color: alerte ? 'var(--ant-color-error)' : undefined }}
               >
                 {fmtInt(b.count)}
               </span>

@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Select, Tag } from 'antd';
+import { usePathname, useRouter } from 'next/navigation';
+import { Button, Card, Select, Tag } from 'antd';
 import {
   GOVERNANCE_KIND_LABELS,
   GOVERNANCE_KINDS,
@@ -14,19 +15,23 @@ import {
 } from '@archivage/types';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
+import { InfoTooltip } from '../components/InfoTooltip';
+import { LoadFailure } from '../components/LoadFailure';
+import { useConfirm, useNotify } from '../components/feedback';
 import { TableSkeleton } from '../components/skeletons';
 import { getMe } from '../lib/auth';
 import { icons, iconDefaults } from '../theme/icons';
 import { GovernanceApiError, errorMessage, governanceApi } from './gouvernance-api';
+import { count } from './gouvernance-text';
+import { buildProposalsSearch, parseProposalsUrl, type StatusFilter } from './proposals-url';
 import { AnalyzeModal } from './_components/AnalyzeModal';
 import { ForbiddenState } from './_components/ForbiddenState';
 import { LoweringConfirmModal } from './_components/LoweringConfirmModal';
 import { ProposalDrawer } from './_components/ProposalDrawer';
 import { ProposalsTable } from './_components/ProposalsTable';
+import { docName } from './_components/labels';
 import { SummaryCards } from './_components/SummaryCards';
 import './gouvernance.css';
-
-type StatusFilter = number | 'all';
 
 const CONFIDENCE_OPTIONS = [
   { value: 0, label: 'Toutes' },
@@ -51,7 +56,10 @@ function groupLabel(groupKey: string): string {
  * (403 = accès refusé). Tout texte reçu (extraits, libellés) est rendu comme texte brut.
  */
 export default function GouvernancePage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
+  const router = useRouter();
+  const pathname = usePathname();
 
   const [kind, setKind] = useState<GovernanceKind | undefined>();
   const [status, setStatus] = useState<StatusFilter>(0);
@@ -61,6 +69,9 @@ export default function GouvernancePage() {
   const [pageSize, setPageSize] = useState(25);
 
   const [dashboard, setDashboard] = useState<GovernanceDashboard | null>(null);
+  const [dashboardFailed, setDashboardFailed] = useState(false);
+  // Les filtres de l'URL sont lus une fois au montage ; la liste ne se charge qu'ensuite.
+  const [ready, setReady] = useState(false);
   const [data, setData] = useState<GovernanceProposalPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -68,7 +79,8 @@ export default function GouvernancePage() {
 
   const [opened, setOpened] = useState<GovernanceProposalView | null>(null);
   const [loweringTarget, setLoweringTarget] = useState<GovernanceProposalView | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; action: 'validate' | 'reject' } | null>(null);
+  const busyId = busy?.id ?? null;
   const [analyzeOpen, setAnalyzeOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -77,9 +89,11 @@ export default function GouvernancePage() {
   const loadDashboard = useCallback(async () => {
     try {
       setDashboard(await governanceApi.dashboard());
+      setDashboardFailed(false);
     } catch (e) {
       if (toError(e).kind === 'forbidden') setForbidden(true);
-      // Autre erreur : la synthèse reste à son dernier état ; la liste porte le message d'erreur.
+      // Autre erreur : on s'en souvient pour le dire (échec compact avec « Réessayer »), jamais un squelette sans fin.
+      else setDashboardFailed(true);
     }
   }, []);
 
@@ -109,8 +123,27 @@ export default function GouvernancePage() {
   }, [kind, status, groupKey, minConfidence, page, pageSize]);
 
   useEffect(() => {
-    void loadList();
-  }, [loadList]);
+    if (ready) void loadList();
+  }, [ready, loadList]);
+
+  // Filtres et page : lus dans l'URL au montage (retour d'une fiche de document)…
+  useEffect(() => {
+    const s = parseProposalsUrl(window.location.search);
+    setKind(s.kind);
+    setStatus(s.status);
+    setMinConfidence(s.minConfidence);
+    setGroupKey(s.groupKey);
+    setPage(s.page);
+    setReady(true);
+  }, []);
+
+  // … et réécrits à chaque changement, sans défilement ni nouvelle entrée d'historique.
+  useEffect(() => {
+    if (!ready) return;
+    const current = window.location.search.slice(1);
+    const next = buildProposalsSearch(current, { kind, status, minConfidence, groupKey, page });
+    if (next !== current) router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
+  }, [ready, kind, status, minConfidence, groupKey, page, router, pathname]);
 
   useEffect(() => {
     void loadDashboard();
@@ -124,23 +157,24 @@ export default function GouvernancePage() {
       .catch(() => setIsAdmin(false));
   }, []);
 
-  const refresh = useCallback(() => {
-    void loadList();
-    void loadDashboard();
-  }, [loadList, loadDashboard]);
+  const refresh = useCallback(
+    () => Promise.all([loadList(), loadDashboard()]).then(() => undefined),
+    [loadList, loadDashboard],
+  );
 
   const review = useCallback(
     async (view: GovernanceProposalView, action: 'validate' | 'reject', confirmLowering = false) => {
-      setBusyId(view.id);
+      const name = `« ${docName(view.documentId, view.documentLabel)} »`;
+      setBusy({ id: view.id, action });
       try {
         if (action === 'reject') {
           await governanceApi.reject(view.id);
-          message.success('Proposition rejetée. Le document n’est pas modifié.');
+          notify.success(`Proposition rejetée pour ${name}. Le document n’est pas modifié.`);
         } else {
           await governanceApi.validate(view.id, confirmLowering);
-          if (view.kind === GovernanceKind.Sensibilite) message.success('Niveau de confidentialité appliqué.');
-          else if (view.kind === GovernanceKind.DonneesPersonnelles) message.success('Prise d’acte enregistrée.');
-          else message.success('Doublon archivé. Archivage logique : le document n’est pas supprimé.');
+          if (view.kind === GovernanceKind.Sensibilite) notify.success(`Niveau de confidentialité appliqué à ${name}.`);
+          else if (view.kind === GovernanceKind.DonneesPersonnelles) notify.success(`Prise d’acte enregistrée pour ${name}.`);
+          else notify.success(`Doublon ${name} archivé. Archivage logique : le document n’est pas supprimé.`);
         }
         setOpened(null);
         setLoweringTarget(null);
@@ -151,22 +185,30 @@ export default function GouvernancePage() {
           // L'API exige une confirmation explicite : on la demande, on ne l'envoie jamais d'office.
           setLoweringTarget(view);
         } else if (err.kind === 'conflict' || err.kind === 'not_found') {
-          message.warning(errorMessage(err, 'review'));
+          notify.warning(errorMessage(err, 'review'));
           setOpened(null);
           setLoweringTarget(null);
           refresh();
         } else {
-          message.error(errorMessage(err, 'review'));
+          notify.error(errorMessage(err, 'review'), 'La décision n’a pas pu être enregistrée.');
         }
       } finally {
-        setBusyId(null);
+        setBusy(null);
       }
     },
-    [message, refresh],
+    [notify, refresh],
   );
 
   const onValidate = (v: GovernanceProposalView) => void review(v, 'validate');
-  const onReject = (v: GovernanceProposalView) => void review(v, 'reject');
+  // Un rejet ne peut pas être défait depuis l'écran (une proposition rejetée n'offre plus d'action) :
+  // il est confirmé, contrairement à la validation qui a déjà sa propre confirmation.
+  const onReject = (v: GovernanceProposalView) =>
+    confirm({
+      title: 'Rejeter cette proposition ?',
+      content: `Le document « ${docName(v.documentId, v.documentLabel)} » n’est pas modifié. Une proposition rejetée ne peut pas être rétablie depuis cet écran.`,
+      okText: 'Rejeter',
+      onOk: () => review(v, 'reject'),
+    });
 
   const toggleKind = (k: GovernanceKind) => {
     setKind((cur) => (cur === k ? undefined : k));
@@ -198,31 +240,40 @@ export default function GouvernancePage() {
 
   return (
     <div>
-      <PageHeader title="Gouvernance" icon="roles" actions={actions} />
+      <PageHeader title="Gouvernance" actions={actions} />
 
       {forbidden ? (
         <ForbiddenState />
       ) : (
         <>
-          {dashboard && dashboard.aiEnabled === false && (
-            <Alert
-              type="info"
-              showIcon
-              style={{ marginBottom: 16 }}
-              message={dashboard.aiMessage ?? 'IA désactivée : seules les détections déterministes sont actives.'}
-            />
-          )}
+          <div className="gov-infos">
+            {dashboard && dashboard.aiEnabled === false && (
+              <p className="gov-info">
+                IA désactivée : seules les détections par règles sont actives.{' '}
+                <InfoTooltip
+                  title={dashboard.aiMessage ?? 'IA désactivée : seules les détections par règles sont actives.'}
+                >
+                  <span className="gov-info-more">Précisions</span>
+                </InfoTooltip>
+              </p>
+            )}
+            <p className="gov-info">
+              Les noms de personnes ne sont repérés que par un modèle installé sur place.{' '}
+              <InfoTooltip title="Les noms de personnes ne sont repérés que par un modèle installé sur place (modèle local). Si l’IA est utilisée en ligne (mode cloud), cette détection est désactivée : aucun nom n’est envoyé hors de l’installation. Les motifs (e-mail, téléphone, IBAN, etc.) restent détectés par des règles.">
+                <span className="gov-info-more">Précisions</span>
+              </InfoTooltip>
+            </p>
+          </div>
 
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message="Détection des noms de personnes : réalisée uniquement par un modèle local. En mode cloud, elle est désactivée : aucun nom n’est envoyé hors de l’installation. Les motifs (e-mail, téléphone, IBAN, etc.) restent détectés par des règles."
+          <SummaryCards
+            dashboard={dashboard}
+            failed={dashboardFailed}
+            onRetry={loadDashboard}
+            activeKind={kind}
+            onToggleKind={toggleKind}
           />
 
-          <SummaryCards dashboard={dashboard} loading={loading} activeKind={kind} onToggleKind={toggleKind} />
-
-          <Card title="Propositions">
+          <Card title="Propositions" className="da-flush-card" styles={{ body: { padding: 0 } }}>
             <p className="gov-note">
               Ces propositions viennent de règles et, si elle est active, de l’IA. Vous décidez de chacune :
               aucun document n’est jamais supprimé automatiquement.
@@ -286,20 +337,15 @@ export default function GouvernancePage() {
               {filtered && <Button onClick={resetFilters}>Réinitialiser les filtres</Button>}
             </div>
 
-            <div aria-live="polite">
-              {loading && !data ? (
-                <TableSkeleton rows={5} columns={7} />
-              ) : loadError && !data ? (
-                <EmptyState
-                  icon="alert"
-                  title={loadError}
-                  action={
-                    <Button onClick={refresh}>
-                      Réessayer
-                    </Button>
-                  }
-                />
-              ) : data && data.total === 0 && !loading ? (
+            {/* Résultat annoncé aux lecteurs d'écran (la liste, elle, n'est plus dans une région vivante : elle est bord à bord). */}
+            <p className="da-sr-only" role="status">
+              {data && !loading ? count(data.total, 'proposition') : ''}
+            </p>
+            {loading && !data ? (
+              <TableSkeleton rows={5} columns={7} />
+            ) : loadError && !data ? (
+              <LoadFailure title={loadError} onRetry={refresh} />
+            ) : data && data.total === 0 && !loading ? (
                 <EmptyState
                   icon="validated"
                   title={
@@ -311,32 +357,19 @@ export default function GouvernancePage() {
                     filtered ? (
                       <Button onClick={resetFilters}>Réinitialiser les filtres</Button>
                     ) : (
-                      <Button type="primary" onClick={() => setAnalyzeOpen(true)}>
-                        Analyser un document
-                      </Button>
+                      <Button onClick={() => setAnalyzeOpen(true)}>Analyser un document</Button>
                     )
                   }
                 />
               ) : (
                 data && (
                   <>
-                    {loadError && (
-                      <Alert
-                        type="error"
-                        showIcon
-                        style={{ marginBottom: 12 }}
-                        message={loadError}
-                        action={
-                          <Button size="small" onClick={refresh}>
-                            Réessayer
-                          </Button>
-                        }
-                      />
-                    )}
+                    {loadError && <LoadFailure variant="inline" title={loadError} onRetry={refresh} />}
                     <ProposalsTable
                       data={data}
                       loading={loading}
                       busyId={busyId}
+                      busyAction={busy?.action ?? null}
                       onPage={(p, s) => {
                         setPage(s !== pageSize ? 1 : p);
                         setPageSize(s);
@@ -353,12 +386,12 @@ export default function GouvernancePage() {
                   </>
                 )
               )}
-            </div>
           </Card>
 
           <ProposalDrawer
             proposal={opened}
             busy={opened !== null && busyId === opened.id}
+            busyAction={busy?.action ?? null}
             onClose={() => setOpened(null)}
             onValidate={onValidate}
             onReject={onReject}

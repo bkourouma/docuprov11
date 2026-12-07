@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import {
-  App,
   Alert,
   Avatar,
   Button,
@@ -23,6 +22,8 @@ import { icons } from '../theme/icons';
 import { fontSize, space } from '../theme/tokens';
 import { changeMyPassword, getMyProfile, type MyProfile } from '../lib/auth';
 import { LoadFailure } from '../components/LoadFailure';
+import { useNotify } from '../components/feedback';
+import { shouldShowRoleTag } from '../components/profile-tags';
 
 const { Text } = Typography;
 
@@ -49,7 +50,7 @@ function initials(p: MyProfile): string {
 const orDash = (v: string | null | undefined) => (v?.trim() ? v : '—');
 
 export default function ProfilPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [form] = Form.useForm<PasswordForm>();
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -62,8 +63,9 @@ export default function ProfilPage() {
       .then((p) => {
         if (!cancelled) setProfile(p);
       })
-      .catch((e: unknown) => {
-        if (!cancelled) message.error(e instanceof Error ? e.message : 'Chargement impossible');
+      .catch(() => {
+        // Échec mémorisé : `profile` reste nul et l'écran affiche LoadFailure + « Réessayer ».
+        if (!cancelled) setProfile(null);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -71,18 +73,18 @@ export default function ProfilPage() {
     return () => {
       cancelled = true;
     };
-  }, [message, attempt]);
+  }, [attempt]);
 
   const submit = async (v: PasswordForm) => {
     setSaving(true);
     try {
       await changeMyPassword(v.currentPassword, v.newPassword);
-      message.success('Mot de passe modifié.');
+      notify.success('Mot de passe modifié.');
       form.resetFields();
       // `mustChangePwd` est effacé côté serveur : l'alerte d'obligation doit disparaître aussi.
       setProfile((p) => (p ? { ...p, mustChangePwd: false } : p));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, 'Modification impossible.');
     } finally {
       setSaving(false);
     }
@@ -90,8 +92,10 @@ export default function ProfilPage() {
 
   if (loading) {
     return (
-      <div style={{ display: 'grid', placeItems: 'center', minHeight: 240 }}>
-        <Spin />
+      <div role="status" style={{ display: 'grid', placeItems: 'center', minHeight: 240 }}>
+        <Spin tip="Chargement…">
+          <div style={{ padding: 40 }} />
+        </Spin>
       </div>
     );
   }
@@ -99,7 +103,7 @@ export default function ProfilPage() {
   if (!profile) {
     return (
       <div style={{ maxWidth: 1100 }}>
-        <PageHeader icon="users" title="Mon profil" />
+        <PageHeader title="Mon profil" />
         <Card>
           <LoadFailure
             title="Le profil n’a pas pu être chargé"
@@ -115,7 +119,7 @@ export default function ProfilPage() {
 
   return (
     <div style={{ maxWidth: 1100 }}>
-      <PageHeader icon="users" title="Mon profil" />
+      <PageHeader title="Mon profil" />
 
       {profile.mustChangePwd && (
         <Alert
@@ -152,7 +156,9 @@ export default function ProfilPage() {
             </Text>
             <div style={{ marginTop: space.sm, display: 'flex', gap: space.sm, flexWrap: 'wrap' }}>
               {profile.isAdmin && <StateTag tone="brand">Administrateur</StateTag>}
-              {profile.role && <StateTag tone="info">{profile.role.name}</StateTag>}
+              {profile.role && shouldShowRoleTag(profile.isAdmin, profile.role.name) && (
+                <StateTag tone="info">{profile.role.name}</StateTag>
+              )}
               {profile.confidentialite ? (
                 <StateTag tone="warning">Habilitation : {profile.confidentialite.label}</StateTag>
               ) : (
@@ -209,7 +215,7 @@ export default function ProfilPage() {
               />
               <InfoRow
                 label="Menus accessibles"
-                value={profile.isAdmin ? 'Tous (administrateur)' : `${profile.menuCount} menu(s)`}
+                value={profile.isAdmin ? 'Tous (administrateur)' : `${profile.menuCount} menu${profile.menuCount > 1 ? 's' : ''}`}
               />
               <InfoRow
                 label="Profils"

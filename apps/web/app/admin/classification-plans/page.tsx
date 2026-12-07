@@ -7,6 +7,7 @@ import { apiJson } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
 import { icons } from '../../theme/icons';
+import { isForbidden } from '../../components/archives/forbidden';
 
 /**
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
@@ -85,17 +86,24 @@ export default function ClassificationPlansPage() {
   const [busy, setBusy] = useState(false);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
-  // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
+  // Premier chargement (squelette, jamais « vide ») et échec de lecture (« Réessayer ») : cf. RefLayout.
+  const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    setDenied(false);
     try {
       const data = await apiJson<Plan[]>('/referentials/plans');
       setRows(data);
       setExpandedKeys(data.map((r) => r.planId)); // org-chart view: fully expanded
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
   }, [message]);
 
@@ -154,15 +162,15 @@ export default function ClassificationPlansPage() {
     try {
       await apiJson(`/referentials/plans/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Élément supprimé');
+      message.success('Élément désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
     }
   };
 
   const columns: TableColumnsType<PlanNode> = [
     {
-      title: "Nom de l'élément",
+      title: "Nom de l’élément",
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -189,19 +197,19 @@ export default function ClassificationPlansPage() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Supprimer cet élément et ses sous-éléments ?"
+          title="Désactiver cet élément et ses sous-éléments ?"
           description={EFFET_SUPPRESSION}
-          okText="Supprimer"
+          okText="Désactiver"
           okButtonProps={{ danger: true }}
           cancelText="Annuler"
           onConfirm={() => void remove(r.planId)}
         >
           <Button
             type="text"
-            danger
+            className="da-ref-remove"
             size="small"
-            aria-label="Supprimer cet élément"
-            icon={<icons.delete size={16} />}
+            aria-label="Désactiver cet élément"
+            icon={<icons.disable size={16} />}
           />
         </Popconfirm>
       ),
@@ -210,7 +218,9 @@ export default function ClassificationPlansPage() {
 
   return (
     <RefLayout
+      loading={loading && rows.length === 0}
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={denied && rows.length === 0}
       onRetry={load}
       icon="classification"
       title="Plan de classement"
@@ -242,7 +252,7 @@ export default function ClassificationPlansPage() {
             pageSizeOptions: ['10', '20', '50', '100'],
             // La pagination porte sur les RACINES : l'arbre étant déplié, « 10 » peut couvrir
             // beaucoup plus de lignes à l'écran — le compteur le dit plutôt que de le masquer.
-            showTotal: (total) => `${total} racine(s)`,
+            showTotal: (total) => `${total} racine${total > 1 ? 's' : ''}`,
           }}
           expandable={{
             expandedRowKeys: expandedKeys,
@@ -254,7 +264,7 @@ export default function ClassificationPlansPage() {
         // Ordre Nom → Code → Parent, identique aux deux autres arbres (dossiers, géolocalisation) :
         // l'identité de l'élément d'abord, son emplacement ensuite.
         <NewItemForm>
-          <NewItemField label="Nom de l'élément" required>
+          <NewItemField label="Nom de l’élément" required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}

@@ -9,7 +9,7 @@ import {
   type ConsumptionLevelKey,
 } from '../../../_lib/budget-logic';
 import { formatDateTime } from '../../../_lib/format';
-import { progressPercent, progressText, stopAuthorText, thresholdToPercentText } from './budget-view-logic';
+import { progressPercent, progressText, stopAuthorText, thresholdToPercentText, TOKEN_HELP } from './budget-view-logic';
 
 const LEVEL_WORD: Record<ConsumptionLevelKey, string> = { ok: 'ok', attention: 'attention', depasse: 'dépassé' };
 
@@ -23,11 +23,14 @@ export function ConsumptionCard({
   title,
   headingId,
   actions,
+  explainTokens = false,
 }: {
   budget: WfBudgetDto;
   title: string;
   headingId: string;
   actions?: ReactNode;
+  /** Ajoute l’aide « jeton » sous la ligne des jetons (à la première carte de l’écran seulement). */
+  explainTokens?: boolean;
 }) {
   const lvl = consumptionLevel(budget);
   const hasCap = budget.capAmount !== null;
@@ -37,12 +40,12 @@ export function ConsumptionCard({
   const thresholdPct = thresholdToPercentText(budget.alertThreshold);
 
   return (
-    <article className={`wfp-card wfp-level-${lvl.level}`} aria-labelledby={headingId} data-level={lvl.level}>
-      <header className="wfp-card-head">
-        <h3 id={headingId} className="wfp-card-title">
+    <article className={`wfq-card wfq-level-${lvl.level}`} aria-labelledby={headingId} data-level={lvl.level}>
+      <header className="wfq-card-head">
+        <h3 id={headingId} className="wfq-card-title">
           {title}
         </h3>
-        <span className={`wfp-badge wfp-badge-${lvl.level}`}>
+        <span className={`wfq-badge wfq-badge-${lvl.level}`}>
           <Glyph size={14} strokeWidth={iconDefaults.strokeWidth} aria-hidden="true" />
           <span>
             {hasCap ? `Niveau ${LEVEL_WORD[lvl.level]} : ` : ''}
@@ -52,7 +55,7 @@ export function ConsumptionCard({
       </header>
 
       {budget.emergencyStop && (
-        <p className="wfp-stop-flag" role="status">
+        <p className="wfq-stop-flag" role="status">
           <strong>Arrêt d’urgence actif.</strong> Par {stopAuthorText(budget.emergencyStopBy)}, le{' '}
           {formatDateTime(budget.emergencyStopAt)}.
           {budget.emergencyStopReason ? <> Motif : {budget.emergencyStopReason}</> : <> Aucun motif indiqué.</>}
@@ -60,9 +63,9 @@ export function ConsumptionCard({
       )}
 
       {hasCap ? (
-        <div className="wfp-progress-block">
+        <div className="wfq-progress-block">
           <div
-            className="wfp-progress"
+            className="wfq-progress"
             role="progressbar"
             aria-label={`Consommation du plafond : ${title}`}
             aria-valuemin={0}
@@ -70,15 +73,15 @@ export function ConsumptionCard({
             aria-valuenow={bar}
             aria-valuetext={text}
           >
-            <div className={`wfp-progress-fill wfp-fill-${lvl.level}`} style={{ width: `${bar}%` }} />
+            <div className={`wfq-progress-fill wfq-fill-${lvl.level}`} style={{ width: `${bar}%` }} />
           </div>
-          <p className="wfp-progress-text">{text}</p>
+          <p className="wfq-progress-text">{text}</p>
         </div>
       ) : (
-        <p className="wfp-progress-text">Aucun plafond défini : la consommation n’est pas limitée.</p>
+        <p className="wfq-progress-text">Aucun plafond défini : la consommation n’est pas limitée.</p>
       )}
 
-      <dl className="wfp-facts">
+      <dl className="wfq-facts">
         <div>
           <dt>Plafond</dt>
           <dd>{hasCap ? formatAmount(budget.capAmount, budget.currency) : 'Aucun plafond'}</dd>
@@ -90,6 +93,7 @@ export function ConsumptionCard({
         <div>
           <dt>Jetons consommés</dt>
           <dd>{formatTokens(budget.consumedTokens)}</dd>
+          {explainTokens && <dd className="wfq-help">{TOKEN_HELP}</dd>}
         </div>
         <div>
           <dt>Période</dt>
@@ -105,7 +109,7 @@ export function ConsumptionCard({
         </div>
       </dl>
 
-      {actions && <div className="wfp-actions">{actions}</div>}
+      {actions && <div className="wfq-actions">{actions}</div>}
     </article>
   );
 }

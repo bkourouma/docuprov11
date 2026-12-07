@@ -23,6 +23,10 @@ import type { AnalyticsOverview } from '../lib/api';
 export interface ContexteWidget {
   data: AnalyticsOverview | null;
   loading: boolean;
+  /** Vrai quand la lecture de l'agrégat a échoué (et qu'il n'y a pas de donnée à montrer). */
+  failed?: boolean;
+  /** Relance la lecture de l'agrégat. */
+  onRetry?: () => void;
 }
 
 type Rendu = (ctx: ContexteWidget) => ReactNode;

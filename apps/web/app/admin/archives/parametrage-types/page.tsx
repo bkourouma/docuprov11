@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  App,
   Button,
   Card,
   Col,
@@ -17,8 +16,16 @@ import {
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
-import { FormAbovePanel } from '../../../components/archives/FormAbovePanel';
+import {
+  FormAbovePanel,
+  FormAboveTrigger,
+  useFormAboveToggle,
+} from '../../../components/archives/FormAbovePanel';
+import { ListBody } from '../../../components/archives/ListBody';
+import { RestDangerButton } from '../../../components/archives/RestDangerButton';
+import { isDirty } from '../../../components/archives/form-dirty';
 import { NewItemField } from '../../../components/RefLayout';
+import { useNotify } from '../../../components/feedback';
 import { type TreeOption } from '../../../components/editable';
 import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
@@ -33,6 +40,7 @@ import {
   type DossierOption,
   type PlanOption,
 } from '../../../lib/archives';
+import { isForbidden } from '../../../components/archives/forbidden';
 
 interface TreeNode {
   id: number;
@@ -133,11 +141,11 @@ const EMPTY: FormState = {
  * plusieurs lignes par type sans dire laquelle l'emportait, ce qui rendait le pré-remplissage
  * imprévisible.
  *
- * Layout : bouton en tête de page, le formulaire s'ouvre AU-DESSUS du tableau (pas de panneau
+ * Layout : bouton en haut à droite de l'en-tête, le formulaire s'ouvre AU-DESSUS du tableau (pas de panneau
  * latéral) avec ses champs disposés deux par ligne.
  */
 export default function DocumentTypeSettingsPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const [rows, setRows] = useState<DocumentTypeSettingRow[]>([]);
   const [documentTypes, setDocumentTypes] = useState<DocumentTypeOption[]>([]);
   const [dossiers, setDossiers] = useState<DossierOption[]>([]);
@@ -145,12 +153,19 @@ export default function DocumentTypeSettingsPage() {
   const [confidentialites, setConfidentialites] = useState<ConfidentialiteOption[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY);
+  /** État d'origine du formulaire (vide, ou la ligne chargée) : sert à repérer une saisie non enregistrée. */
+  const [baseline, setBaseline] = useState<FormState>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   /** Ancre de recentrage : le formulaire s'ouvre en haut de page, loin de la ligne cliquée. */
   const [focusSignal, setFocusSignal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       const [s, dt, dos, pl, conf] = await Promise.all([
         documentTypeSettingsApi.list(),
@@ -164,10 +179,17 @@ export default function DocumentTypeSettingsPage() {
       setDossiers(dos);
       setPlans(pl);
       setConfidentialites(conf);
+      setLoaded(true);
+      setLoadFailed(false);
+      setDenied(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      // Un échec ne se lit jamais comme « aucun paramétrage » : l'écran le dit et propose de réessayer.
+      setLoadFailed(true);
+      setDenied(isForbidden(e));
+    } finally {
+      setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -211,35 +233,39 @@ export default function DocumentTypeSettingsPage() {
   );
 
   /** Charge le paramétrage existant d'un type, ou repart à vide s'il n'en a pas encore. */
-  const selectType = (documentTypeId: number | null) => {
+  const formFor = (documentTypeId: number | null): FormState => {
     const existing = rows.find((r) => r.documentTypeId === documentTypeId);
-    setForm(
-      existing
-        ? {
-            documentTypeId,
-            dossierId: existing.dossierId,
-            planId: existing.planId,
-            confidentialiteId: existing.confidentialiteId,
-            ocr: existing.ocr,
-            cryptage: existing.cryptage,
-            tauxCompression: existing.tauxCompression,
-            profilScanner: existing.profilScanner ?? '',
-            routines: existing.routines ?? '',
-          }
-        : { ...EMPTY, documentTypeId },
-    );
+    return existing
+      ? {
+          documentTypeId,
+          dossierId: existing.dossierId,
+          planId: existing.planId,
+          confidentialiteId: existing.confidentialiteId,
+          ocr: existing.ocr,
+          cryptage: existing.cryptage,
+          tauxCompression: existing.tauxCompression,
+          profilScanner: existing.profilScanner ?? '',
+          routines: existing.routines ?? '',
+        }
+      : { ...EMPTY, documentTypeId };
   };
+  const selectType = (documentTypeId: number | null) => setForm(formFor(documentTypeId));
 
   /** Ouvre le formulaire chargé du paramétrage de cette ligne (bouton crayon du tableau). */
   const editRow = (documentTypeId: number) => {
-    selectType(documentTypeId);
+    const loadedForm = formFor(documentTypeId);
+    setForm(loadedForm);
+    setBaseline(loadedForm);
     setFormOpen(true);
     // Réclame le défilement même si le panneau était déjà ouvert (clic sur une 2e ligne).
     setFocusSignal((n) => n + 1);
   };
 
+  const dirty = isDirty(form, baseline);
+
   const save = async () => {
     if (form.documentTypeId == null) return;
+    const typeLabel = documentTypes.find((t) => t.documentTypeId === form.documentTypeId)?.label;
     setBusy(true);
     try {
       await documentTypeSettingsApi.save({
@@ -255,11 +281,14 @@ export default function DocumentTypeSettingsPage() {
         routines: form.routines.trim() || null,
       });
       await load();
-      message.success('Paramétrage enregistré');
+      notify.success(
+        typeLabel ? `Paramétrage enregistré pour « ${typeLabel} »` : 'Paramétrage enregistré',
+      );
       setForm(EMPTY);
+      setBaseline(EMPTY);
       setFormOpen(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Enregistrement impossible');
+      notify.error(e, 'Enregistrement impossible.');
     } finally {
       setBusy(false);
     }
@@ -270,13 +299,25 @@ export default function DocumentTypeSettingsPage() {
       await documentTypeSettingsApi.remove(ids);
       setSelected((s) => s.filter((id) => !ids.includes(id)));
       await load();
-      message.success(
+      notify.success(
         ids.length > 1 ? `${ids.length} paramétrages supprimés` : 'Paramétrage supprimé',
       );
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      notify.error(e, 'Suppression impossible.');
     }
   };
+
+  const toggleForm = useFormAboveToggle({
+    open: formOpen,
+    dirty,
+    onToggle: () => {
+      if (formOpen) {
+        setForm(EMPTY);
+        setBaseline(EMPTY);
+      }
+      setFormOpen((v) => !v);
+    },
+  });
 
   const dash = <Typography.Text type="secondary">—</Typography.Text>;
   /** Libellé seul, sans la cote — demandé pour rester lisible dans le tableau. */
@@ -299,14 +340,13 @@ export default function DocumentTypeSettingsPage() {
     {
       title: '',
       key: 'actions',
-      width: 96,
+      width: 112,
       align: 'center',
       render: (_, r) => (
         <Space size={0}>
           <Tooltip title="Charger dans le formulaire pour modifier">
             <Button
               type="text"
-              size="small"
               aria-label="Charger ce paramétrage dans le formulaire"
               icon={<icons.edit size={16} />}
               onClick={() => editRow(r.documentTypeId)}
@@ -320,10 +360,7 @@ export default function DocumentTypeSettingsPage() {
             cancelText="Annuler"
             onConfirm={() => void remove([r.documentTypeSettingId])}
           >
-            <Button
-              type="text"
-              danger
-              size="small"
+            <RestDangerButton
               aria-label="Supprimer ce paramétrage"
               icon={<icons.delete size={16} />}
             />
@@ -335,15 +372,15 @@ export default function DocumentTypeSettingsPage() {
 
   return (
     <div>
-      <PageHeader icon="settings" title="Paramétrage des types de documents" />
+      <PageHeader
+        title="Paramétrage des types de documents"
+        actions={
+          <FormAboveTrigger open={formOpen} label="Nouveau paramétrage" onClick={toggleForm} />
+        }
+      />
 
       <FormAbovePanel
         open={formOpen}
-        onToggle={() => {
-          if (formOpen) setForm(EMPTY);
-          setFormOpen((v) => !v);
-        }}
-        triggerLabel="Nouveau paramétrage"
         title="Paramétrer un type"
         focusSignal={focusSignal}
       >
@@ -362,8 +399,8 @@ export default function DocumentTypeSettingsPage() {
             </NewItemField>
             {form.documentTypeId != null &&
               rows.some((r) => r.documentTypeId === form.documentTypeId) && (
-                // `type="warning"` retombe sur `colorWarning`, c'est-à-dire le dérivé FORT AA
-                // (#dd2a00) — le warning vif ne porte jamais de texte (règle d'or §4.1).
+                // `type="warning"` retombe sur `colorWarning`, le dérivé fort qui passe le
+                // contraste AA : le warning vif ne porte jamais de texte (règle d'or §4.1).
                 <Typography.Text
                   type="warning"
                   style={{ display: 'block', marginTop: space.xs, fontSize: fontSize.xs }}
@@ -423,23 +460,45 @@ export default function DocumentTypeSettingsPage() {
           </Col>
         </Row>
 
-        <Button
-          type="primary"
-          style={{ marginTop: 16 }}
-          loading={busy}
-          disabled={form.documentTypeId == null}
-          onClick={() => void save()}
+        <div
+          style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
         >
-          Enregistrer
-        </Button>
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={form.documentTypeId == null}
+            aria-describedby={form.documentTypeId == null ? 'param-save-reason' : undefined}
+            onClick={() => void save()}
+          >
+            Enregistrer
+          </Button>
+          {form.documentTypeId == null && (
+            <Typography.Text
+              id="param-save-reason"
+              type="secondary"
+              style={{ fontSize: fontSize.xs }}
+            >
+              Choisissez un type de document.
+            </Typography.Text>
+          )}
+        </div>
       </FormAbovePanel>
 
-      <Card title="Paramétrages">
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Card title="Paramétrages" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+        <ListBody
+          loading={loading}
+          loaded={loaded}
+          failed={loadFailed}
+          accessDenied={denied}
+          onRetry={load}
+          columns={5}
+          failureTitle="Les paramétrages n’ont pas pu être chargés"
+        >
           {/* Emplacement RÉSERVÉ (même parti pris que BulkRefPage) : la barre de lot poussait la
-              table vers le bas à chaque coche. Le conteneur garde la hauteur d'un bouton `small`
-              (controlHeightSM = 28) et se contente d'échanger son contenu. */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 28 }}>
+              table vers le bas à chaque coche. Le conteneur garde la hauteur d'un bouton par
+              défaut (36) et se contente d'échanger son contenu. La gouttière de 16 px × 24 px
+              vient de `.da-flush-card`. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 36 }}>
             {selected.length > 0 ? (
               <Popconfirm
                 title={`Supprimer ces ${selected.length} paramétrages ?`}
@@ -449,7 +508,7 @@ export default function DocumentTypeSettingsPage() {
                 cancelText="Annuler"
                 onConfirm={() => void remove(selected)}
               >
-                <Button danger size="small" icon={<icons.delete size={14} />}>
+                <Button danger icon={<icons.delete size={14} />}>
                   Supprimer la sélection ({selected.length})
                 </Button>
               </Popconfirm>
@@ -469,7 +528,8 @@ export default function DocumentTypeSettingsPage() {
             avec son propre défilement horizontal, au lieu de le laisser gagner toute la page
             (ce qui décalait jusqu'à l'en-tête, hors de tout rapport avec ce tableau).
           */}
-          <div style={{ overflowX: 'auto' }}>
+          {/* `margin: 0` : le tableau va bord à bord, sans la gouttière de `.da-flush-card`. */}
+          <div style={{ overflowX: 'auto', margin: 0 }}>
             <Table<DocumentTypeSettingRow>
               rowKey="documentTypeSettingId"
               dataSource={rows}
@@ -479,15 +539,16 @@ export default function DocumentTypeSettingsPage() {
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys as number[]),
               }}
+              locale={{ emptyText: 'Aucun paramétrage pour le moment' }}
               pagination={{
                 pageSize: 10,
                 showSizeChanger: true,
                 pageSizeOptions: ['10', '20', '50'],
-                showTotal: (t) => `${t} paramétrage(s)`,
+                showTotal: (t) => `${t} paramétrage${t > 1 ? 's' : ''}`,
               }}
             />
           </div>
-        </Space>
+        </ListBody>
       </Card>
     </div>
   );

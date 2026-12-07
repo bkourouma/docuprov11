@@ -1,5 +1,6 @@
 import type { GedDocumentVersionRow } from '@archivage/types';
-import { API_BASE, apiJson } from './api';
+import { API_BASE, apiBlob, apiErrorFromResponse, apiJson, authHeaders } from './api';
+import { readSessionToken } from './session';
 
 /**
  * Client des versions d'un document (historique, nouvelle version, restauration).
@@ -8,15 +9,9 @@ import { API_BASE, apiJson } from './api';
  * diverger sur la forme d'une ligne de version.
  */
 
-function authHeader(): Record<string, string> {
-  const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-/** Message d'erreur de l'API (409 contenu identique, 403…) plutôt qu'un « HTTP 4xx » muet. */
-async function readError(res: Response): Promise<Error> {
-  const body = (await res.json().catch(() => ({}))) as { message?: unknown };
-  return new Error(typeof body.message === 'string' ? body.message : `HTTP ${res.status}`);
+/** Erreur d'API en français (409 contenu identique, 403…), jamais un « HTTP 4xx » muet. */
+async function readError(res: Response, sentToken: string | null): Promise<Error> {
+  return apiErrorFromResponse(res, sentToken);
 }
 
 const contentPath = (documentId: number, versionId: number, fileId: number) =>
@@ -42,12 +37,13 @@ export const docVersionsApi = {
     const comment = opts.comment?.trim();
     if (summary) body.append('changeSummary', summary);
     if (comment) body.append('comment', comment);
+    const sentToken = readSessionToken();
     const res = await fetch(`${API_BASE}/documents/${documentId}/versions`, {
       method: 'POST',
-      headers: authHeader(),
+      headers: authHeaders(sentToken),
       body,
     });
-    if (!res.ok) throw await readError(res);
+    if (!res.ok) throw await readError(res, sentToken);
     return res.json() as Promise<GedDocumentVersionRow>;
   },
 
@@ -69,11 +65,8 @@ export const docVersionsApi = {
   async open(documentId: number, versionId: number, fileId: number): Promise<void> {
     const tab = window.open('', '_blank');
     try {
-      const res = await fetch(contentPath(documentId, versionId, fileId), {
-        headers: authHeader(),
-      });
-      if (!res.ok) throw await readError(res);
-      const url = URL.createObjectURL(await res.blob());
+      const blob = await apiBlob(`/documents/${documentId}/versions/${versionId}/files/${fileId}/content`);
+      const url = URL.createObjectURL(blob);
       if (tab) tab.location.href = url;
       else window.open(url, '_blank');
       // Révocation différée : l'onglet doit avoir fini de lire le blob.

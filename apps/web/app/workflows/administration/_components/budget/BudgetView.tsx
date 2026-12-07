@@ -5,6 +5,7 @@ import { Alert, Button, Modal, Select } from 'antd';
 import Link from 'next/link';
 import type { WfBudgetDto } from '@archivage/types';
 import { PageHeader } from '../../../../components/PageHeader';
+import { LoadFailure } from '../../../../components/LoadFailure';
 import { TableSkeleton } from '../../../../components/skeletons';
 import {
   WorkflowApiError,
@@ -15,10 +16,19 @@ import {
 } from '../../../../lib/workflows-api';
 import { emergencyStopScopeLabel, validateStopReason, type BudgetForm } from '../../../_lib/budget-logic';
 import { useWorkflowAccess } from '../../../_lib/useWorkflowAccess';
+import { AccessCheckFailed } from '../../../_components/AccessCheckFailed';
 import '../../../workflows.css';
 import './budget.css';
 import { BudgetEditModal, editTargetFromRow, type EditTarget } from './BudgetEditModal';
-import { workflowDisplayName, workflowsWithoutBudget } from './budget-view-logic';
+import {
+  loadFailureVariant,
+  TOKEN_HELP,
+  workflowDisplayName,
+  workflowPickerPlaceholder,
+  workflowPickerState,
+  workflowsWithoutBudget,
+  type DefinitionsStatus,
+} from './budget-view-logic';
 import { ConsumptionCard } from './ConsumptionCard';
 import { EmergencyStopConfirm } from './EmergencyStopConfirm';
 import { StatusBanner } from './StatusBanner';
@@ -30,12 +40,13 @@ interface StopTarget {
 }
 
 export function BudgetView() {
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const allowed = access ? access.canAdminister : null;
 
   const [status, setStatus] = useState<WfAgentStatus | null>(null);
   const [overview, setOverview] = useState<WfAgentBudgetOverview | null>(null);
   const [definitions, setDefinitions] = useState<Array<{ wfDefinitionId: number; name: string }>>([]);
+  const [definitionsStatus, setDefinitionsStatus] = useState<DefinitionsStatus>('loading');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -73,31 +84,49 @@ export function BudgetView() {
     void load();
   }, [allowed, load]);
 
-  // Noms des workflows : un échec est toléré (repli « Workflow n° X », sélecteur vide).
+  // Noms des workflows et liste du sélecteur : un échec se dit (repli « Workflow n° X » pour les noms) et se relance.
+  const defSeq = useRef(0);
+  const loadDefinitions = useCallback(async () => {
+    const mySeq = ++defSeq.current;
+    setDefinitionsStatus('loading');
+    try {
+      const list = await workflowsApi.listDefinitions();
+      if (mySeq !== defSeq.current) return;
+      setDefinitions(list.map((d) => ({ wfDefinitionId: d.wfDefinitionId, name: d.name })));
+      setDefinitionsStatus('ok');
+    } catch {
+      if (mySeq === defSeq.current) setDefinitionsStatus('failed');
+    }
+  }, []);
+
   useEffect(() => {
     if (!allowed) return;
-    let alive = true;
-    workflowsApi
-      .listDefinitions()
-      .then((list) => {
-        if (alive) setDefinitions(list.map((d) => ({ wfDefinitionId: d.wfDefinitionId, name: d.name })));
-      })
-      .catch(() => undefined);
+    void loadDefinitions();
     return () => {
-      alive = false;
+      defSeq.current += 1;
     };
-  }, [allowed]);
+  }, [allowed, loadDefinitions]);
 
   const names = useMemo(() => new Map(definitions.map((d) => [d.wfDefinitionId, d.name] as const)), [definitions]);
   const options = useMemo(
     () => workflowsWithoutBudget(definitions, overview ? [overview.global, ...overview.workflows] : []),
     [definitions, overview],
   );
+  const pickerState = workflowPickerState(definitionsStatus, options.length);
+
+  if (accessError) {
+    return (
+      <div>
+        <PageHeader title="Plafonds et arrêt d’urgence" />
+        <AccessCheckFailed onRetry={retryAccess} />
+      </div>
+    );
+  }
 
   if (access === null) {
     return (
       <div>
-        <PageHeader title="Plafonds et arrêt d’urgence" icon="lock" />
+        <PageHeader title="Plafonds et arrêt d’urgence" />
         <TableSkeleton rows={4} columns={3} />
       </div>
     );
@@ -106,8 +135,8 @@ export function BudgetView() {
   if (!allowed || forbidden) {
     return (
       <div>
-        <PageHeader title="Plafonds et arrêt d’urgence" icon="lock" />
-        <div role="alert" className="wfp-denied">
+        <PageHeader title="Plafonds et arrêt d’urgence" />
+        <div role="alert" className="wfq-denied">
           <p>
             Accès refusé. Votre rôle ne donne pas accès à l’administration des workflows : les plafonds et l’arrêt
             d’urgence des agents lui sont réservés.
@@ -172,8 +201,8 @@ export function BudgetView() {
   const rowActions = (row: WfBudgetDto, title: string) => (
     <>
       <Button onClick={() => setEditTarget(editTargetFromRow(row, title))}>Modifier le plafond</Button>
-      <div className="wfp-danger-zone">
-        <span className="wfp-danger-label">Zone sensible</span>
+      <div className="wfq-danger-zone">
+        <span className="wfq-danger-label">Zone sensible</span>
         {row.emergencyStop ? (
           <Button onClick={() => openStop({ definitionId: row.definitionId, name: row.definitionId === null ? null : (names.get(row.definitionId) ?? null), active: false })}>
             Lever l’arrêt d’urgence
@@ -188,10 +217,9 @@ export function BudgetView() {
   );
 
   return (
-    <div className="wfp-page wf-touch">
+    <div className="wfq-page wf-touch">
       <PageHeader
         title="Plafonds et arrêt d’urgence"
-        icon="lock"
         breadcrumb={[{ label: 'Administration des workflows', href: '/workflows/administration' }, { label: 'Plafonds et arrêt d’urgence' }]}
         actions={
           <Button onClick={() => void load()} loading={loading}>
@@ -200,10 +228,12 @@ export function BudgetView() {
         }
       />
 
-      <div role="status" aria-live="polite" className="wfp-live">
+      <div role="status" aria-live="polite" className="wfq-live">
         {notice && <Alert type="success" showIcon closable onClose={() => setNotice(null)} message={notice} />}
       </div>
-      {error && <Alert type="error" showIcon role="alert" message={error} className="wfp-gap" />}
+      {error && (
+        <LoadFailure variant={loadFailureVariant(overview !== null)} title={error} onRetry={load} />
+      )}
 
       {loading && !overview ? (
         <TableSkeleton rows={4} columns={3} />
@@ -212,27 +242,28 @@ export function BudgetView() {
           <>
             <StatusBanner status={status} overview={overview} />
 
-            <section className="wfp-section" aria-labelledby="wfp-global-title">
-              <h2 id="wfp-global-title" className="wfp-h2">
+            <section className="wfq-section" aria-labelledby="wfq-global-title">
+              <h2 id="wfq-global-title" className="wfq-h2">
                 Plafond global
               </h2>
               <p className="wf-muted">S’applique à l’ensemble des agents, en plus des plafonds par workflow.</p>
               <ConsumptionCard
                 budget={overview.global}
                 title="Plafond global"
-                headingId="wfp-card-global"
+                headingId="wfq-card-global"
                 actions={rowActions(overview.global, 'Plafond global')}
+                explainTokens
               />
             </section>
 
-            <section className="wfp-section" aria-labelledby="wfp-wf-title">
-              <h2 id="wfp-wf-title" className="wfp-h2">
+            <section className="wfq-section" aria-labelledby="wfq-wf-title">
+              <h2 id="wfq-wf-title" className="wfq-h2">
                 Plafonds par workflow
               </h2>
               {overview.workflows.length === 0 ? (
                 <p className="wf-muted">Aucun plafond par workflow n’est défini : seul le plafond global s’applique.</p>
               ) : (
-                <div className="wfp-grid">
+                <div className="wfq-grid">
                   {overview.workflows.map((row) => {
                     const title = workflowDisplayName(row.definitionId, names);
                     return (
@@ -240,7 +271,7 @@ export function BudgetView() {
                         key={row.wfBudgetId}
                         budget={row}
                         title={title}
-                        headingId={`wfp-card-${row.wfBudgetId}`}
+                        headingId={`wfq-card-${row.wfBudgetId}`}
                         actions={rowActions(row, title)}
                       />
                     );
@@ -248,22 +279,31 @@ export function BudgetView() {
                 </div>
               )}
 
-              <div className="wfp-new">
-                <h3 className="wfp-h3">Définir un plafond pour un workflow</h3>
-                <div className="wfp-new-row">
-                  <div className="wfp-field">
-                    <label htmlFor="wfp-new-wf">Workflow</label>
-                    <Select
-                      id="wfp-new-wf"
-                      value={newWorkflow}
-                      onChange={setNewWorkflow}
-                      options={options}
-                      showSearch
-                      optionFilterProp="label"
-                      placeholder={options.length === 0 ? 'Aucun workflow disponible' : 'Choisir un workflow'}
-                      disabled={options.length === 0}
-                      notFoundContent="Aucun workflow"
-                    />
+              <div className="wfq-new">
+                <h3 className="wfq-h3">Définir un plafond pour un workflow</h3>
+                <div className="wfq-new-row">
+                  <div className="wfq-field">
+                    <label htmlFor="wfq-new-wf">Workflow</label>
+                    {pickerState === 'failed' ? (
+                      <LoadFailure
+                        variant="inline"
+                        title="La liste des workflows n’a pas pu être chargée."
+                        onRetry={loadDefinitions}
+                      />
+                    ) : (
+                      <Select
+                        id="wfq-new-wf"
+                        value={newWorkflow}
+                        onChange={setNewWorkflow}
+                        options={options}
+                        showSearch
+                        optionFilterProp="label"
+                        loading={pickerState === 'loading'}
+                        placeholder={workflowPickerPlaceholder(pickerState)}
+                        disabled={pickerState !== 'ready'}
+                        notFoundContent="Aucun workflow"
+                      />
+                    )}
                   </div>
                   <Button type="primary" disabled={newWorkflow === undefined} onClick={startNewCap}>
                     Définir un plafond
@@ -272,19 +312,19 @@ export function BudgetView() {
               </div>
             </section>
 
-            <p className="wfp-note">
+            <p className="wfq-note">
               Le seuil d’alerte est indicatif : il colore et décrit la consommation à l’écran, mais aucune alerte n’est
-              encore émise lorsqu’il est atteint (limite connue, docs/workflow-agents.md, section 12).
+              encore émise lorsqu’il est atteint.
             </p>
           </>
         )
       )}
 
-      <footer className="wfp-footer">
+      <footer className="wfq-footer">
         <p>
-          Les appels au modèle consommés sont comptés en temps réel. Le tarif par 1 000 jetons est configuré côté
-          serveur (variables d’environnement) et n’est pas modifiable ici ; voir la procédure d’exploitation
-          docs/workflow-deploiement.md.
+          Les appels au modèle consommés sont comptés en temps réel. Le tarif par 1 000 jetons est fixé par
+          l’exploitation et n’est pas modifiable ici : contactez l’exploitation pour le faire évoluer.
+          {!overview && <> {TOKEN_HELP}</>}
         </p>
       </footer>
 

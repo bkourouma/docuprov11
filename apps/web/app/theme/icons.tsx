@@ -13,11 +13,20 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Ban,
   BarChart3,
   Bell,
+  Bot,
   Calendar,
   Check,
   CheckCircle2,
+  CheckSquare,
+  Ellipsis,
+  FileEdit,
+  GitBranch,
+  ListChecks,
+  UserCheck,
+  Wand2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -130,6 +139,8 @@ export const icons = {
   command: CommandIcon,
   collapse: PanelLeftClose,
   expand: PanelLeftOpen,
+  more: Ellipsis, // « Plus d'actions » (menu de ligne)
+  disable: Ban, // désactiver (cercle barré)
 
   // États / statuts
   validated: CheckCircle2,
@@ -138,6 +149,15 @@ export const icons = {
   alert: CircleAlert,
   spinner: Loader2,
   sparkle: Sparkles,
+
+  // Types d'étape d'un workflow (mêmes glyphes que `step-visuals.tsx`)
+  stepForm: FileEdit,
+  stepGeneration: Wand2,
+  stepChecklist: ListChecks,
+  stepAssignment: UserCheck,
+  stepValidation: CheckSquare,
+  stepDecision: GitBranch,
+  stepAgent: Bot,
 
   // Visionneuse PDF
   zoomIn: ZoomIn,

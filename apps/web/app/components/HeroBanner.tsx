@@ -16,6 +16,10 @@ export function HeroBanner({
   actions,
 }: {
   title: string;
+  /**
+   * @deprecated Sous-titre gris : le registre n'en met pas sous un titre (règle du titre seul).
+   * Toujours rendu pour ne pas casser les écrans qui le passent ; ne plus l'utiliser.
+   */
   description?: ReactNode;
   actions?: ReactNode;
 }) {

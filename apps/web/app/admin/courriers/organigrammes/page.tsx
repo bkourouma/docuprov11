@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Input, Popconfirm, Table, TreeSelect } from 'antd';
+import { Button, Input, Table, TreeSelect } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableLocation, EditableText, type TreeOption } from '../../../components/editable';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { useConfirm, useNotify } from '../../../components/feedback';
 import { TableSkeleton } from '../../../components/skeletons';
 import { icons } from '../../../theme/icons';
 import { colors } from '../../../theme/tokens';
@@ -16,6 +18,7 @@ import {
   updateOrganigramme,
   type OrganigrammeNode,
 } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
 
 /** Construit les options TreeSelect depuis la liste plate (parentId). */
 function buildTree(rows: OrganigrammeNode[]): TreeOption[] {
@@ -60,7 +63,8 @@ function DepthGuides({ depth }: { depth: number }) {
 }
 
 export default function OrganigrammesPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const [rows, setRows] = useState<OrganigrammeNode[]>([]);
   const [label, setLabel] = useState('');
   const [parentId, setParentId] = useState<number | null>(null);
@@ -72,19 +76,22 @@ export default function OrganigrammesPage() {
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel par RefLayout, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await listOrganigramme());
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
       setFirstLoad(false);
     }
-  }, [message]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
@@ -109,10 +116,10 @@ export default function OrganigrammesPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success('Nœud créé');
+      notify.success('Nœud créé');
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible');
     } finally {
       setBusy(false);
     }
@@ -122,9 +129,9 @@ export default function OrganigrammesPage() {
     try {
       await updateOrganigramme(id, next);
       await load();
-      message.success('Modifié');
+      notify.success('Modifié');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, 'Modification impossible');
       await load();
     }
   };
@@ -133,22 +140,27 @@ export default function OrganigrammesPage() {
     try {
       await reparentOrganigramme(id, next);
       await load();
-      message.success('Nœud déplacé');
+      notify.success('Nœud déplacé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Déplacement impossible');
+      notify.error(e, 'Déplacement impossible');
       await load();
     }
   };
 
-  const remove = async (id: number) => {
-    try {
-      await deleteOrganigramme(id);
-      await load();
-      message.success('Nœud et son sous-arbre désactivés');
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
-    }
-  };
+  // La désactivation ne se défait pas depuis l'écran : confirmation au verbe de l'action ; en cas
+  // d'échec la modale reste ouverte et le dit (voir useConfirm).
+  const remove = (r: OrganigrammeNode) =>
+    confirm({
+      title: 'Désactiver ce nœud ?',
+      content:
+        'Le nœud et tout son sous-arbre seront désactivés ; les courriers existants conservent leur rattachement.',
+      kind: 'deactivate',
+      onOk: async () => {
+        await deleteOrganigramme(r.organigrammeId);
+        await load();
+        notify.success('Nœud et son sous-arbre désactivés');
+      },
+    });
 
   const columns: TableColumnsType<OrganigrammeNode> = [
     {
@@ -194,23 +206,14 @@ export default function OrganigrammesPage() {
       // consultation : la cellule d'action rend son padding vertical au bouton.
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) => (
-        <Popconfirm
-          title="Désactiver ce nœud ?"
-          description="Le nœud et tout son sous-arbre seront désactivés ; les courriers existants conservent leur rattachement."
-          okText="Désactiver"
-          cancelText="Annuler"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => void remove(r.organigrammeId)}
-        >
-          <Button
-            type="text"
-            danger
-            size="small"
-            aria-label={`Désactiver le nœud ${r.label}`}
-            style={{ height: 40, minWidth: 40 }}
-            icon={<icons.delete size={16} />}
-          />
-        </Popconfirm>
+        <Button
+          type="text"
+          danger
+          aria-label={`Désactiver le nœud ${r.label}`}
+          style={{ height: 40, minWidth: 40 }}
+          icon={<icons.delete size={16} />}
+          onClick={() => remove(r)}
+        />
       ),
     },
   ];
@@ -218,6 +221,7 @@ export default function OrganigrammesPage() {
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={forbidden}
       onRetry={load}
       icon="organigramme"
       title="Organigrammes"
@@ -229,26 +233,48 @@ export default function OrganigrammesPage() {
         firstLoad && loading ? (
           <TableSkeleton rows={6} columns={3} />
         ) : (
-          <Table<OrganigrammeNode>
-            rowKey="organigrammeId"
-            dataSource={rows}
-            columns={columns}
-            loading={loading}
-            size="middle"
-            scroll={{ x: 'max-content' }}
-            rowClassName={(r) => (r.organigrammeId === highlightId ? 'da-row-flash' : '')}
-            // Sélection purement visuelle : dans une longue liste à plat, elle sert de repère
-            // le temps de suivre une branche du regard (aucune incidence métier).
-            onRow={(r) => ({
-              onClick: () => setSelectedId(r.organigrammeId),
-              'aria-selected': r.organigrammeId === selectedId,
-              style:
-                r.organigrammeId === selectedId
-                  ? { background: `var(--ant-color-primary-bg, ${colors.primarySoft})` }
-                  : undefined,
-            })}
-            pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `${t} nœud(s)` }}
-          />
+          <>
+            {/* Relecture manquée alors que des lignes sont déjà affichées : elles peuvent être périmées. */}
+            {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+            <Table<OrganigrammeNode>
+              rowKey="organigrammeId"
+              dataSource={rows}
+              columns={columns}
+              loading={loading}
+              size="middle"
+              scroll={{ x: 'max-content' }}
+              // Sélection purement visuelle : dans une longue liste à plat, elle sert de repère
+              // le temps de suivre une branche du regard (aucune incidence métier). Le fond vient
+              // de la classe AntD de ligne sélectionnée (jeton de thème), pas d'un style en ligne.
+              rowClassName={(r) =>
+                [
+                  r.organigrammeId === highlightId ? 'da-row-flash' : '',
+                  r.organigrammeId === selectedId ? 'ant-table-row-selected' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              }
+              // Ligne atteignable au clavier (Tab, puis Entrée ou Espace) ; on ignore les touches
+              // venues des champs éditables qu'elle contient.
+              onRow={(r) => ({
+                tabIndex: 0,
+                onClick: () => setSelectedId(r.organigrammeId),
+                onKeyDown: (e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedId(r.organigrammeId);
+                  }
+                },
+                'aria-selected': r.organigrammeId === selectedId,
+              })}
+              pagination={{
+                pageSize: 20,
+                showSizeChanger: true,
+                showTotal: (t) => `${t} ${t > 1 ? 'nœuds' : 'nœud'}`,
+              }}
+            />
+          </>
         )
       }
       renderForm={(close) => (

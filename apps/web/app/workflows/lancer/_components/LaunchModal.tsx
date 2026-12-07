@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Input, Modal, Select } from 'antd';
+import { Alert, App, Button, Collapse, Input, Modal, Select } from 'antd';
 import { useRouter } from 'next/navigation';
 import { WF_SUBJECT_TYPES, type WfDefinitionDto } from '@archivage/types';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../../lib/workflows-api';
@@ -45,6 +45,8 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
   const [errors, setErrors] = useState<LaunchFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // « Options avancées » : fermé par défaut, s'ouvre pour montrer une erreur qui concerne un de ses champs.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const inFlight = useRef(false); // double clic : le drapeau est posé avant le prochain rendu
 
   const open = definition !== null;
@@ -59,6 +61,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
     setIdempotencyKey(newIdempotencyKey());
     setErrors({});
     setServerError(null);
+    setAdvancedOpen(false);
   }, [defId]);
 
   async function submit() {
@@ -66,6 +69,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
     const v = validateLaunchForm({ contextText, subjectType, subjectId, idempotencyKey });
     setErrors(v.errors);
     setServerError(null);
+    if (v.errors.context || v.errors.idempotencyKey) setAdvancedOpen(true);
     if (!v.valid || !v.payload) return;
 
     inFlight.current = true;
@@ -84,6 +88,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
       // On garde `busy` jusqu'à la navigation : pas de second lancement possible entre-temps.
     } catch (e) {
       setServerError(launchErrorMessage(e));
+      if (e instanceof WorkflowApiError && e.code === 'IDEMPOTENCY_CONFLICT') setAdvancedOpen(true);
       inFlight.current = false;
       setBusy(false);
     }
@@ -97,7 +102,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
         if (!busy) onClose();
       }}
       maskClosable={false}
-      destroyOnClose
+      destroyOnHidden
       width={620}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={busy}>
@@ -109,32 +114,6 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
       ]}
     >
       <div className="wfi-form">
-        <div className="wf-field" style={{ minWidth: 0 }}>
-          <label htmlFor="wfi-context">Données de lancement (JSON, facultatif)</label>
-          <div className="wfi-mono">
-            <Input.TextArea
-              id="wfi-context"
-              value={contextText}
-              onChange={(e) => setContextText(e.target.value)}
-              rows={5}
-              placeholder={LAUNCH_CONTEXT_EXAMPLE}
-              spellCheck={false}
-              status={errors.context ? 'error' : undefined}
-              aria-invalid={Boolean(errors.context)}
-              aria-describedby={errors.context ? 'wfi-context-err wfi-context-hint' : 'wfi-context-hint'}
-              disabled={busy}
-            />
-          </div>
-          <p id="wfi-context-hint" className="wfi-hint">
-            Un objet JSON de 256 Kio au plus, par exemple {'{"priorite": "haute"}'}. Laissez vide s’il n’y a rien à transmettre.
-          </p>
-          {errors.context && (
-            <p id="wfi-context-err" className="wfi-error" role="alert">
-              {errors.context}
-            </p>
-          )}
-        </div>
-
         <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <legend className="wf-field" style={{ padding: 0 }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ant-color-text-secondary)' }}>
@@ -171,33 +150,75 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
           )}
         </fieldset>
 
-        <div className="wf-field" style={{ minWidth: 0 }}>
-          <label htmlFor="wfi-key">Clé d’idempotence</label>
-          <div className="wfi-key-row">
-            <Input
-              id="wfi-key"
-              value={idempotencyKey}
-              onChange={(e) => setIdempotencyKey(e.target.value)}
-              maxLength={IDEMPOTENCY_KEY_MAX + 20 /* laisse la validation signaler le dépassement */}
-              status={errors.idempotencyKey ? 'error' : undefined}
-              aria-invalid={Boolean(errors.idempotencyKey)}
-              aria-describedby={errors.idempotencyKey ? 'wfi-key-err wfi-key-hint' : 'wfi-key-hint'}
-              disabled={busy}
-            />
-            <Button onClick={() => setIdempotencyKey(newIdempotencyKey())} disabled={busy}>
-              Régénérer
-            </Button>
-          </div>
-          <p id="wfi-key-hint" className="wfi-hint">
-            Rejouer la même clé ne crée pas de doublon : si une instance existe déjà pour cette clé, elle vous est
-            simplement montrée. 1 à 200 caractères.
-          </p>
-          {errors.idempotencyKey && (
-            <p id="wfi-key-err" className="wfi-error" role="alert">
-              {errors.idempotencyKey}
-            </p>
-          )}
-        </div>
+        <Collapse
+          size="small"
+          activeKey={advancedOpen ? ['advanced'] : []}
+          onChange={(keys) => setAdvancedOpen((Array.isArray(keys) ? keys : [keys]).length > 0)}
+          items={[
+            {
+              key: 'advanced',
+              label: 'Options avancées',
+              forceRender: true,
+              children: (
+                <div className="wfi-form">
+                  <div className="wf-field" style={{ minWidth: 0 }}>
+                    <label htmlFor="wfi-context">Données de lancement (JSON, facultatif)</label>
+                    <div className="wfi-mono">
+                      <Input.TextArea
+                        id="wfi-context"
+                        value={contextText}
+                        onChange={(e) => setContextText(e.target.value)}
+                        rows={5}
+                        placeholder={LAUNCH_CONTEXT_EXAMPLE}
+                        spellCheck={false}
+                        status={errors.context ? 'error' : undefined}
+                        aria-invalid={Boolean(errors.context)}
+                        aria-describedby={errors.context ? 'wfi-context-err wfi-context-hint' : 'wfi-context-hint'}
+                        disabled={busy}
+                      />
+                    </div>
+                    <p id="wfi-context-hint" className="wfi-hint">
+                      Un objet JSON de 256 Kio au plus, par exemple {'{"priorite": "haute"}'}. Laissez vide s’il n’y a rien à transmettre.
+                    </p>
+                    {errors.context && (
+                      <p id="wfi-context-err" className="wfi-error" role="alert">
+                        {errors.context}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="wf-field" style={{ minWidth: 0 }}>
+                    <label htmlFor="wfi-key">Clé d’idempotence</label>
+                    <div className="wfi-key-row">
+                      <Input
+                        id="wfi-key"
+                        value={idempotencyKey}
+                        onChange={(e) => setIdempotencyKey(e.target.value)}
+                        maxLength={IDEMPOTENCY_KEY_MAX + 20 /* laisse la validation signaler le dépassement */}
+                        status={errors.idempotencyKey ? 'error' : undefined}
+                        aria-invalid={Boolean(errors.idempotencyKey)}
+                        aria-describedby={errors.idempotencyKey ? 'wfi-key-err wfi-key-hint' : 'wfi-key-hint'}
+                        disabled={busy}
+                      />
+                      <Button onClick={() => setIdempotencyKey(newIdempotencyKey())} disabled={busy}>
+                        Régénérer
+                      </Button>
+                    </div>
+                    <p id="wfi-key-hint" className="wfi-hint">
+                      Rejouer la même clé ne crée pas de doublon : si une instance existe déjà pour cette clé, elle vous est
+                      simplement montrée. 1 à 200 caractères.
+                    </p>
+                    {errors.idempotencyKey && (
+                      <p id="wfi-key-err" className="wfi-error" role="alert">
+                        {errors.idempotencyKey}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ),
+            },
+          ]}
+        />
 
         <div aria-live="polite">{serverError && <Alert type="error" showIcon message={serverError} />}</div>
       </div>

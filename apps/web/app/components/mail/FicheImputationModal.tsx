@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { App, Button, Modal, Space } from 'antd';
 import { EmptyState } from '../EmptyState';
 import { PdfViewer } from '../viewer/PdfViewer';
+import { errorMessage } from '../../lib/api';
 import { downloadFicheImputation, ficheImputationPdfUrl } from '../../lib/courriers';
 import { space } from '../../theme/tokens';
 
@@ -41,7 +42,7 @@ export function FicheImputationModal({
         created = u;
         setUrl(u);
       } catch (e) {
-        if (!cancelled) message.error(e instanceof Error ? e.message : 'Fiche indisponible');
+        if (!cancelled) message.error(errorMessage(e, 'Fiche indisponible.'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -75,7 +76,7 @@ export function FicheImputationModal({
       await downloadFicheImputation(mailId);
       message.success('Fiche téléchargée (DOCX).');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Téléchargement impossible');
+      message.error(errorMessage(e, 'Téléchargement impossible.'));
     } finally {
       setBusy(false);
     }

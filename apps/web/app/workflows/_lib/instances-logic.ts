@@ -15,9 +15,22 @@ import {
 // Acteurs
 // ---------------------------------------------------------------------------
 
-/** QUI : « Système », « Utilisateur n° 12 », « Agent ». Un type d'acteur inconnu reste lisible. */
-export function actorLabel(kind: number, userGroupId: number | null | undefined): string {
-  if (kind === 1) return typeof userGroupId === 'number' ? `Utilisateur n° ${userGroupId}` : 'Utilisateur';
+/** Texte affiché à la place du numéro quand l'utilisateur est la personne connectée. */
+export const SELF_LABEL = 'Vous';
+
+/** « Utilisateur n° 12 », ou « Vous » quand le numéro est celui de la personne connectée (`selfUserGroupId`). */
+export function userLabel(userGroupId: number, selfUserGroupId?: number | null): string {
+  return typeof selfUserGroupId === 'number' && userGroupId === selfUserGroupId ? SELF_LABEL : `Utilisateur n° ${userGroupId}`;
+}
+
+/** Le libellé dans le fil d'une phrase (« Validé par vous ») : « Vous » seul prend une minuscule, le reste est inchangé. */
+export function inSentence(label: string): string {
+  return label === SELF_LABEL ? SELF_LABEL.toLowerCase() : label;
+}
+
+/** QUI : « Système », « Utilisateur n° 12 », « Vous », « Agent ». Un type d'acteur inconnu reste lisible. */
+export function actorLabel(kind: number, userGroupId: number | null | undefined, selfUserGroupId?: number | null): string {
+  if (kind === 1) return typeof userGroupId === 'number' ? userLabel(userGroupId, selfUserGroupId) : 'Utilisateur';
   if (kind === 0 || kind === 2) return WF_ACTOR_KIND_LABELS[kind];
   return 'Acteur inconnu';
 }
@@ -102,12 +115,15 @@ function fallbackWhat(eventType: string): string {
 }
 
 /** QUI + QUOI + teinte + famille d'un événement du journal. */
-export function describeEvent(event: Pick<WfEventLogDto, 'eventType' | 'actorKind' | 'actorUserGroupId'>): EventDescription {
+export function describeEvent(
+  event: Pick<WfEventLogDto, 'eventType' | 'actorKind' | 'actorUserGroupId'>,
+  selfUserGroupId?: number | null,
+): EventDescription {
   const known = EVENT_SPECS[event.eventType];
   // Un événement d'agent reste visuellement « agent » même pour un type inconnu.
   const fallbackTone: EventTone = event.actorKind === 2 ? 'agent' : 'info';
   return {
-    who: actorLabel(event.actorKind, event.actorUserGroupId),
+    who: actorLabel(event.actorKind, event.actorUserGroupId, selfUserGroupId),
     what: known ? known.what : fallbackWhat(event.eventType),
     tone: known ? known.tone : fallbackTone,
     family: known ? known.family : 'autre',
@@ -233,8 +249,8 @@ export interface TaskAssignee {
 }
 
 /** Bénéficiaire d'une tâche : « Utilisateur n° 3 », « Groupe n° 2 », « Rôle n° 5 » (pas d'annuaire ici). */
-export function assigneeLabel(task: TaskAssignee): string {
-  if (typeof task.assigneeUserGroupId === 'number') return `Utilisateur n° ${task.assigneeUserGroupId}`;
+export function assigneeLabel(task: TaskAssignee, selfUserGroupId?: number | null): string {
+  if (typeof task.assigneeUserGroupId === 'number') return userLabel(task.assigneeUserGroupId, selfUserGroupId);
   if (typeof task.assigneeGroupId === 'number') return `Groupe n° ${task.assigneeGroupId}`;
   if (typeof task.assigneeRoleId === 'number') return `Rôle n° ${task.assigneeRoleId}`;
   return 'Non assignée';

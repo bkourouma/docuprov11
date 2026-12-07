@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -34,6 +34,8 @@ import {
   type GedConnectorTypeInfo,
   type GedConnectorView,
 } from '../../lib/connecteurs';
+import { LookupRetry } from './LookupRetry';
+import { useDocuproDossiers, useDocuproGroups, type GroupOptions } from './useDocuproGroups';
 import { WhatsappFormSection } from './WhatsappFormSection';
 import {
   buildWhatsappPayload,
@@ -57,6 +59,68 @@ const ALL_MODES = [
   GedSourceMode.IndexationEnPlace,
   GedSourceMode.Synchro,
 ] as const;
+
+/**
+ * Marque de champ du registre : astérisque à l'encre secondaire (jamais en rouge, ce n'est pas un
+ * problème) pour un champ obligatoire, « (facultatif) » pour les autres. Un libellé vide (simple
+ * espace réservé à l'alignement d'une rangée) n'est pas marqué.
+ */
+const requiredMark = (label: ReactNode, info: { required: boolean }): ReactNode => {
+  if (typeof label === 'string' && label.trim() === '') return label;
+  return (
+    <>
+      {label}
+      <span aria-hidden={info.required || undefined} style={markStyle}>
+        {info.required ? '*' : '(facultatif)'}
+      </span>
+    </>
+  );
+};
+const markStyle = { marginLeft: spacing.xs, color: 'var(--ant-color-text-secondary)' } as const;
+
+/**
+ * Groupes de repli : liste à libellés (recherche) quand le référentiel est chargé, sinon saisie des
+ * numéros en repli. La valeur du formulaire reste le texte « 3, 7 » attendu par `lib/connecteurs`.
+ */
+function FallbackGroupsInput({
+  id,
+  value,
+  onChange,
+  groups,
+}: {
+  id?: string;
+  value?: string;
+  onChange?: (v: string) => void;
+  groups: GroupOptions;
+}) {
+  if (!groups.loaded) {
+    return (
+      <Input
+        id={id}
+        value={value}
+        onChange={(e) => onChange?.(e.target.value)}
+        placeholder="ex. 3, 7"
+      />
+    );
+  }
+  const ids = (value ?? '')
+    .split(/[\s,;]+/)
+    .filter(Boolean)
+    .map(Number)
+    .filter((n) => Number.isSafeInteger(n) && n > 0);
+  return (
+    <Select
+      id={id}
+      mode="multiple"
+      showSearch
+      optionFilterProp="label"
+      placeholder="Choisir des groupes"
+      value={ids}
+      options={groups.options}
+      onChange={(v: number[]) => onChange?.(v.join(', '))}
+    />
+  );
+}
 
 /** Un champ du registre rendu selon son `kind`. Les mots de passe ne sont jamais pré-remplis. */
 function DynamicField({
@@ -143,7 +207,10 @@ export function ConnectorFormModal({
   const intervalKind = Form.useWatch('intervalKind', form);
   const mode = Form.useWatch('mode', form) as GedSourceMode | undefined;
   const replaceWaSecrets = Form.useWatch(['whatsapp', 'replaceSecrets'], form) === true;
+  const targetDossierId = Form.useWatch('targetDossierId', form) as number | null | undefined;
   const isWa = isWhatsappType(typeId);
+  const groups = useDocuproGroups(open);
+  const dossiers = useDocuproDossiers(open);
   const editing = !!connector;
   const Add = icons.add;
   const Remove = icons.delete;
@@ -289,10 +356,10 @@ export function ConnectorFormModal({
         onClose();
       }}
       onOk={() => form.submit()}
-      destroyOnClose
+      destroyOnHidden
       forceRender
     >
-      <Form form={form} layout="vertical" onFinish={submit} requiredMark="optional">
+      <Form form={form} layout="vertical" onFinish={submit} requiredMark={requiredMark}>
         <Form.Item
           name="label"
           label="Libellé"
@@ -448,10 +515,40 @@ export function ConnectorFormModal({
         )}
         <Form.Item
           name="targetDossierId"
-          label="Dossier de destination (identifiant)"
-          extra="Facultatif. Laissez vide pour utiliser le rangement par défaut."
+          label="Dossier de destination"
+          extra={
+            dossiers.failed ? (
+              <LookupRetry subject="La liste des dossiers" onRetry={dossiers.reload} />
+            ) : dossiers.loaded ? (
+              'Laissez vide pour utiliser le rangement par défaut.'
+            ) : (
+              'Laissez vide pour utiliser le rangement par défaut. Le numéro d’un dossier figure dans l’écran Dossiers, rubrique Paramétrage Archives.'
+            )
+          }
         >
-          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+          {dossiers.loaded ? (
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Choisir un dossier"
+              options={
+                targetDossierId && !dossiers.options.some((o) => o.value === targetDossierId)
+                  ? [
+                      { value: targetDossierId, label: `Dossier n° ${targetDossierId}` },
+                      ...dossiers.options,
+                    ]
+                  : dossiers.options
+              }
+            />
+          ) : (
+            <InputNumber
+              min={1}
+              precision={0}
+              style={{ width: '100%' }}
+              placeholder="Numéro du dossier"
+            />
+          )}
         </Form.Item>
 
         {!isWa && (
@@ -466,8 +563,12 @@ export function ConnectorFormModal({
               style={{ marginBottom: spacing.lg }}
             />
             <Typography.Text strong id="principal-map-label">
-              Correspondance « principal de la source → groupe DocuPro »
+              Correspondance « adresse ou compte de la source → groupe DocuPro »
             </Typography.Text>
+            <Typography.Paragraph type="secondary" style={{ margin: `${spacing.xs}px 0 0` }}>
+              Pour chaque adresse ou compte de la source (son « principal »), choisissez le groupe
+              DocuPro qui pourra consulter les documents importés.
+            </Typography.Paragraph>
             <Form.List name="principalMap">
               {(fields, { add, remove }) => (
                 <div
@@ -475,7 +576,7 @@ export function ConnectorFormModal({
                   aria-labelledby="principal-map-label"
                   style={{ marginTop: spacing.sm }}
                 >
-                  {fields.map((field) => (
+                  {fields.map((field, index) => (
                     <div
                       key={field.key}
                       style={{
@@ -487,37 +588,65 @@ export function ConnectorFormModal({
                     >
                       <Form.Item
                         name={[field.name, 'principal']}
-                        rules={[{ required: true, whitespace: true, message: 'Principal requis' }]}
+                        label={index === 0 ? 'Adresse ou compte de la source (principal)' : undefined}
+                        rules={[
+                          {
+                            required: true,
+                            whitespace: true,
+                            message: 'Renseignez l’adresse ou le compte de la source',
+                          },
+                        ]}
                         style={{ flex: '2 1 200px', marginBottom: spacing.sm }}
                       >
                         <Input
-                          aria-label="Principal de la source"
-                          placeholder="Principal de la source (ex. compta@exemple.fr)"
+                          aria-label={`Adresse ou compte de la source ${index + 1}`}
+                          placeholder="ex. compta@exemple.fr"
                           maxLength={300}
                         />
                       </Form.Item>
                       <Form.Item
                         name={[field.name, 'userGroupId']}
-                        rules={[{ required: true, message: 'Groupe requis' }]}
+                        label={index === 0 ? 'Groupe DocuPro' : undefined}
+                        rules={[{ required: true, message: 'Choisissez un groupe' }]}
                         style={{ flex: '1 1 140px', marginBottom: spacing.sm }}
                       >
-                        <InputNumber
-                          aria-label="Identifiant du groupe DocuPro"
-                          placeholder="Identifiant du groupe"
-                          min={1}
-                          precision={0}
-                          style={{ width: '100%' }}
+                        {groups.loaded ? (
+                          <Select
+                            showSearch
+                            optionFilterProp="label"
+                            aria-label={`Groupe DocuPro de la correspondance ${index + 1}`}
+                            placeholder="Choisir un groupe"
+                            options={groups.options}
+                          />
+                        ) : (
+                          <InputNumber
+                            aria-label={`Identifiant du groupe DocuPro de la correspondance ${index + 1}`}
+                            placeholder="Numéro du groupe"
+                            min={1}
+                            precision={0}
+                            style={{ width: '100%' }}
+                          />
+                        )}
+                      </Form.Item>
+                      <Form.Item
+                        label={index === 0 ? ' ' : undefined}
+                        style={{ marginBottom: spacing.sm }}
+                      >
+                        <Button
+                          type="text"
+                          danger
+                          aria-label="Supprimer cette correspondance"
+                          icon={<Remove size={iconDefaults.size} />}
+                          onClick={() => remove(field.name)}
                         />
                       </Form.Item>
-                      <Button
-                        type="text"
-                        danger
-                        aria-label="Supprimer cette correspondance"
-                        icon={<Remove size={iconDefaults.size} />}
-                        onClick={() => remove(field.name)}
-                      />
                     </div>
                   ))}
+                  {groups.failed && (
+                    <div style={{ marginBottom: spacing.sm }}>
+                      <LookupRetry subject="La liste des groupes" onRetry={groups.reload} />
+                    </div>
+                  )}
                   <Button
                     type="dashed"
                     icon={<Add size={iconDefaults.size} />}
@@ -530,20 +659,28 @@ export function ConnectorFormModal({
             </Form.List>
             <Form.Item
               name="fallbackGroups"
-              label="Groupes de repli (identifiants, séparés par des virgules)"
+              label="Groupes de repli"
               style={{ marginTop: spacing.lg }}
-              extra="Vide : votre propre groupe sera utilisé."
+              extra={
+                groups.failed ? (
+                  <LookupRetry subject="La liste des groupes" onRetry={groups.reload} />
+                ) : groups.loaded ? (
+                  'Groupes qui voient un document sans correspondance. Vide : votre propre groupe sera utilisé.'
+                ) : (
+                  'Numéros de groupes séparés par des virgules. Vide : votre propre groupe sera utilisé.'
+                )
+              }
               rules={[
                 {
                   validator: async (_, value: string | undefined) => {
                     if (hasInvalidIds(value)) {
-                      throw new Error('Saisissez uniquement des identifiants numériques positifs');
+                      throw new Error('Saisissez uniquement des numéros de groupe positifs, séparés par des virgules');
                     }
                   },
                 },
               ]}
             >
-              <Input placeholder="ex. 3, 7" />
+              <FallbackGroupsInput groups={groups} />
             </Form.Item>
           </>
         )}

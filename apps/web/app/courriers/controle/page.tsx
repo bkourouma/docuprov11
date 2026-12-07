@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback } from 'react';
-import { useRouter } from 'next/navigation';
 import { PageHeader } from '../../components/PageHeader';
 import { MailWorklist } from '../../components/mail/MailWorklist';
 import { listControle } from '../../lib/courriers';
@@ -17,8 +16,6 @@ import { listControle } from '../../lib/courriers';
  * les onglets Courrier/Imputations.
  */
 export default function ControlePage() {
-  const router = useRouter();
-
   const load = useCallback(
     (page: number, pageSize: number) => listControle({ page, pageSize }),
     [],
@@ -26,10 +23,10 @@ export default function ControlePage() {
 
   return (
     <div>
-      <PageHeader icon="mail" title="Courriers arrivés" />
+      <PageHeader title="Courriers arrivés" />
       <MailWorklist
         load={load}
-        onOpen={(m) => router.push(`/courriers/controle/${m.mailId}`)}
+        getHref={(m) => `/courriers/controle/${m.mailId}`}
         emptyTitle="Aucun courrier à contrôler"
         // Statut constant dans la file (tout y est en attente de validation) ;
         // l'échéance reste visible pour donner le repère d'urgence dès la liste.

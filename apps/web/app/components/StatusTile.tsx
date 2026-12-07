@@ -31,6 +31,8 @@ export function StatusTile({
   icon,
   href,
   loading,
+  error,
+  onRetry,
 }: {
   tone: StatusTone;
   label: string;
@@ -40,6 +42,10 @@ export function StatusTile({
   icon?: IconName;
   href?: string;
   loading?: boolean;
+  /** La lecture a échoué : « Non chargé » à la place du chiffre (qui ne prend alors plus la teinte). */
+  error?: boolean;
+  /** Relance la lecture ; affiche « Réessayer » dans la tuile en échec. */
+  onRetry?: () => void | Promise<void>;
 }) {
   const color = TONE_COLOR[tone];
   return (
@@ -53,6 +59,8 @@ export function StatusTile({
       icon={icon}
       href={href}
       loading={loading}
+      error={error}
+      onRetry={onRetry}
     />
   );
 }

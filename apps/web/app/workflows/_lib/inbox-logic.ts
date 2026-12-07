@@ -261,7 +261,6 @@ export function entryAriaLabel(entry: WfInboxEntry, now: Date): string {
   const parts = [
     entry.item.title,
     `Workflow ${entry.definitionName}`,
-    `étape ${entry.task.stepKey}`,
     entry.item.kind === 1 ? 'Validation d’agent' : 'Tâche humaine',
     inboxStatusLabel(entry.item.status),
     `Priorité ${priorityLabel(entry.item.priority).toLowerCase()}`,

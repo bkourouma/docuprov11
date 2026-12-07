@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { WfEvalRunDto, WfEvalSetDto, WfGraph } from '@archivage/types';
 import {
   activeCaseCount,
+  baseReadOutcome,
   agentStepsOfDraftAgents,
   agentStepsOfGraph,
   caseErrorField,
@@ -258,4 +259,11 @@ test('RunsList : verdict, précision, détail par cas avec libellé, texte brut'
   assert.match(cards, /Détail par cas \(2\)/);
 
   assert.match(render(createElement(RunsList, { runs: [], caseLabels: labels, layout: 'table' })), /Aucune évaluation lancée/);
+});
+
+test('baseReadOutcome : « aucune étape agent » seulement quand toutes les lectures ont réussi', () => {
+  assert.equal(baseReadOutcome({ stepCount: 2, versionReadFailed: true, draftsReadFailed: true }), 'ready');
+  assert.equal(baseReadOutcome({ stepCount: 0, versionReadFailed: false, draftsReadFailed: false }), 'no-agent-step');
+  assert.equal(baseReadOutcome({ stepCount: 0, versionReadFailed: true, draftsReadFailed: false }), 'read-failed');
+  assert.equal(baseReadOutcome({ stepCount: 0, versionReadFailed: false, draftsReadFailed: true }), 'read-failed');
 });

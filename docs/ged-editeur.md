@@ -24,6 +24,15 @@ Principe : le serveur est l'autorité. Droits, taille, débit et structure du co
 
 Les tests sont dans les fichiers `*.spec.ts` de ces dossiers, ainsi que `apps/web/app/lib/editeur.test.ts`.
 
+### Deux sorties compilées pour `packages/editor`
+
+`pnpm --filter @archivage/editor build` produit deux sorties :
+
+- `dist/` en CommonJS (`tsconfig.json`), avec les déclarations de types. C'est la seule que Node charge : API, Jest, et l'entrée `@archivage/editor/server`.
+- `dist/esm/` en modules ES (`tsconfig.esm.json`), limitée à l'entrée isomorphe `index.ts` et à ce qu'elle importe. `package.json` l'expose sous la condition d'export `module`, lue par les empaqueteurs (webpack et Turbopack dans Next.js) et ignorée par Node.
+
+La seconde sortie existe parce que Tiptap et ProseMirror publient une copie CommonJS et une copie ES distinctes. Avec la seule sortie CommonJS, la page de l'éditeur chargeait les deux copies (celle du paquet, et celle que `apps/web` importe directement), et ProseMirror refusait de créer l'état : « Adding different instances of a keyed plugin (plugin$) ». Conséquences : ce que `apps/web` utilise du paquet doit passer par `index.ts`, seule entrée à disposer de la sortie ES ; rien de réservé à Node ne doit y entrer ; et après avoir récupéré ce changement, il faut recompiler le paquet, sans quoi `dist/esm/` manque et Next.js ne résout plus `@archivage/editor`.
+
 ## 2. Architecture temps réel
 
 - Le serveur temps réel est Hocuspocus 4.9 (`@hocuspocus/server` côté API, `@hocuspocus/provider` côté web). Il n'a pas de processus propre : il est greffé sur le serveur HTTP de Nest. `CollabServerService.onApplicationBootstrap` récupère ce serveur via `HttpAdapterHost` puis appelle `attach` (`collab-server.service.ts:300-321`). L'écouteur `upgrade` ne traite que le chemin exact `/api/collab` (`COLLAB_WS_PATH`, `collab.contracts.ts:11`). Les autres chemins reçoivent un 404 si ce service est le seul écouteur `upgrade` (`:526-531`).

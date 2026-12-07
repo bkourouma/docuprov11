@@ -8,6 +8,7 @@ import { EditableText } from '../editable';
 import { icons, type IconName } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 import { bulkMessage, type BulkCreateResult } from '../../lib/archives';
+import { isForbidden } from './forbidden';
 
 /**
  * Conséquence énoncée dans les confirmations (format « verbe + objet + conséquence ») : elle
@@ -104,13 +105,21 @@ export function BulkRefPage<T>({
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
+  // Premier chargement (et relance) : tant que la réponse n'est pas là, pas de « vide ».
+  const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    setDenied(false);
     try {
       setRows(await api.list());
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
+      setDenied(isForbidden(e));
       message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
     // `api` est un objet de module (une constante), son identité ne change pas d'un rendu à
     // l'autre : le citer en dépendance est exact et ne relance rien.
@@ -197,10 +206,10 @@ export function BulkRefPage<T>({
         >
           <Button
             type="text"
-            danger
             size="small"
+            className="da-ref-remove"
             aria-label={`Désactiver ${itemSingular}`}
-            icon={<icons.delete size={16} />}
+            icon={<icons.disable size={16} />}
           />
         </Popconfirm>
       ),
@@ -210,6 +219,8 @@ export function BulkRefPage<T>({
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={denied && rows.length === 0}
+      loading={loading && rows.length === 0}
       onRetry={load}
       icon={icon}
       title={title}
@@ -233,7 +244,7 @@ export function BulkRefPage<T>({
                   cancelText="Annuler"
                   onConfirm={() => void remove(selected)}
                 >
-                  <Button danger size="small" icon={<icons.delete size={14} />}>
+                  <Button danger size="small" icon={<icons.disable size={14} />}>
                     Désactiver la sélection
                   </Button>
                 </Popconfirm>

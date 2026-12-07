@@ -2,7 +2,7 @@
 
 import { Alert, Card } from 'antd';
 import { formatDateTime } from '../../_lib/format';
-import { subjectText } from '../../_lib/instances-logic';
+import { inSentence, subjectText, userLabel } from '../../_lib/instances-logic';
 import type { WfInstanceDetail } from '../../../lib/workflows-api';
 import { DueTag, InstanceStatusTag } from '../../_components/StatusTags';
 
@@ -18,7 +18,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** En-tête du détail : identité, version, statut, dates, objet lié, clé d'idempotence, déclencheur, erreur. */
-export function InstanceHeader({ detail }: { detail: WfInstanceDetail }) {
+export function InstanceHeader({ detail, selfUserGroupId }: { detail: WfInstanceDetail; selfUserGroupId?: number | null }) {
   const { instance: i } = detail;
   const subject = subjectText(i.subjectType, i.subjectId);
   return (
@@ -41,7 +41,9 @@ export function InstanceHeader({ detail }: { detail: WfInstanceDetail }) {
         <Fact label="Statut">
           <InstanceStatusTag status={i.status} />
         </Fact>
-        <Fact label="Lancée par">Utilisateur n° {i.startedBy}</Fact>
+        {i.startedBy != null && (
+          <Fact label="Lancée par">{inSentence(userLabel(i.startedBy, selfUserGroupId))}</Fact>
+        )}
         <Fact label="Démarrée">
           <time dateTime={i.startedAt}>{formatDateTime(i.startedAt)}</time>
         </Fact>
@@ -50,9 +52,16 @@ export function InstanceHeader({ detail }: { detail: WfInstanceDetail }) {
           {i.finishedAt ? <time dateTime={i.finishedAt}>{formatDateTime(i.finishedAt)}</time> : '—'}
         </Fact>
         {subject && <Fact label="Objet lié">{subject}</Fact>}
-        {i.idempotencyKey && <Fact label="Clé d’idempotence">{i.idempotencyKey}</Fact>}
         {i.triggerId !== null && <Fact label="Déclencheur">Déclencheur n° {i.triggerId}</Fact>}
       </dl>
+      {i.idempotencyKey && (
+        <details className="wfi-tech">
+          <summary>Détails techniques</summary>
+          <dl className="wfi-facts">
+            <Fact label="Clé d’idempotence">{i.idempotencyKey}</Fact>
+          </dl>
+        </details>
+      )}
     </Card>
   );
 }

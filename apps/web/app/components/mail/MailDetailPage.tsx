@@ -1,40 +1,26 @@
 'use client';
 
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  Alert,
-  App,
-  Button,
-  Card,
-  Col,
-  DatePicker,
-  Descriptions,
-  Drawer,
-  Empty,
-  Form,
-  Input,
-  List,
-  Popconfirm,
-  Row,
-  Select,
-  Skeleton,
-  Space,
-  Tabs,
-  Tag,
-  Timeline,
-  Typography,
-} from 'antd';
+import { Alert, App, Button, Card, Descriptions, Drawer, List, Space, Tabs, Timeline, Typography } from 'antd';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
+import { LoadFailure } from '../LoadFailure';
+import { QueryState } from '../QueryState';
+import { StateMark } from '../StateMark';
+import { DetailSkeleton } from '../skeletons';
+import { useConfirm } from '../feedback';
 import { PdfViewer } from '../viewer/PdfViewer';
 import { icons } from '../../theme/icons';
 import { space } from '../../theme/tokens';
+import { errorMessage } from '../../lib/api';
 import { destinataireLabel, downloadDocument, treatRecipient } from '../../lib/courriers';
 import { DeadlineAlert } from './DeadlineAlert';
+import { ImputationForm } from './ImputationForm';
 import { MailStatusTag, MailTypeTag } from './tags';
 import { useMailWorkflow } from './useMailWorkflow';
-import { fmt, fmtDt, imputationHistory, personName } from './mailFormat';
+import { DeadlineValue, fmt, fmtDt, imputationHistory } from './mailFormat';
+import { choisirRetour, stockageSession } from './listeRetour';
 
 /**
  * Largeur de confort des blocs de lecture (Descriptions, bandeaux). Sans plafond, sur un moniteur
@@ -48,50 +34,6 @@ const CONTENT_MAX_WIDTH = 960;
  * listes de pièces, où l'on vise deux boutons voisins.
  */
 const ROW_ACTION_HEIGHT = 40;
-
-/**
- * Badge d'état sur la palette du relook, en remplacement des presets AntD (`green`/`gold`/`blue`)
- * qui portent leur propre nuancier, étranger à la palette.
- *
- * Les statuts d'AntD (`<Tag color="success">`) ne conviennent pas davantage : ils peignent le
- * LIBELLÉ avec la sémantique elle-même posée sur son propre fond doux, ce qui mesure 2,6:1
- * (succès) à 4,2:1 (avertissement) sur cette palette — sous le seuil AA. La teinte reste donc sur
- * la surface et la bordure, qui ne portent pas de texte, et le libellé garde la couleur de texte
- * du thème (11:1 en clair, 12:1 en sombre).
- */
-function stateTagStyle(tone: 'success' | 'warning' | 'info'): CSSProperties {
-  return {
-    marginInlineEnd: 0,
-    background: `var(--ant-color-${tone}-bg)`,
-    borderColor: `var(--ant-color-${tone}-border)`,
-    color: 'var(--ant-color-text)',
-  };
-}
-
-/**
- * Squelette de la fiche pendant son chargement. Un spinner centré ne réservait aucune place : la
- * page passait d'un bloc vide à la fiche complète d'un coup. Le squelette reprend la silhouette
- * réelle — titre, badges d'état, barre d'actions, carte à onglets — pour que rien ne saute.
- */
-function MailDetailSkeleton() {
-  return (
-    <div aria-busy="true" aria-label="Chargement du courrier">
-      <Skeleton.Input active size="large" style={{ width: 'min(420px, 70%)' }} />
-      <div style={{ display: 'flex', gap: space.sm, marginTop: space.md, marginBottom: space.md }}>
-        <Skeleton.Button active size="small" style={{ width: 96 }} />
-        <Skeleton.Button active size="small" style={{ width: 132 }} />
-      </div>
-      <div style={{ marginBottom: space.lg }}>
-        <Skeleton.Button active style={{ width: 190 }} />
-      </div>
-      <Card>
-        <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-          <Skeleton active title={{ width: 180 }} paragraph={{ rows: 6 }} />
-        </div>
-      </Card>
-    </div>
-  );
-}
 
 /**
  * Page complète de consultation d'un courrier, en onglets (indexation / imputations) — plus
@@ -149,6 +91,7 @@ export function MailDetailPage({
 }) {
   const router = useRouter();
   const { message } = App.useApp();
+  const { confirm } = useConfirm();
   const [docOpen, setDocOpen] = useState(false);
   // État local (et non `act`) : télécharger ne mute pas le courrier, il ne faut donc ni le
   // recharger ni afficher un toast de succès — le fichier qui arrive est la confirmation.
@@ -158,61 +101,72 @@ export function MailDetailPage({
     setDownloadingId(mailDocumentId);
     try {
       if (!(await downloadDocument(documentId, label))) {
-        message.error("Fichier introuvable : le binaire de ce document n'est pas disponible.");
+        message.error('Fichier introuvable : le binaire de ce document n’est pas disponible.');
       }
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Téléchargement impossible');
+      message.error(errorMessage(e, 'Téléchargement impossible.'));
     } finally {
       setDownloadingId(null);
     }
   };
 
+  const wf = useMailWorkflow({ mailId, autoTreatOnOpen, allowArchive, onlyMyImputations });
   const {
     mail,
     loading,
+    loadError,
+    notFound,
+    reload,
     busy,
     viewerUrl,
     viewerLoading,
     setViewerDocumentId,
-    roles,
-    types,
     impOpen,
     setImpOpen,
-    impRole,
-    setImpRole,
-    impActors,
-    setImpActors,
-    impType,
-    setImpType,
-    impInstr,
-    setImpInstr,
-    impDeadline,
-    setImpDeadline,
-    roleActors,
     act,
-    submitInputation,
+    runAction,
     deleteImputation,
     actorLabel,
     actions,
     currentUserGroupId,
-  } = useMailWorkflow({ mailId, autoTreatOnOpen, allowArchive, onlyMyImputations });
+  } = wf;
 
-  const backToList = () => router.push(listHref);
+  // Retour à la liste avec ses filtres et sa page : la liste mémorise sa dernière adresse
+  // (sessionStorage) ; sans mémoire valable, on rouvre la liste par défaut. Lu au clic seulement.
+  const backToList = () => {
+    router.push(choisirRetour(stockageSession(), listHref));
+  };
+  const backButton = <Button onClick={backToList}>Retour à la liste</Button>;
 
   if (!mail) {
-    if (loading) {
-      return <MailDetailSkeleton />;
+    // Une panne n'est pas « introuvable » (R1) : seul un 404 (ou l'absence d'identifiant) l'est.
+    // Le refus d'accès (403) et la panne passent par QueryState, avec « Réessayer ».
+    if (loading || (loadError != null && !notFound)) {
+      return (
+        <div>
+          <PageHeader
+            title="Courrier"
+            breadcrumb={[{ label: listLabel, href: listHref }, { label: 'Courrier' }]}
+            actions={backButton}
+          />
+          <QueryState
+            loading={loading}
+            error={loadError}
+            onRetry={reload}
+            skeleton={<DetailSkeleton label="Chargement du courrier" fields={6} />}
+            failureTitle="Le courrier n’a pas pu être chargé"
+          />
+        </div>
+      );
     }
-    // Id invalide, courrier supprimé ou accès refusé (P3 deny-by-default) : l'URL étant désormais
-    // accessible en direct (favori, lien périmé), ce cas est normal — on garde une porte de sortie
-    // au lieu d'un spinner sans fin.
+    // Id invalide ou courrier supprimé (404) : l'URL étant accessible en direct (favori, lien
+    // périmé), ce cas est normal — on garde une porte de sortie.
     return (
       <div>
         <PageHeader
-          icon="mail"
           title="Courrier introuvable"
           breadcrumb={[{ label: listLabel, href: listHref }, { label: 'Introuvable' }]}
-          actions={<Button onClick={backToList}>Retour à la liste</Button>}
+          actions={backButton}
         />
         <Card>
           <EmptyState icon="mail" title="Courrier introuvable" />
@@ -224,21 +178,29 @@ export function MailDetailPage({
   return (
     <div>
       <PageHeader
-        icon="mail"
         title={mail.title}
         breadcrumb={[
           { label: listLabel, href: listHref },
           { label: mail.nReference ?? `#${mail.mailId}` },
         ]}
-        actions={<Button onClick={backToList}>Retour à la liste</Button>}
+        actions={backButton}
       />
+
+      {/* Actualisation manquée : le courrier affiché reste lisible mais peut ne plus être à jour. */}
+      {loadError != null && <LoadFailure variant="inline" onRetry={reload} />}
 
       {/* Statut courant du courrier (§8.H) — absent jusqu'ici de la page de détail, alors que la
           worklist d'origine l'affiche : un utilisateur arrivant par lien direct n'avait aucun
           moyen de le voir sans deviner depuis les onglets. */}
-      <Space size={space.sm} style={{ marginBottom: space.md }}>
+      <Space size={space.md} wrap style={{ marginBottom: space.md }}>
         <MailTypeTag mailType={mail.mailType} />
         <MailStatusTag status={mail.status} />
+        {mail.dateButoire && (
+          <span>
+            Date butoir :{' '}
+            <DeadlineValue iso={mail.dateButoire} treated={mail.dateTraited != null} />
+          </span>
+        )}
       </Space>
 
       <DeadlineAlert dateButoire={mail.dateButoire} treated={mail.dateTraited != null} />
@@ -263,7 +225,7 @@ export function MailDetailPage({
               key={a.key}
               type={a.type}
               loading={busy === a.key}
-              onClick={() => void act(a.key, a.run, a.ok)}
+              onClick={() => runAction(a)}
             >
               {a.label}
             </Button>
@@ -321,159 +283,9 @@ export function MailDetailPage({
               children: (
                 <>
                   {canAddImputations && impOpen ? (
-                    /*
-                      Formulaire à labels posés AU-DESSUS des champs : les libellés vivaient
-                      auparavant dans les placeholders et disparaissaient dès la première saisie —
-                      impossible, en relisant, de savoir lequel des deux Selects portait le rôle.
-                      `component={false}` : on veut la mise en page et les labels d'AntD, pas un
-                      <form> qui capturerait la touche Entrée (la soumission reste le bouton).
-                    */
-                    <Form component={false} layout="vertical">
-                      <Space
-                        direction="vertical"
-                        size="small"
-                        style={{
-                          width: '100%',
-                          marginBottom: space.lg,
-                          maxWidth: CONTENT_MAX_WIDTH,
-                        }}
-                      >
-                        <Row gutter={[space.md, space.md]}>
-                          <Col xs={24} sm={12}>
-                            <Form.Item
-                              label="Rôle"
-                              htmlFor="imp-role"
-                              required
-                              style={{ marginBottom: 0 }}
-                            >
-                              <Select
-                                id="imp-role"
-                                style={{ width: '100%' }}
-                                showSearch
-                                optionFilterProp="label"
-                                placeholder="Sélectionner un rôle"
-                                value={impRole ?? undefined}
-                                onChange={(v) => {
-                                  setImpRole(v as number);
-                                  setImpActors([]);
-                                }}
-                                options={roles.map((r) => ({ value: r.roleId, label: r.label }))}
-                              />
-                            </Form.Item>
-                          </Col>
-                          <Col xs={24} sm={12}>
-                            <Form.Item
-                              label="Imputer à"
-                              htmlFor="imp-actors"
-                              required
-                              style={{ marginBottom: 0 }}
-                            >
-                              <Select
-                                id="imp-actors"
-                                style={{ width: '100%' }}
-                                mode="multiple"
-                                showSearch
-                                optionFilterProp="label"
-                                placeholder={
-                                  impRole == null
-                                    ? 'Choisissez d’abord un rôle'
-                                    : 'Un ou plusieurs destinataires'
-                                }
-                                disabled={impRole == null}
-                                value={impActors}
-                                onChange={(v) => setImpActors(v as number[])}
-                                options={roleActors.map((a) => ({
-                                  value: a.userGroupId,
-                                  label: personName(a.label),
-                                }))}
-                                notFoundContent={
-                                  impRole != null && roleActors.length === 0
-                                    ? 'Aucun utilisateur actif ne porte ce rôle'
-                                    : undefined
-                                }
-                              />
-                            </Form.Item>
-                          </Col>
-                        </Row>
-                        <Row gutter={[space.md, space.md]}>
-                          <Col xs={24} sm={12}>
-                            <Form.Item
-                              label="Type d'imputation"
-                              htmlFor="imp-type"
-                              required
-                              style={{ marginBottom: 0 }}
-                            >
-                              <Select
-                                id="imp-type"
-                                style={{ width: '100%' }}
-                                showSearch
-                                optionFilterProp="label"
-                                placeholder="Sélectionner un type"
-                                value={impType ?? undefined}
-                                onChange={(v) => setImpType(v as number)}
-                                options={types.map((t) => ({
-                                  value: t.mailInputationTypeId,
-                                  label: t.label,
-                                }))}
-                              />
-                            </Form.Item>
-                          </Col>
-                          <Col xs={24} sm={12}>
-                            {/*
-                              Échéance à la journée : l'heure n'apportait rien au Contrôle. La valeur
-                              est calée sur la fin du jour choisi, faute de quoi une échéance au
-                              25/07 (stockée 00:00) serait « dépassée » dès le matin du 25.
-                            */}
-                            <Form.Item
-                              label="Échéance (facultatif)"
-                              htmlFor="imp-deadline"
-                              style={{ marginBottom: 0 }}
-                            >
-                              <DatePicker
-                                id="imp-deadline"
-                                style={{ width: '100%' }}
-                                format="DD/MM/YYYY"
-                                placeholder="JJ/MM/AAAA"
-                                value={impDeadline}
-                                onChange={(d) => setImpDeadline(d ? d.endOf('day') : null)}
-                              />
-                            </Form.Item>
-                          </Col>
-                        </Row>
-                        <Form.Item
-                          label="Instructions (facultatif)"
-                          htmlFor="imp-instructions"
-                          style={{ marginBottom: 0 }}
-                        >
-                          <Input.TextArea
-                            id="imp-instructions"
-                            rows={2}
-                            placeholder="Consignes de traitement à l'attention du destinataire"
-                            value={impInstr}
-                            onChange={(e) => setImpInstr(e.target.value)}
-                          />
-                        </Form.Item>
-                        <Space>
-                          <Button
-                            type="primary"
-                            loading={busy === 'imputer'}
-                            disabled={impActors.length === 0 || impType == null}
-                            onClick={() => void submitInputation()}
-                          >
-                            Imputer
-                          </Button>
-                          <Button
-                            onClick={() => {
-                              setImpOpen(false);
-                              setImpRole(null);
-                              setImpActors([]);
-                            }}
-                          >
-                            Annuler
-                          </Button>
-                        </Space>
-                      </Space>
-                    </Form>
+                    <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
+                      <ImputationForm wf={wf} idPrefix="imp" />
+                    </div>
                   ) : canAddImputations ? (
                     <div
                       style={{
@@ -488,7 +300,7 @@ export function MailDetailPage({
                     </div>
                   ) : null}
                   {mail.inputations.length === 0 ? (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Aucune imputation" />
+                    <EmptyState compact icon="users" title="Aucune imputation" />
                   ) : (
                     <List
                       size="small"
@@ -523,22 +335,24 @@ export function MailDetailPage({
                           i.createdBy != null &&
                           i.createdBy === currentUserGroupId
                             ? [
-                                <Popconfirm
+                                <Button
                                   key="supprimer"
-                                  title="Supprimer cette imputation ?"
-                                  description="Cette action est définitive."
-                                  okText="Oui"
-                                  cancelText="Non"
-                                  onConfirm={() => void deleteImputation(i.mailInputationId)}
+                                  danger
+                                  style={{ height: ROW_ACTION_HEIGHT }}
+                                  loading={busy === `supprimer-${i.mailInputationId}`}
+                                  onClick={() =>
+                                    confirm({
+                                      title: 'Supprimer cette imputation ?',
+                                      content: `L’imputation à ${actorLabel(i.userId)} (${i.type?.label ?? 'type inconnu'}) sera supprimée avec ses instructions et son échéance. Cette action est définitive.`,
+                                      kind: 'delete',
+                                      onOk: async () => {
+                                        await deleteImputation(i.mailInputationId);
+                                      },
+                                    })
+                                  }
                                 >
-                                  <Button
-                                    danger
-                                    style={{ height: ROW_ACTION_HEIGHT }}
-                                    loading={busy === `supprimer-${i.mailInputationId}`}
-                                  >
-                                    Supprimer
-                                  </Button>
-                                </Popconfirm>,
+                                  Supprimer
+                                </Button>,
                               ]
                             : []),
                         ];
@@ -554,11 +368,9 @@ export function MailDetailPage({
                                     {actorLabel(i.userId)}
                                   </Typography.Text>
                                   {canTreatImputations && (
-                                    <Tag
-                                      style={stateTagStyle(i.dateTreated ? 'success' : 'warning')}
-                                    >
+                                    <StateMark tone={i.dateTreated ? 'success' : 'warning'}>
                                       {i.dateTreated ? 'Traitée' : 'En attente'}
-                                    </Tag>
+                                    </StateMark>
                                   )}
                                 </Space>
                               }
@@ -597,10 +409,7 @@ export function MailDetailPage({
                     label: `Fichiers (${mail.documents.length})`,
                     children:
                       mail.documents.length === 0 ? (
-                        <Empty
-                          image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="Aucun fichier rattaché"
-                        />
+                        <EmptyState compact icon="document" title="Aucun fichier rattaché" />
                       ) : (
                         <List
                           size="small"
@@ -650,9 +459,11 @@ export function MailDetailPage({
                                     <Typography.Text>
                                       {d.document?.label ?? 'Document introuvable'}
                                     </Typography.Text>
-                                    <Tag style={stateTagStyle(d.decharge ? 'success' : 'info')}>
-                                      {d.decharge ? 'Décharge signée' : 'Courrier'}
-                                    </Tag>
+                                    {d.decharge ? (
+                                      <StateMark tone="success">Décharge signée</StateMark>
+                                    ) : (
+                                      <Typography.Text type="secondary">Courrier</Typography.Text>
+                                    )}
                                   </Space>
                                 }
                               />

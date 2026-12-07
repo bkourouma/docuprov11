@@ -1,8 +1,55 @@
 import { Typography } from 'antd';
 import dayjs from 'dayjs';
 import type { MailInputationView } from '../../lib/courriers';
+import { fontSize } from '../../theme/tokens';
 
 export const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
+/**
+ * Délai restant avant une échéance, en jours calendaires : « retard 3 j », « aujourd’hui »,
+ * « dans 2 j ». Même formulation que la colonne « Date butoir » des listes. `tone` : rouge en
+ * retard, ambre à trois jours ou moins, neutre au-delà (la couleur ne porte jamais seule l'état).
+ */
+export function deadlineDelay(
+  iso: string,
+  now: dayjs.Dayjs = dayjs(),
+): { days: number; label: string; tone: 'late' | 'soon' | 'normal' } | null {
+  const deadline = dayjs(iso);
+  if (!deadline.isValid()) return null;
+  const days = deadline.startOf('day').diff(now.startOf('day'), 'day');
+  if (days < 0) return { days, label: `retard ${Math.abs(days)} j`, tone: 'late' };
+  return {
+    days,
+    label: days === 0 ? 'aujourd’hui' : `dans ${days} j`,
+    tone: days <= 3 ? 'soon' : 'normal',
+  };
+}
+
+/** Date butoir suivie de son délai (« 19/11/2026 · retard 3 j »), colorée comme dans les listes. */
+export function DeadlineValue({ iso, treated }: { iso: string | null; treated: boolean }) {
+  if (!iso) return <>—</>;
+  const delay = treated ? null : deadlineDelay(iso);
+  if (!delay) return <>{fmt(iso)}</>;
+  if (delay.tone === 'normal') {
+    return (
+      <span style={{ whiteSpace: 'nowrap' }}>
+        {fmt(iso)}
+        <span style={{ color: 'var(--ant-color-text-secondary)' }}> · {delay.label}</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      style={{
+        color: delay.tone === 'late' ? 'var(--ant-color-error)' : 'var(--ant-color-warning)',
+        fontWeight: 600,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {fmt(iso)} · {delay.label}
+    </span>
+  );
+}
+
 export const fmtDt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY HH:mm') : '—');
 
 /**
@@ -25,9 +72,9 @@ export function imputationHistory(
     i.deadline != null && i.dateTreated == null && dayjs(i.deadline).isBefore(dayjs());
   const items = [
     {
-      color: 'blue',
+      color: 'var(--ant-color-primary)',
       children: (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
           Créée le {fmtDt(i.createdAt)}
           {i.createdBy != null ? ` par ${actorLabel(i.createdBy)}` : ''}
         </Typography.Text>
@@ -36,9 +83,9 @@ export function imputationHistory(
   ];
   if (i.deadline) {
     items.push({
-      color: overdue ? 'red' : 'gray',
+      color: overdue ? 'var(--ant-color-error)' : 'var(--ant-color-text-quaternary)',
       children: (
-        <Typography.Text type={overdue ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
+        <Typography.Text type={overdue ? 'danger' : 'secondary'} style={{ fontSize: fontSize.xs }}>
           Échéance {fmtDt(i.deadline)}
           {overdue ? ' — dépassée' : ''}
         </Typography.Text>
@@ -49,9 +96,9 @@ export function imputationHistory(
   // éventuelle) suffisent, pas besoin d'un jalon « en attente ».
   if (i.dateTreated) {
     items.push({
-      color: 'green',
+      color: 'var(--ant-color-success)',
       children: (
-        <Typography.Text type="success" style={{ fontSize: 12 }}>
+        <Typography.Text type="success" style={{ fontSize: fontSize.xs }}>
           Traitée le {fmtDt(i.dateTreated)}
         </Typography.Text>
       ),

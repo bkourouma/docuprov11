@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card } from 'antd';
-import Link from 'next/link';
+import { Button, Card } from 'antd';
 import { useParams } from 'next/navigation';
 import { PageHeader } from '../../../components/PageHeader';
 import { EmptyState } from '../../../components/EmptyState';
+import { LinkButton } from '../../../components/LinkButton';
+import { LoadFailure } from '../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../components/skeletons';
 import { icons, iconDefaults } from '../../../theme/icons';
 import {
@@ -31,7 +32,7 @@ export default function InstanceDetailPage() {
   // Identifiant d'URL : seul un entier décimal (comme l'API) part au réseau ; sinon page « introuvable ».
   const validId = isWorkflowBigintId(rawId);
   const instanceId = validId ? rawId : '';
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
 
   const [detail, setDetail] = useState<WfInstanceDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,7 +45,10 @@ export default function InstanceDetailPage() {
     async (silent = false) => {
       if (!instanceId) return;
       const mySeq = ++seq.current;
-      if (!silent) setLoading(true);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const d = await workflowsApi.getInstance(instanceId);
         if (mySeq !== seq.current) return;
@@ -79,7 +83,7 @@ export default function InstanceDetailPage() {
   if (notFound || forbidden || !validId) {
     return (
       <div>
-        <PageHeader title={validId ? `Instance n° ${instanceId}` : 'Instance introuvable'} icon="pending" breadcrumb={crumbs} />
+        <PageHeader title={validId ? `Instance n° ${instanceId}` : 'Instance introuvable'} breadcrumb={crumbs} />
         {notFound || !validId ? (
           <Card>
             <div role="alert">
@@ -87,9 +91,9 @@ export default function InstanceDetailPage() {
                 icon="search"
                 title="Instance introuvable ou hors de votre périmètre."
                 action={
-                  <Link href="/workflows/instances">
-                    <Button type="primary">Retour au suivi</Button>
-                  </Link>
+                  <LinkButton type="primary" href="/workflows/instances">
+                    Retour au suivi
+                  </LinkButton>
                 }
               />
             </div>
@@ -105,7 +109,6 @@ export default function InstanceDetailPage() {
     <div>
       <PageHeader
         title={detail ? detail.definitionName : `Instance n° ${instanceId}`}
-        icon="pending"
         breadcrumb={crumbs}
         actions={
           <>
@@ -117,33 +120,32 @@ export default function InstanceDetailPage() {
         }
       />
 
-      <div aria-live="polite">
-        {error && (
-          <Alert
-            type="error"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message={error}
-            action={
-              <Button size="small" onClick={() => void load()}>
-                Réessayer
-              </Button>
-            }
-          />
-        )}
-      </div>
+      {accessError ? (
+        <LoadFailure
+          variant="inline"
+          title="Vos droits d’accès n’ont pas pu être vérifiés : les actions sur l’instance sont masquées."
+          onRetry={retryAccess}
+        />
+      ) : null}
+      {error && detail && <LoadFailure variant="inline" title={error} onRetry={() => load()} />}
 
       {!detail ? (
-        loading ? <CardsSkeleton count={3} /> : null
+        loading ? (
+          <CardsSkeleton count={3} />
+        ) : error ? (
+          <Card>
+            <LoadFailure title={error} onRetry={() => load()} />
+          </Card>
+        ) : null
       ) : (
         <>
-          <InstanceHeader detail={detail} />
+          <InstanceHeader detail={detail} selfUserGroupId={access?.userGroupId ?? null} />
           <section className="wfi-section" aria-labelledby="wfi-steps-title">
             <Card>
               <h2 id="wfi-steps-title" className="wfi-section-title">
                 Étapes franchies
               </h2>
-              <StepsTimeline tasks={detail.tasks} inboxItems={detail.inboxItems} />
+              <StepsTimeline tasks={detail.tasks} inboxItems={detail.inboxItems} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>
           </section>
           <section className="wfi-section" aria-labelledby="wfi-journal-title">
@@ -151,7 +153,7 @@ export default function InstanceDetailPage() {
               <h2 id="wfi-journal-title" className="wfi-section-title">
                 Journal des événements
               </h2>
-              <EventJournal events={detail.events} />
+              <EventJournal events={detail.events} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>
           </section>
         </>

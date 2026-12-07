@@ -11,7 +11,7 @@ import {
 } from '@archivage/types';
 import { PageHeader } from '../components/PageHeader';
 import { icons, iconDefaults } from '../theme/icons';
-import { space } from '../theme/tokens';
+import { fontSize, space } from '../theme/tokens';
 import { SemanticApiError, errorMessage, semanticApi } from './semantic-api';
 import {
   AnswerText,
@@ -38,7 +38,7 @@ const EXAMPLES = [
 type View =
   | { kind: 'idle' }
   | { kind: 'loading'; action: 'ask' | 'search' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; action: 'ask' | 'search'; value: string }
   | { kind: 'ask'; data: GedAskResponse }
   | { kind: 'search'; data: GedSemanticSearchResponse };
 
@@ -54,6 +54,10 @@ export default function RechercheIaPage() {
   const [text, setText] = useState('');
   const [view, setView] = useState<View>({ kind: 'idle' });
   const abortRef = useRef<AbortController | null>(null);
+  // Écran d'avant la requête en cours : restitué si l'utilisateur annule.
+  const viewRef = useRef<View>(view);
+  viewRef.current = view;
+  const beforeRef = useRef<View>({ kind: 'idle' });
   const loading = view.kind === 'loading';
   const loadingAction = view.kind === 'loading' ? view.action : null;
 
@@ -68,6 +72,7 @@ export default function RechercheIaPage() {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    if (viewRef.current.kind !== 'loading') beforeRef.current = viewRef.current;
     setView({ kind: 'loading', action });
     try {
       if (action === 'ask') {
@@ -78,11 +83,17 @@ export default function RechercheIaPage() {
         setView({ kind: 'search', data });
       }
     } catch (e) {
-      if (controller.signal.aborted) return; // remplacée par une requête plus récente
+      if (controller.signal.aborted) return; // annulée ou remplacée par une requête plus récente
       const err = e instanceof SemanticApiError ? e : new SemanticApiError('generic');
-      setView({ kind: 'error', message: errorMessage(err) });
+      setView({ kind: 'error', message: errorMessage(err), action, value });
     }
   }, []);
+
+  /** Abandonne la requête en cours : l'écran revient à l'état d'avant, le texte saisi est conservé. */
+  const cancel = () => {
+    abortRef.current?.abort();
+    setView(beforeRef.current);
+  };
 
   const submit = (action: 'ask' | 'search') => {
     if (action === 'ask' ? canAsk : canSearch) void run(action, trimmed);
@@ -114,7 +125,7 @@ export default function RechercheIaPage() {
 
   return (
     <div>
-      <PageHeader title="Recherche IA" icon="sparkle" />
+      <PageHeader title="Recherche IA" />
 
       <Card>
         <label htmlFor="ria-question" style={{ display: 'block', marginBottom: space.sm, fontWeight: 600 }}>
@@ -132,7 +143,7 @@ export default function RechercheIaPage() {
           placeholder="Posez une question sur vos documents, en langage courant"
         />
         <div className="ria-actions">
-          <Text id="ria-hint" type="secondary" style={{ fontSize: 12 }}>
+          <Text id="ria-hint" type="secondary" style={{ fontSize: fontSize.xs }}>
             Entrée pour envoyer, Maj+Entrée pour un saut de ligne.
           </Text>
           <span id="ria-count" className="ria-counter">
@@ -157,6 +168,7 @@ export default function RechercheIaPage() {
           >
             Rechercher
           </Button>
+          {loading && <Button onClick={cancel}>Annuler</Button>}
         </div>
       </Card>
 
@@ -176,9 +188,30 @@ export default function RechercheIaPage() {
           </Card>
         )}
 
-        {view.kind === 'loading' && <ResultsSkeleton />}
+        {view.kind === 'loading' && (
+          <>
+            <div role="status" className="ria-status" style={{ marginBottom: space.lg }}>
+              <Text strong className="ria-status-text">
+                Recherche en cours…
+              </Text>
+              <Text type="secondary" className="ria-status-text">
+                Le modèle peut mettre quelques dizaines de secondes à répondre. Vous pouvez annuler à tout moment.
+              </Text>
+            </div>
+            <ResultsSkeleton />
+          </>
+        )}
 
-        {view.kind === 'error' && <Alert type="error" showIcon message={view.message} />}
+        {view.kind === 'error' && (
+          <Alert
+            type="error"
+            showIcon
+            message={view.message}
+            action={
+              <Button onClick={() => void run(view.action, view.value)}>Réessayer</Button>
+            }
+          />
+        )}
 
         {view.kind === 'ask' && <AskResult data={view.data} onMarker={goToSource} />}
 

@@ -2,8 +2,10 @@
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { Tag, Typography } from 'antd';
+import { Typography } from 'antd';
 import type { GovernanceDocumentSummary } from '@archivage/types';
+import { StateMark } from '../../components/StateMark';
+import { space } from '../../theme/tokens';
 import { formatBytes, formatDate, formatDateTime } from './labels';
 
 interface Field {
@@ -58,7 +60,9 @@ function Column({
       <h4>
         {title}
         {doc.isFrozen && (
-          <Tag style={{ marginInlineStart: 8 }}>Document figé</Tag>
+          <StateMark tone="neutral" style={{ marginInlineStart: space.sm }}>
+            Document figé
+          </StateMark>
         )}
       </h4>
       {FIELDS.map((f) => {
@@ -67,7 +71,7 @@ function Column({
           <div key={f.key} className={`gov-field${differs ? ' gov-field-diff' : ''}`}>
             <span className="gov-field-name">
               {f.label}
-              {differs && <Tag style={{ marginInlineEnd: 0 }}>différent</Tag>}
+              {differs && <StateMark tone="warning">différent</StateMark>}
             </span>
             <div>{f.render ? f.render(doc) : f.value(doc)}</div>
           </div>

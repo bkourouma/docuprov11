@@ -14,8 +14,8 @@
   --xy-node-border: 1px solid var(--ant-color-border);
   --xy-node-background-color: var(--ant-color-bg-container);
   --xy-node-border-radius: var(--ant-border-radius);
-  --xy-node-boxshadow-hover: 0 1px 4px 1px var(--ant-color-fill-secondary);
-  --xy-node-boxshadow-selected: 0 0 0 2px var(--ant-color-primary);
+  --xy-node-boxshadow-hover: none;
+  --xy-node-boxshadow-selected: none;
   --xy-edge-stroke: var(--ant-color-text-tertiary);
   --xy-edge-stroke-selected: var(--ant-color-primary);
   --xy-edge-label-color: var(--ant-color-text);
@@ -31,7 +31,7 @@
   --xy-controls-button-background-color-hover: var(--ant-color-fill-tertiary);
   --xy-controls-button-color: var(--ant-color-text);
   --xy-controls-button-border-color: var(--ant-color-border-secondary);
-  --xy-controls-box-shadow: 0 0 2px 1px var(--ant-color-fill-secondary);
+  --xy-controls-box-shadow: none;
   --xy-attribution-background-color: var(--ant-color-bg-container);
   font-family: inherit;
   border: 1px solid var(--ant-color-border-secondary);
@@ -40,6 +40,9 @@
 .wfc-canvas .react-flow__background { --xy-background-pattern-dots-color: var(--ant-color-border); }
 .wfc-canvas .react-flow__background-pattern { color: var(--ant-color-border); }
 .wfc-canvas .react-flow__controls-button svg { fill: currentColor; }
+/* Contrôles : un filet, jamais d'ombre ; la bordure passe à la couleur primaire au survol. */
+.wfc-canvas .react-flow__controls { box-shadow: none; border: 1px solid var(--ant-color-border-secondary); border-radius: var(--ant-border-radius); overflow: hidden; }
+.wfc-canvas .react-flow__controls-button:hover { border-color: var(--ant-color-primary); }
 .wfc-canvas .react-flow__edge-textbg { fill: var(--ant-color-bg-container); }
 .wfc-canvas .react-flow__edge-text { fill: var(--ant-color-text); font-size: 11px; }
 .wfc-canvas .react-flow__edge.selected .react-flow__edge-path { stroke-width: 2.5; }
@@ -53,9 +56,11 @@
   color: var(--ant-color-text); background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border); border-radius: var(--ant-border-radius);
 }
-.wfc-node--selected { border-color: var(--ant-color-primary); box-shadow: 0 0 0 2px var(--ant-color-primary); }
+.wfc-node:hover { border-color: var(--ant-color-primary); }
+/* Anneau de sélection : un tracé (outline), pas une ombre. */
+.wfc-node--selected { border-color: var(--ant-color-primary); outline: 2px solid var(--ant-color-primary); outline-offset: 0; }
 .wfc-node--issue { border-color: var(--ant-color-error); }
-.wfc-node--selected.wfc-node--issue { box-shadow: 0 0 0 2px var(--ant-color-primary); }
+.wfc-node--issue:hover { border-color: var(--ant-color-error); }
 .wfc-node-type { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ant-color-text-secondary); }
 .wfc-node-name {
   font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere;
@@ -103,7 +108,7 @@
   display: flex; flex-direction: column; gap: 8px; padding: 10px; min-width: 0;
   background: var(--ant-color-bg-container); border: 1px solid var(--ant-color-border); border-radius: var(--ant-border-radius);
 }
-.wfc-outline-step--selected { border-color: var(--ant-color-primary); box-shadow: 0 0 0 2px var(--ant-color-primary-bg); background: var(--ant-color-primary-bg); }
+.wfc-outline-step--selected { border-color: var(--ant-color-primary); background: var(--ant-color-primary-bg); }
 .wfc-outline-select {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: 100%; min-height: 44px; padding: 6px 8px; text-align: left;
   font: inherit; color: var(--ant-color-text); background: transparent; border: 0; border-radius: var(--ant-border-radius); cursor: pointer;

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Form, Input, Modal, Radio, Space, Typography } from 'antd';
-import { useFeedback } from '../feedback';
+import { useNotify } from '../feedback';
 import {
   EDITABLE_KINDS,
   GED_SPACE_KIND_LABELS,
@@ -38,7 +38,7 @@ export function SpaceFormModal({
   onClose: () => void;
   onSaved: (saved: GedSpaceSummary) => void;
 }) {
-  const { message } = useFeedback();
+  const notify = useNotify();
   const [form] = Form.useForm<Values>();
   const [saving, setSaving] = useState(false);
   const kind = Form.useWatch('kind', form) as GedSpaceKind | undefined;
@@ -64,10 +64,12 @@ export function SpaceFormModal({
       const saved = space
         ? await espacesApi.update(space.gedSpaceId, body)
         : await espacesApi.create(body as GedSpaceInput);
-      message.success(space ? 'Espace modifié' : 'Espace créé');
+      notify.success(
+        space ? `Espace « ${saved.label} » modifié` : `Espace « ${saved.label} » créé`,
+      );
       onSaved(saved);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Enregistrement impossible');
+      notify.error(e, 'Enregistrement impossible.');
     } finally {
       setSaving(false);
     }
@@ -82,7 +84,7 @@ export function SpaceFormModal({
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => form.submit()}
-      destroyOnClose
+      destroyOnHidden
       forceRender
     >
       <Form form={form} layout="vertical" onFinish={submit} requiredMark="optional">

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService, type LoginResult } from './auth.service';
 import type { AuthUser } from './auth.types';
@@ -9,6 +9,7 @@ import {
   type ChangePasswordDto,
   type LoginDto,
 } from './login.dto';
+import { LoginThrottlerGuard } from './login-throttler.guard';
 import { Public } from './public.decorator';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { effectiveMenuKeys } from './menu-access';
@@ -20,7 +21,9 @@ export class AuthController {
     private readonly prisma: PrismaService,
   ) {}
 
+  /** Débit limité par adresse IP et par identifiant : 429 + `Retry-After` au-delà (voir `login-throttle.ts`). */
   @Public()
+  @UseGuards(LoginThrottlerGuard)
   @Post('login')
   login(@Body(new ZodValidationPipe(loginSchema)) body: LoginDto): Promise<LoginResult> {
     return this.auth.login(body.username, body.password);

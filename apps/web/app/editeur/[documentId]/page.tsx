@@ -5,6 +5,7 @@ import { Button, Card } from 'antd';
 import { EditorShell } from '../../components/editeur/EditorShell';
 import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
+import { goBackOr } from '../../lib/back-navigation';
 
 /** Éditeur natif collaboratif d'un document texte (lot 4b). */
 export default function EditeurPage() {
@@ -16,10 +17,9 @@ export default function EditeurPage() {
     return (
       <div>
         <PageHeader
-          icon="document"
           title="Document inaccessible"
           breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: 'Éditeur' }]}
-          actions={<Button onClick={() => router.push('/search')}>Retour à la recherche</Button>}
+          actions={<Button onClick={() => goBackOr(router, '/search')}>Retour à la recherche</Button>}
         />
         <Card>
           <EmptyState icon="document" title="Document inaccessible" />

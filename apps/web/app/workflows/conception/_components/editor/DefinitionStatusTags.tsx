@@ -1,31 +1,30 @@
 'use client';
 
-import { Tag } from 'antd';
 import {
   WF_DEFINITION_STATUS_LABELS,
   WF_DEFINITION_VERSION_STATUS_LABELS,
   WfDefinitionStatus,
   WfDefinitionVersionStatus,
 } from '@archivage/types';
-import type { TagColor } from '../../../_lib/labels';
+import { StateMark, type MarkTone } from '../../../../components/StateMark';
 
-// Texte + teinte : la couleur ne porte jamais seule l'état.
-const DEFINITION_COLOR: Record<WfDefinitionStatus, TagColor> = {
+// Pastille + libellé : la couleur ne porte jamais seule l'état.
+const DEFINITION_TONE: Record<WfDefinitionStatus, MarkTone> = {
   [WfDefinitionStatus.Draft]: 'warning',
   [WfDefinitionStatus.Published]: 'success',
-  [WfDefinitionStatus.Archived]: 'default',
+  [WfDefinitionStatus.Archived]: 'neutral',
 };
 
-const VERSION_COLOR: Record<WfDefinitionVersionStatus, TagColor> = {
+const VERSION_TONE: Record<WfDefinitionVersionStatus, MarkTone> = {
   [WfDefinitionVersionStatus.Draft]: 'warning',
   [WfDefinitionVersionStatus.Published]: 'success',
-  [WfDefinitionVersionStatus.Archived]: 'default',
+  [WfDefinitionVersionStatus.Archived]: 'neutral',
 };
 
 export function DefinitionStatusTag({ status }: { status: WfDefinitionStatus }) {
-  return <Tag color={DEFINITION_COLOR[status]}>{WF_DEFINITION_STATUS_LABELS[status] ?? `Statut ${status}`}</Tag>;
+  return <StateMark tone={DEFINITION_TONE[status] ?? 'neutral'}>{WF_DEFINITION_STATUS_LABELS[status] ?? `Statut ${status}`}</StateMark>;
 }
 
 export function VersionStatusTag({ status }: { status: WfDefinitionVersionStatus }) {
-  return <Tag color={VERSION_COLOR[status]}>{WF_DEFINITION_VERSION_STATUS_LABELS[status] ?? `Statut ${status}`}</Tag>;
+  return <StateMark tone={VERSION_TONE[status] ?? 'neutral'}>{WF_DEFINITION_VERSION_STATUS_LABELS[status] ?? `Statut ${status}`}</StateMark>;
 }

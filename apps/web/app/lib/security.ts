@@ -80,3 +80,11 @@ export const confidentialitesArchivesApi = {
     }),
   remove: (id: number) => apiJson<{ deactivated: boolean }>(`/referentials/confidentialites/${id}`, { method: 'DELETE' }),
 };
+
+/** Nombre accordé en français : 0 et 1 au singulier (« 1 droit », « 0 droit », « 2 droits »). */
+export const pluralFr = (n: number, one: string, many: string = `${one}s`): string =>
+  `${n} ${n > 1 ? many : one}`;
+
+/** Total de la pagination par bénéficiaire (rôles ou utilisateurs) et nombre de droits. */
+export const actorTotalLabel = (actors: number, actorLabel: string, rights: number): string =>
+  `${pluralFr(actors, actorLabel.toLowerCase())} — ${pluralFr(rights, 'droit')}`;

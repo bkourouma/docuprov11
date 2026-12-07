@@ -14,6 +14,7 @@ import { App, ConfigProvider } from 'antd';
 import frFR from 'antd/locale/fr_FR';
 import { MotionConfig } from 'motion/react';
 import { buildTheme } from '../theme/antdTheme';
+import { MESSAGE_DURATION_S } from './notify-config';
 
 type Mode = 'light' | 'dark';
 
@@ -34,7 +35,11 @@ export function useThemeMode(): ThemeCtx {
   return useContext(ThemeContext);
 }
 
-const STORAGE_KEY = 'da-theme';
+/**
+ * Messages éphémères d'Ant : jamais plus de trois à l'écran, et laissés assez longtemps pour être
+ * lus (4 s au lieu de 3 s ; AntD 5 n'accepte qu'une durée pour tous les types de message).
+ */
+const MESSAGE_CONFIG = { maxCount: 3, duration: MESSAGE_DURATION_S } as const;
 
 /**
  * Fournisseurs globaux : thème AntD (clair uniquement — le sombre n'est plus
@@ -52,10 +57,8 @@ export function Providers({ children }: { children: ReactNode }) {
     document.documentElement.setAttribute('data-theme', mode);
   }, [mode]);
 
-  const setMode = useCallback((m: Mode) => {
-    setModeState(m);
-    window.localStorage.setItem(STORAGE_KEY, m);
-  }, []);
+  // Le choix n'est plus enregistré : plus rien ne le relit (voir ci-dessus).
+  const setMode = useCallback((m: Mode) => setModeState(m), []);
 
   const toggle = useCallback(() => setMode(mode === 'dark' ? 'light' : 'dark'), [mode, setMode]);
 
@@ -66,7 +69,7 @@ export function Providers({ children }: { children: ReactNode }) {
     <ThemeContext.Provider value={ctx}>
       <ConfigProvider locale={frFR} theme={theme}>
         <MotionConfig reducedMotion="user">
-          <App>{children}</App>
+          <App message={MESSAGE_CONFIG}>{children}</App>
         </MotionConfig>
       </ConfigProvider>
     </ThemeContext.Provider>

@@ -1,14 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
-import { App, Button, Skeleton, Space, Tooltip, Typography } from 'antd';
+import { useRouter } from 'next/navigation';
+import { Button, Skeleton, Space, Tooltip, Typography } from 'antd';
 import { PageHeader } from '../components/PageHeader';
+import { LinkButton } from '../components/LinkButton';
 import { HeroBanner } from '../components/HeroBanner';
+import { LoadFailure } from '../components/LoadFailure';
 import { DashboardSkeleton } from '../components/skeletons';
 import { ModaleAjoutWidget } from '../components/dashboard/ModaleAjoutWidget';
+import { useConfirm, useNotify } from '../components/feedback';
+import { useLeaveGuard } from '../lib/useLeaveGuard';
 import { icons, iconDefaults } from '../theme/icons';
+import { fontSize } from '../theme/tokens';
 import { PeriodFilter, presetToPeriod, type PeriodState } from './components/PeriodFilter';
 import { rendreWidget, widgetConnu, type ContexteWidget } from './components/widget-registry';
 import {
@@ -25,6 +30,13 @@ import {
   type WidgetPlacement,
   type WidgetResolu,
 } from './lib/api';
+import {
+  agencementsIdentiques,
+  deplacerWidget,
+  fusionnerPositions,
+  type SensDeplacement,
+} from './lib/agencement';
+import { libellePeriode } from './lib/periode';
 
 // react-grid-layout mesure le DOM au montage : jamais de rendu serveur.
 const GrilleWidgets = dynamic(
@@ -46,11 +58,24 @@ const GrilleWidgets = dynamic(
  * accidentel ne modifie pas une mise en page qu'on croit stable.
  */
 export default function DashboardsPage() {
-  const { message } = App.useApp();
+  const router = useRouter();
+  const notify = useNotify();
+  const { confirm, ask } = useConfirm();
 
   const [agencement, setAgencement] = useState<AgencementResponse | null>(null);
+  /** Vrai quand la lecture de l'agencement a échoué : on le dit, au lieu d'un squelette sans fin. */
+  const [agencementEchec, setAgencementEchec] = useState(false);
   /** Copie de travail du mode édition — le serveur n'est touché qu'à l'enregistrement. */
   const [brouillon, setBrouillon] = useState<WidgetResolu[] | null>(null);
+  /**
+   * Agencement de référence du mode édition, pour savoir s'il y a quelque chose à perdre. C'est
+   * l'agencement enregistré, remis en forme par la grille tant que l'utilisateur n'a rien touché
+   * (voir `majPositions`) : sans cela, le tassement que la grille applique à l'entrée en édition
+   * passait pour une modification.
+   */
+  const [reference, setReference] = useState<WidgetResolu[] | null>(null);
+  /** Vrai dès que l'utilisateur a agi sur la grille (glisser, redimensionner, déplacer, ajouter, retirer). */
+  const touche = useRef(false);
   const [edition, setEdition] = useState(false);
   const [modaleAjout, setModaleAjout] = useState(false);
   const [enregistrement, setEnregistrement] = useState(false);
@@ -64,6 +89,12 @@ export default function DashboardsPage() {
 
   const [data, setData] = useState<AnalyticsOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  /** Dernière lecture des chiffres manquée (les données déjà affichées, s'il y en a, sont gardées). */
+  const [failed, setFailed] = useState(false);
+  /** Instant de la dernière lecture réussie. */
+  const [actualiseA, setActualiseA] = useState<Date | null>(null);
+  /** Numéro de la dernière lecture lancée : une réponse plus ancienne est ignorée. */
+  const seqRef = useRef(0);
 
   const filter = useMemo<AnalyticsFilter>(
     () => ({
@@ -76,21 +107,19 @@ export default function DashboardsPage() {
   );
 
   // --- Agencement ----------------------------------------------------------
+  const chargerAgencement = useCallback(async () => {
+    setAgencementEchec(false);
+    try {
+      setAgencement(await fetchAgencement());
+    } catch {
+      // L'échec se dit dans l'écran (LoadFailure, avec « Réessayer ») : pas de message flottant en plus.
+      setAgencementEchec(true);
+    }
+  }, []);
+
   useEffect(() => {
-    let vivant = true;
-    fetchAgencement()
-      .then((a) => {
-        if (vivant) setAgencement(a);
-      })
-      .catch((e: unknown) => {
-        if (vivant) {
-          message.error(e instanceof Error ? e.message : "Erreur de chargement de l'agencement");
-        }
-      });
-    return () => {
-      vivant = false;
-    };
-  }, [message]);
+    void chargerAgencement();
+  }, [chargerAgencement]);
 
   const widgetsAffiches = brouillon ?? agencement?.widgets ?? [];
   // Ces widgets sont des cartes qui portent déjà leur titre : hors édition, le cadre de la
@@ -102,15 +131,22 @@ export default function DashboardsPage() {
 
   // --- Données -------------------------------------------------------------
   const charger = useCallback(async () => {
+    const seq = ++seqRef.current;
     setLoading(true);
     try {
-      setData(await fetchOverview(filter));
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement du tableau de bord');
+      const resultat = await fetchOverview(filter);
+      if (seq !== seqRef.current) return;
+      setData(resultat);
+      setFailed(false);
+      setActualiseA(new Date());
+    } catch {
+      if (seq !== seqRef.current) return;
+      // L'échec se dit dans l'écran (tuiles « Non chargé », cartes, bandeau) : pas de message flottant.
+      setFailed(true);
     } finally {
-      setLoading(false);
+      if (seq === seqRef.current) setLoading(false);
     }
-  }, [filter, message]);
+  }, [filter]);
 
   useEffect(() => {
     void charger();
@@ -119,36 +155,49 @@ export default function DashboardsPage() {
   // --- Édition -------------------------------------------------------------
   const entrerEdition = () => {
     setBrouillon(agencement?.widgets ?? []);
+    setReference(agencement?.widgets ?? []);
+    touche.current = false;
     setEdition(true);
   };
 
   const annulerEdition = () => {
     setBrouillon(null);
+    setReference(null);
     setEdition(false);
   };
 
-  /** Positions renvoyées par la grille — fusionnées dans le brouillon sans perdre les métadonnées. */
-  const majPositions = useCallback((placements: WidgetPlacement[]) => {
-    setBrouillon((actuel) => {
-      if (!actuel) return actuel;
-      const parId = new Map(placements.map((p) => [p.id, p]));
-      let change = false;
-      const suivant = actuel.map((w) => {
-        const p = parId.get(w.id);
-        if (!p) return w;
-        if (p.x === w.x && p.y === w.y && p.w === w.w && p.h === w.h) return w;
-        change = true;
-        return { ...w, x: p.x, y: p.y, w: p.w, h: p.h };
-      });
-      // Sans ce garde-fou, react-grid-layout et React se relanceraient mutuellement en boucle.
-      return change ? suivant : actuel;
-    });
+  const marquerTouche = useCallback(() => {
+    touche.current = true;
   }, []);
 
-  const retirerWidget = (id: string) =>
+  /** Positions renvoyées par la grille — fusionnées dans le brouillon sans perdre les métadonnées. */
+  const majPositions = useCallback((placements: WidgetPlacement[]) => {
+    setBrouillon((actuel) => (actuel ? fusionnerPositions(actuel, placements) : actuel));
+    // Avant tout geste, la grille ne fait que remettre l'agencement en forme : la référence suit.
+    if (!touche.current) {
+      setReference((actuel) => (actuel ? fusionnerPositions(actuel, placements) : actuel));
+    }
+  }, []);
+
+  const retirerWidget = (id: string) => {
+    marquerTouche();
     setBrouillon((actuel) => (actuel ? actuel.filter((w) => w.id !== id) : actuel));
+  };
+
+  /** Alternative clavier à la poignée : échange la place de lecture avec le voisin. */
+  const deplacer = (id: string, sens: SensDeplacement) => {
+    marquerTouche();
+    setBrouillon((actuel) => (actuel ? deplacerWidget(actuel, id, sens) : actuel));
+  };
+
+  /** Ouvre la modale d'ajout ; hors édition, entre d'abord en édition (l'ajout va au brouillon). */
+  const ouvrirAjout = () => {
+    if (!edition) entrerEdition();
+    setModaleAjout(true);
+  };
 
   const ajouterWidget = (def: WidgetDefinition) => {
+    marquerTouche();
     setBrouillon((actuel) => {
       const liste = actuel ?? [];
       if (liste.some((w) => w.id === def.id)) return liste;
@@ -156,7 +205,6 @@ export default function DashboardsPage() {
       const y = liste.reduce((max, w) => Math.max(max, w.y + w.h), 0);
       return [...liste, { ...def, x: 0, y, w: def.w, h: def.h }];
     });
-    setModaleAjout(false);
   };
 
   const enregistrer = async () => {
@@ -169,65 +217,128 @@ export default function DashboardsPage() {
       );
       setAgencement(a);
       setBrouillon(null);
+      setReference(null);
       setEdition(false);
-      message.success('Tableau de bord enregistré');
+      notify.success('Tableau de bord enregistré');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : "Erreur d'enregistrement");
+      notify.error(e, 'Le tableau de bord n’a pas pu être enregistré.');
     } finally {
       setEnregistrement(false);
     }
   };
 
+  /** Appelée par la confirmation : une erreur y est relancée, la modale la dit et reste ouverte. */
   const reinitialiser = async () => {
     setEnregistrement(true);
     try {
       const a = await resetAgencement();
       setAgencement(a);
       setBrouillon(null);
+      setReference(null);
       setEdition(false);
-      message.success('Agencement par défaut rétabli');
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de réinitialisation');
+      notify.success('Agencement par défaut rétabli');
     } finally {
       setEnregistrement(false);
     }
   };
 
-  const ctx: ContexteWidget = { data, loading };
+  const demanderReinitialisation = () =>
+    confirm({
+      title: 'Rétablir l’agencement par défaut ?',
+      content:
+        'Votre agencement personnalisé sera remplacé par celui livré avec l’application, et vous suivrez ses évolutions futures. Cette action ne peut pas être annulée.',
+      kind: 'confirm',
+      okText: 'Réinitialiser',
+      onOk: reinitialiser,
+    });
+
+  // Brouillon non nul ET différent de la référence (l'agencement enregistré, tel que la grille
+  // l'affiche) : sinon rien à perdre.
+  const dirty =
+    brouillon !== null &&
+    !agencementsIdentiques(brouillon, reference ?? agencement?.widgets ?? []);
+  useLeaveGuard(
+    dirty,
+    () =>
+      ask({
+        title: 'Quitter sans enregistrer ?',
+        content: 'Les modifications de l’agencement ne seront pas conservées.',
+        okText: 'Quitter',
+      }),
+    (href) => router.push(href),
+  );
+
+  /** Sous « Aucun widget affiché » : de quoi repartir sans chercher dans l'en-tête. */
+  const videAction = (
+    <Space wrap>
+      <Button onClick={ouvrirAjout}>Ajouter un widget</Button>
+      {!edition && (
+        <Button onClick={demanderReinitialisation} loading={enregistrement}>
+          Rétablir l’agencement par défaut
+        </Button>
+      )}
+    </Space>
+  );
+
+  const ctx: ContexteWidget = { data, loading, failed: failed && data === null, onRetry: () => void charger() };
+
+  // Les bornes sont celles que le serveur a réellement appliquées aux chiffres affichés.
+  const lignePeriode = libellePeriode(
+    data?.period.from ?? period.period.from,
+    data?.period.to ?? period.period.to,
+    actualiseA,
+  );
 
   return (
     <div className="dash-readable" style={{ width: '100%' }}>
       <PageHeader
-        icon="dashboard"
         title="Tableaux de bord"
         actions={
           <Space wrap>
             {!edition && <PeriodFilter value={period} onChange={setPeriod} />}
             {edition ? (
               <>
-                <Button size="small" onClick={() => setModaleAjout(true)}>
-                  Ajouter un widget
-                </Button>
-                <Tooltip title="Rétablir l'agencement livré et suivre ses évolutions futures">
-                  <Button size="small" danger onClick={reinitialiser} loading={enregistrement}>
-                    Réinitialiser
-                  </Button>
-                </Tooltip>
-                <Button size="small" onClick={annulerEdition}>
-                  Annuler
-                </Button>
-                <Button size="small" type="primary" onClick={enregistrer} loading={enregistrement}>
+                <Button onClick={ouvrirAjout}>Ajouter un widget</Button>
+                <Button onClick={annulerEdition}>Annuler</Button>
+                <Button type="primary" onClick={enregistrer} loading={enregistrement}>
                   Enregistrer
                 </Button>
               </>
             ) : (
-              <Button size="small" onClick={entrerEdition} disabled={!agencement}>
+              <Button onClick={entrerEdition} disabled={!agencement}>
                 Personnaliser
               </Button>
             )}
           </Space>
         }
       />
+
+      {!edition && (
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '8px 16px',
+            marginBottom: 16,
+          }}
+        >
+          {lignePeriode && (
+            <Typography.Text aria-live="polite" style={{ fontSize: fontSize.base }}>
+              {lignePeriode}
+            </Typography.Text>
+          )}
+          <Button
+            icon={<icons.refresh {...iconDefaults} size={16} />}
+            loading={loading}
+            onClick={() => void charger()}
+          >
+            Actualiser
+          </Button>
+        </div>
+      )}
+
+      {failed && data !== null && <LoadFailure variant="inline" onRetry={charger} />}
 
       {/* Bandeau d'accueil : hors grille, comme dans Docu-Courriers. Il ne porte pas de donnée
           analysable et servirait mal de widget — le masquer en édition rend la grille au premier
@@ -237,37 +348,67 @@ export default function DashboardsPage() {
           title="Bienvenue sur Docu-Archives"
           actions={
             <>
-              <Link href="/acquisition">
-                <Button type="primary" icon={<icons.acquisition {...iconDefaults} size={16} />}>
-                  Démarrer une acquisition
-                </Button>
-              </Link>
-              <Link href="/search">
-                <Button icon={<icons.search {...iconDefaults} size={16} />}>
-                  Rechercher un document
-                </Button>
-              </Link>
+              <LinkButton
+                type="primary"
+                href="/acquisition"
+                icon={<icons.acquisition {...iconDefaults} size={16} />}
+              >
+                Démarrer une acquisition
+              </LinkButton>
+              <LinkButton
+                href="/search"
+                icon={<icons.search {...iconDefaults} size={16} />}
+              >
+                Rechercher un document
+              </LinkButton>
             </>
           }
         />
       )}
 
       {edition && (
-        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 12 }}>
-          Glissez l&apos;en-tête d&apos;un widget pour le déplacer, son coin inférieur droit pour le
-          redimensionner.
-        </Typography.Paragraph>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px 24px',
+            marginBottom: 12,
+          }}
+        >
+          <Typography.Paragraph style={{ fontSize: fontSize.base, margin: 0, minWidth: 0 }}>
+            Glissez l’en-tête d’un widget pour le déplacer, son coin inférieur droit pour le
+            redimensionner. Au clavier, utilisez les boutons « Monter » et « Descendre » de chaque
+            widget.
+          </Typography.Paragraph>
+          <Tooltip title="Rétablir l’agencement livré et suivre ses évolutions futures">
+            <Button onClick={demanderReinitialisation} loading={enregistrement}>
+              Réinitialiser
+            </Button>
+          </Tooltip>
+        </div>
       )}
 
       {agencement === null ? (
-        <DashboardSkeleton />
+        agencementEchec ? (
+          <LoadFailure
+            title="L’agencement du tableau de bord n’a pas pu être chargé."
+            onRetry={chargerAgencement}
+          />
+        ) : (
+          <DashboardSkeleton />
+        )
       ) : (
         <GrilleWidgets
           widgets={widgetsRendus}
           ctx={ctx}
           edition={edition}
           onLayoutChange={majPositions}
+          onInteraction={marquerTouche}
           onRetirer={retirerWidget}
+          onDeplacer={deplacer}
+          videAction={videAction}
           rendre={rendreWidget}
           connu={widgetConnu}
         />

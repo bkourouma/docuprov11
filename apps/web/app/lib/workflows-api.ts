@@ -32,7 +32,8 @@ import type {
   WfToolDto,
   WfTriggerDto,
 } from '@archivage/types';
-import { API_BASE } from './api';
+import { API_BASE, authHeaders, errorMessage } from './api';
+import { handleSessionExpired, readSessionToken } from './session';
 
 // ---------------------------------------------------------------------------
 // Types propres à l'API
@@ -293,25 +294,19 @@ export function fieldsFromValidationMessage(message: string): string[] {
  */
 export function workflowErrorMessage(e: unknown): string {
   if (e instanceof WorkflowApiError) {
-    if (e.status === 401) return 'Votre session a expiré. Reconnectez-vous.';
-    if (e.status >= 500) return 'Le service est momentanément indisponible. Réessayez dans un instant.';
+    if (e.status === 401 || e.status >= 500 || e.status === 0) return errorMessage(e);
     if (e.status === 400) {
       const fields = fieldsFromValidationMessage(e.message);
       return fields.length > 0
         ? `Les informations envoyées sont refusées par le serveur (champs concernés : ${fields.join(', ')}). Corrigez-les puis réessayez.`
         : 'Les informations envoyées sont refusées par le serveur. Corrigez-les puis réessayez.';
     }
-    if (e.status === 0) return 'Le serveur est injoignable. Vérifiez votre connexion.';
     // Message brut du routeur (« Route GET /api/... not found ») : jamais montré tel quel.
     if (/^(Route|Cannot) [A-Z]+ /.test(e.message)) return 'Cette fonction n’est pas disponible sur ce serveur.';
     if (e.message && !/^HTTP \d+$/.test(e.message)) return e.message;
-    if (e.status === 403) return 'Votre niveau d’accès ne permet pas cette action.';
-    if (e.status === 404) return 'Élément introuvable ou hors de votre périmètre.';
-    if (e.status === 409) return 'L’état a changé entre-temps. Actualisez puis réessayez.';
-    if (e.status === 422) return 'Les informations saisies sont refusées.';
-    if (e.status === 429) return 'Trop de demandes en peu de temps. Patientez quelques instants puis réessayez.';
   }
-  return 'Une erreur est survenue. Réessayez.';
+  // 403/404/409/422/429 sans message utile, statut inconnu, erreur non-WorkflowApiError.
+  return errorMessage(e);
 }
 
 /** Identifiant BigInt décimal d'instance ou d'élément de boîte (même motif que l'API). */
@@ -347,15 +342,6 @@ const patch = <T>(path: string, body: unknown) => request<T>(path, { method: 'PA
 // Transport
 // ---------------------------------------------------------------------------
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 interface ErrorBody {
   message?: unknown;
   code?: unknown;
@@ -386,21 +372,14 @@ export function parseRetryAfter(value: string | null | undefined): number | unde
   return n >= 1 && n <= 86400 ? n : undefined;
 }
 
-async function toError(res: Response): Promise<WorkflowApiError> {
+async function toError(res: Response, sentToken: string | null): Promise<WorkflowApiError> {
   let body: ErrorBody = {};
   try {
     body = (await res.json()) as ErrorBody;
   } catch {
     /* corps vide ou non JSON */
   }
-  if (res.status === 401 && typeof window !== 'undefined') {
-    try {
-      window.localStorage.removeItem('token');
-      if (window.location.pathname !== '/login') window.location.href = '/login';
-    } catch {
-      /* stockage indisponible */
-    }
-  }
+  if (res.status === 401) handleSessionExpired(sentToken);
   return new WorkflowApiError(
     res.status,
     messageOf(body) || `HTTP ${res.status}`,
@@ -412,16 +391,17 @@ async function toError(res: Response): Promise<WorkflowApiError> {
 }
 
 async function requestWithStatus<T>(path: string, init?: RequestInit): Promise<{ data: T; status: number }> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...authHeader(), ...(init?.headers ?? {}) },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(sentToken), ...(init?.headers ?? {}) },
     });
   } catch {
     throw new WorkflowApiError(0, 'Le serveur est injoignable. Vérifiez votre connexion.');
   }
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) throw await toError(res, sentToken);
   return { data: (await res.json()) as T, status: res.status };
 }
 

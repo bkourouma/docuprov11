@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { App, Button, Input, Select, Space, Table, Tooltip, Typography } from 'antd';
+import { Button, Input, Select, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { EmptyState } from '../../components/EmptyState';
+import { useNotify } from '../../components/feedback';
+import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
 import { space as spacing } from '../../theme/tokens';
 import {
@@ -17,8 +19,11 @@ import {
   type GedSourceItemView,
 } from '../../lib/connecteurs';
 import { ItemStateTag } from './ConnectorBadges';
+import { buildItemsSearch, parseItemsUrl } from './items-query';
 
 const PAGE_SIZE = 25;
+/** Hauteur d'une action de ligne (44 px au pointeur grossier, règle globale des boutons). */
+const ROW_ACTION_HEIGHT = 40;
 const HASH_PREVIEW = 12;
 const FIELD = spacing.xxxl * 5;
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
@@ -82,14 +87,24 @@ export function ConnectorItemsTab({
   variant?: 'default' | 'messages';
 }) {
   const messages = variant === 'messages';
-  const { message } = App.useApp();
+  const notify = useNotify();
   const router = useRouter();
+  // Filtres relus dans l'URL au montage (l'onglet n'est jamais rendu côté serveur : la fiche
+  // attend sa lecture avant d'afficher ses onglets) et réécrits à chaque changement.
+  const [initial] = useState(() =>
+    parseItemsUrl(typeof window === 'undefined' ? '' : window.location.search),
+  );
   const [items, setItems] = useState<GedSourceItemView[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [state, setState] = useState<GedSourceItemState | undefined>();
-  const [q, setQ] = useState('');
+  const [page, setPage] = useState(initial.page);
+  const [state, setState] = useState<GedSourceItemState | undefined>(
+    initial.state as GedSourceItemState | undefined,
+  );
+  const [q, setQ] = useState(initial.q);
+  const [draft, setDraft] = useState(initial.q);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture mémorisé : il ne doit jamais se lire comme « Aucun élément ».
+  const [failed, setFailed] = useState(false);
   const [opening, setOpening] = useState<number | null>(null);
 
   const load = useCallback(async () => {
@@ -98,16 +113,27 @@ export function ConnectorItemsTab({
       const r = await connecteursApi.items(connectorId, { state, q, page, pageSize: PAGE_SIZE });
       setItems(r.items);
       setTotal(r.total);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement des éléments impossible');
+      setFailed(false);
+    } catch {
+      // Aucune ligne de l'ancien filtre ne doit rester affichée sous le nouveau.
+      setItems([]);
+      setTotal(0);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [connectorId, state, q, page, message]);
+  }, [connectorId, state, q, page]);
 
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    const current = window.location.search.replace(/^\?/, '');
+    const next = buildItemsSearch(window.location.search, { q, state, page });
+    if (next === current) return;
+    router.replace(`${window.location.pathname}${next ? `?${next}` : ''}`, { scroll: false });
+  }, [q, state, page, router]);
 
   /** « Doublon » : renvoie à l'original (son document s'il existe, sinon son nom). */
   const openOriginal = async (itemId: number) => {
@@ -115,9 +141,9 @@ export function ConnectorItemsTab({
     try {
       const original = await connecteursApi.item(connectorId, itemId);
       if (original.documentId) router.push(`/documents/${original.documentId}`);
-      else message.info(`Original : « ${original.name} » (aucun document associé).`);
+      else notify.info(`Original : « ${original.name} » (aucun document associé).`);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : "Chargement de l'original impossible");
+      notify.error(e, 'Chargement de l’original impossible');
     } finally {
       setOpening(null);
     }
@@ -166,8 +192,7 @@ export function ConnectorItemsTab({
           {s === GedSourceItemState.Doublon && r.duplicateOfId != null && (
             <Button
               type="link"
-              size="small"
-              style={{ padding: 0 }}
+              style={{ padding: 0, minHeight: ROW_ACTION_HEIGHT }}
               loading={opening === r.duplicateOfId}
               onClick={() => void openOriginal(r.duplicateOfId as number)}
             >
@@ -215,18 +240,33 @@ export function ConnectorItemsTab({
     },
   ];
 
+  // Gouttière 16 px × 24 px de ce qui accompagne le tableau (la carte de la fiche est bord à bord).
+  const gutter = `${spacing.lg}px ${spacing.xl}px`;
+
   if (loading && items.length === 0 && !q && state === undefined) {
-    return <TableSkeleton rows={5} columns={messages ? 5 : 7} />;
+    return (
+      <div style={{ padding: gutter }}>
+        <TableSkeleton rows={5} columns={messages ? 5 : 7} />
+      </div>
+    );
   }
 
   return (
     <>
-      <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap', marginBottom: spacing.lg }}>
+      <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap', padding: gutter }}>
         <Input.Search
           allowClear
           placeholder={messages ? 'Rechercher un nom' : 'Rechercher un nom ou un chemin'}
           aria-label={messages ? 'Rechercher parmi les messages' : 'Rechercher parmi les éléments'}
           style={{ flex: `1 1 ${FIELD}px`, maxWidth: FIELD * 2 }}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (e.target.value === '' && q !== '') {
+              setPage(1);
+              setQ('');
+            }
+          }}
           onSearch={(v) => {
             setPage(1);
             setQ(v);
@@ -245,37 +285,55 @@ export function ConnectorItemsTab({
           options={STATE_OPTIONS}
         />
       </div>
-      <Table<GedSourceItemView>
-        rowKey="gedSourceItemId"
-        loading={loading}
-        columns={messages ? messageColumns : columns}
-        dataSource={items}
-        scroll={{ x: 'max-content' }}
-        expandable={messages ? undefined : { expandedRowRender: (r) => <ItemExpanded item={r} /> }}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total,
-          showSizeChanger: false,
-          hideOnSinglePage: true,
-          onChange: (p) => setPage(p),
-        }}
-        locale={{
-          emptyText: (
-            <EmptyState
-              compact
-              icon="search"
-              title={
-                q || state !== undefined
-                  ? 'Aucun élément ne correspond à ce filtre.'
-                  : messages
-                    ? 'Aucun message reçu pour l’instant : les documents envoyés par WhatsApp apparaîtront ici.'
-                    : 'Aucun élément pour l’instant : ils apparaîtront après la première synchronisation.'
-              }
-            />
-          ),
-        }}
-      />
+      {failed ? (
+        <LoadFailure
+          compact
+          title={
+            messages
+              ? 'Les messages n’ont pas pu être chargés'
+              : 'Les éléments n’ont pas pu être chargés'
+          }
+          onRetry={load}
+        />
+      ) : (
+        <Table<GedSourceItemView>
+          rowKey="gedSourceItemId"
+          loading={loading}
+          columns={messages ? messageColumns : columns}
+          dataSource={items}
+          scroll={{ x: 'max-content' }}
+          expandable={
+            messages ? undefined : { expandedRowRender: (r) => <ItemExpanded item={r} /> }
+          }
+          pagination={{
+            current: page,
+            pageSize: PAGE_SIZE,
+            total,
+            showSizeChanger: false,
+            hideOnSinglePage: true,
+            onChange: (p) => setPage(p),
+          }}
+          locale={{
+            emptyText:
+              q || state !== undefined ? (
+                <EmptyState compact icon="search" title="Aucun élément ne correspond à ce filtre." />
+              ) : (
+                <EmptyState
+                  compact
+                  icon="search"
+                  title={messages ? 'Aucun message' : 'Aucun élément'}
+                  action={
+                    <Typography.Text type="secondary">
+                      {messages
+                        ? 'Les documents envoyés par WhatsApp apparaîtront ici.'
+                        : 'Ils apparaîtront après la première synchronisation.'}
+                    </Typography.Text>
+                  }
+                />
+              ),
+          }}
+        />
+      )}
     </>
   );
 }

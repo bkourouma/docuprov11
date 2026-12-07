@@ -96,7 +96,7 @@ function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemo
     <li className="wfp-row">
       <div className="wfp-row-fields">
         <Input
-          aria-label={`Clé de l'élément ${num}`}
+          aria-label={`Clé de l’élément ${num}`}
           aria-invalid={error !== null || undefined}
           aria-describedby={error ? errId : undefined}
           status={error ? 'error' : undefined}
@@ -108,7 +108,7 @@ function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemo
           onPressEnter={commitKey}
         />
         <Input
-          aria-label={`Libellé de l'élément ${num}`}
+          aria-label={`Libellé de l’élément ${num}`}
           placeholder="Libellé affiché"
           value={item.label ?? ''}
           maxLength={200}
@@ -124,18 +124,18 @@ function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemo
         </Checkbox>
       </div>
       <div className="wfp-row-actions">
-        <Button size="small" aria-label={`Monter l'élément ${num}`} disabled={readOnly || index === 0} onClick={() => onMove(-1)}>
+        <Button size="small" aria-label={`Monter l’élément ${num}`} disabled={readOnly || index === 0} onClick={() => onMove(-1)}>
           Monter
         </Button>
         <Button
           size="small"
-          aria-label={`Descendre l'élément ${num}`}
+          aria-label={`Descendre l’élément ${num}`}
           disabled={readOnly || index === count - 1}
           onClick={() => onMove(1)}
         >
           Descendre
         </Button>
-        <Button size="small" danger aria-label={`Supprimer l'élément ${num}`} disabled={readOnly} onClick={onRemove}>
+        <Button size="small" danger aria-label={`Supprimer l’élément ${num}`} disabled={readOnly} onClick={onRemove}>
           Supprimer
         </Button>
       </div>

@@ -29,6 +29,9 @@
 .wfp-radio-desc { padding-left: 24px; }
 .wfp-tool { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .wfp-tool-off { opacity: 0.55; }
+.wfp-details { display: flex; flex-direction: column; gap: 14px; }
+.wfp-details > summary { cursor: pointer; font-size: 12px; color: var(--ant-color-text-secondary); }
+.wfp-issues-count { font-size: 12px; color: var(--ant-color-warning-text, var(--ant-color-warning)); }
 .wfp-lowrisk { display: flex; flex-direction: column; gap: 6px; }
 .wfp-triggers { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .wfp-trigger { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--ant-color-border-secondary); border-radius: var(--ant-border-radius); }

@@ -1,31 +1,25 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  App,
-  Button,
-  Card,
-  Col,
-  Input,
-  Modal,
-  Row,
-  Select,
-  Space,
-  Switch,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
-import type { TableColumnsType } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Card, Col, Input, Modal, Row, Select, Space, Switch, Table, Typography } from 'antd';
+import type { InputRef, TableColumnsType } from 'antd';
 import { apiJson } from '../../lib/api';
 import { normalizeText } from '../../lib/filters';
 import { EmptyState } from '../../components/EmptyState';
+import { FormField } from '../../components/FieldLabel';
 import { LoadFailure } from '../../components/LoadFailure';
 import { PageHeader } from '../../components/PageHeader';
 import { StatTile } from '../../components/StatTile';
-import { useFeedback } from '../../components/feedback';
+import { StateMark } from '../../components/StateMark';
+import { TableSkeleton } from '../../components/skeletons';
+import { useConfirm, useNotify } from '../../components/feedback';
 import { icons } from '../../theme/icons';
-import { colors, fontSize, radii, space } from '../../theme/tokens';
+import { fontSize, radii } from '../../theme/tokens';
+import {
+  firstInvalidField,
+  validateUserForm,
+  type UserFormField,
+} from './user-form';
 
 /** Compte super-admin protégé : ni modifiable ni supprimable. */
 const PROTECTED_ADMIN = 'admin';
@@ -53,51 +47,24 @@ interface ConfidentialiteOption {
   rank: number;
 }
 
-/** Validation d'adresse alignée sur `z.string().email()` côté API — refus avant l'aller-retour. */
-const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
-
 interface RoleOption {
   roleId: number;
   name: string;
   isSystem: boolean;
 }
 
-/** Longueur minimale du mot de passe. */
-const PASSWORD_MIN = 6;
-
-/** Libellé de champ du formulaire de compte : un vrai `<label>` associé au champ. */
-function FieldLabel({
-  htmlFor,
-  required = false,
-  children,
-}: {
-  htmlFor: string;
-  required?: boolean;
-  children: string;
-}) {
-  return (
-    <label
-      htmlFor={htmlFor}
-      style={{
-        display: 'block',
-        marginBottom: space.sm,
-        fontSize: fontSize.base,
-        color: 'var(--ant-color-text)',
-      }}
-    >
-      {children}
-      {required && (
-        <span aria-hidden style={{ marginLeft: 4, color: 'var(--ant-color-text-secondary)' }}>
-          *
-        </span>
-      )}
-    </label>
-  );
-}
+/** Identifiant du champ dans le DOM, pour y replacer le focus après une validation refusée. */
+const FIELD_IDS: Record<UserFormField, string> = {
+  username: 'user-username',
+  firstName: 'user-firstname',
+  lastName: 'user-lastname',
+  email: 'user-email',
+  password: 'user-password',
+};
 
 export default function UsersAdminPage() {
-  const { message } = App.useApp();
-  const { confirm } = useFeedback();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const [rows, setRows] = useState<User[]>([]);
   const [roles, setRoles] = useState<RoleOption[]>([]);
   const [confidentialites, setConfidentialites] = useState<ConfidentialiteOption[]>([]);
@@ -119,29 +86,41 @@ export default function UsersAdminPage() {
   const [confidentialiteId, setConfidentialiteId] = useState<number | null>(null);
   const [disabled, setDisabled] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Erreurs sous les champs : affichées après une tentative d'enregistrement (champ vide),
+  // ou dès la saisie quand la valeur tapée est invalide (mot de passe trop court, e-mail).
+  const [showErrors, setShowErrors] = useState(false);
+  const usernameRef = useRef<InputRef>(null);
 
   const [loadFailed, setLoadFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  // Niveaux d'habilitation : facultatifs pour la liste, mais l'échec se dit dans le formulaire.
+  const [confFailed, setConfFailed] = useState(false);
   const load = useCallback(async () => {
     try {
+      let confOk = true;
       const [u, r, c] = await Promise.all([
         apiJson<User[]>('/users'),
         apiJson<RoleOption[]>('/roles'),
         // Référentiel facultatif : son absence ne doit pas priver l'écran des utilisateurs.
-        apiJson<ConfidentialiteOption[]>('/referentials/confidentialites').catch(
-          () => [] as ConfidentialiteOption[],
-        ),
+        apiJson<ConfidentialiteOption[]>('/referentials/confidentialites').catch(() => {
+          confOk = false;
+          return [] as ConfidentialiteOption[];
+        }),
       ]);
+      setConfFailed(!confOk);
       // Compte protégé : jamais modifiable/supprimable (voir PROTECTED_ADMIN), on ne l'affiche pas.
       setRows(u.filter((x) => x.username !== PROTECTED_ADMIN));
       // Le rôle système (Admin système) n'est pas assignable : on l'exclut des sélecteurs.
       setRoles(r.filter((x) => !x.isSystem));
       setConfidentialites(c);
       setLoadFailed(false);
-    } catch (e) {
+    } catch {
+      // Pas de message flottant : l'échec est dit dans la carte (bloc vide ou bandeau).
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+    } finally {
+      setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -157,6 +136,7 @@ export default function UsersAdminPage() {
     setRoleId(null);
     setConfidentialiteId(null);
     setDisabled(false);
+    setShowErrors(false);
     setFormOpen(true);
   };
 
@@ -170,19 +150,33 @@ export default function UsersAdminPage() {
     setRoleId(u.roleId);
     setConfidentialiteId(u.confidentialiteId);
     setDisabled(u.isDisabled);
+    setShowErrors(false);
     setFormOpen(true);
   };
 
   // En création le mot de passe est obligatoire ; en modification, vide signifie « ne change pas ».
-  const canSubmit =
-    !!(username.trim() && firstName.trim() && lastName.trim()) &&
-    isValidEmail(email) &&
-    (editing
-      ? password === '' || password.length >= PASSWORD_MIN
-      : password.length >= PASSWORD_MIN);
+  const errors = validateUserForm({
+    username,
+    firstName,
+    lastName,
+    email,
+    password,
+    editing: !!editing,
+  });
+  const values: Record<UserFormField, string> = { username, firstName, lastName, email, password };
+  /** Une erreur s'affiche après une tentative d'enregistrement, ou dès qu'une valeur tapée est invalide. */
+  const fieldError = (f: UserFormField) =>
+    showErrors || values[f] !== '' ? errors[f] : undefined;
 
   const submit = async () => {
-    if (!canSubmit) return;
+    // Entrée dans le champ du mot de passe ne passe pas par le bouton (déjà en attente).
+    if (busy) return;
+    const invalid = firstInvalidField(errors);
+    if (invalid) {
+      setShowErrors(true);
+      document.getElementById(FIELD_IDS[invalid])?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const saved = editing
@@ -210,7 +204,7 @@ export default function UsersAdminPage() {
               roleId: roleId ?? undefined,
             }),
           });
-      message.success(editing ? 'Utilisateur modifié' : 'Utilisateur créé');
+      notify.success(editing ? 'Utilisateur modifié' : 'Utilisateur créé');
       const targetId = editing?.userId ?? saved?.userId;
       setFormOpen(false);
       setEditing(null);
@@ -220,13 +214,7 @@ export default function UsersAdminPage() {
         setTimeout(() => setHighlightId(null), 1400);
       }
     } catch (e) {
-      message.error(
-        e instanceof Error
-          ? e.message
-          : editing
-            ? 'Modification impossible'
-            : 'Création impossible',
-      );
+      notify.error(e, editing ? 'Modification impossible.' : 'Création impossible.');
     } finally {
       setBusy(false);
     }
@@ -234,18 +222,14 @@ export default function UsersAdminPage() {
 
   const removeUser = (u: User) =>
     confirm({
-      title: `Supprimer l'utilisateur « ${u.username} » ?`,
+      title: `Supprimer l’utilisateur « ${u.username} » ?`,
       content: 'Cette action est définitive.',
-      okText: 'Supprimer',
-      danger: true,
+      kind: 'delete',
+      // Un échec reste dit dans la modale, qui reste ouverte pour réessayer.
       onOk: async () => {
-        try {
-          await apiJson(`/users/${u.userId}`, { method: 'DELETE' });
-          message.success('Utilisateur supprimé');
-          await load();
-        } catch (e) {
-          message.error(e instanceof Error ? e.message : 'Suppression impossible');
-        }
+        await apiJson(`/users/${u.userId}`, { method: 'DELETE' });
+        notify.success('Utilisateur supprimé');
+        await load();
       },
     });
 
@@ -263,16 +247,12 @@ export default function UsersAdminPage() {
       title: 'Nom d’utilisateur',
       dataIndex: 'username',
       key: 'username',
-      // Un compte désactivé se lit désormais sur la ligne : le seul indice était l'interrupteur,
-      // au fond de la fiche. Badge plein neutre (blanc à 4,74:1) — ce n'est pas une alerte.
+      // Un compte désactivé se lit sur la ligne : le seul indice était l'interrupteur, au fond
+      // de la fiche. Marque neutre : ce n'est pas une alerte.
       render: (v: string, r) => (
         <Space size={8}>
           <span className="da-mono">{v}</span>
-          {r.isDisabled && (
-            <Tag color={colors.secondaryStrong} style={{ fontWeight: 600 }}>
-              Désactivé
-            </Tag>
-          )}
+          {r.isDisabled && <StateMark tone="neutral">Désactivé</StateMark>}
         </Space>
       ),
     },
@@ -284,42 +264,36 @@ export default function UsersAdminPage() {
       // Une adresse manquante n'est pas cosmétique : ce compte ne recevra AUCUNE notification par
       // e-mail, et en silence. On le signale plutôt que d'afficher un tiret anodin.
       render: (v: string | null) =>
-        v?.trim() ? (
-          v
-        ) : (
-          <Tag color={colors.warning} style={{ fontWeight: 600 }}>
-            Aucune — pas de notification
-          </Tag>
-        ),
+        v?.trim() ? v : <StateMark tone="neutral">Aucune — pas de notification</StateMark>,
     },
     {
       title: 'Rôle',
       dataIndex: 'role',
       key: 'role',
       render: (r: User['role']) =>
-        r?.name ? <Tag>{r.name}</Tag> : <Typography.Text type="secondary">—</Typography.Text>,
+        r?.name ? r.name : <Typography.Text type="secondary">—</Typography.Text>,
     },
     {
       title: '',
       key: 'actions',
-      width: 110,
+      width: 120,
       align: 'right',
       render: (_, r) => (
         <Space size={4}>
           <Button
             type="text"
-            size="small"
             icon={<icons.edit size={16} />}
+            style={{ height: 40, minWidth: 40 }}
             onClick={() => openEdit(r)}
-            aria-label="Modifier"
+            aria-label={`Modifier ${r.username}`}
           />
           <Button
             type="text"
-            size="small"
             danger
             icon={<icons.delete size={16} />}
+            style={{ height: 40, minWidth: 40 }}
             onClick={() => removeUser(r)}
-            aria-label="Supprimer"
+            aria-label={`Supprimer ${r.username}`}
           />
         </Space>
       ),
@@ -330,7 +304,7 @@ export default function UsersAdminPage() {
 
   return (
     <div>
-      <PageHeader icon="users" title="Utilisateurs" />
+      <PageHeader title="Utilisateurs" />
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={12} md={8}>
@@ -356,7 +330,7 @@ export default function UsersAdminPage() {
 
       <Card
         title="Comptes"
-        className="da-ref-card"
+        className="da-flush-card"
         styles={{ body: { padding: 0 } }}
         extra={
           <Space wrap size={8}>
@@ -375,31 +349,38 @@ export default function UsersAdminPage() {
           </Space>
         }
       >
-        <Table<User>
-          rowKey="userId"
-          dataSource={visibleRows}
-          columns={columns}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          rowClassName={(r) => (r.userId === highlightId ? 'da-row-flash' : '')}
-          locale={{
-            emptyText: failed ? (
-              <LoadFailure title="La liste des comptes n’a pas pu être chargée" onRetry={load} compact />
-            ) : (
-              <EmptyState
-                icon="users"
-                compact
-                title={query ? 'Aucun compte trouvé' : 'Aucun compte'}
-              />
-            ),
-          }}
-          pagination={{
-            pageSize: 10,
-            showSizeChanger: true,
-            pageSizeOptions: ['10', '20', '50', '100'],
-            showTotal: (total) => `${total} utilisateur(s)`,
-          }}
-        />
+        {loading && rows.length === 0 ? (
+          <TableSkeleton columns={5} label="Chargement des comptes…" />
+        ) : (
+          <>
+            {/* Relecture manquée alors que des comptes sont déjà affichés : ils peuvent être périmés. */}
+            {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+            <Table<User>
+              rowKey="userId"
+              dataSource={visibleRows}
+              columns={columns}
+              size="middle"
+              scroll={{ x: 'max-content' }}
+              rowClassName={(r) => (r.userId === highlightId ? 'da-row-flash' : '')}
+              locale={{
+                emptyText: failed ? (
+                  <LoadFailure title="La liste des comptes n’a pas pu être chargée" onRetry={load} compact />
+                ) : (
+                  <EmptyState
+                    icon="users"
+                    compact
+                    title={query ? 'Aucun compte trouvé' : 'Aucun compte'}
+                  />
+                ),
+              }}
+              pagination={{
+                pageSize: 10,
+                showSizeChanger: false,
+                showTotal: (total) => `${total} ${total > 1 ? 'utilisateurs' : 'utilisateur'}`,
+              }}
+            />
+          </>
+        )}
       </Card>
 
       <Modal
@@ -408,81 +389,74 @@ export default function UsersAdminPage() {
         onCancel={() => setFormOpen(false)}
         onOk={() => void submit()}
         okText={editing ? 'Enregistrer' : 'Créer'}
-        okButtonProps={{ disabled: !canSubmit }}
         confirmLoading={busy}
         title={editing ? `Modifier « ${editing.username} »` : 'Nouvel utilisateur'}
         destroyOnHidden
+        afterOpenChange={(open) => {
+          if (open) usernameRef.current?.focus();
+        }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 8 }}>
-          <div>
-            <FieldLabel htmlFor="user-username" required>
-              Nom d’utilisateur
-            </FieldLabel>
+          <FormField label="Nom d’utilisateur" required error={fieldError('username')}>
             <Input
-              id="user-username"
-              aria-required
+              id={FIELD_IDS.username}
+              ref={usernameRef}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="ex. agent.archives"
             />
-          </div>
+          </FormField>
           <Row gutter={16}>
             <Col xs={24} md={12}>
-              <FieldLabel htmlFor="user-firstname" required>
-                Prénom
-              </FieldLabel>
-              <Input
-                id="user-firstname"
-                aria-required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                placeholder="Prénom"
-              />
+              <FormField label="Prénom" required error={fieldError('firstName')}>
+                <Input
+                  id={FIELD_IDS.firstName}
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  placeholder="Prénom"
+                />
+              </FormField>
             </Col>
             <Col xs={24} md={12}>
-              <FieldLabel htmlFor="user-lastname" required>
-                Nom
-              </FieldLabel>
-              <Input
-                id="user-lastname"
-                aria-required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                placeholder="Nom"
-              />
+              <FormField label="Nom" required error={fieldError('lastName')}>
+                <Input
+                  id={FIELD_IDS.lastName}
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  placeholder="Nom"
+                />
+              </FormField>
             </Col>
           </Row>
-          <div>
-            <FieldLabel htmlFor="user-email" required>
-              Adresse e-mail
-            </FieldLabel>
+          <FormField label="Adresse e-mail" required error={fieldError('email')}>
             <Input
-              id="user-email"
-              aria-required
+              id={FIELD_IDS.email}
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="prenom.nom@exemple.ci"
-              status={email && !isValidEmail(email) ? 'error' : undefined}
+              status={fieldError('email') ? 'error' : undefined}
             />
-          </div>
-          <div>
-            <FieldLabel htmlFor="user-password" required={!editing}>
-              {editing
+          </FormField>
+          <FormField
+            label={
+              editing
                 ? 'Mot de passe (laisser vide pour ne pas changer)'
-                : 'Mot de passe (6 caractères min.)'}
-            </FieldLabel>
+                : 'Mot de passe (6 caractères min.)'
+            }
+            required={!editing}
+            error={fieldError('password')}
+          >
             <Input.Password
-              id="user-password"
-              aria-required={!editing}
+              id={FIELD_IDS.password}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               onPressEnter={() => void submit()}
               placeholder="••••••••"
+              status={fieldError('password') ? 'error' : undefined}
             />
-          </div>
-          <div>
-            <FieldLabel htmlFor="user-role">Rôle</FieldLabel>
+          </FormField>
+          <FormField label="Rôle">
             <Select
               id="user-role"
               style={{ width: '100%' }}
@@ -494,14 +468,21 @@ export default function UsersAdminPage() {
               optionFilterProp="label"
               placeholder="Sélectionnez un rôle"
             />
-          </div>
+          </FormField>
           {/* Habilitation et désactivation ne sont acceptées que par `PATCH /users/:id` :
                 elles n'apparaissent donc qu'en modification. */}
+          {editing && confFailed && (
+            <LoadFailure
+              compact
+              title="Les niveaux d’habilitation n’ont pas pu être chargés"
+              onRetry={load}
+            />
+          )}
           {editing && confidentialites.length > 0 && (
-            <div>
-              <FieldLabel htmlFor="user-confidentialite">
-                Habilitation de confidentialité
-              </FieldLabel>
+            <FormField
+              label="Habilitation de confidentialité"
+              help="Niveau maximal de document que cet utilisateur peut consulter. Sans habilitation, il n’atteint aucun document porteur d’un niveau."
+            >
               <Select
                 id="user-confidentialite"
                 style={{ width: '100%' }}
@@ -514,11 +495,7 @@ export default function UsersAdminPage() {
                 allowClear
                 placeholder="Aucune habilitation"
               />
-              <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Niveau maximal de document que cet utilisateur peut consulter. Sans habilitation, il
-                n’atteint aucun document porteur d’un niveau.
-              </Typography.Text>
-            </div>
+            </FormField>
           )}
           {editing && (
             <div
@@ -542,7 +519,7 @@ export default function UsersAdminPage() {
                   </Typography.Text>
                 </div>
               </div>
-              <Switch checked={disabled} onChange={setDisabled} />
+              <Switch checked={disabled} onChange={setDisabled} aria-label="Compte désactivé" />
             </div>
           )}
         </div>

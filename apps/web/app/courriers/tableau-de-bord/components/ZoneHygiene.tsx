@@ -2,8 +2,10 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Alert, Button, Card, Typography } from 'antd';
+import { Alert, Button, Card, Skeleton, Typography } from 'antd';
 import { fmtInt } from '../../../theme/charts';
+import { fontSize } from '../../../theme/tokens';
+import { LoadFailure } from '../../../components/LoadFailure';
 import type { HygieneIndicateur, HygieneResponse } from '../lib/api';
 
 /**
@@ -13,13 +15,32 @@ import type { HygieneIndicateur, HygieneResponse } from '../lib/api';
  * Chaque ligne affiche sa **conséquence** avant son compteur. « 17 courriers sans échéance »
  * n'appelle aucune action ; « 17 courriers qu'aucune relance ne signalera » si.
  */
-export function ZoneHygiene({ data, loading }: { data: HygieneResponse | null; loading: boolean }) {
+export function ZoneHygiene({
+  data,
+  loading,
+  failed,
+  onRetry,
+}: {
+  data: HygieneResponse | null;
+  loading: boolean;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
+}) {
   const [ouvert, setOuvert] = useState(false);
 
   const anomalies = data?.indicateurs.filter((i) => i.count > 0) ?? [];
   const total = anomalies.length;
 
-  if (loading && !data) return null;
+  if (failed && !data) {
+    return (
+      <LoadFailure
+        compact
+        title="Les points de vigilance n’ont pas pu être chargés"
+        onRetry={onRetry}
+      />
+    );
+  }
+  if (loading && !data) return <Skeleton active paragraph={{ rows: 1 }} />;
   if (!data) return null;
 
   if (total === 0) {
@@ -38,11 +59,13 @@ export function ZoneHygiene({ data, loading }: { data: HygieneResponse | null; l
           gap: 12,
         }}
       >
-        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-          <strong>{total}</strong> point(s) de vigilance dégradent la fiabilité des indicateurs
-          ci-dessus.
+        <Typography.Text type="secondary" style={{ fontSize: fontSize.sm }}>
+          <strong>{total}</strong>{' '}
+          {total > 1
+            ? 'points de vigilance dégradent la fiabilité des indicateurs ci-dessus.'
+            : 'point de vigilance dégrade la fiabilité des indicateurs ci-dessus.'}
         </Typography.Text>
-        <Button size="small" type="link" onClick={() => setOuvert((v) => !v)}>
+        <Button type="link" onClick={() => setOuvert((v) => !v)}>
           {ouvert ? 'Masquer' : 'Voir le détail'}
         </Button>
       </div>
@@ -71,7 +94,7 @@ function Ligne({ indicateur }: { indicateur: HygieneIndicateur }) {
       }}
     >
       <div style={{ minWidth: 0 }}>
-        <Typography.Text style={{ fontSize: 13 }}>
+        <Typography.Text style={{ fontSize: fontSize.sm }}>
           {indicateur.lien ? (
             <Link href={indicateur.lien}>{indicateur.label}</Link>
           ) : (
@@ -79,12 +102,12 @@ function Ligne({ indicateur }: { indicateur: HygieneIndicateur }) {
           )}
         </Typography.Text>
         <div>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
             {indicateur.consequence}
           </Typography.Text>
         </div>
       </div>
-      <span className="da-mono" style={{ fontSize: 15, fontWeight: 600, flex: 'none' }}>
+      <span className="da-mono" style={{ fontSize: fontSize.base, fontWeight: 600, flex: 'none' }}>
         {fmtInt(indicateur.count)}
       </span>
     </div>

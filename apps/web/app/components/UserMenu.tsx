@@ -63,7 +63,7 @@ export function UserMenu({
       menu={{ items }}
       trigger={['click']}
       placement={onRail ? 'topLeft' : 'bottomRight'}
-      dropdownRender={(menu) => (
+      popupRender={(menu) => (
         <div
           style={{
             minWidth: 208,
@@ -98,7 +98,7 @@ export function UserMenu({
           size={onRail ? 36 : 32}
           style={{
             background: onRail ? 'var(--da-rail-hover)' : 'var(--da-topbar-avatar-bg)',
-            color: onRail ? '#ffffff' : 'var(--da-topbar-avatar-fg)',
+            color: onRail ? 'var(--da-on-brand)' : 'var(--da-topbar-avatar-fg)',
             fontSize: 13,
             fontWeight: 600,
           }}

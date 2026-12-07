@@ -86,7 +86,7 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
             }
           }}
         />
-        <label htmlFor="wfp-escalation-switch">Escalader si l&apos;échéance est dépassée</label>
+        <label htmlFor="wfp-escalation-switch">Escalader si l’échéance est dépassée</label>
       </div>
       <div id="wfp-escalation-help" className="wfp-hint">
         Sans escalade, la tâche expire et le workflow est suspendu.
@@ -106,10 +106,10 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
             value={draft.dueInHours}
             disabled={readOnly}
             hint="Heures accordées à la personne qui reçoit la tâche escaladée."
-            invalidMessage="Le délai est obligatoire : un entier d'heures entre 1 et 8760."
+            invalidMessage="Le délai est obligatoire : un entier d’heures entre 1 et 8760."
             onCommit={(dueInHours) => update({ dueInHours })}
           />
-          <PanelField label="Nombre maximal d'escalades" hint="Entre 1 et 5 ; ensuite la tâche expire.">
+          <PanelField label="Nombre maximal d’escalades" hint="Entre 1 et 5 ; ensuite la tâche expire.">
             {({ controlId, describedBy }) => (
               <InputNumber
                 id={controlId}
@@ -144,7 +144,7 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
             <Alert
               type="warning"
               showIcon
-              message="Escalade incomplète : elle ne sera enregistrée qu'une fois la cible et le délai renseignés"
+              message="Escalade incomplète : elle ne sera enregistrée qu’une fois la cible et le délai renseignés"
             />
           ) : null}
         </div>

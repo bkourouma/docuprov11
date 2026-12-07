@@ -3,6 +3,9 @@
 /* ---- Liste des workflows ---- */
 .wfe-list-name { font-weight: 600; overflow-wrap: anywhere; }
 .wfe-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Actions d'une ligne de tableau : jamais empilées, cible de 40 px. */
+.wfe-row-actions.wfe-row-actions-inline { flex-wrap: nowrap; white-space: nowrap; }
+.wfe-row-actions-inline .ant-btn { min-height: 40px; }
 .wfe-cards { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .wfe-card { display: flex; flex-direction: column; gap: 8px; }
 .wfe-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -34,7 +37,7 @@
 /* ---- Disposition ---- */
 .wfe-main { display: grid; gap: 12px; min-width: 0; }
 .wfe-main--stacked { grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 1024px) {
+@media (min-width: 992px) {
   .wfe-main { grid-template-columns: 200px minmax(0, 1fr) 360px; align-items: start; }
   .wfe-main--list { grid-template-columns: minmax(0, 1fr) 360px; }
 }

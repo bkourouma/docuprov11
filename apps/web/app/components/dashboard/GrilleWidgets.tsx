@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Tooltip, Typography } from 'antd';
 import {
   ResponsiveGridLayout,
@@ -10,7 +10,17 @@ import {
 } from 'react-grid-layout';
 import { icons, iconDefaults } from '../../theme/icons';
 import { EmptyState } from '../EmptyState';
-import { fontSize, radii } from '../../theme/tokens';
+import { fontSize, radii, space } from '../../theme/tokens';
+import { HauteurImposee } from './HauteurImposee';
+import {
+  GEOMETRIE_GRILLE,
+  modeGrille,
+  styleCadre,
+  styleCellule,
+  styleContenu,
+  styleGrilleLecture,
+  type ModeGrille,
+} from './styleWidget';
 
 import 'react-grid-layout/css/styles.css';
 
@@ -43,14 +53,35 @@ import 'react-grid-layout/css/styles.css';
  * lieu de s'empiler d'elle-même. Elle demeure bornée par les `minW` du catalogue, et les
  * agencements livrés placent l'essentiel des widgets sur 12 colonnes — l'empilement y est donc
  * déjà le comportement par défaut.
+ *
+ * **Trois rendus pour une même géométrie** (`styleWidget.ts`) :
+ *
+ *  - **édition** (768 px et plus) : react-grid-layout, cellules à hauteur FIXE dont le contenu
+ *    défile à l'intérieur. C'est ce que l'on glisse, redimensionne et enregistre ;
+ *  - **lecture** (768 px et plus) : une grille CSS aux mêmes colonnes, gouttières et positions, où
+ *    la hauteur enregistrée n'est plus qu'un plancher. Voir plus bas ;
+ *  - **compact** (sous 768 px) : widgets empilés à hauteur naturelle.
+ *
+ * **Pourquoi la lecture ne passe plus par react-grid-layout.** Une cellule de hauteur fixe cache
+ * tout ce qui dépasse derrière un défilement interne, et aucune hauteur fixe ne convient : celle du
+ * contenu change avec la largeur (les colonnes d'une zone s'empilent sous 992 px, un texte passe
+ * sur deux lignes) et avec les données (une alerte en plus, dix lignes au lieu de trois). Relever
+ * les hauteurs livrées ne réglait donc qu'une largeur et qu'un jeu de données — et rien pour qui a
+ * déjà enregistré son agencement. En lecture, les lignes de la grille s'étirent sur leur contenu :
+ * rien n'est caché, quelles que soient la largeur, les données et les hauteurs enregistrées.
+ *
+ * Conséquence à connaître : un widget peut être plus haut en lecture qu'en édition. La hauteur
+ * réglée à la poignée reste la hauteur MINIMALE du widget, pas sa hauteur exacte.
  */
-const COLONNES_PERSISTEES = 12;
+const COLONNES_PERSISTEES = GEOMETRIE_GRILLE.colonnes;
 /** Point de rupture unique : `0` le rend toujours actif, quelle que soit la largeur mesurée. */
 const RUPTURE = 'base';
 const POINTS_DE_RUPTURE = { [RUPTURE]: 0 } as const;
 const COLONNES = { [RUPTURE]: COLONNES_PERSISTEES } as const;
-const HAUTEUR_LIGNE = 30;
-const MARGE: readonly [number, number] = [16, 16];
+const HAUTEUR_LIGNE = GEOMETRIE_GRILLE.hauteurLigne;
+const MARGE: readonly [number, number] = [GEOMETRIE_GRILLE.marge, GEOMETRIE_GRILLE.marge];
+/** Zone d'un cadre où un clic ne doit jamais amorcer un glissement (boutons du cadre d'édition). */
+const CLASSE_SANS_GLISSER = 'tdb-sans-glisser';
 /** Classe du conteneur : elle borne les correctifs de style ci-dessous à cette grille. */
 const CLASSE_GRILLE = 'da-grille-widgets';
 
@@ -98,7 +129,10 @@ export function GrilleWidgets<Ctx>({
   ctx,
   edition,
   onLayoutChange,
+  onInteraction,
   onRetirer,
+  onDeplacer,
+  videAction,
   rendre,
   connu,
 }: {
@@ -106,7 +140,21 @@ export function GrilleWidgets<Ctx>({
   ctx: Ctx;
   edition: boolean;
   onLayoutChange: (placements: PlacementWidget[]) => void;
+  /**
+   * Appelée quand l'utilisateur commence à glisser ou à redimensionner un widget. Permet à
+   * l'appelant de distinguer ce geste de la remise en forme que la grille applique d'elle-même
+   * (tassement vertical) à l'entrée en édition, et qui remonte aussi par `onLayoutChange`.
+   */
+  onInteraction?: () => void;
   onRetirer: (id: string) => void;
+  /**
+   * Alternative au glisser-déposer : avec `edition`, chaque cadre porte « Monter » et
+   * « Descendre » (ordre de lecture : de haut en bas, puis de gauche à droite). C'est à
+   * l'appelant de recalculer les positions. Sans cette prop, aucun bouton n'est ajouté.
+   */
+  onDeplacer?: (id: string, sens: 'monter' | 'descendre') => void;
+  /** Action proposée sous « Aucun widget affiché » (ex. « Ajouter un widget »). */
+  videAction?: ReactNode;
   /** Vue d'un widget. Le module appelant est seul à connaître ses données. */
   rendre: (id: string, ctx: Ctx) => ReactNode;
   /** L'identifiant est-il rendu par CETTE version du frontend ? */
@@ -157,6 +205,37 @@ export function GrilleWidgets<Ctx>({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
+  // Ordre de lecture : de haut en bas, puis de gauche à droite. Sert au mode compact, à l'ordre
+  // du DOM en lecture (tabulation, lecteur d'écran) et aux boutons « Monter » / « Descendre ».
+  const ordre = useMemo(() => [...widgets].sort((a, b) => a.y - b.y || a.x - b.x), [widgets]);
+
+  /**
+   * Après un déplacement, le focus doit rester sur le bouton actionné. La clé React d'un widget
+   * est son id (stable), mais en mode compact la liste change d'ordre et le navigateur peut
+   * perdre le focus quand le nœud est déplacé : on le redonne au bouton, ou, si celui-ci vient de
+   * se désactiver (premier ou dernier rang), à son jumeau.
+   */
+  const dernierGeste = useRef<{ id: string; sens: 'monter' | 'descendre' } | null>(null);
+  useEffect(() => {
+    const g = dernierGeste.current;
+    if (!g) return;
+    dernierGeste.current = null;
+    const trouver = (sens: string) =>
+      document.querySelector<HTMLButtonElement>(
+        `.${CLASSE_GRILLE} button[data-deplacer="${CSS.escape(`${g.id}:${sens}`)}"]`,
+      );
+    const voulu = trouver(g.sens);
+    const cible = voulu && !voulu.disabled ? voulu : trouver(g.sens === 'monter' ? 'descendre' : 'monter');
+    if (cible && !cible.disabled && document.activeElement !== cible) cible.focus();
+  }, [widgets]);
+
+  const deplacer = onDeplacer
+    ? (id: string, sens: 'monter' | 'descendre') => {
+        dernierGeste.current = { id, sens };
+        onDeplacer(id, sens);
+      }
+    : undefined;
+
   const layouts: ResponsiveLayouts<string> = useMemo(
     () => ({
       [RUPTURE]: widgets.map((w) => ({
@@ -167,44 +246,45 @@ export function GrilleWidgets<Ctx>({
         h: w.h,
         minW: w.minW,
         minH: w.minH,
-        // Hors édition, rien ne bouge : un glissement accidentel ne doit pas modifier
-        // silencieusement une mise en page que l'utilisateur croit figée.
-        static: !edition,
       })),
     }),
-    [widgets, edition],
+    [widgets],
   );
 
+  const mode = modeGrille(compact, edition);
+
   if (widgets.length === 0) {
-    return <EmptyState icon="analytics" title="Aucun widget affiché" />;
+    return <EmptyState icon="analytics" title="Aucun widget affiché" action={videAction} />;
   }
 
-  if (compact) {
-    // Ordre de lecture de la grille : de haut en bas, puis de gauche à droite. La hauteur
-    // reprend la formule de RGL (lignes + gouttières) pour que chaque widget garde la taille
-    // que son auteur lui a donnée.
-    const ordre = [...widgets].sort((a, b) => a.y - b.y || a.x - b.x);
+  if (mode === 'compact') {
+    // Hauteur NATURELLE : le contenu s'empile et dépasse la hauteur de grille de l'auteur ; une
+    // hauteur fixe en cachait jusqu'aux deux tiers derrière un défilement interne. Rien n'est
+    // rogné, la page défile. Les cartes `fit` le savent par `HauteurImposee`.
     return (
-      <div
-        className={CLASSE_GRILLE}
-        style={{ display: 'flex', flexDirection: 'column', gap: MARGE[1] }}
-      >
-        {ordre.map((w) => (
-          <div
-            key={w.id}
-            style={{ height: w.h * HAUTEUR_LIGNE + (w.h - 1) * MARGE[1], overflow: 'hidden' }}
-          >
-            <CadreWidget
-              widget={w}
-              ctx={ctx}
-              edition={edition}
-              onRetirer={onRetirer}
-              rendre={rendre}
-              connu={connu}
-            />
-          </div>
-        ))}
-      </div>
+      <HauteurImposee.Provider value={false}>
+        <div
+          className={CLASSE_GRILLE}
+          style={{ display: 'flex', flexDirection: 'column', gap: MARGE[1] }}
+        >
+          {ordre.map((w, rang) => (
+            <div key={w.id} data-widget={w.id}>
+              <CadreWidget
+                widget={w}
+                ctx={ctx}
+                edition={edition}
+                onRetirer={onRetirer}
+                onDeplacer={deplacer}
+                rang={rang}
+                total={ordre.length}
+                rendre={rendre}
+                connu={connu}
+                mode="compact"
+              />
+            </div>
+          ))}
+        </div>
+      </HauteurImposee.Provider>
     );
   }
 
@@ -213,9 +293,34 @@ export function GrilleWidgets<Ctx>({
       <style href="da-grille-widgets" precedence="default">
         {CORRECTIFS_GRILLE}
       </style>
+      {mode === 'lecture' && (
+        // Hors édition, react-grid-layout N'EST PAS MONTÉ : rien ne peut bouger ni remonter de
+        // position (un glissement accidentel ne modifie pas une mise en page qu'on croit figée),
+        // et les lignes de cette grille CSS s'étirent sur leur contenu — plus de défilement
+        // interne. Les positions sont celles de l'agencement, telles quelles : comme la grille
+        // d'édition le faisait hors édition, on ne tasse pas ici ce que l'utilisateur n'a pas
+        // encore retouché.
+        <div style={styleGrilleLecture()}>
+          {ordre.map((w, rang) => (
+            <div key={w.id} data-widget={w.id} style={styleCellule(w)}>
+              <CadreWidget
+                widget={w}
+                ctx={ctx}
+                edition={false}
+                onRetirer={onRetirer}
+                rang={rang}
+                total={ordre.length}
+                rendre={rendre}
+                connu={connu}
+                mode="lecture"
+              />
+            </div>
+          ))}
+        </div>
+      )}
       {/* Tant que le conteneur n'est pas mesuré, une largeur nulle empilerait tous les widgets
           au même endroit le temps d'une image. */}
-      {mounted && width > 0 && (
+      {mode === 'edition' && mounted && width > 0 && (
         <ResponsiveGridLayout
           width={width}
           layouts={layouts}
@@ -225,14 +330,18 @@ export function GrilleWidgets<Ctx>({
           margin={MARGE}
           containerPadding={[0, 0]}
           dragConfig={{
-            enabled: edition,
+            enabled: true,
             // Poignée dédiée : sans elle, tout clic dans un widget (un onglet, un lien) amorcerait
             // un glissement et l'écran deviendrait inutilisable en mode édition.
             handle: '.tdb-poignee',
+            // Les boutons du cadre (Monter, Descendre, Retirer) sont DANS la poignée : on les
+            // exclut du glissement, sinon un clic dessus amorcerait un déplacement.
+            cancel: `.${CLASSE_SANS_GLISSER}`,
           }}
-          resizeConfig={{ enabled: edition }}
+          resizeConfig={{ enabled: true }}
+          onDragStart={() => onInteraction?.()}
+          onResizeStart={() => onInteraction?.()}
           onLayoutChange={(courant: Layout) => {
-            if (!edition) return;
             // `courant` EST la disposition qui vient de changer. La lire directement, au lieu de
             // rouvrir `layouts.lg` en dur, est tout l'objet du correctif : il n'existe plus qu'un
             // point de rupture, donc ces positions sont TOUJOURS celles de la grille enregistrée.
@@ -241,14 +350,18 @@ export function GrilleWidgets<Ctx>({
           }}
         >
           {widgets.map((w) => (
-            <div key={w.id} style={{ overflow: 'hidden' }}>
+            <div key={w.id} data-widget={w.id} style={{ overflow: 'hidden' }}>
               <CadreWidget
                 widget={w}
                 ctx={ctx}
-                edition={edition}
+                edition
                 onRetirer={onRetirer}
+                onDeplacer={deplacer}
+                rang={ordre.indexOf(w)}
+                total={ordre.length}
                 rendre={rendre}
                 connu={connu}
+                mode="edition"
               />
             </div>
           ))}
@@ -263,21 +376,33 @@ function CadreWidget<Ctx>({
   ctx,
   edition,
   onRetirer,
+  onDeplacer,
+  rang,
+  total,
   rendre,
   connu,
+  mode,
 }: {
+  /** Rendu de la grille : cellule fixe (édition), extensible (lecture) ou empilée (compact). */
+  mode: ModeGrille;
   widget: WidgetPlace;
   ctx: Ctx;
   edition: boolean;
   onRetirer: (id: string) => void;
+  onDeplacer?: (id: string, sens: 'monter' | 'descendre') => void;
+  /** Rang du widget dans l'ordre de lecture (0 = premier). */
+  rang: number;
+  total: number;
   rendre: (id: string, ctx: Ctx) => ReactNode;
   connu: (id: string) => boolean;
 }) {
   const Deplacer = icons.expand;
   const Fermer = icons.close;
+  const Haut = icons.arrowUp;
+  const Bas = icons.arrowDown;
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div style={styleCadre(mode)}>
       {/* En-tête toujours visible (identifie le widget dans la grille) ; en mode édition, cette
           même zone devient la poignée de glissement + le bouton de retrait. */}
       {(edition || widget.titre) && (
@@ -329,27 +454,53 @@ function CadreWidget<Ctx>({
           </Typography.Text>
         )}
         {edition && (
-          <Tooltip title="Retirer du tableau de bord">
-            <Button
-              type="text"
-              size="small"
-              aria-label={`Retirer ${widget.titre}`}
-              onClick={() => onRetirer(widget.id)}
-              icon={<Fermer {...iconDefaults} size={14} />}
-            />
-          </Tooltip>
+          <span className={CLASSE_SANS_GLISSER} style={{ display: 'flex', alignItems: 'center', gap: space.xs }}>
+            {onDeplacer && (
+              <>
+                <Tooltip title="Monter">
+                  <Button
+                    type="text"
+                    aria-label={`Monter ${widget.titre}`}
+                    data-deplacer={`${widget.id}:monter`}
+                    disabled={rang <= 0}
+                    onClick={() => onDeplacer(widget.id, 'monter')}
+                    icon={<Haut {...iconDefaults} size={14} />}
+                  />
+                </Tooltip>
+                <Tooltip title="Descendre">
+                  <Button
+                    type="text"
+                    aria-label={`Descendre ${widget.titre}`}
+                    data-deplacer={`${widget.id}:descendre`}
+                    disabled={rang >= total - 1}
+                    onClick={() => onDeplacer(widget.id, 'descendre')}
+                    icon={<Bas {...iconDefaults} size={14} />}
+                  />
+                </Tooltip>
+              </>
+            )}
+            <Tooltip title="Retirer du tableau de bord">
+              <Button
+                type="text"
+                aria-label={`Retirer ${widget.titre}`}
+                onClick={() => onRetirer(widget.id)}
+                icon={<Fermer {...iconDefaults} size={14} />}
+              />
+            </Tooltip>
+          </span>
         )}
       </div>
       )}
 
-      {/* Défilement VERTICAL seulement. Les zones composent leurs tuiles avec `Row gutter`, dont
+      {/* Défilement VERTICAL seulement, et en édition seulement (en lecture la cellule grandit,
+          empilé la hauteur est naturelle). Les zones composent leurs tuiles avec `Row gutter`, dont
           Ant Design implémente les gouttières par une marge négative (`margin-inline: -8px`) : en
           `overflow: auto`, ces 8 px de débordement suffisaient à faire apparaître une barre de
           défilement horizontale sous CHAQUE widget, pour un contenu qui tient pourtant en largeur
           (les colonnes compensent la marge par leur propre padding — rien n'est rogné en la
           masquant). Le contenu réellement trop large reste défilable : les tableaux Ant Design
-          gèrent leur propre `.ant-table-body`, qui n'est pas concerné par cette règle. */}
-      <div style={{ flex: 1, minHeight: 0, overflowX: 'hidden', overflowY: 'auto' }}>
+          gèrent leur propre défilement horizontal, qui n'est pas concerné par cette règle. */}
+      <div style={styleContenu(mode)}>
         {connu(widget.id) ? (
           rendre(widget.id, ctx)
         ) : (

@@ -12,7 +12,8 @@ import {
   type GedDraftTemplateDetail,
   type GedDraftTemplatesResponse,
 } from '@archivage/types';
-import { API_BASE } from './api';
+import { API_BASE, authHeaders, httpErrorMessage } from './api';
+import { handleSessionExpired, readSessionToken } from './session';
 
 export {
   GED_DRAFT_EMPTY_TEMPLATE_ID,
@@ -40,15 +41,6 @@ export class RedactionApiError extends Error {
   }
 }
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Valeur de l'en-tête Retry-After (secondes entières) ; null si absente ou invalide. */
 export function parseRetryAfter(value: string | null | undefined): number | null {
   if (!value) return null;
@@ -57,28 +49,25 @@ export function parseRetryAfter(value: string | null | undefined): number | null
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { ...authHeader(), ...(init.headers ?? {}) },
+      headers: { ...authHeaders(sentToken), ...(init.headers ?? {}) },
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     throw new RedactionApiError('Le serveur est injoignable. Vérifiez votre connexion.', 0);
   }
   if (!res.ok) {
-    if (res.status === 401 && typeof window !== 'undefined') {
-      window.localStorage.removeItem('token');
-      if (window.location.pathname !== '/login') window.location.href = '/login';
-    }
+    if (res.status === 401) handleSessionExpired(sentToken);
     const body = (await res.json().catch(() => ({}))) as { message?: unknown };
-    const msg = Array.isArray(body.message)
-      ? body.message.join(' ')
-      : typeof body.message === 'string'
-        ? body.message
-        : `HTTP ${res.status}`;
-    throw new RedactionApiError(msg, res.status, parseRetryAfter(res.headers.get('Retry-After')));
+    throw new RedactionApiError(
+      httpErrorMessage(res.status, body.message),
+      res.status,
+      parseRetryAfter(res.headers.get('Retry-After')),
+    );
   }
   return res;
 }

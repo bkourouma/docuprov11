@@ -24,7 +24,7 @@ export function InboxCard({
   onOpen: (entry: WfInboxEntry) => void;
   registerRef: (id: string, el: HTMLButtonElement | null) => void;
 }) {
-  const { item, task } = entry;
+  const { item } = entry;
   const late = isOverdue(entry, now);
   const due = entryDueAt(entry);
   const open = isOpenEntry(entry);
@@ -40,9 +40,7 @@ export function InboxCard({
         onClick={() => onOpen(entry)}
       >
         <span className="wfb-card-title">{item.title}</span>
-        <span className="wfb-card-sub">
-          {entry.definitionName} · étape {task.stepKey}
-        </span>
+        <span className="wfb-card-sub">{entry.definitionName}</span>
         <span className="wfb-card-tags" aria-hidden="true">
           <NatureTag kind={item.kind} />
           <InboxStatusTag status={item.status} />

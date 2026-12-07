@@ -1,47 +1,50 @@
 'use client';
 
 import { useCallback, useEffect, useId, useState } from 'react';
-import { App, Button, Input, Popconfirm, Switch, Table, Tag, Tooltip } from 'antd';
+import { Button, Input, Popconfirm, Switch, Table, Tooltip } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { MailInputationTypeId } from '@archivage/types';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableText } from '../../../components/editable';
-import { TableSkeleton } from '../../../components/skeletons';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { useNotify } from '../../../components/feedback';
 import { icons } from '../../../theme/icons';
-import { colors, fontSize, space } from '../../../theme/tokens';
+import { fontSize, space } from '../../../theme/tokens';
 import { inputationTypesApi, type MailInputationTypeRow } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
 
 /** Types « système » référencés en dur par le domaine : ne pas désactiver. */
 const SYSTEM_IDS: number[] = Object.values(MailInputationTypeId);
 
 export default function MailInputationTypesPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
   const suiviFieldId = useId();
   const [rows, setRows] = useState<MailInputationTypeRow[]>([]);
   const [label, setLabel] = useState('');
   const [suivi, setSuivi] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [firstLoad, setFirstLoad] = useState(true);
   const [highlightId, setHighlightId] = useState<number | null>(null);
   /** Ligne dont le PATCH « Suivi » est en vol : le Switch bascule sans retour visuel sinon. */
   const [savingId, setSavingId] = useState<number | null>(null);
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel par RefLayout, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await inputationTypesApi.list());
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
-      setFirstLoad(false);
     }
-  }, [message]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
@@ -59,10 +62,10 @@ export default function MailInputationTypesPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success("Type d'imputation créé");
+      notify.success("Type d'imputation créé");
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible.');
     } finally {
       setBusy(false);
     }
@@ -72,9 +75,9 @@ export default function MailInputationTypesPage() {
     try {
       await inputationTypesApi.update(id, body);
       await load();
-      message.success('Modifié');
+      notify.success('Modifié');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, 'Modification impossible.');
       await load();
     }
   };
@@ -92,9 +95,9 @@ export default function MailInputationTypesPage() {
     try {
       await inputationTypesApi.remove(id);
       await load();
-      message.success('Type désactivé');
+      notify.success('Type désactivé');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      notify.error(e, 'Désactivation impossible.');
     }
   };
 
@@ -112,11 +115,17 @@ export default function MailInputationTypesPage() {
           />
           {SYSTEM_IDS.includes(r.mailInputationTypeId) && (
             <Tooltip title="Type référencé par le workflow (validation DG/Direction, pour suivi, en copie). À ne pas désactiver.">
-              {/* Marqueur neutre : le gold vif du preset AntD posait un texte sous AA. Fond
-                  gris fort (blanc dessus : 4,74:1), identique dans les deux thèmes. */}
-              <Tag color={colors.secondaryStrong} style={{ margin: 0, fontWeight: 600 }}>
+              {/* Simple texte à l'encre secondaire : « système » n'est pas un état, pas
+                  d'aplat. */}
+              <span
+                style={{
+                  color: 'var(--ant-color-text-secondary)',
+                  fontSize: fontSize.sm,
+                  fontWeight: 600,
+                }}
+              >
                 système
-              </Tag>
+              </span>
             </Tooltip>
           )}
         </span>
@@ -130,7 +139,6 @@ export default function MailInputationTypesPage() {
       render: (_, r) => (
         <Tooltip title="Si actif, l'imputation est traitée automatiquement à la lecture du courrier.">
           <Switch
-            size="small"
             checked={r.suivi}
             loading={savingId === r.mailInputationTypeId}
             aria-label={`Traitement automatique à la lecture pour « ${r.label} »`}
@@ -173,16 +181,19 @@ export default function MailInputationTypesPage() {
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={forbidden}
       onRetry={load}
+      loading={loading && rows.length === 0}
       icon="documentType"
       title="Types d'imputation"
       tableTitle="Types d'imputation"
       formTitle="Nouveau type d'imputation"
       table={
-        // Sans état de chargement, la table affichait « Aucune donnée » le temps du premier appel.
-        firstLoad && loading ? (
-          <TableSkeleton rows={6} columns={3} />
-        ) : (
+        // Liste vide, premier chargement et échec : états de RefLayout.
+        <>
+          {/* Relecture manquée alors que des lignes sont déjà affichées : elles peuvent être périmées. */}
+          {/* Directement dans la carte : `.da-ref-card` lui rend sa gouttière. */}
+          {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
           <Table<MailInputationTypeRow>
             rowKey="mailInputationTypeId"
             dataSource={rows}
@@ -192,12 +203,12 @@ export default function MailInputationTypesPage() {
             scroll={{ x: 'max-content' }}
             rowClassName={(r) => (r.mailInputationTypeId === highlightId ? 'da-row-flash' : '')}
             pagination={{
-              pageSize: 10,
+              pageSize: 20,
               showSizeChanger: true,
-              showTotal: (t) => `${t} élément(s)`,
+              showTotal: (t) => `${t} ${t > 1 ? 'éléments' : 'élément'}`,
             }}
           />
-        )
+        </>
       }
       renderForm={(close) => (
         <NewItemForm>
@@ -212,7 +223,7 @@ export default function MailInputationTypesPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: space.sm }}>
             {/* Le libellé était un simple texte à côté de l'interrupteur : ni annoncé au
                 lecteur d'écran, ni cliquable. Le Switch rend un <button>, étiquetable. */}
-            <Switch id={suiviFieldId} size="small" checked={suivi} onChange={setSuivi} />
+            <Switch id={suiviFieldId} checked={suivi} onChange={setSuivi} />
             <label
               htmlFor={suiviFieldId}
               style={{ fontSize: fontSize.base, color: 'var(--ant-color-text)', cursor: 'pointer' }}

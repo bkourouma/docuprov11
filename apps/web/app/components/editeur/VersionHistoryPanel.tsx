@@ -4,16 +4,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, Popconfirm, Timeline, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { GED_VERSION_CHANGE_KIND_LABELS, type GedDocumentVersionRow } from '@archivage/types';
+import { ApiError, errorMessage } from '../../lib/api';
 import { docVersionsApi } from '../../lib/doc-versions';
 import { editeurApi } from '../../lib/editeur';
 import { EmptyState } from '../EmptyState';
+import { LoadFailure } from '../LoadFailure';
 import { StateTag, TabSkeleton } from '../documents/shared';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
 const { Text } = Typography;
-
-const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /**
  * Historique des versions d'un document texte. « Restaurer » demande au serveur une NOUVELLE
@@ -45,7 +45,11 @@ export function VersionHistoryPanel({
     try {
       setRows(await docVersionsApi.list(documentId));
     } catch (e) {
-      setLoadError(errMsg(e, 'Chargement de l’historique impossible.'));
+      setLoadError(
+        e instanceof ApiError && e.status === 403
+          ? 'Votre niveau d’accès ne permet pas de consulter l’historique de ce document.'
+          : errorMessage(e, 'Le chargement de l’historique a échoué.'),
+      );
     } finally {
       setLoading(false);
     }
@@ -62,7 +66,7 @@ export function VersionHistoryPanel({
       onRestored(created);
       await load();
     } catch (e) {
-      onError(errMsg(e, 'Restauration impossible.'));
+      onError(errorMessage(e, 'Restauration impossible.'));
     } finally {
       setRestoringId(null);
     }
@@ -72,12 +76,7 @@ export function VersionHistoryPanel({
 
   if (loadError) {
     return (
-      <div role="alert">
-        <Text type="danger">{loadError}</Text>
-        <div style={{ marginTop: space.sm }}>
-          <Button onClick={() => void load()}>Réessayer</Button>
-        </div>
-      </div>
+      <LoadFailure compact title={loadError} onRetry={load} />
     );
   }
 
@@ -119,7 +118,6 @@ export function VersionHistoryPanel({
                   onConfirm={() => restore(r)}
                 >
                   <Button
-                    size="small"
                     icon={<icons.reset size={14} />}
                     loading={restoringId === r.documentVersionId}
                     aria-label={`Restaurer la version ${r.versionNumber}`}

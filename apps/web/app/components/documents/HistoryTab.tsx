@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { App, Pagination, Tag, Timeline, Typography } from 'antd';
+import { useCallback, useEffect, useState } from 'react';
+import { Pagination, Timeline, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { documentsApi, type DocumentHistoryRow } from '../../lib/archives';
 import { EmptyState } from '../EmptyState';
-import { StateTag, TabSkeleton } from './shared';
+import { LoadFailure } from '../LoadFailure';
+import { TabSkeleton } from './shared';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
@@ -22,37 +23,44 @@ const { Text } = Typography;
  * par source). Découper la page ici évite un aller-retour par page pour un volume déjà en mémoire.
  */
 export function HistoryTab({ documentId }: { documentId: number }) {
-  const { message } = App.useApp();
   const [rows, setRows] = useState<DocumentHistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture mémorisé : il ne doit jamais se lire « Aucun événement ».
+  const [failed, setFailed] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  const load = useCallback(async (isCancelled: () => boolean = () => false) => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const r = await documentsApi.history(documentId);
+      if (isCancelled()) return;
+      setRows(r);
+      // Changer de document remet la chronologie à son début : rester page 4 sur un historique
+      // qui n'en compte qu'une afficherait un onglet vide.
+      setPage(1);
+    } catch {
+      if (!isCancelled()) setFailed(true);
+    } finally {
+      if (!isCancelled()) setLoading(false);
+    }
+  }, [documentId]);
+
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    void documentsApi
-      .history(documentId)
-      .then((r) => {
-        if (cancelled) return;
-        setRows(r);
-        // Changer de document remet la chronologie à son début : rester page 4 sur un historique
-        // qui n'en compte qu'une afficherait un onglet vide.
-        setPage(1);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) message.error(e instanceof Error ? e.message : 'Chargement impossible');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    void load(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [documentId, message]);
+  }, [load]);
 
   if (loading) {
     return <TabSkeleton rows={6} />;
+  }
+
+  if (failed) {
+    return <LoadFailure compact title="L’historique n’a pas pu être chargé" onRetry={() => load()} />;
   }
 
   if (rows.length === 0) {
@@ -78,13 +86,10 @@ export function HistoryTab({ documentId }: { documentId: number }) {
                 <Text strong style={{ fontSize: fontSize.sm }}>
                   {r.action}
                 </Text>
-                {r.kind === 'change' ? (
-                  <StateTag tone="brand" style={{ marginInlineEnd: 0 }}>
-                    Modification
-                  </StateTag>
-                ) : (
-                  <Tag style={{ marginInlineEnd: 0 }}>Consultation</Tag>
-                )}
+                {/* Nature de l'événement, pas un état : texte simple (ni étiquette ni pastille). */}
+                <Text type="secondary" style={{ fontSize: fontSize.xs }}>
+                  {r.kind === 'change' ? 'Modification' : 'Consultation'}
+                </Text>
               </div>
               <div
                 style={{ display: 'flex', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}
@@ -131,7 +136,7 @@ export function HistoryTab({ documentId }: { documentId: number }) {
         // Un historique qui tient sur une page n'a pas besoin qu'on le dise : sur les documents
         // peu mouvementés (la majorité), la barre ne serait que du bruit sous la chronologie.
         hideOnSinglePage
-        showTotal={(t) => `${t} événement(s)`}
+        showTotal={(t) => `${t} ${t > 1 ? 'événements' : 'événement'}`}
       />
     </>
   );

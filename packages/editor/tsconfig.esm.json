@@ -1,0 +1,24 @@
+{
+  // Seconde sortie du paquet, en modules ES, pour les empaqueteurs (Next.js : webpack et Turbopack).
+  // Elle ne couvre que l'entrée isomorphe `src/index.ts` et ce qu'elle importe : `./server` reste
+  // en CommonJS, seule forme que Node charge ici (API NestJS, worker, Jest).
+  //
+  // Pourquoi : la sortie CommonJS fait charger la copie CommonJS de Tiptap et de ProseMirror alors
+  // que l'application web importe leur copie ES. Deux copies de ProseMirror dans la même page font
+  // échouer l'éditeur (« Adding different instances of a keyed plugin »).
+  //
+  // `package.json` expose cette sortie sous la condition `module`, que Node ignore : côté serveur
+  // rien ne change. Les imports relatifs sont sans extension, donc ces fichiers ne sont pas faits
+  // pour être chargés directement par Node.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "outDir": "./dist/esm",
+    "declaration": false,
+    // Pas de .tsbuildinfo pour cette sortie : un fichier périmé ferait sauter l'émission.
+    "incremental": false
+  },
+  "files": ["src/index.ts"],
+  "include": []
+}

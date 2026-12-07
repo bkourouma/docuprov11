@@ -19,7 +19,8 @@ import {
   type AsstRefuseProposalResponse,
   type AsstRouteKey,
 } from '@archivage/types';
-import { API_BASE } from './api';
+import { API_BASE, authHeaders } from './api';
+import { handleSessionExpired, readSessionToken } from './session';
 
 export type {
   AsstConfirmProposalResponse,
@@ -140,15 +141,6 @@ export function isRateLimited(err: AssistantApiError): boolean {
 // Plomberie HTTP
 // ---------------------------------------------------------------------------
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Retry-After : secondes entières ou date HTTP. */
 function parseRetryAfter(value: string | null): number | null {
   if (!value) return null;
@@ -187,7 +179,8 @@ async function request<T>(
 ): Promise<T> {
   const qs = opts.query && Object.keys(opts.query).length ? `?${new URLSearchParams(opts.query).toString()}` : '';
   const hasBody = opts.body !== undefined;
-  const headers: Record<string, string> = { ...authHeader() };
+  const sentToken = readSessionToken();
+  const headers: Record<string, string> = { ...authHeaders(sentToken) };
   if (hasBody) headers['Content-Type'] = 'application/json';
 
   let res: Response;
@@ -209,19 +202,7 @@ async function request<T>(
     return (await res.json()) as T;
   }
 
-  if (res.status === 401 && typeof window !== 'undefined') {
-    // Session expirée : même comportement que lib/api.ts.
-    try {
-      window.localStorage.removeItem('token');
-    } catch {
-      /* stockage indisponible */
-    }
-    try {
-      if (window.location.pathname !== '/login') window.location.href = '/login';
-    } catch {
-      /* navigation indisponible */
-    }
-  }
+  if (res.status === 401) handleSessionExpired(sentToken);
 
   const raw: unknown = await res.json().catch(() => ({}));
   const body = isRecord(raw) ? raw : {};

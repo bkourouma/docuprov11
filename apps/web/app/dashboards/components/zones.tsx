@@ -16,19 +16,26 @@ import type { AnalyticsOverview } from '../lib/api';
  * dans la grille sans que l'écran n'ait à réorganiser ses requêtes quand on ajoute ou retire un
  * widget.
  *
- * Chacune gère ses trois états — chargement, vide, garni — pour qu'un bloc lent ou sans données ne
- * laisse pas un trou muet dans une grille par ailleurs remplie.
+ * Chacune gère ses quatre états — chargement, échec, vide, garni — pour qu'un bloc lent ou sans
+ * données ne laisse pas un trou muet dans une grille par ailleurs remplie. Un échec de lecture
+ * (`failed`, sans donnée) ne s'annonce jamais vide : il se dit et se relance.
  */
 export interface PropsZone {
   data: AnalyticsOverview | null;
   loading: boolean;
+  /** La lecture a échoué et il n'y a rien à montrer. */
+  failed?: boolean;
+  /** Relance la lecture. */
+  onRetry?: () => void;
 }
 
 /** Les widgets ne portent plus de titre propre : le cadre de la grille l'affiche déjà. */
 const SANS_CADRE = { padding: 0 } as const;
 
-export function ZoneKpis({ data, loading }: PropsZone) {
+export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
   if (loading && !data) return <Skeleton active paragraph={{ rows: 2 }} />;
+  // Un chiffre non lu ne s'affiche pas « 0 » ni « — » : chaque tuile dit « Non chargé » et se relance.
+  const error = !!failed && !data;
   const k = data?.kpis;
 
   return (
@@ -40,6 +47,8 @@ export function ZoneKpis({ data, loading }: PropsZone) {
           value={k?.documentsArchived ?? null}
           icon="validated"
           href="/search"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
       <Col xs={12} lg={6}>
@@ -49,6 +58,8 @@ export function ZoneKpis({ data, loading }: PropsZone) {
           value={k?.documentTypes ?? null}
           icon="documentType"
           href="/admin/document-types"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
       <Col xs={12} lg={6}>
@@ -58,6 +69,8 @@ export function ZoneKpis({ data, loading }: PropsZone) {
           value={k?.dossiers ?? null}
           icon="dossier"
           href="/admin/dossiers"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
       <Col xs={12} lg={6}>
@@ -67,48 +80,59 @@ export function ZoneKpis({ data, loading }: PropsZone) {
           value={k ? Math.round(k.indexationRate * 100) : null}
           suffix="%"
           icon="analytics"
+          error={error}
+          onRetry={onRetry}
         />
       </Col>
     </Row>
   );
 }
 
-export function ZoneType({ data, loading }: PropsZone) {
+export function ZoneType({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Par type de document"
+      failed={failed && !data}
+      onRetry={onRetry}
+      fit
       height={240}
       loading={loading}
       empty={!data?.byType.length}
     >
-      {data && <TypeDonut data={data.byType} height={230} />}
+      {data && <TypeDonut data={data.byType} height={230} titre="Par type de document" />}
     </ChartCard>
   );
 }
 
-export function ZoneDossier({ data, loading }: PropsZone) {
+export function ZoneDossier({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Par dossier"
+      failed={failed && !data}
+      onRetry={onRetry}
       subtitle="Documents rangés dans chaque dossier"
+      fit
       height={240}
       loading={loading}
       empty={!data?.byDossier.length}
     >
-      {data && <DistributionBars data={data.byDossier} height={230} />}
+      {data && <DistributionBars data={data.byDossier} height={230} titre="Par dossier" />}
     </ChartCard>
   );
 }
 
-export function ZonePlan({ data, loading }: PropsZone) {
+export function ZonePlan({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Par plan de classement"
+      failed={failed && !data}
+      onRetry={onRetry}
+      fit
       height={240}
       loading={loading}
       empty={!data?.byPlan.length}
     >
-      {data && <DistributionBars data={data.byPlan} height={230} />}
+      {data && <DistributionBars data={data.byPlan} height={230} titre="Par plan de classement" />}
     </ChartCard>
   );
 }
@@ -117,16 +141,19 @@ export function ZonePlan({ data, loading }: PropsZone) {
  * Croissance du fonds. L'API renvoyait déjà `timeline` — production de la période et cumul — sans
  * qu'aucun écran ne l'affiche : la rendre disponible en widget ne coûte donc pas une requête de plus.
  */
-export function ZoneEvolution({ data, loading }: PropsZone) {
+export function ZoneEvolution({ data, loading, failed, onRetry }: PropsZone) {
   return (
     <ChartCard
       title="Croissance du fonds"
+      failed={failed && !data}
+      onRetry={onRetry}
       subtitle="Fonds cumulé sur la période"
+      fit
       height={240}
       loading={loading}
       empty={!data?.timeline.length}
     >
-      {data && <CumulativeArea data={data.timeline} height={230} />}
+      {data && <CumulativeArea data={data.timeline} height={230} titre="Croissance du fonds" />}
     </ChartCard>
   );
 }

@@ -7,8 +7,6 @@ import {
   App,
   Button,
   Card,
-  Grid,
-  Modal,
   Row,
   Col,
   Select,
@@ -21,24 +19,30 @@ import {
   Upload,
 } from 'antd';
 import type { TableColumnsType, UploadFile } from 'antd';
-import { API_BASE, apiJson, apiUploadChunked } from '../lib/api';
-import {
-  documentTypeSettingsApi,
-  metaDataDocumentTypesApi,
-  type MetaDataField,
-  type MetaDataValue,
-} from '../lib/archives';
+import { apiJson, apiUploadChunked, errorMessage } from '../lib/api';
+import { documentTypeSettingsApi } from '../lib/archives';
 import { filterByLabel, filterByTitle } from '../lib/filters';
-import { MetaDataFields, type MetaValues } from '../components/MetaDataFields';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
-import { PdfViewer } from '../components/viewer/PdfViewer';
+import { FormField } from '../components/FieldLabel';
+import { LoadFailure } from '../components/LoadFailure';
 import { StatusBadge } from '../components/StatusBadge';
 import { StatusTile } from '../components/StatusTile';
-import { BatchPipeline, type PipelinePhase } from '../components/BatchPipeline';
-import { useFeedback } from '../components/feedback';
+import { BatchPipeline } from '../components/BatchPipeline';
+import { useNotify } from '../components/feedback';
 import { icons } from '../theme/icons';
-import { radii } from '../theme/tokens';
+import { fontSize } from '../theme/tokens';
+import { IndexationModal, type BatchDoc, type DocFile } from './IndexationModal';
+import { indexOfDocument } from './indexation-logic';
+import {
+  CREATE_FAILED,
+  RELAUNCH_GRACE_TURNS,
+  SEND_FAILED,
+  createBatchToken,
+  failureCause,
+  pipelinePhase,
+  pollBatch,
+} from './batch-flow';
 
 const { Text } = Typography;
 
@@ -63,61 +67,9 @@ interface BatchStatus {
   processedFiles: number;
   useIntercalaires?: boolean;
 }
-interface DocFile {
-  fileId: number;
-  fileExtension: string;
-  pageCount: number | null;
-}
-interface BatchDoc {
-  documentId: number;
-  label: string;
-  cote: string | null;
-  documentTypeId: number | null;
-  planId: number | null;
-  dossierId: number | null;
-  confidentialiteId: number | null;
-  documentDate: string | null;
-  isArchived: boolean;
-  /** Valeurs déjà enregistrées des métadonnées du type (renvoyées par le serveur). */
-  metadataValues?: MetaDataValue[];
-  file: DocFile | null;
-}
-
-/** Copie de travail d'un document : le tableau du serveur devient une map éditable par métadonnée. */
-type DraftDoc = BatchDoc & { metaValues: MetaValues };
 interface DocTypeRow {
   documentTypeId: number;
   label: string;
-}
-/**
- * Rappel du classement du lot pendant l'indexation, en lecture seule.
- *
- * Un `Descriptions` horizontal ne convient pas : dans le panneau étroit de la visionneuse, il
- * répartit la largeur entre ses colonnes et finit par casser les valeurs lettre à lettre
- * (« A rr êt é »). Ici le libellé occupe une colonne fixe et la valeur prend tout le reste, donc
- * le texte se coupe normalement, quelle que soit la largeur disponible.
- */
-function ClassementLu({ items }: { items: Array<{ label: string; value: React.ReactNode }> }) {
-  return (
-    <div
-      style={{
-        display: 'grid',
-        gap: 6,
-        padding: '10px 12px',
-        borderRadius: radii.card,
-        background: 'var(--ant-color-bg-layout)',
-      }}
-    >
-      {items.map((it) => (
-        <div key={it.label} style={{ display: 'flex', gap: 10, alignItems: 'baseline' }}>
-          <Text type="secondary" style={{ fontSize: 12, width: 118, flex: 'none' }}>
-            {it.label}
-          </Text>
-          <span style={{ minWidth: 0, fontSize: 13, fontWeight: 500 }}>{it.value}</span>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 /** Ligne de référentiel hiérarchique (plans, dossiers) : sert à reconstituer un chemin lisible. */
@@ -151,13 +103,6 @@ function buildTree<T extends { parentId: number | null }>(
   return roots;
 }
 
-/** Value shared by every document for a field, or null when they differ (or the list is empty). */
-function commonValue<T>(docs: BatchDoc[], get: (d: BatchDoc) => T): T | null {
-  if (docs.length === 0) return null;
-  const first = get(docs[0]!);
-  return docs.every((d) => get(d) === first) ? first : null;
-}
-
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} o`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko`;
@@ -166,9 +111,7 @@ function formatBytes(n: number): string {
 
 export default function AcquisitionPage() {
   const { message } = App.useApp();
-  const { confirm } = useFeedback();
-  const screens = Grid.useBreakpoint();
-  const isWide = screens.lg;
+  const notify = useNotify();
 
   // --- referentials (loaded once) ---
   const [docTypes, setDocTypes] = useState<DocTypeRow[]>([]);
@@ -177,6 +120,12 @@ export default function AcquisitionPage() {
   const [confidentialites, setConfidentialites] = useState<
     { confidentialiteId: number; label: string }[]
   >([]);
+  // Les listes de choix ont-elles pu être lues ? Un échec se dit (et se relance) au lieu de
+  // laisser un champ « Type » vide et muet.
+  const [refsFailed, setRefsFailed] = useState(false);
+  const [refsLoading, setRefsLoading] = useState(true);
+  // Le paramétrage du type choisi (dossier, plan, confidentialité par défaut) a-t-il pu être lu ?
+  const [defaultsFailed, setDefaultsFailed] = useState(false);
 
   // --- setup phase ---
   // Type de document du lot, choisi EN AMONT : il commande la destination (dossier + plan lus dans
@@ -191,6 +140,8 @@ export default function AcquisitionPage() {
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // D'où vient l'erreur : l'envoi des fichiers d'un lot créé, ou la création du lot lui-même.
+  const [errorKind, setErrorKind] = useState<'send' | 'create' | null>(null);
   // Mode d'acquisition : false = normal (tous les fichiers → 1 document) ; true = ancien système QR + OCR.
   // Figé à `false` depuis le 2026-09-16 — le sélecteur a été retiré de l'écran. La valeur reste une
   // variable (et non une constante littérale) pour que les branches « avec intercalaires » restent
@@ -208,55 +159,46 @@ export default function AcquisitionPage() {
   // que le polling du traitement ne prenne le relais.
   const [uploading, setUploading] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState(0);
+  // Le suivi du traitement s'est arrêté sans réponse : délai dépassé, ou serveur injoignable.
+  const [pollIssue, setPollIssue] = useState<'timeout' | 'network' | null>(null);
   // Open the indexation viewer only once per batch (so closing it doesn't immediately reopen it).
   const autoOpenedBatchRef = useRef<number | null>(null);
+  // Jeton de suivi : « Nouveau lot » ou la sortie de l'écran l'invalident, et un suivi (ou un
+  // envoi) d'un lot précédent ne met alors plus l'écran à jour.
+  const tokenRef = useRef(createBatchToken());
+  useEffect(() => {
+    const token = tokenRef.current;
+    return () => token.stop();
+  }, []);
 
   // --- indexation modal ---
   const [modalOpen, setModalOpen] = useState(false);
-  const [idx, setIdx] = useState(0); // document shown in the viewer
-  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
-  const [viewerLoading, setViewerLoading] = useState(false);
-  const [savingAll, setSavingAll] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  // Per-document working copy: editable rows of the indexation table.
-  const [draftDocs, setDraftDocs] = useState<DraftDoc[]>([]);
-  // L'enregistrement peut partir du raccourci clavier « Entrée », dont l'écouteur n'est réenregistré
-  // qu'au changement de NOMBRE de documents : il capturerait sinon la copie de travail du rendu où
-  // il a été posé, et perdrait toutes les saisies faites depuis. La ref est la source à jour.
-  const draftDocsRef = useRef<DraftDoc[]>([]);
-  // Champs de métadonnées par type de document, chargés à la demande. Le `ref` porte la vérité
-  // (lisible sans attendre un rendu, et sert de verrou anti-appels concurrents) ; l'état ne sert
-  // qu'à déclencher le rendu.
-  const fieldsRef = useRef<Record<number, MetaDataField[]>>({});
-  const [fieldsByType, setFieldsByType] = useState<Record<number, MetaDataField[]>>({});
-  // Métadonnées communes, recopiées sur tout le lot via « Appliquer à tous » — seule saisie
-  // partagée qui reste à l'indexation.
-  const [cmMeta, setCmMeta] = useState<MetaValues>({});
-  // Classement du lot, en LECTURE SEULE : valeur commune à tous les documents, ou `null` s'ils
-  // diffèrent (lot QR hétérogène). Sert à afficher, et à savoir quels champs de type proposer.
-  const [cmType, setCmType] = useState<number | null>(null);
-  const [cmPlan, setCmPlan] = useState<number | null>(null);
-  const [cmDossier, setCmDossier] = useState<number | null>(null);
-  const [cmConfidentialite, setCmConfidentialite] = useState<number | null>(null);
+  const [modalStart, setModalStart] = useState(0);
+
+  const loadRefs = useCallback(async () => {
+    setRefsLoading(true);
+    try {
+      const [dt, pl, ds, conf] = await Promise.all([
+        apiJson<DocTypeRow[]>('/referentials/document-types'),
+        apiJson<(TreeRow & { planId: number })[]>('/referentials/plans'),
+        apiJson<(TreeRow & { dossierId: number })[]>('/referentials/dossiers'),
+        apiJson<{ confidentialiteId: number; label: string }[]>('/referentials/confidentialites'),
+      ]);
+      setDocTypes(dt);
+      setPlans(pl);
+      setDossiers(ds);
+      setConfidentialites(conf);
+      setRefsFailed(false);
+    } catch {
+      setRefsFailed(true);
+    } finally {
+      setRefsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const [dt, pl, ds, conf] = await Promise.all([
-          apiJson<DocTypeRow[]>('/referentials/document-types'),
-          apiJson<(TreeRow & { planId: number })[]>('/referentials/plans'),
-          apiJson<(TreeRow & { dossierId: number })[]>('/referentials/dossiers'),
-          apiJson<{ confidentialiteId: number; label: string }[]>('/referentials/confidentialites'),
-        ]);
-        setDocTypes(dt);
-        setPlans(pl);
-        setDossiers(ds);
-        setConfidentialites(conf);
-      } catch {
-        /* referentials are optional for upload; the form will just be sparse */
-      }
-    })();
-  }, []);
+    void loadRefs();
+  }, [loadRefs]);
 
   const typeOptions = useMemo(
     () => docTypes.map((t) => ({ value: t.documentTypeId, label: t.label })),
@@ -311,84 +253,78 @@ export default function AcquisitionPage() {
   );
 
   /**
-   * Champs de métadonnées d'un type, mis en cache : un lot peut mélanger les types, et le tableau
-   * d'indexation les redemanderait à chaque rendu. Renvoie la liste pour que l'appelant puisse
-   * filtrer les valeurs dans la foulée (changement de type d'un document).
+   * Choix du type en amont : il précharge le dossier et le plan de classement PAR DÉFAUT
+   * (paramétrage du type, écran « Paramétrage des types de documents »), que l'utilisateur peut
+   * ensuite corriger dans les selects dédiés. Les champs de métadonnées du type sont chargés par
+   * la fenêtre d'indexation, dès que les documents du lot existent.
    */
-  const loadFields = useCallback(async (typeId: number | null): Promise<MetaDataField[]> => {
-    if (typeId == null) return [];
-    const cached = fieldsRef.current[typeId];
-    if (cached) return cached;
+  const onPickBatchType = useCallback(async (value: number | null) => {
+    setBatchTypeId(value);
+    setDefaultPlanId(null);
+    setDossierId(null);
+    setConfidentialiteId(null);
+    setDefaultsFailed(false);
+    if (value == null) return;
     try {
-      const fields = await metaDataDocumentTypesApi.fields(typeId);
-      fieldsRef.current = { ...fieldsRef.current, [typeId]: fields };
-      setFieldsByType(fieldsRef.current);
-      return fields;
+      const defaults = await documentTypeSettingsApi.defaults(value);
+      setDefaultPlanId(defaults?.planId ?? null);
+      setDossierId(defaults?.dossierId ?? null);
+      setConfidentialiteId(defaults?.confidentialiteId ?? null);
     } catch {
-      // Métadonnées indisponibles : l'indexation reste possible sur les champs standard.
-      return [];
+      // Paramétrage illisible : on le dit, avec « Réessayer » (la destination reste choisissable à la main).
+      setDefaultsFailed(true);
     }
   }, []);
 
   /**
-   * Choix du type en amont : il précharge le dossier et le plan de classement PAR DÉFAUT
-   * (paramétrage du type, écran « Paramétrage des types de documents »), que l'utilisateur peut
-   * ensuite corriger dans les selects dédiés, et précharge ses champs de métadonnées pour que
-   * l'indexation soit prête à la fin du traitement.
+   * Lit le statut du lot ; quand il est prêt, charge aussi ses documents AVANT de l'annoncer
+   * (sinon l'écran montrerait un instant « Aucun document produit »). Un échec de lecture des
+   * documents est une erreur de suivi : le sondage réessaie, puis le dit.
    */
-  const onPickBatchType = useCallback(
-    async (value: number | null) => {
-      setBatchTypeId(value);
-      setCmMeta({});
-      setDefaultPlanId(null);
-      setDossierId(null);
-      setConfidentialiteId(null);
-      if (value == null) return;
-      void loadFields(value);
-      try {
-        const defaults = await documentTypeSettingsApi.defaults(value);
-        setDefaultPlanId(defaults?.planId ?? null);
-        setDossierId(defaults?.dossierId ?? null);
-        setConfidentialiteId(defaults?.confidentialiteId ?? null);
-      } catch {
-        // Service indisponible : la destination reste vide, l'écran le signale et bloque la suite.
-      }
-    },
-    [loadFields],
-  );
-
-  const loadDocuments = useCallback(async (batchId: number) => {
-    const docs = await apiJson<BatchDoc[]>(`/batches/${batchId}/documents`);
-    setDocuments(docs);
-    return docs;
+  const fetchBatchStatus = useCallback(async (batchId: number, token: number) => {
+    const s = await apiJson<BatchStatus>(`/batches/${batchId}`);
+    if (s.status === 1) {
+      const docs = await apiJson<BatchDoc[]>(`/batches/${batchId}/documents`);
+      if (tokenRef.current.isCurrent(token)) setDocuments(docs);
+    }
+    return s;
   }, []);
 
-  const poll = useCallback(
-    async (batchId: number) => {
-      // Gros lots (jusqu'à ~200 fichiers) : la fusion + la file d'attente peuvent durer plusieurs
-      // minutes. On attend donc longtemps (≈ 30 min) au lieu d'abandonner à ~3 min et de laisser
-      // l'écran figé sur « Traitement en cours » alors que le worker finit plus tard.
-      for (let i = 0; i < 900; i++) {
-        try {
-          const s = await apiJson<BatchStatus>(`/batches/${batchId}`);
-          setStatus(s);
-          if (s.status !== 0) {
-            if (s.status === 1) await loadDocuments(batchId);
-            return s;
-          }
-        } catch {
-          /* hoquet réseau ponctuel : on retente au tour suivant plutôt que d'abandonner */
-        }
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-      return null;
+  /**
+   * Attend la fin du traitement. Gros lots (jusqu'à ~200 fichiers) : la fusion + la file d'attente
+   * peuvent durer plusieurs minutes, donc ≈ 30 min d'attente avant de le dire. Délai dépassé ou
+   * erreurs réseau répétées sont rendus visibles (`pollIssue`) au lieu d'être avalés. Le suivi
+   * s'arrête dès que son `token` n'est plus le courant (nouveau lot, écran quitté).
+   */
+  const followBatch = useCallback(
+    async (batchId: number, token: number, opts?: { relaunched?: boolean }) => {
+      const stale = () => !tokenRef.current.isCurrent(token);
+      setPollIssue(null);
+      const out = await pollBatch<BatchStatus>({
+        fetchStatus: () => fetchBatchStatus(batchId, token),
+        onStatus: (s) => {
+          if (!stale()) setStatus(s);
+        },
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        isCancelled: stale,
+        failedGraceTurns: opts?.relaunched ? RELAUNCH_GRACE_TURNS : 0,
+      });
+      if (stale()) return out;
+      if (out.kind === 'timeout') setPollIssue('timeout');
+      else if (out.kind === 'network') setPollIssue('network');
+      return out;
     },
-    [loadDocuments],
+    [fetchBatchStatus],
   );
 
   const onSubmit = useCallback(async () => {
+    const token = tokenRef.current.start();
+    const current = () => tokenRef.current.isCurrent(token);
     setBusy(true);
     setError(null);
+    setErrorKind(null);
+    setPollIssue(null);
+    let created: Batch | null = null;
     try {
       // En mode « avec intercalaires », le dossier et le plan viennent des intercalaires QR (pas
       // de pré-sélection). Le type part avec le lot : c'est le serveur qui classe les documents à
@@ -400,10 +336,11 @@ export default function AcquisitionPage() {
         confidentialiteId: useIntercalaires ? undefined : (confidentialiteId ?? undefined),
         useIntercalaires,
       };
-      const created = await apiJson<Batch>('/batches', {
+      created = await apiJson<Batch>('/batches', {
         method: 'POST',
         body: JSON.stringify(body),
       });
+      if (!current()) return;
       setBatch(created);
       setStatus({ status: 0, fileCount: files.length, documentCount: 0, processedFiles: 0 });
 
@@ -414,22 +351,37 @@ export default function AcquisitionPage() {
       setUploading(true);
       setUploadedFiles(0);
       await apiUploadChunked(`/batches/${created.batchId}/files`, pdfs, {
-        onProgress: (sent) => setUploadedFiles(sent),
+        onProgress: (sent) => {
+          if (current()) setUploadedFiles(sent);
+        },
       });
+      if (!current()) return;
       setUploading(false);
-      message.success(
+      notify.success(
         useIntercalaires
           ? 'Lot téléversé, découpage QR + OCR en cours…'
           : 'Lot téléversé, chargement des documents en cours…',
       );
-      const final = await poll(created.batchId);
-      if (final?.status === 2)
-        setError('Le traitement du lot a échoué. Vous pouvez relancer le traitement.');
+      // Un traitement en échec (statut 2) s'affiche dans la carte du lot, avec sa relance.
+      await followBatch(created.batchId, token);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erreur inconnue');
+      // « Nouveau lot » est passé entre-temps : cette erreur n'est plus celle de l'écran.
+      if (!current()) return;
+      // Avant la création du lot, l'erreur s'affiche à l'étape « Fichiers » ; après, dans la carte
+      // du lot. Si la création échoue alors qu'un envoi précédent avait déjà échoué, l'erreur
+      // s'affiche dans la carte de l'ancien lot, qui reste incomplet.
+      setError(
+        errorMessage(
+          e,
+          created ? SEND_FAILED : CREATE_FAILED,
+        ),
+      );
+      setErrorKind(created ? 'send' : 'create');
     } finally {
-      setUploading(false);
-      setBusy(false);
+      if (current()) {
+        setUploading(false);
+        setBusy(false);
+      }
     }
   }, [
     dossierId,
@@ -438,23 +390,67 @@ export default function AcquisitionPage() {
     batchTypeId,
     files,
     useIntercalaires,
-    poll,
-    message,
+    followBatch,
+    notify,
   ]);
 
+  /**
+   * Relance le traitement du MÊME lot (les fichiers déjà envoyés sont conservés côté serveur :
+   * `POST /batches/{id}/reprocess`, sans doublon). Rien n'est renvoyé et aucun lot n'est créé.
+   */
+  const onRelaunch = useCallback(async () => {
+    if (!batch) return;
+    const token = tokenRef.current.start();
+    const current = () => tokenRef.current.isCurrent(token);
+    setBusy(true);
+    try {
+      await apiJson(`/batches/${batch.batchId}/reprocess`, { method: 'POST' });
+      if (!current()) return;
+      setStatus((s) => ({
+        fileCount: s?.fileCount ?? files.length,
+        documentCount: 0,
+        processedFiles: 0,
+        useIntercalaires: s?.useIntercalaires,
+        status: 0,
+      }));
+      await followBatch(batch.batchId, token, { relaunched: true });
+    } catch (e) {
+      if (current()) notify.error(e, 'La relance du traitement a échoué.');
+    } finally {
+      if (current()) setBusy(false);
+    }
+  }, [batch, files.length, followBatch, notify]);
+
+  /** Reprend le suivi d'un lot dont l'attente s'est arrêtée (délai dépassé ou serveur injoignable). */
+  const onRecheck = useCallback(async () => {
+    if (!batch) return;
+    const token = tokenRef.current.start();
+    setBusy(true);
+    try {
+      await followBatch(batch.batchId, token);
+    } finally {
+      if (tokenRef.current.isCurrent(token)) setBusy(false);
+    }
+  }, [batch, followBatch]);
+
   const reset = () => {
+    // Arrête le suivi et l'envoi du lot précédent : plus aucun ne met l'écran à jour.
+    tokenRef.current.stop();
+    setBusy(false);
+    setErrorKind(null);
     setBatch(null);
     setStatus(null);
     setDocuments([]);
     setFiles([]);
     setError(null);
+    setPollIssue(null);
     setUploading(false);
     setUploadedFiles(0);
     // Vide aussi les champs de l'étape « Téléversement » (sinon ils restent remplis au lot suivant).
     setBatchTypeId(null);
     setDefaultPlanId(null);
     setDossierId(null);
-    setCmMeta({});
+    setDefaultsFailed(false);
     setWizardStep(0);
     autoOpenedBatchRef.current = null;
   };
@@ -479,230 +475,25 @@ export default function AcquisitionPage() {
       ? 'Ajoutez au moins un fichier PDF.'
       : destinationHint;
 
-  const currentDoc = draftDocs[idx] ?? null;
-  // Un seul document (mode « sans intercalaire » fusionné, ou lot QR à 1 doc) : pas de tableau
-  // ni d'« appliquer à tous » — le formulaire édite directement ce document.
-  const isSingle = draftDocs.length === 1;
-  // Champs à saisir : ceux du type commun au lot pour le formulaire partagé, ceux du type du
-  // document sélectionné pour son panneau propre (un lot QR peut mélanger les types).
-  const commonFields = fieldsByType[cmType ?? -1] ?? [];
-  const currentFields = fieldsByType[currentDoc?.documentTypeId ?? -1] ?? [];
-
-  // Keep the editable working copy in sync with the documents loaded from the server, and
-  // resolve the batch-wide classification shown (read-only) at the top of the indexation panel.
-  useEffect(() => {
-    // Le classement arrive DÉJÀ POSÉ par le serveur (type du lot en repli du QR, plan du
-    // paramétrage) : l'écran ne le recalcule plus, il l'affiche.
-    const copy: DraftDoc[] = documents.map((d) => ({
-      ...d,
-      metaValues: Object.fromEntries(
-        (d.metadataValues ?? []).map((v) => [v.metaDataId, v]),
-      ) as MetaValues,
-    }));
-    // Charge les champs de tous les types présents dans le lot (types hérités des intercalaires
-    // compris), pour que le formulaire dynamique soit prêt quelle que soit la ligne sélectionnée.
-    [...new Set(copy.map((d) => d.documentTypeId))].forEach((t) => void loadFields(t));
-    setDraftDocs(copy);
-    setDirty(false);
-    setCmType(commonValue(copy, (d) => d.documentTypeId));
-    setCmPlan(commonValue(copy, (d) => d.planId));
-    setCmDossier(commonValue(copy, (d) => d.dossierId));
-    setCmConfidentialite(commonValue(copy, (d) => d.confidentialiteId));
-    // Document unique : le formulaire commun EST celui du document, il doit donc repartir des
-    // valeurs déjà enregistrées. À plusieurs, il reste vide (« un champ vide n'est pas modifié »).
-    setCmMeta(copy.length === 1 ? copy[0]!.metaValues : {});
-  }, [documents, loadFields]);
-
-  // Miroir de la copie de travail, pour les gestionnaires à longue durée de vie (cf. `draftDocsRef`).
-  useEffect(() => {
-    draftDocsRef.current = draftDocs;
-  }, [draftDocs]);
-
-  // Load the PDF viewer whenever the active (selected) document changes.
-  useEffect(() => {
-    if (!modalOpen || !currentDoc) return;
-    let cancelled = false;
-    void (async () => {
-      if (!currentDoc.file) {
-        setViewerUrl((old) => {
-          if (old) URL.revokeObjectURL(old);
-          return null;
-        });
-        return;
-      }
-      try {
-        setViewerLoading(true);
-        const token = window.localStorage.getItem('token');
-        const res = await fetch(
-          `${API_BASE}/documents/${currentDoc.documentId}/files/${currentDoc.file.fileId}/content`,
-          { headers: token ? { Authorization: `Bearer ${token}` } : {} },
-        );
-        if (!res.ok || cancelled) return;
-        const blob = await res.blob();
-        if (cancelled) return;
-        const url = URL.createObjectURL(blob);
-        setViewerUrl((old) => {
-          if (old) URL.revokeObjectURL(old);
-          return url;
-        });
-      } catch {
-        /* viewer is best-effort */
-      } finally {
-        if (!cancelled) setViewerLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [modalOpen, idx, currentDoc?.documentId]);
-
   const openModal = (startIndex = 0) => {
-    setIdx(startIndex);
+    setModalStart(startIndex);
     setModalOpen(true);
   };
-
-  const closeModal = useCallback(() => {
-    setModalOpen(false);
-    setViewerUrl((old) => {
-      if (old) URL.revokeObjectURL(old);
-      return null;
-    });
-  }, []);
-
-  // Close request (Esc / X) — guard against losing unsaved edits.
-  const attemptClose = useCallback(() => {
-    if (dirty) {
-      confirm({
-        title: 'Modifications non enregistrées',
-        content: 'Vous avez des modifications non enregistrées. Fermer quand même ?',
-        okText: 'Fermer sans enregistrer',
-        danger: true,
-        onOk: closeModal,
-      });
-    } else {
-      closeModal();
-    }
-  }, [dirty, confirm, closeModal]);
-
-  /** Saisie d'un champ de métadonnée sur une ligne du tableau (document courant). */
-  const updateRowMeta = (index: number, metaDataId: number, value: MetaDataValue) => {
-    setDirty(true);
-    setDraftDocs((prev) =>
-      prev.map((d, i) =>
-        i === index ? { ...d, metaValues: { ...d.metaValues, [metaDataId]: value } } : d,
-      ),
-    );
-  };
-
-  /** Une valeur commune n'est poussée que si elle est réellement renseignée. */
-  const isFilled = (v: MetaDataValue | undefined) =>
-    v != null && (v.metaDataListItemId != null || (v.value ?? '').trim() !== '');
-
-  /**
-   * Recopie les métadonnées communes sur tous les documents du lot. Le classement n'y figure plus :
-   * il est fixé en amont par le type du lot (ou par les intercalaires QR), donc identique partout.
-   */
-  const applyCommonToAll = () => {
-    const filledMeta = Object.values(cmMeta).filter(isFilled);
-    if (filledMeta.length === 0) {
-      message.info('Renseignez au moins un champ commun à appliquer.');
-      return;
-    }
-    setDirty(true);
-    setDraftDocs((prev) =>
-      prev.map((d) => {
-        // Un lot peut mélanger les types : on ne pousse sur chaque document que les métadonnées
-        // qui appartiennent à SON type, les autres n'auraient nulle part où s'afficher.
-        const allowed = new Set(
-          (fieldsRef.current[d.documentTypeId ?? -1] ?? []).map((f) => f.metaDataId),
-        );
-        const metaValues = { ...d.metaValues };
-        filledMeta.forEach((v) => {
-          if (allowed.has(v.metaDataId)) metaValues[v.metaDataId] = v;
-        });
-        return { ...d, metaValues };
-      }),
-    );
-    message.success('Champs communs appliqués à tous les documents.');
-  };
-
-  /** Persist the indexation of every document; with `validate`, archive the whole batch. */
-  const saveAll = async (validate: boolean) => {
-    const docs = draftDocsRef.current;
-    if (docs.length === 0) return;
-    setSavingAll(true);
-    try {
-      for (const d of docs) {
-        // Le classement n'est plus transmis : l'API le refuserait (il est posé à la création du
-        // document, depuis le type du lot). Ne partent que les métadonnées et la validation.
-        const body: Record<string, unknown> = {};
-        if (validate) body.validate = true;
-        // Envoi EXHAUSTIF des champs du type : un champ vidé à l'écran doit effacer sa valeur en
-        // base. Si les champs du type n'ont pas pu être chargés, on n'envoie rien plutôt que de
-        // risquer d'effacer des valeurs qu'on n'a jamais affichées.
-        const fields = fieldsRef.current[d.documentTypeId ?? -1];
-        if (fields) {
-          body.metadataValues = fields.map((f) => ({
-            metaDataId: f.metaDataId,
-            value: d.metaValues[f.metaDataId]?.value ?? null,
-            metaDataListItemId: d.metaValues[f.metaDataId]?.metaDataListItemId ?? null,
-          }));
-        }
-        // Rien à envoyer (document sans métadonnée, hors validation) : inutile d'appeler l'API,
-        // qui refuserait un corps vide.
-        if (Object.keys(body).length === 0) continue;
-        await apiJson(`/documents/${d.documentId}/indexation`, {
-          method: 'PATCH',
-          body: JSON.stringify(body),
-        });
-      }
-      setDirty(false);
-      // Reflect into the source list; when validating, the finalize effect resets the page.
-      // Les métadonnées y sont reportées aussi : sinon l'effet de synchronisation reconstruirait
-      // la copie de travail à partir des valeurs d'AVANT l'enregistrement.
-      setDocuments(
-        docs.map((d) => ({
-          ...d,
-          isArchived: validate ? true : d.isArchived,
-          metadataValues: Object.values(d.metaValues),
-        })),
-      );
-      if (!validate) message.success('Indexation enregistrée.');
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec de l’enregistrement');
-    } finally {
-      setSavingAll(false);
-    }
-  };
-
-  const confirmValidateAll = () =>
-    confirm({
-      title: isSingle ? 'Valider le document' : 'Valider tout le lot',
-      content: isSingle
-        ? 'Le document sera archivé. Continuer ?'
-        : 'Tous les documents seront archivés. Cette action finalise le lot. Continuer ?',
-      okText: isSingle ? 'Valider le document' : 'Valider le lot',
-      onOk: () => saveAll(true),
-    });
-
-  // Le contrôle de doublon de numéro de pièce a disparu avec le champ : la cote ne se saisit plus
-  // à l'acquisition, elle serait donc toujours vide. L'endpoint `/documents/cotes/check` reste
-  // disponible côté serveur pour les écrans qui, eux, éditent encore la cote.
+  const closeModal = useCallback(() => setModalOpen(false), []);
 
   const validatedCount = documents.filter((d) => d.isArchived).length;
   const processing = status != null && status.status === 0;
   const ready = status != null && status.status === 1;
   const failed = status != null && status.status === 2;
+  // L'envoi des fichiers a échoué APRÈS la création du lot : le lot existe mais reste incomplet.
+  const sendFailed = batch != null && error != null;
+  // Message du suivi de progression : un échec d'envoi ne se dit pas « échec du traitement ».
+  const pipelineFailure = sendFailed ? SEND_FAILED : undefined;
+  // La cause à ajouter sous le titre de l'alerte (sans répéter la phrase du suivi).
+  const sendCause = failureCause(error);
+  const stalled = pollIssue != null;
 
-  const phase: PipelinePhase = failed
-    ? 'failed'
-    : ready
-      ? 'ready'
-      : uploading
-        ? 'uploading'
-        : processing
-          ? 'processing'
-          : 'uploading';
+  const phase = pipelinePhase({ sendFailed, failed, ready, uploading, processing });
 
   // As soon as processing finishes and at least one document was produced, open the
   // indexation viewer automatically (once per batch) — no extra click required.
@@ -723,41 +514,21 @@ export default function AcquisitionPage() {
     }
   }, [ready, batch, documents.length, validatedCount]);
 
-  // Keyboard navigation inside the modal: ←/↑ ↓/→ change the active document; Enter saves.
-  // Ignored while the focus is in an editable control (so editing keeps working).
-  useEffect(() => {
-    if (!modalOpen) return;
-    const handler = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      const editing =
-        !!t &&
-        (['input', 'textarea'].includes(t.tagName.toLowerCase()) ||
-          t.isContentEditable ||
-          !!t.closest('.ant-select') ||
-          !!t.closest('.ant-picker') ||
-          !!t.closest('.ant-tree-select'));
-      if (editing) return;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        setIdx((i) => Math.min(i + 1, draftDocs.length - 1));
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        setIdx((i) => Math.max(i - 1, 0));
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        void saveAll(false);
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [modalOpen, draftDocs.length]);
-
   const columns: TableColumnsType<BatchDoc> = [
     {
       title: 'Document',
       dataIndex: 'label',
       key: 'label',
-      render: (_, r, i) => <a onClick={() => openModal(i)}>{r.label}</a>,
+      // Le rang est cherché dans tout le lot : l'index de la ligne n'est que celui de la page affichée.
+      render: (_, r) => (
+        <Button
+          type="link"
+          onClick={() => openModal(Math.max(0, indexOfDocument(documents, r.documentId)))}
+          style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left' }}
+        >
+          {r.label}
+        </Button>
+      ),
     },
     {
       title: 'Type',
@@ -783,57 +554,17 @@ export default function AcquisitionPage() {
     },
   ];
 
-  /**
-   * Liste des documents du lot pendant l'indexation. Uniquement de la lecture : le classement est
-   * décidé en amont (type du lot) ou par les intercalaires QR, et seules les métadonnées se
-   * saisissent. Le tableau ne sert donc plus qu'à choisir le document affiché dans la visionneuse.
-   */
-  const editColumns: TableColumnsType<DraftDoc> = [
-    {
-      title: '',
-      key: 'view',
-      width: 40,
-      align: 'center',
-      render: (_, __, i) => (
-        <icons.view
-          size={16}
-          strokeWidth={2}
-          style={{
-            color: i === idx ? 'var(--ant-color-primary)' : 'var(--ant-color-text-quaternary)',
-          }}
-        />
-      ),
-    },
-    {
-      title: 'Document',
-      key: 'label',
-      render: (_, r) => r.label,
-    },
-    {
-      title: 'Type de document',
-      key: 'type',
-      width: 190,
-      render: (_, r) => (r.documentTypeId != null ? (typeLabel.get(r.documentTypeId) ?? '—') : '—'),
-    },
-    {
-      title: 'Statut',
-      key: 'status',
-      width: 120,
-      render: (_, r) => <StatusBadge status={r.isArchived ? 'validated' : 'pending'} />,
-    },
-  ];
-
   const totalBytes = files.reduce((sum, f) => sum + (f.size ?? 0), 0);
 
   return (
     <div className="acq-readable" style={{ maxWidth: 820, margin: '0 auto' }}>
-      <PageHeader icon="acquisition" title="Acquisition par lot" />
+      <PageHeader title="Acquisition par lot" />
 
       <Steps
         size="small"
         style={{ marginBottom: 24 }}
         current={batch ? (ready ? 3 : 2) : wizardStep}
-        status={failed ? 'error' : undefined}
+        status={failed || sendFailed ? 'error' : undefined}
         items={STEP_ITEMS}
       />
 
@@ -857,22 +588,27 @@ export default function AcquisitionPage() {
                   </Text>
                 )}
                 <div style={{ marginTop: 8 }}>
-                  <Text type="secondary">
-                    Type de document{' '}
-                    {!useIntercalaires && (
-                      <span style={{ color: 'var(--ant-color-text-secondary)' }}>*</span>
-                    )}
-                  </Text>
-                  <Select
-                    style={{ width: '100%', marginTop: 4 }}
-                    value={batchTypeId ?? undefined}
-                    onChange={(v) => void onPickBatchType((v as number) ?? null)}
-                    options={typeOptions}
-                    allowClear
-                    showSearch
-                    filterOption={filterByLabel}
-                    placeholder="Sélectionnez le type de document du lot"
-                  />
+                  {refsFailed ? (
+                    <LoadFailure
+                      compact
+                      title="Les listes de choix n’ont pas pu être chargées."
+                      onRetry={loadRefs}
+                    />
+                  ) : (
+                    <FormField label="Type de document" required={!useIntercalaires}>
+                      <Select
+                        style={{ width: '100%' }}
+                        value={batchTypeId ?? undefined}
+                        onChange={(v) => void onPickBatchType((v as number) ?? null)}
+                        options={typeOptions}
+                        loading={refsLoading}
+                        allowClear
+                        showSearch
+                        filterOption={filterByLabel}
+                        placeholder="Sélectionnez le type de document du lot"
+                      />
+                    </FormField>
+                  )}
                 </div>
               </div>
 
@@ -885,7 +621,14 @@ export default function AcquisitionPage() {
                 />
               ) : batchTypeId == null ? null : (
                 <>
-                  {dossierId == null && defaultPlanId == null && (
+                  {defaultsFailed && (
+                    <LoadFailure
+                      compact
+                      title="Le paramétrage de ce type n’a pas pu être chargé."
+                      onRetry={() => onPickBatchType(batchTypeId)}
+                    />
+                  )}
+                  {!defaultsFailed && dossierId == null && defaultPlanId == null && (
                     // Type sans paramétrage : rien à préremplir, mais la destination reste
                     // choisissable à la main ci-dessous.
                     <Alert
@@ -908,56 +651,53 @@ export default function AcquisitionPage() {
                   )}
                   <Row gutter={[12, 12]}>
                     <Col xs={24} md={8}>
-                      <Text type="secondary">
-                        Dossier de destination{' '}
-                        <span style={{ color: 'var(--ant-color-text-secondary)' }}>*</span>
-                      </Text>
-                      <TreeSelect
-                        style={{ width: '100%', marginTop: 4 }}
-                        value={dossierId ?? undefined}
-                        onChange={(v) => setDossierId((v as number) ?? null)}
-                        treeData={dossierTree}
-                        treeDefaultExpandAll
-                        allowClear
-                        showSearch
-                        filterTreeNode={filterByTitle}
-                        placeholder="Sélectionnez le dossier de destination"
-                      />
+                      <FormField label="Dossier de destination" required>
+                        <TreeSelect
+                          style={{ width: '100%' }}
+                          value={dossierId ?? undefined}
+                          onChange={(v) => setDossierId((v as number) ?? null)}
+                          treeData={dossierTree}
+                          treeDefaultExpandAll
+                          allowClear
+                          showSearch
+                          filterTreeNode={filterByTitle}
+                          placeholder="Sélectionnez le dossier de destination"
+                        />
+                      </FormField>
                     </Col>
                     <Col xs={24} md={8}>
-                      <Text type="secondary">
-                        Plan de classement{' '}
-                        <span style={{ color: 'var(--ant-color-text-secondary)' }}>*</span>
-                      </Text>
-                      <TreeSelect
-                        style={{ width: '100%', marginTop: 4 }}
-                        value={defaultPlanId ?? undefined}
-                        onChange={(v) => setDefaultPlanId((v as number) ?? null)}
-                        treeData={planTree}
-                        treeDefaultExpandAll
-                        allowClear
-                        showSearch
-                        filterTreeNode={filterByTitle}
-                        placeholder="Sélectionnez le plan de classement"
-                      />
+                      <FormField label="Plan de classement" required>
+                        <TreeSelect
+                          style={{ width: '100%' }}
+                          value={defaultPlanId ?? undefined}
+                          onChange={(v) => setDefaultPlanId((v as number) ?? null)}
+                          treeData={planTree}
+                          treeDefaultExpandAll
+                          allowClear
+                          showSearch
+                          filterTreeNode={filterByTitle}
+                          placeholder="Sélectionnez le plan de classement"
+                        />
+                      </FormField>
                     </Col>
                     <Col xs={24} md={8}>
-                      <Text type="secondary">Confidentialité</Text>
                       {/* Préremplie depuis le paramétrage du type, mais modifiable ici — comme
                           le dossier et le plan ci-dessus (écrase le défaut du type au worker). */}
-                      <Select
-                        style={{ width: '100%', marginTop: 4 }}
-                        value={confidentialiteId ?? undefined}
-                        onChange={(v) => setConfidentialiteId((v as number) ?? null)}
-                        options={confidentialites.map((c) => ({
-                          value: c.confidentialiteId,
-                          label: c.label,
-                        }))}
-                        allowClear
-                        showSearch
-                        filterOption={filterByLabel}
-                        placeholder="Aucune — non paramétrée pour ce type"
-                      />
+                      <FormField label="Confidentialité">
+                        <Select
+                          style={{ width: '100%' }}
+                          value={confidentialiteId ?? undefined}
+                          onChange={(v) => setConfidentialiteId((v as number) ?? null)}
+                          options={confidentialites.map((c) => ({
+                            value: c.confidentialiteId,
+                            label: c.label,
+                          }))}
+                          allowClear
+                          showSearch
+                          filterOption={filterByLabel}
+                          placeholder="Aucune — non paramétrée pour ce type"
+                        />
+                      </FormField>
                     </Col>
                   </Row>
                 </>
@@ -1007,12 +747,12 @@ export default function AcquisitionPage() {
                   <icons.upload size={40} strokeWidth={1.5} />
                 </p>
                 <p style={{ fontWeight: 600 }}>Glissez-déposez vos PDF ici</p>
-                <p style={{ color: 'var(--ant-color-text-tertiary)', fontSize: 13 }}>
+                <p style={{ color: 'var(--ant-color-text-tertiary)', fontSize: fontSize.sm }}>
                   ou cliquez pour les sélectionner — format PDF uniquement
                 </p>
               </Upload.Dragger>
               {files.length > 0 && (
-                <Text type="secondary" style={{ fontSize: 12 }}>
+                <Text type="secondary" style={{ fontSize: fontSize.xs }}>
                   {files.length} fichier(s) sélectionné(s) · {formatBytes(totalBytes)}
                 </Text>
               )}
@@ -1058,7 +798,71 @@ export default function AcquisitionPage() {
             </Space>
           }
         >
-          {(processing || busy) && !failed && (
+          {/* L'envoi des fichiers a échoué : le lot existe mais reste incomplet. L'API n'a pas de
+              reprise d'envoi : renvoyer les fichiers CRÉE un nouveau lot, et le dit. */}
+          {sendFailed && (
+            <>
+              <BatchPipeline
+                phase={phase}
+                processed={uploadedFiles}
+                documentCount={0}
+                fileCount={status?.fileCount || files.length}
+                showQrStages={status?.useIntercalaires ?? useIntercalaires}
+                failureMessage={pipelineFailure}
+              />
+              <Alert
+                type="error"
+                showIcon
+                role="alert"
+                message={
+                  errorKind === 'create'
+                    ? 'La création du nouveau lot a échoué'
+                    : `Le lot #${batch.batchId} reste incomplet`
+                }
+                description={
+                  errorKind === 'create'
+                    ? `${sendCause}Le lot #${batch.batchId} reste incomplet : renvoyez les fichiers pour réessayer.`
+                    : `${sendCause}Renvoyer les fichiers crée un nouveau lot.`
+                }
+                style={{ margin: '16px 0' }}
+              />
+              <Button
+                type="primary"
+                loading={busy}
+                icon={<icons.refresh size={16} />}
+                onClick={onSubmit}
+              >
+                Renvoyer dans un nouveau lot
+              </Button>
+            </>
+          )}
+
+          {/* Suivi interrompu : délai dépassé ou serveur injoignable. Le lot, lui, existe toujours. */}
+          {!sendFailed && stalled && (
+            <>
+              <Alert
+                type="warning"
+                showIcon
+                role="alert"
+                message={
+                  pollIssue === 'timeout'
+                    ? 'Le traitement dépasse le délai prévu'
+                    : 'Le suivi du traitement est interrompu'
+                }
+                description={
+                  pollIssue === 'timeout'
+                    ? 'Le lot est toujours en cours de traitement ou bloqué dans la file d’attente. Vérifiez son état, ou revenez plus tard.'
+                    : 'Le serveur ne répond pas. Le traitement du lot se poursuit peut-être : vérifiez son état.'
+                }
+                style={{ marginBottom: 16 }}
+              />
+              <Button type="primary" loading={busy} onClick={onRecheck}>
+                Vérifier l’état
+              </Button>
+            </>
+          )}
+
+          {!sendFailed && !stalled && (processing || busy) && !failed && (
             <BatchPipeline
               phase={phase}
               processed={uploading ? uploadedFiles : (status?.processedFiles ?? 0)}
@@ -1068,21 +872,27 @@ export default function AcquisitionPage() {
             />
           )}
 
-          {failed && (
+          {!sendFailed && !stalled && failed && (
             <>
-              <Alert
-                type="error"
-                showIcon
-                message="Le traitement du lot a échoué"
-                description="Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le traitement."
-                style={{ marginBottom: 16 }}
+              <BatchPipeline
+                phase={phase}
+                processed={status?.processedFiles ?? 0}
+                documentCount={status?.documentCount ?? 0}
+                fileCount={status?.fileCount || files.length}
+                showQrStages={status?.useIntercalaires ?? useIntercalaires}
+                failureMessage="Le traitement du lot a échoué."
               />
+              <Text type="secondary" style={{ display: 'block', margin: '16px 0' }}>
+                Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le
+                traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot.
+              </Text>
               <Space>
                 <Button
                   type="primary"
                   loading={busy}
+                  disabled={busy}
                   icon={<icons.refresh size={16} />}
-                  onClick={onSubmit}
+                  onClick={onRelaunch}
                 >
                   Relancer le traitement
                 </Button>
@@ -1140,237 +950,18 @@ export default function AcquisitionPage() {
         </Card>
       )}
 
-      <Modal
+      <IndexationModal
         open={modalOpen}
-        onCancel={attemptClose}
-        maskClosable={false}
-        footer={null}
-        // Pleine largeur sous 768 px (une largeur en pourcentage n'est jamais relevée sur
-        // mobile) ; 94 % inchangé au-dessus.
-        width={{ xs: '100%', md: '94%' }}
-        className="acq-readable"
-        style={{ top: 16 }}
-        title={
-          <span className="da-display">
-            Indexation du lot{batch ? ` #${batch.batchId}` : ''} — {draftDocs.length}{' '}
-            {draftDocs.length > 1 ? 'documents' : 'document'}
-          </span>
-        }
-        destroyOnHidden
-      >
-        <Row gutter={16} style={{ height: isWide ? 'calc(100vh - 130px)' : 'auto' }}>
-          {/* Left: viewer of the selected document */}
-          <Col
-            xs={24}
-            lg={13}
-            style={{ height: isWide ? '100%' : '60vh', marginBottom: isWide ? 0 : 12 }}
-          >
-            <PdfViewer
-              src={viewerUrl}
-              loading={viewerLoading}
-              style={{ minHeight: 200 }}
-              empty={<EmptyState compact icon="document" title="Aucun aperçu" />}
-            />
-          </Col>
-
-          {/* Right: common form + per-document editable table + actions */}
-          <Col xs={24} lg={11} style={{ height: isWide ? '100%' : 'auto' }}>
-            <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {/* Une seule zone de défilement pour tout le panneau : les actions de validation
-                  restent ainsi toujours visibles en bas, quel que soit le nombre de champs. */}
-              <div
-                style={{
-                  flex: 1,
-                  minHeight: 0,
-                  overflow: 'auto',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                }}
-              >
-                <Card
-                  size="small"
-                  title={
-                    isSingle
-                      ? 'Indexation du document'
-                      : 'Indexation commune (appliquée à tous les documents)'
-                  }
-                >
-                  {/* Classement : décidé à l'étape « Destination » par le type du lot (ou, en mode
-                    QR, par les intercalaires). Rappelé ici pour vérification, jamais ressaisi. */}
-                  <ClassementLu
-                    items={[
-                      {
-                        label: 'Type de document',
-                        value:
-                          cmType != null ? (
-                            (typeLabel.get(cmType) ?? '—')
-                          ) : (
-                            <Text type="secondary">Plusieurs types dans ce lot</Text>
-                          ),
-                      },
-                      {
-                        label: 'Plan de classement',
-                        value:
-                          cmPlan != null ? (
-                            (planLabel.get(cmPlan) ?? '—')
-                          ) : (
-                            <Text type="secondary">—</Text>
-                          ),
-                      },
-                      {
-                        label: 'Dossier',
-                        value:
-                          cmDossier != null ? (
-                            dossierPath(cmDossier)
-                          ) : (
-                            <Text type="secondary">—</Text>
-                          ),
-                      },
-                      {
-                        label: 'Confidentialité',
-                        value:
-                          cmConfidentialite != null ? (
-                            (confidentialiteLabel.get(cmConfidentialite) ?? '—')
-                          ) : (
-                            <Text type="secondary">—</Text>
-                          ),
-                      },
-                    ]}
-                  />
-
-                  {commonFields.length > 0 ? (
-                    <div style={{ marginTop: 14 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'baseline',
-                          gap: 8,
-                          marginBottom: 8,
-                        }}
-                      >
-                        <Text strong style={{ fontSize: 13 }}>
-                          Champs du type « {typeLabel.get(cmType!) ?? ''} »
-                        </Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {commonFields.length} champ{commonFields.length > 1 ? 's' : ''}
-                        </Text>
-                      </div>
-                      <MetaDataFields
-                        fields={commonFields}
-                        values={cmMeta}
-                        onChange={(metaDataId, value) => {
-                          setCmMeta((prev) => ({ ...prev, [metaDataId]: value }));
-                          if (isSingle) updateRowMeta(0, metaDataId, value);
-                        }}
-                      />
-                      {!isSingle && (
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'flex-end',
-                            alignItems: 'center',
-                            gap: 10,
-                            marginTop: 10,
-                          }}
-                        >
-                          <Text type="secondary" style={{ fontSize: 12 }}>
-                            Un champ laissé vide n’est pas modifié.
-                          </Text>
-                          <Button icon={<icons.check size={16} />} onClick={applyCommonToAll}>
-                            Appliquer à tous
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    cmType != null && (
-                      <Text
-                        type="secondary"
-                        style={{ fontSize: 12, display: 'block', marginTop: 12 }}
-                      >
-                        Ce type de document n’attend aucun champ supplémentaire.
-                      </Text>
-                    )
-                  )}
-                </Card>
-
-                {!isSingle && (
-                  <Card size="small" title="Documents du lot" styles={{ body: { padding: 0 } }}>
-                    <Table<DraftDoc>
-                      rowKey="documentId"
-                      dataSource={draftDocs}
-                      columns={editColumns}
-                      size="small"
-                      pagination={false}
-                      scroll={{ x: 'max-content' }}
-                      rowClassName={(_, i) => (i === idx ? 'ant-table-row-selected' : '')}
-                      onRow={(_, i) => ({
-                        onClick: () => setIdx(i ?? 0),
-                        style: { cursor: 'pointer' },
-                      })}
-                    />
-                  </Card>
-                )}
-
-                {/* Métadonnées du document sélectionné : trop nombreuses et trop variées pour tenir
-                  en colonnes du tableau, elles se saisissent ici, en face de l'aperçu du PDF. */}
-                {!isSingle && currentFields.length > 0 && (
-                  <Card
-                    size="small"
-                    title={
-                      <span>
-                        Champs du document {idx + 1}/{draftDocs.length}
-                        <Text type="secondary" style={{ fontWeight: 400, marginLeft: 6 }}>
-                          — {typeLabel.get(currentDoc!.documentTypeId!) ?? ''}
-                        </Text>
-                      </span>
-                    }
-                  >
-                    <MetaDataFields
-                      size="small"
-                      fields={currentFields}
-                      values={currentDoc!.metaValues}
-                      onChange={(metaDataId, value) => updateRowMeta(idx, metaDataId, value)}
-                    />
-                  </Card>
-                )}
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 12,
-                  flexWrap: 'wrap',
-                  paddingTop: 8,
-                  borderTop: '1px solid var(--ant-color-border-secondary)',
-                }}
-              >
-                <Text type="secondary">
-                  {isSingle
-                    ? validatedCount === 1
-                      ? 'Document validé'
-                      : 'Document à valider'
-                    : `${validatedCount}/${draftDocs.length} validé(s)`}
-                  {dirty && (
-                    <Text type="warning" style={{ marginLeft: 10 }}>
-                      • modifications non enregistrées
-                    </Text>
-                  )}
-                </Text>
-                <Space>
-                  <Button type="primary" loading={savingAll} onClick={confirmValidateAll}>
-                    {isSingle ? 'Valider le document' : 'Valider tout le lot'}
-                  </Button>
-                </Space>
-              </div>
-            </div>
-          </Col>
-        </Row>
-      </Modal>
+        startIndex={modalStart}
+        batchId={batch?.batchId ?? null}
+        documents={documents}
+        onDocumentsChange={setDocuments}
+        onClose={closeModal}
+        typeLabel={typeLabel}
+        planLabel={planLabel}
+        confidentialiteLabel={confidentialiteLabel}
+        dossierPath={dossierPath}
+      />
     </div>
   );
 }

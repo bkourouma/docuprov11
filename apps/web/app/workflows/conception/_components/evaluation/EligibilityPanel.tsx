@@ -1,7 +1,9 @@
 'use client';
 
-import { Alert, Button, Tag } from 'antd';
+import { Alert, Button } from 'antd';
 import type { WfEvalStatusStep } from '../../../../lib/workflows-api';
+import { LoadFailure } from '../../../../components/LoadFailure';
+import { StateMark } from '../../../../components/StateMark';
 import { eligibilityLabel, evalChecklist, type EvalChecklist } from '../../../_lib/eval-logic';
 
 export interface EligibilityPanelProps {
@@ -46,7 +48,7 @@ export function EligibilityPanel(props: EligibilityPanelProps) {
         </Button>
       </div>
 
-      {error && <Alert type="warning" showIcon message={error} style={{ marginBottom: 12 }} />}
+      {error && <LoadFailure variant="inline" title={error} onRetry={onRefresh} />}
 
       {available === undefined ? (
         <p className="wf-muted">Chargement de l’éligibilité…</p>
@@ -69,9 +71,9 @@ export function EligibilityPanel(props: EligibilityPanelProps) {
       ) : (
         <>
           <p className="wfev-elig-state">
-            <Tag color={label.tone === 'success' ? 'success' : 'warning'}>
+            <StateMark tone={label.tone === 'success' ? 'success' : 'warning'}>
               {step.eligible ? 'Éligible' : 'Non éligible'}
-            </Tag>
+            </StateMark>
             <span className="wfev-text">{label.label}</span>
           </p>
           {label.actionLabel && (

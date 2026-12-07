@@ -3,6 +3,7 @@
 import { Col, Row, Table, Typography } from 'antd';
 import { KpiCard } from '../../../components/KpiCard';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
+import { fontSize } from '../../../theme/tokens';
 import { fmtInt } from '../../../theme/charts';
 import { MAIL_TYPE_LABELS, type SyntheseParType, type SyntheseResponse } from '../lib/api';
 
@@ -19,11 +20,19 @@ import { MAIL_TYPE_LABELS, type SyntheseParType, type SyntheseResponse } from '.
 export function ZoneSynthese({
   data,
   loading,
+  failed,
+  onRetry,
 }: {
   data: SyntheseResponse | null;
   loading: boolean;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
 }) {
-  const enAttente = loading && !data;
+  // Un échec ne se lit jamais « Aucun courrier » ni comme des chiffres vides : chaque tuile dit
+  // « Non chargé » et propose « Réessayer ».
+  const echec = Boolean(failed) && !data;
+  const enAttente = loading && !data && !echec;
+  const reprise = { error: echec, onRetry } as const;
 
   return (
     <>
@@ -36,6 +45,7 @@ export function ZoneSynthese({
             variation={data?.enregistres}
             hint="Sur la période sélectionnée"
             loading={enAttente}
+            {...reprise}
           />
         </Col>
         <Col xs={12} lg={6}>
@@ -46,6 +56,7 @@ export function ZoneSynthese({
             variation={data?.traites}
             hint="Sur la période sélectionnée"
             loading={enAttente}
+            {...reprise}
           />
         </Col>
         <Col xs={12} lg={6}>
@@ -56,6 +67,7 @@ export function ZoneSynthese({
             hint="Stock total — indépendant de la période"
             href="/courriers/suivi"
             loading={enAttente}
+            {...reprise}
           />
         </Col>
         <Col xs={12} lg={6}>
@@ -66,18 +78,24 @@ export function ZoneSynthese({
             suffix="j (médiane)"
             hint={
               data?.delaiP90Jours != null
-                ? `90 % traités en moins de ${data.delaiP90Jours} j`
+                ? `9 courriers sur 10 traités en ${data.delaiP90Jours} j ou moins`
                 : 'Aucun courrier archivé sur la période'
             }
             // Un délai qui s'allonge est une mauvaise nouvelle.
             hausseDefavorable
             loading={enAttente}
+            {...reprise}
           />
         </Col>
       </Row>
 
       <div style={{ marginTop: 16 }}>
-        <DetailParType lignes={data?.parType ?? []} loading={enAttente} />
+        <DetailParType
+          lignes={data?.parType ?? []}
+          loading={enAttente}
+          failed={echec}
+          onRetry={onRetry}
+        />
       </div>
     </>
   );
@@ -89,14 +107,26 @@ export function ZoneSynthese({
  * comme « archivé » et comme « en cours ». Additionner les deux flux dans un chiffre unique masque
  * cette ambiguïté ; les séparer la rend lisible.
  */
-function DetailParType({ lignes, loading }: { lignes: SyntheseParType[]; loading: boolean }) {
+function DetailParType({
+  lignes,
+  loading,
+  failed,
+  onRetry,
+}: {
+  lignes: SyntheseParType[];
+  loading: boolean;
+  failed: boolean;
+  onRetry?: () => void | Promise<void>;
+}) {
   return (
     <ChartCard
       title="Détail par type de courrier"
       subtitle="Arrivées et Départs suivent des cycles distincts — les totaux agrégés peuvent se recouper."
       height={180}
       loading={loading}
-      empty={!loading && lignes.length === 0}
+      failed={failed}
+      onRetry={onRetry}
+      empty={!loading && !failed && lignes.length === 0}
       emptyText="Aucun courrier sur la période."
     >
       <Table<SyntheseParType>
@@ -130,7 +160,7 @@ function DetailParType({ lignes, loading }: { lignes: SyntheseParType[]; loading
           },
         ]}
         footer={() => (
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
             « Enregistrés » et « Archivés » portent sur la période ; « En cours » est un stock.
           </Typography.Text>
         )}

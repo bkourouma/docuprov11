@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App } from 'antd';
 import type { Dayjs } from 'dayjs';
+import { ApiError } from '../../lib/api';
 import { getMe } from '../../lib/auth';
+import { useConfirm, useNotify } from '../feedback';
 import { personName } from './mailFormat';
 import {
   archiver,
@@ -33,6 +34,11 @@ export interface MailAction {
   type?: 'primary';
   run: () => Promise<unknown>;
   ok: string;
+  /**
+   * Présent pour une action qui ne peut pas être défaite depuis l'interface : l'écran passe par
+   * `runAction`, qui demande confirmation (bouton « {okText} » / « Annuler ») avant d'exécuter.
+   */
+  confirm?: { title: string; content: string; okText: string };
 }
 
 /**
@@ -61,11 +67,15 @@ export function useMailWorkflow({
   onlyMyImputations?: boolean;
   onChanged?: () => void;
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const confirm = useConfirm();
   const [mail, setMail] = useState<MailDetail | null>(null);
   // Vrai d'emblée quand un courrier est attendu : évite qu'une page pleine affiche « introuvable »
   // le temps que l'effet de chargement démarre (le popup, lui, monte toujours avec mailId=null).
   const [loading, setLoading] = useState(mailId != null);
+  // Échec de la dernière lecture du courrier (`null` = pas d'échec). Un échec ne s'annonce jamais
+  // « introuvable » : l'écran distingue `notFound` (404) d'une panne et propose `reload`.
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
@@ -88,21 +98,28 @@ export function useMailWorkflow({
   // d'une imputation donnée (seul habilité à la supprimer).
   const [currentUserGroupId, setCurrentUserGroupId] = useState<number | null>(null);
 
-  // Lookups du panneau d'imputation (chargés une fois).
-  useEffect(() => {
-    void (async () => {
-      const [a, r, t, me] = await Promise.all([
-        listActors().catch(() => [] as Actor[]),
-        listDestinataireRoles().catch(() => [] as DestinataireRole[]),
-        listInputationTypes().catch(() => [] as InputationType[]),
-        getMe().catch(() => null),
-      ]);
-      setActors(a);
-      setRoles(r);
-      setTypes(t);
-      setCurrentUserGroupId(me?.userGroupId ?? null);
-    })();
+  // Lookups du panneau d'imputation (chargés une fois). Une liste de choix qui n'a pas pu se
+  // charger le dit (`lookupsFailed`) et se relance (`reloadLookups`) : sans elle, le formulaire
+  // d'imputation resterait bloqué sans un mot.
+  const [lookupsFailed, setLookupsFailed] = useState(false);
+  const reloadLookups = useCallback(async () => {
+    setLookupsFailed(false);
+    let failed = false;
+    const [a, r, t, me] = await Promise.all([
+      listActors().catch(() => ((failed = true), [] as Actor[])),
+      listDestinataireRoles().catch(() => ((failed = true), [] as DestinataireRole[])),
+      listInputationTypes().catch(() => ((failed = true), [] as InputationType[])),
+      getMe().catch(() => null),
+    ]);
+    setActors(a);
+    setRoles(r);
+    setTypes(t);
+    setCurrentUserGroupId(me?.userGroupId ?? null);
+    setLookupsFailed(failed);
   }, []);
+  useEffect(() => {
+    void reloadLookups();
+  }, [reloadLookups]);
 
   // Porteurs du rôle choisi (§08) : l'imputé se sélectionne parmi eux, pas dans tous les acteurs.
   const roleActors = impRole == null ? [] : actors.filter((a) => a.roleId === impRole);
@@ -112,19 +129,22 @@ export function useMailWorkflow({
       setLoading(true);
       try {
         setMail(await getMail(id, { onlyMyImputations }));
+        setLoadError(null);
       } catch (e) {
-        message.error(e instanceof Error ? e.message : 'Courrier introuvable');
+        // On garde le courrier déjà affiché (s'il y en a un) : l'écran dit que l'actualisation a échoué.
+        setLoadError(e);
       } finally {
         setLoading(false);
       }
     },
-    [message, onlyMyImputations],
+    [onlyMyImputations],
   );
 
   // Ouverture : charge le courrier, puis (parapheur) déclenche la validation automatique à la lecture.
   useEffect(() => {
     if (mailId == null) {
       setMail(null);
+      setLoadError(null);
       setImpOpen(false);
       setImpRole(null);
       setImpActors([]);
@@ -178,27 +198,45 @@ export function useMailWorkflow({
     };
   }, [mail?.documents, viewerDocumentId]);
 
+  /** Relit le courrier (bouton « Réessayer » d'un échec de lecture). */
+  const reload = useCallback(async () => {
+    if (mailId != null) await load(mailId);
+  }, [mailId, load]);
+
+  /** Vrai quand le serveur répond 404 : le courrier n'existe pas (ou plus), par opposition à une panne. */
+  const notFound = loadError instanceof ApiError && loadError.status === 404;
+
+  /**
+   * Exécute une action, dit le résultat en français et relit le courrier. Rend `true` si l'action a
+   * abouti, `false` si elle a échoué (l'erreur est déjà dite) : l'appelant ne réinitialise sa saisie
+   * qu'en cas de succès.
+   */
   const act = useCallback(
-    async (key: string, fn: () => Promise<unknown>, ok: string) => {
-      if (mailId == null) return;
+    async (key: string, fn: () => Promise<unknown>, ok: string): Promise<boolean> => {
+      if (mailId == null) return false;
       setBusy(key);
       try {
         await fn();
-        message.success(ok);
+      } catch (e) {
+        notify.error(e, 'Action impossible.');
+        setBusy(null);
+        return false;
+      }
+      notify.success(ok);
+      try {
         await load(mailId);
         onChanged?.();
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : 'Action impossible');
       } finally {
         setBusy(null);
       }
+      return true;
     },
-    [mailId, load, message, onChanged],
+    [mailId, load, notify, onChanged],
   );
 
   const submitInputation = async () => {
     if (mailId == null || impActors.length === 0 || impType == null) return;
-    await act(
+    const ok = await act(
       'imputer',
       () =>
         Promise.all(
@@ -214,12 +252,33 @@ export function useMailWorkflow({
         ),
       impActors.length > 1 ? 'Imputations créées.' : 'Imputation créée.',
     );
+    // Échec : la saisie est conservée (rôle, imputés, type, instructions, échéance) pour réessayer.
+    if (!ok) return;
     setImpOpen(false);
     setImpRole(null);
     setImpActors([]);
     setImpType(null);
     setImpInstr('');
     setImpDeadline(null);
+  };
+
+  /**
+   * Lance une action de `actions` : avec confirmation quand elle ne peut pas être défaite depuis
+   * l'interface (`confirm`), en un clic sinon. À utiliser par tous les boutons d'action.
+   */
+  const runAction = (a: MailAction) => {
+    if (!a.confirm) {
+      void act(a.key, a.run, a.ok);
+      return;
+    }
+    confirm.confirm({
+      title: a.confirm.title,
+      content: a.confirm.content,
+      okText: a.confirm.okText,
+      onOk: async () => {
+        await act(a.key, a.run, a.ok);
+      },
+    });
   };
 
   const deleteImputation = (mailInputationId: number) =>
@@ -256,6 +315,12 @@ export function useMailWorkflow({
               label: 'Validation DG',
               run: () => validationDG(mail.mailId),
               ok: 'Validation DG enregistrée.',
+              // Acte formel de la direction générale : aucun geste de l'interface ne l'annule.
+              confirm: {
+                title: 'Enregistrer la validation DG ?',
+                content: 'Cette validation ne pourra plus être retirée depuis l’application.',
+                okText: 'Valider',
+              },
             },
           mail.valider &&
             !mail.decharge && {
@@ -277,6 +342,11 @@ export function useMailWorkflow({
               label: 'Archiver',
               run: () => archiver(mail.mailId),
               ok: 'Courrier archivé.',
+              confirm: {
+                title: 'Archiver ce courrier ?',
+                content: 'L’archivage clôt le courrier : il ne pourra plus être rouvert depuis l’application.',
+                okText: 'Archiver',
+              },
             },
         ] as Array<MailAction | false>
       ).filter((a): a is MailAction => a !== false)
@@ -285,6 +355,13 @@ export function useMailWorkflow({
   return {
     mail,
     loading,
+    /** Dernière erreur de lecture du courrier (`null` si aucune). Ne jamais l'afficher comme « introuvable » sauf `notFound`. */
+    loadError,
+    notFound,
+    reload,
+    /** Une des listes de choix de l'imputation (acteurs, rôles, types) n'a pas pu se charger. */
+    lookupsFailed,
+    reloadLookups,
     busy,
     viewerUrl,
     viewerLoading,
@@ -307,6 +384,7 @@ export function useMailWorkflow({
     setImpDeadline,
     roleActors,
     act,
+    runAction,
     submitInputation,
     deleteImputation,
     actorLabel,

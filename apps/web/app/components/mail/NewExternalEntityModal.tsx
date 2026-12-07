@@ -1,12 +1,19 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { App, Form, Input, Modal, Select, Space } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Input, Modal, Select, Space } from 'antd';
+import type { InputRef } from 'antd';
+import { FormField } from '../FieldLabel';
+import { LoadFailure } from '../LoadFailure';
+import { useNotify } from '../feedback';
 import {
   externalEntitiesApi,
   type ExternalEntityRow,
   type ExternalEntityTypeRow,
 } from '../../lib/courriers';
+
+/** Validation d'adresse identique à celle de l'écran des entités externes (alignée sur l'API). */
+const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
 /**
  * Création d'un correspondant (§17) depuis l'écran où on en a besoin — à l'enregistrement, le
@@ -21,14 +28,21 @@ export function NewExternalEntityModal({
   onClose,
   onCreated,
   types,
+  typesFailed = false,
+  onRetryTypes,
 }: {
   open: boolean;
   onClose: () => void;
   onCreated: (created: ExternalEntityRow) => void;
   /** Types proposés — liste déjà chargée par l'appelant (le type reste facultatif). */
   types: ExternalEntityTypeRow[];
+  /** La liste `types` n'a pas pu être chargée : la modale le dit au lieu de proposer une liste vide. */
+  typesFailed?: boolean;
+  /** Relance le chargement des types (bouton « Réessayer » de l'état d'échec). */
+  onRetryTypes?: () => void | Promise<void>;
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const labelRef = useRef<InputRef>(null);
   const [label, setLabel] = useState('');
   const [typeId, setTypeId] = useState<number | null>(null);
   const [email, setEmail] = useState('');
@@ -45,9 +59,12 @@ export function NewExternalEntityModal({
     }
   }, [open]);
 
+  const emailInvalid = email.trim().length > 0 && !isValidEmail(email);
+
   const submit = async () => {
     const nom = label.trim();
-    if (!nom) return;
+    // `busy` : Entrée répétée ou double clic ne créent pas deux correspondants.
+    if (!nom || emailInvalid || busy) return;
     setBusy(true);
     try {
       const created = await externalEntitiesApi.create({
@@ -56,11 +73,11 @@ export function NewExternalEntityModal({
         email: email.trim() || undefined,
         telephone: tel.trim() || undefined,
       });
-      message.success('Correspondant créé');
+      notify.success('Correspondant créé');
       onCreated(created);
       onClose();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, 'Création impossible.');
     } finally {
       setBusy(false);
     }
@@ -73,29 +90,33 @@ export function NewExternalEntityModal({
       onOk={() => void submit()}
       okText="Créer"
       cancelText="Annuler"
-      okButtonProps={{ loading: busy, disabled: !label.trim() }}
+      okButtonProps={{ loading: busy, disabled: !label.trim() || emailInvalid }}
       title="Nouvel expéditeur (entité externe)"
       destroyOnHidden
+      afterOpenChange={(opened) => opened && labelRef.current?.focus()}
     >
-      {/*
-          Labels posés AU-DESSUS des champs : les libellés vivaient auparavant dans un
-          `Text secondary` qui n'était relié à aucun champ (ni <label>, ni astérisque d'AntD).
-          `component={false}` : on veut la mise en page et les libellés d'AntD, pas un <form>
-          qui capturerait la touche Entrée (elle est déjà câblée sur la création).
-        */}
-      <Form component={false} layout="vertical">
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          <Form.Item label="Nom" htmlFor="new-entity-label" required style={{ marginBottom: 0 }}>
-            <Input
-              id="new-entity-label"
-              autoFocus
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              onPressEnter={() => void submit()}
-              placeholder="Ex. Ministère des Finances"
-            />
-          </Form.Item>
-          <Form.Item label="Type" htmlFor="new-entity-type" style={{ marginBottom: 0 }}>
+      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+        <FormField
+          label="Nom"
+          required
+          help={label.trim() ? undefined : 'Le nom est obligatoire pour créer l’expéditeur.'}
+        >
+          <Input
+            id="new-entity-label"
+            ref={labelRef}
+            autoFocus
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            onPressEnter={() => void submit()}
+            placeholder="Ex. Ministère des Finances"
+          />
+        </FormField>
+        {/* Liste de choix non chargée : on le dit (et on propose de réessayer) au lieu de
+            présenter un sélecteur vide. */}
+        {typesFailed ? (
+          <LoadFailure compact title="Les types n’ont pas pu être chargés" onRetry={onRetryTypes} />
+        ) : (
+          <FormField label="Type" optional>
             <Select
               id="new-entity-type"
               style={{ width: '100%' }}
@@ -107,25 +128,32 @@ export function NewExternalEntityModal({
               onChange={(v) => setTypeId((v as number) ?? null)}
               options={types.map((t) => ({ value: t.externalEntityTypeId, label: t.label }))}
             />
-          </Form.Item>
-          <Form.Item label="E-mail" htmlFor="new-entity-email" style={{ marginBottom: 0 }}>
-            <Input
-              id="new-entity-email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="contact@exemple.org"
-            />
-          </Form.Item>
-          <Form.Item label="Téléphone" htmlFor="new-entity-tel" style={{ marginBottom: 0 }}>
-            <Input
-              id="new-entity-tel"
-              value={tel}
-              onChange={(e) => setTel(e.target.value)}
-              placeholder="+221 …"
-            />
-          </Form.Item>
-        </Space>
-      </Form>
+          </FormField>
+        )}
+        <FormField
+          label="E-mail"
+          optional
+          error={emailInvalid ? 'Adresse e-mail invalide' : undefined}
+        >
+          <Input
+            id="new-entity-email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            onPressEnter={() => void submit()}
+            status={emailInvalid ? 'error' : undefined}
+            placeholder="contact@exemple.org"
+          />
+        </FormField>
+        <FormField label="Téléphone" optional>
+          <Input
+            id="new-entity-tel"
+            value={tel}
+            onChange={(e) => setTel(e.target.value)}
+            placeholder="+221 …"
+          />
+        </FormField>
+      </Space>
     </Modal>
   );
 }
