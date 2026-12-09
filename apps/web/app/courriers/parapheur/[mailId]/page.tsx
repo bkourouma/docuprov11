@@ -1,6 +1,7 @@
 'use client';
 
 import { useParams } from 'next/navigation';
+import { useT } from '../../../i18n/LocaleProvider';
 import { MailDetailPage } from '../../../components/mail/MailDetailPage';
 
 /**
@@ -16,6 +17,7 @@ import { MailDetailPage } from '../../../components/mail/MailDetailPage';
  * celles qu'il a créées. Seul le destinataire principal, qui pilote le courrier, voit tout.
  */
 export default function ParapheurMailPage() {
+  const { t } = useT();
   const params = useParams<{ mailId: string }>();
   const id = Number(params.mailId);
   const mailId = Number.isFinite(id) ? id : null;
@@ -24,7 +26,7 @@ export default function ParapheurMailPage() {
     <MailDetailPage
       mailId={mailId}
       listHref="/courriers/parapheur"
-      listLabel="Courriers Imputés"
+      listLabel={t('Courriers Imputés')}
       autoTreatOnOpen
       onlyMyImputations
     />

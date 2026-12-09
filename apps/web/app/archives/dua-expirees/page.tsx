@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Input, Select, Space, Table, Typography } from 'antd';
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { SorterResult } from 'antd/es/table/interface';
@@ -10,23 +10,30 @@ import { EmptyState } from '../../components/EmptyState';
 import { useConfirm, useNotify } from '../../components/feedback';
 import { StateMark } from '../../components/StateMark';
 import { ListBody } from '../../components/archives/ListBody';
-import { formatDuaDelay } from '../../components/archives/delay';
-import { count, documentName, restLabel, splitNames } from '../../components/archives/wording';
+import { formatDuaDelay, type Delay } from '../../components/archives/delay';
+import { splitNames } from '../../components/archives/wording';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 import { icons } from '../../theme/icons';
 import { SELECTION_COLUMN_WIDTH } from '../../theme/tokens';
 import { complianceApi, type ComplianceResult, type ComplianceRow } from '../../lib/archives';
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { isForbidden } from '../../components/archives/forbidden';
 
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
-
 /** Fenêtres d'anticipation proposées — au-delà de l'échu strict, on prépare une campagne. */
-const HORIZONS = [
-  { value: 0, label: 'Échu aujourd’hui' },
-  { value: 3, label: 'Échu dans les 3 mois' },
-  { value: 6, label: 'Échu dans les 6 mois' },
-  { value: 12, label: 'Échu dans les 12 mois' },
+const horizons = (t: TFunction) => [
+  { value: 0, label: t('Échu aujourd’hui') },
+  { value: 3, label: t('Échu dans les 3 mois') },
+  { value: 6, label: t('Échu dans les 6 mois') },
+  { value: 12, label: t('Échu dans les 12 mois') },
 ];
+
+/** Délai écrit (« échue depuis 3 j », « échue aujourd’hui », « dans 2 j ») dans la langue courante. */
+function delayText(delay: Delay, t: TFunction): string {
+  if (delay.days < 0) return t('échue depuis {days} j', { days: -delay.days });
+  if (delay.days === 0) return t('échue aujourd’hui');
+  return t('dans {days} j', { days: delay.days });
+}
 
 /**
  * Docu-Archives §1 — DUA expirés.
@@ -40,6 +47,9 @@ const HORIZONS = [
  * relève du mode de destruction et demeure une opération distincte.
  */
 export default function DuaExpireesPage() {
+  const { t, tn, locale, format } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(dayjs(iso).toDate()) || '—' : '—');
+  const horizonOptions = useMemo(() => horizons(t), [t]);
   const notify = useNotify();
   const { confirm } = useConfirm();
   const [data, setData] = useState<ComplianceResult>({
@@ -76,11 +86,11 @@ export default function DuaExpireesPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      notify.error(e, 'Chargement de la liste impossible.');
+      notify.error(e, t('Chargement de la liste impossible.'));
     } finally {
       setLoading(false);
     }
-  }, [query, notify]);
+  }, [query, notify, t]);
 
   useEffect(() => {
     void load();
@@ -94,12 +104,18 @@ export default function DuaExpireesPage() {
       const r = await complianceApi.purge(selected);
       setSelected([]);
       await load();
-      const done = count(r.purged, 'document épuré', 'documents épurés');
+      const done = tn(r.purged, '{count} document épuré', '{count} documents épurés');
       if (r.blocked.length > 0) {
         notify.warning(
-          `${done}. ${r.blocked.length > 1 ? 'Non épurés, encore communiqués' : 'Non épuré, encore communiqué'} : ${r.blocked
-            .map((b) => b.label)
-            .join(', ')}`,
+          tn(
+            r.blocked.length,
+            '{done}. Non épuré, encore communiqué : {labels}',
+            '{done}. Non épurés, encore communiqués : {labels}',
+            {
+              done,
+              labels: r.blocked.map((b) => b.label).join(locale === 'ar' ? '، ' : ', '),
+            },
+          ),
         );
       } else {
         notify.success(done);
@@ -124,26 +140,34 @@ export default function DuaExpireesPage() {
     const byId = new Map(data.rows.map((r) => [r.documentId, r]));
     const names = selected.map((id) => {
       const r = byId.get(id);
-      return r ? documentName(r.label, r.cote) : `Document n° ${id}`;
+      if (!r) return t('Document n° {id}', { id });
+      const label = r.label.trim();
+      return r.cote && r.cote.trim()
+        ? t('{label} (N° pièce {cote})', { label, cote: r.cote.trim() })
+        : label;
     });
     const { shown, rest } = splitNames(names);
     const one = selected.length === 1;
     confirm({
-      title: one ? 'Déclarer épuré ce document ?' : `Déclarer épurés ces ${selected.length} documents ?`,
+      title: tn(
+        selected.length,
+        'Déclarer épuré ce document ?',
+        'Déclarer épurés ces {count} documents ?',
+      ),
       content: (
         <div>
           <ul style={{ margin: '0 0 8px', paddingInlineStart: 20 }}>
             {shown.map((n, i) => (
               <li key={i}>{n}</li>
             ))}
-            {rest > 0 && <li>{restLabel(rest)}</li>}
+            {rest > 0 && <li>{tn(rest, 'et {count} autre', 'et {count} autres')}</li>}
           </ul>
           {one
-            ? 'Il quittera cette liste et rejoindra « Documents épurés ».'
-            : 'Ils quitteront cette liste et rejoindront « Documents épurés ».'}
+            ? t('Il quittera cette liste et rejoindra « Documents épurés ».')
+            : t('Ils quitteront cette liste et rejoindront « Documents épurés ».')}
         </div>
       ),
-      okText: 'Épurer',
+      okText: t('Épurer'),
       onOk: purge,
     });
   };
@@ -171,7 +195,7 @@ export default function DuaExpireesPage() {
 
   const columns: TableColumnsType<ComplianceRow> = [
     {
-      title: 'Document',
+      title: t('Document'),
       key: 'label',
       sorter: true,
       // Une ligne, tronquée avec « … » (le libellé complet est en infobulle) : toutes les colonnes
@@ -180,26 +204,28 @@ export default function DuaExpireesPage() {
       render: (_, r) => r.label,
     },
     {
-      title: 'Type',
+      title: t('Type'),
       key: 'documentType',
       width: 110,
       sorter: true,
       render: (_, r) => r.documentTypeName ?? dash,
     },
-    { title: 'Dossier', key: 'dossier', width: 120, render: (_, r) => r.dossierName ?? dash },
+    { title: t('Dossier'), key: 'dossier', width: 120, render: (_, r) => r.dossierName ?? dash },
     {
-      title: 'Départ',
+      title: t('Départ du décompte'),
       key: 'startDate',
       width: 100,
       sorter: true,
       render: (_, r) => (
-        <InfoTooltip title="Date du document, à défaut sa date de création — point de départ du décompte.">
+        <InfoTooltip
+          title={t('Date du document, à défaut sa date de création — point de départ du décompte.')}
+        >
           <span>{fmt(r.startDate)}</span>
         </InfoTooltip>
       ),
     },
     {
-      title: 'Échéance DUA',
+      title: t('Échéance DUA'),
       key: 'usefulnessLifespan',
       width: 140,
       sorter: true,
@@ -213,22 +239,22 @@ export default function DuaExpireesPage() {
         return (
           <Space direction="vertical" size={0}>
             <span>{fmt(r.usefulnessLifespan)}</span>
-            {delay && <StateMark tone={delay.tone}>{delay.text}</StateMark>}
+            {delay && <StateMark tone={delay.tone}>{delayText(delay, t)}</StateMark>}
           </Space>
         );
       },
     },
     {
       // Terme métier gardé en entier : l'en-tête passe sur deux lignes (retour à la ligne permis).
-      title: 'Échéance conformité',
+      title: t('Échéance conformité'),
       key: 'complianceLifespan',
       width: 120,
       sorter: true,
       render: (_, r) => fmt(r.complianceLifespan),
     },
-    { title: 'Sort final', key: 'finalFate', width: 110, render: (_, r) => r.finalFateName ?? dash },
+    { title: t('Sort final'), key: 'finalFate', width: 110, render: (_, r) => r.finalFateName ?? dash },
     {
-      title: 'Mode de destruction',
+      title: t('Mode de destruction'),
       key: 'destructionMode',
       width: 130,
       render: (_, r) => r.destructionModeName ?? dash,
@@ -245,10 +271,10 @@ export default function DuaExpireesPage() {
   return (
     <div>
       <PageHeader
-        title="DUA expirés"
+        title={t('DUA expirés')}
         actions={
           <Button icon={<icons.refresh size={16} />} onClick={() => void load()}>
-            Actualiser
+            {t('Actualiser')}
           </Button>
         }
       />
@@ -257,17 +283,17 @@ export default function DuaExpireesPage() {
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Space wrap>
             <Select
-              aria-label="Fenêtre d’échéance"
+              aria-label={t('Fenêtre d’échéance')}
               style={{ minWidth: 220 }}
               value={query.monthsAhead}
               onChange={(v) => resetQuery((q) => ({ ...q, monthsAhead: v, page: 1 }))}
-              options={HORIZONS}
+              options={horizonOptions}
             />
             <Input.Search
-              aria-label="Rechercher un document échu"
+              aria-label={t('Rechercher un document échu')}
               allowClear
               style={{ width: 420, maxWidth: '100%' }}
-              placeholder="Rechercher un document, un n° de pièce, un type…"
+              placeholder={t('Rechercher un document, un n° de pièce, un type…')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onSearch={(v) =>
@@ -276,7 +302,7 @@ export default function DuaExpireesPage() {
             />
             {data.cutoff && (
               <Typography.Text type="secondary">
-                Échéance au plus tard le {fmt(data.cutoff)}
+                {t('Échéance au plus tard le {date}', { date: fmt(data.cutoff) })}
               </Typography.Text>
             )}
           </Space>
@@ -303,7 +329,11 @@ export default function DuaExpireesPage() {
               }}
               locale={{
                 emptyText: (
-                  <EmptyState compact icon="archive" title="Aucun document échu sur cette période" />
+                  <EmptyState
+                    compact
+                    icon="archive"
+                    title={t('Aucun document échu sur cette période')}
+                  />
                 ),
               }}
               pagination={{
@@ -312,7 +342,7 @@ export default function DuaExpireesPage() {
                 total: data.total,
                 showSizeChanger: true,
                 pageSizeOptions: ['10', '25', '50', '100'],
-                showTotal: (t) => count(t, 'document', 'documents'),
+                showTotal: (total) => tn(total, '{count} document', '{count} documents'),
               }}
             />
           </ListBody>
@@ -325,10 +355,10 @@ export default function DuaExpireesPage() {
       {selected.length > 0 && (
         <div className="da-sticky-actions">
           <Typography.Text strong>
-            {count(selected.length, 'document sélectionné', 'documents sélectionnés')}
+            {tn(selected.length, '{count} document sélectionné', '{count} documents sélectionnés')}
           </Typography.Text>
           <Space>
-            <Button onClick={() => setSelected([])}>Tout désélectionner</Button>
+            <Button onClick={() => setSelected([])}>{t('Tout désélectionner')}</Button>
             <Button
               type="primary"
               danger
@@ -336,7 +366,7 @@ export default function DuaExpireesPage() {
               icon={<icons.archive size={16} />}
               onClick={askPurge}
             >
-              Épurer la sélection
+              {t('Épurer la sélection')}
             </Button>
           </Space>
         </div>

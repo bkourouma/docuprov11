@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -31,6 +31,8 @@ import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
 import { useNotify } from '../../components/feedback';
 import { icons } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 import { NewExternalEntityModal } from '../../components/mail/NewExternalEntityModal';
 import { personName } from '../../components/mail/mailFormat';
 import {
@@ -78,19 +80,35 @@ interface FormValues {
 /** Listes chargées à l'ouverture de l'écran ; une liste manquante est dite, jamais passée sous silence. */
 type ListKey = 'roles' | 'entities' | 'actors' | 'types' | 'ref' | 'scan';
 
-/** Ce que la liste désigne, dans la phrase « Ces données n’ont pas pu être chargées : … ». */
-const LIST_LABELS: Record<ListKey, string> = {
-  roles: 'destinataires',
-  entities: 'expéditeurs',
-  actors: 'personnes en copie',
-  types: 'types d’expéditeur',
-  ref: 'prochain n° d’enregistrement',
-  scan: 'document scanné rattaché',
-};
+/** Ce que la liste désigne, dans la phrase « Ces données n’ont pas pu être chargées : … » (traduit à l'appel). */
+const listLabels = (t: TFunction): Record<ListKey, string> => ({
+  roles: t('destinataires'),
+  entities: t('expéditeurs'),
+  actors: t('personnes en copie'),
+  types: t('types d’expéditeur'),
+  ref: t('prochain n° d’enregistrement'),
+  scan: t('document scanné rattaché'),
+});
+
+/** Remplace le jeton d'un texte déjà traduit par un nœud React, sans couper la phrase en morceaux traduits. */
+function withNode(text: string, token: string, node: ReactNode): ReactNode {
+  const [before, ...rest] = text.split(token);
+  return (
+    <>
+      {before}
+      {node}
+      {rest.join(token)}
+    </>
+  );
+}
+
+/** Jeton de substitution d'un nœud React dans une phrase traduite (caractère de contrôle, absent des textes). */
+const NODE_TOKEN = '\u0001';
 
 const LIST_ORDER: ListKey[] = ['roles', 'entities', 'actors', 'types', 'ref', 'scan'];
 
 function EnregistrementForm() {
+  const { t, tn } = useT();
   // `message` reste utilisé pour le seul message de succès, dont la durée est allongée (lien à cliquer).
   const { message } = App.useApp();
   const notify = useNotify();
@@ -132,7 +150,7 @@ function EnregistrementForm() {
    * conservées, et ce que l'agent a déjà saisi n'est jamais écrasé.
    */
   const loadAll = useCallback(async () => {
-    const [a, r, e, t, ref, ai, scan] = await Promise.allSettled([
+    const [a, r, e, ty, ref, ai, scan] = await Promise.allSettled([
       listActors(),
       listDestinataireRoles(),
       listExternalEntities(),
@@ -149,14 +167,14 @@ function EnregistrementForm() {
     else failed.add('roles');
     if (e.status === 'fulfilled') setEntities(e.value);
     else failed.add('entities');
-    if (t.status === 'fulfilled') setEntityTypes(t.value);
+    if (ty.status === 'fulfilled') setEntityTypes(ty.value);
     else failed.add('types');
     // La disponibilité de l'IA n'est pas une liste de choix : si elle échoue, la saisie
     // automatique n'est simplement pas proposée.
     if (ai.status === 'fulfilled') setAiAvailable(ai.value.enabled);
     if (ref.status === 'rejected') failed.add('ref');
     if (scan.status === 'fulfilled') {
-      if (scan.value) setScanFile(scan.value.fileName ?? `Scan #${scanId}`);
+      if (scan.value) setScanFile(scan.value.fileName ?? t('Scan #{id}', { id: scanId ?? '' }));
     } else {
       failed.add('scan');
     }
@@ -172,7 +190,7 @@ function EnregistrementForm() {
     });
     setLoadFailed(LIST_ORDER.filter((k) => failed.has(k)));
     setLoading(false);
-  }, [form, scanId]);
+  }, [form, scanId, t]);
 
   useEffect(() => {
     void loadAll();
@@ -207,35 +225,46 @@ function EnregistrementForm() {
     () =>
       roles.map((r) => ({
         value: r.roleId,
-        label: r.userCount > 0 ? r.label : `${r.label} (aucun utilisateur)`,
+        label: r.userCount > 0 ? r.label : t('{label} (aucun utilisateur)', { label: r.label }),
       })),
-    [roles],
+    [roles, t],
   );
 
   const loadFailureTitle = (() => {
     if (loadFailed.length === 0) return null;
-    const names = loadFailed.map((k) => LIST_LABELS[k]).join(', ');
+    const labels = listLabels(t);
+    // Séparateur localisé (arabe : « ، ») ; le nom de chaque liste est traduit avant d'être assemblé.
+    const noms = loadFailed.map((k) => labels[k]).join(t(', '));
     return loadFailed.length === 1
-      ? `Cette donnée n’a pas pu être chargée : ${names}.`
-      : `Ces données n’ont pas pu être chargées : ${names}.`;
+      ? t('Cette donnée n’a pas pu être chargée : {noms}.', { noms })
+      : t('Ces données n’ont pas pu être chargées : {noms}.', { noms });
   })();
 
   // Le bouton « Enregistrer le courrier » reste grisé tant qu'une liste obligatoire manque, et
   // le dit : un bouton grisé sans motif ne laisse que l'impasse.
   const blockReason = (() => {
     if (loading) return null;
-    const missing = [
-      loadFailed.includes('roles') ? 'la liste des destinataires' : null,
-      loadFailed.includes('entities') ? 'la liste des expéditeurs' : null,
-    ].filter((x): x is string => x !== null);
-    if (missing.length === 1) {
-      return `Enregistrement impossible : ${missing[0]} n’a pas pu être chargée. Utilisez « Réessayer ».`;
+    const rolesFailed = loadFailed.includes('roles');
+    const entitiesFailed = loadFailed.includes('entities');
+    if (rolesFailed && entitiesFailed) {
+      return t(
+        'Enregistrement impossible : la liste des destinataires et la liste des expéditeurs n’ont pas pu être chargées. Utilisez « Réessayer ».',
+      );
     }
-    if (missing.length > 1) {
-      return `Enregistrement impossible : ${missing.join(' et ')} n’ont pas pu être chargées. Utilisez « Réessayer ».`;
+    if (rolesFailed) {
+      return t(
+        'Enregistrement impossible : la liste des destinataires n’a pas pu être chargée. Utilisez « Réessayer ».',
+      );
+    }
+    if (entitiesFailed) {
+      return t(
+        'Enregistrement impossible : la liste des expéditeurs n’a pas pu être chargée. Utilisez « Réessayer ».',
+      );
     }
     if (roles.length === 0) {
-      return 'Enregistrement impossible : aucun rôle destinataire n’est paramétré, le courrier ne pourrait être adressé à personne.';
+      return t(
+        'Enregistrement impossible : aucun rôle destinataire n’est paramétré, le courrier ne pourrait être adressé à personne.',
+      );
     }
     return null;
   })();
@@ -282,10 +311,14 @@ function EnregistrementForm() {
       setAiFilled(new Set(filledFieldNames));
       const count = filledFieldNames.length;
       if (count === 0) {
-        notify.warning("Aucune donnée exploitable n'a pu être lue sur ce document.");
+        notify.warning(t("Aucune donnée exploitable n'a pu être lue sur ce document."));
       } else {
         notify.success(
-          `${count} champ${count > 1 ? 's' : ''} pré-rempli${count > 1 ? 's' : ''}. Relisez avant d'enregistrer.`,
+          tn(
+            count,
+            "{count} champ pré-rempli. Relisez avant d'enregistrer.",
+            "{count} champs pré-remplis. Relisez avant d'enregistrer.",
+          ),
         );
       }
 
@@ -295,7 +328,7 @@ function EnregistrementForm() {
         setUnmatchedSender(r.externalEntityLabel);
       }
     } catch (e) {
-      notify.error(e, 'L’analyse du document a échoué.');
+      notify.error(e, t('L’analyse du document a échoué.'));
     } finally {
       setAnalysing(false);
     }
@@ -338,14 +371,14 @@ function EnregistrementForm() {
       })) as { nReference?: string | null } | undefined;
       // Le numéro attribué par le serveur (celui de la réponse) prime ; à défaut, celui du champ.
       const numero = created?.nReference || v.nReference?.trim() || '';
-      const done = numero ? `Courrier n° ${numero} enregistré.` : 'Courrier enregistré.';
+      const done = numero ? t('Courrier n° {numero} enregistré.', { numero }) : t('Courrier enregistré.');
       message.success({
         // Issu d'un document scanné : la destination ne change pas (formulaire vide), mais le
         // lien laisse revenir à la file ; durée allongée pour avoir le temps de le cliquer.
         content:
           scanId != null ? (
             <>
-              {done} <Link href="/courriers/documents-scannes">Retour aux documents scannés</Link>
+              {done} <Link href="/courriers/documents-scannes">{t('Retour aux documents scannés')}</Link>
             </>
           ) : (
             done
@@ -372,7 +405,7 @@ function EnregistrementForm() {
       // Enchaîner : le curseur revient sur « Objet » pour le courrier suivant.
       objetRef.current?.focus();
     } catch (e) {
-      notify.error(e, 'L’enregistrement a échoué.');
+      notify.error(e, t('L’enregistrement a échoué.'));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -411,7 +444,7 @@ function EnregistrementForm() {
 
   return (
     <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-      <PageHeader title="Enregistrement d'un courrier" />
+      <PageHeader title={t("Enregistrement d'un courrier")} />
 
       <NewExternalEntityModal
         open={newEntityOpen}
@@ -427,13 +460,14 @@ function EnregistrementForm() {
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="Document scanné rattaché"
-          description={
-            <>
-              Ce courrier sera rattaché au scan <span className="da-mono">{scanFile}</span>, qui
-              sera marqué comme traité à l&apos;enregistrement.
-            </>
-          }
+          message={t('Document scanné rattaché')}
+          description={withNode(
+            t("Ce courrier sera rattaché au scan {fichier}, qui sera marqué comme traité à l'enregistrement.", {
+              fichier: NODE_TOKEN,
+            }),
+            NODE_TOKEN,
+            <span className="da-mono">{scanFile}</span>,
+          )}
         />
       )}
 
@@ -453,12 +487,12 @@ function EnregistrementForm() {
               }
             }}
           >
-            Saisie automatique par IA
+            {t('Saisie automatique par IA')}
           </Checkbox>
 
           {aiEnabled && (
             <div style={{ marginTop: 12 }}>
-              <Spin spinning={analysing} tip="Analyse du document en cours…">
+              <Spin spinning={analysing} tip={t('Analyse du document en cours…')}>
                 <Upload.Dragger
                   accept={AI_ACCEPT}
                   maxCount={1}
@@ -474,8 +508,8 @@ function EnregistrementForm() {
                   <p style={{ margin: 0 }}>
                     <icons.upload size={22} />
                   </p>
-                  <p className="ant-upload-text">Déposer le courrier à analyser</p>
-                  <p className="ant-upload-hint">PDF, JPG, PNG, GIF ou WebP — 10 Mo maximum.</p>
+                  <p className="ant-upload-text">{t('Déposer le courrier à analyser')}</p>
+                  <p className="ant-upload-hint">{t('PDF, JPG, PNG, GIF ou WebP — 10 Mo maximum.')}</p>
                 </Upload.Dragger>
               </Spin>
 
@@ -484,14 +518,15 @@ function EnregistrementForm() {
                   type="warning"
                   showIcon
                   style={{ marginTop: 12 }}
-                  message="Expéditeur non reconnu"
-                  description={
-                    <>
-                      Le document mentionne <strong>{unmatchedSender}</strong>, absent des
-                      correspondants enregistrés. Sélectionnez-en un, ou créez-le avec le bouton « +
-                      » du champ Expéditeur.
-                    </>
-                  }
+                  message={t('Expéditeur non reconnu')}
+                  description={withNode(
+                    t(
+                      'Le document mentionne {expediteur}, absent des correspondants enregistrés. Sélectionnez-en un, ou créez-le avec le bouton « + » du champ Expéditeur.',
+                      { expediteur: NODE_TOKEN },
+                    ),
+                    NODE_TOKEN,
+                    <strong>{unmatchedSender}</strong>,
+                  )}
                 />
               )}
             </div>
@@ -500,7 +535,7 @@ function EnregistrementForm() {
       )}
 
       <Card>
-        {loading && <TableSkeleton rows={5} columns={2} label="Chargement du formulaire…" />}
+        {loading && <TableSkeleton rows={5} columns={2} label={t('Chargement du formulaire…')} />}
         {/* Le formulaire reste monté (masqué) pendant le chargement : ses champs reçoivent les
             valeurs par défaut dès la première réponse. */}
         <div style={{ display: loading ? 'none' : undefined }}>
@@ -517,27 +552,27 @@ function EnregistrementForm() {
                 modifiables), puis les boutons. Aucun `order` CSS : ordre visuel = ordre de tabulation
                 = ordre du DOM. */}
             <div>
-              <FormSection first title="Identification du courrier">
+              <FormSection first title={t('Identification du courrier')}>
                 <Row gutter={16}>
                   <Col xs={24} md={12}>
                     <Form.Item
                       name="title"
-                      label={labelWithAi('Objet du courrier', 'title')}
-                      rules={[{ required: true, message: "L'objet est obligatoire" }]}
+                      label={labelWithAi(t('Objet du courrier'), 'title')}
+                      rules={[{ required: true, message: t("L'objet est obligatoire") }]}
                     >
-                      <Input ref={objetRef} placeholder="Ex. Demande de subvention" />
+                      <Input ref={objetRef} placeholder={t('Ex. Demande de subvention')} />
                     </Form.Item>
                   </Col>
                   <Col xs={24} md={12}>
                     <Form.Item
                       name="date"
-                      label={labelWithAi('Date du courrier', 'date')}
-                      rules={[{ required: true, message: 'La date est obligatoire' }]}
+                      label={labelWithAi(t('Date du courrier'), 'date')}
+                      rules={[{ required: true, message: t('La date est obligatoire') }]}
                     >
                       <DatePicker
                         style={{ width: '100%' }}
                         format="DD/MM/YYYY"
-                        placeholder="JJ/MM/AAAA"
+                        placeholder={t('JJ/MM/AAAA')}
                       />
                     </Form.Item>
                   </Col>
@@ -545,20 +580,22 @@ function EnregistrementForm() {
               </FormSection>
 
               <div>
-                <FormSection title="Expéditeur et destinataire">
+                <FormSection title={t('Expéditeur et destinataire')}>
                   <Row gutter={16}>
                     <Col xs={24} md={12}>
                       <Form.Item
                         name="reference"
-                        label={labelWithAi('Référence expéditeur', 'reference')}
-                        rules={[{ required: true, message: 'La référence expéditeur est obligatoire' }]}
+                        label={labelWithAi(t('Référence expéditeur'), 'reference')}
+                        rules={[
+                          { required: true, message: t('La référence expéditeur est obligatoire') },
+                        ]}
                       >
-                        <Input placeholder="Référence du correspondant" />
+                        <Input placeholder={t('Référence du correspondant')} />
                       </Form.Item>
                     </Col>
                     <Col xs={24} md={12}>
                       <Form.Item
-                        label={labelWithAi('Expéditeur (entité externe)', 'externalEntityId')}
+                        label={labelWithAi(t('Expéditeur (entité externe)'), 'externalEntityId')}
                         htmlFor="externalEntityId"
                         required
                       >
@@ -568,16 +605,16 @@ function EnregistrementForm() {
                           <Form.Item
                             name="externalEntityId"
                             noStyle
-                            rules={[{ required: true, message: "L'expéditeur est obligatoire" }]}
+                            rules={[{ required: true, message: t("L'expéditeur est obligatoire") }]}
                           >
                             <Select
                               allowClear
                               showSearch
                               optionFilterProp="label"
-                              placeholder="Sélectionner un correspondant"
+                              placeholder={t('Sélectionner un correspondant')}
                               notFoundContent={
                                 loadFailed.includes('entities')
-                                  ? 'La liste n’a pas pu être chargée.'
+                                  ? t('La liste n’a pas pu être chargée.')
                                   : undefined
                               }
                               options={entities.map((e) => ({
@@ -586,12 +623,12 @@ function EnregistrementForm() {
                               }))}
                             />
                           </Form.Item>
-                          <Tooltip title="Créer un expéditeur">
+                          <Tooltip title={t('Créer un expéditeur')}>
                             <Button
                               // Aucune taille ni hauteur forcee : le bouton fait la meme hauteur que
                               // le champ auquel il est colle, les deux tiennent de `controlHeight`.
                               icon={<icons.add size={16} />}
-                              aria-label="Créer un expéditeur"
+                              aria-label={t('Créer un expéditeur')}
                               onClick={() => setNewEntityOpen(true)}
                             />
                           </Tooltip>
@@ -602,32 +639,32 @@ function EnregistrementForm() {
                     <Col xs={24} md={12}>
                       <Form.Item
                         name="destinataireRoleId"
-                        label={labelWithAi('Destinataire', 'destinataireRoleId')}
-                        rules={[{ required: true, message: 'Le destinataire est obligatoire' }]}
+                        label={labelWithAi(t('Destinataire'), 'destinataireRoleId')}
+                        rules={[{ required: true, message: t('Le destinataire est obligatoire') }]}
                       >
                         <Select
                           showSearch
                           optionFilterProp="label"
-                          placeholder="Sélectionner un rôle destinataire"
+                          placeholder={t('Sélectionner un rôle destinataire')}
                           options={roleOptions}
                           notFoundContent={
                             loadFailed.includes('roles')
-                              ? 'La liste n’a pas pu être chargée.'
+                              ? t('La liste n’a pas pu être chargée.')
                               : roles.length === 0
-                                ? 'Aucun rôle destinataire n’est paramétré.'
+                                ? t('Aucun rôle destinataire n’est paramétré.')
                                 : undefined
                           }
                         />
                       </Form.Item>
                     </Col>
                     <Col xs={24} md={12}>
-                      <Form.Item name="enCopieUserGroupIds" label="En copie (facultatif)">
+                      <Form.Item name="enCopieUserGroupIds" label={t('En copie (facultatif)')}>
                         <Select
                           mode="multiple"
                           allowClear
                           showSearch
                           optionFilterProp="label"
-                          placeholder="Aucun"
+                          placeholder={t('Aucun')}
                           options={actorOptions}
                         />
                       </Form.Item>
@@ -635,19 +672,19 @@ function EnregistrementForm() {
                   </Row>
                 </FormSection>
 
-                <FormSection title="Pièce jointe et description">
+                <FormSection title={t('Pièce jointe et description')}>
                   <Row gutter={16}>
                     <Col xs={24} md={12}>
                       <Form.Item
                         name="file"
-                        label="Courrier numérisé (PDF)"
+                        label={t('Courrier numérisé (PDF)')}
                         valuePropName="fileList"
                         getValueFromEvent={(e: { fileList?: UploadFile[] }) => e?.fileList ?? []}
                         // Arrivé depuis la file §07, le binaire est déjà là : n'exiger un dépôt que
                         // lorsqu'aucun scan n'est rattaché, sinon le parcours scan devient insoumettable.
                         rules={
                           scanId == null
-                            ? [{ required: true, message: 'Le courrier numérisé est obligatoire' }]
+                            ? [{ required: true, message: t('Le courrier numérisé est obligatoire') }]
                             : undefined
                         }
                       >
@@ -657,13 +694,13 @@ function EnregistrementForm() {
                           listType="text"
                           beforeUpload={(f) => {
                             if (!f.name.toLowerCase().endsWith('.pdf')) {
-                              message.error('Seuls les fichiers PDF sont acceptés.');
+                              message.error(t('Seuls les fichiers PDF sont acceptés.'));
                               return Upload.LIST_IGNORE;
                             }
                             return false; // dépôt différé : le binaire ne part qu'à la soumission
                           }}
                         >
-                          <Button icon={<icons.upload size={16} />}>Sélectionner un PDF</Button>
+                          <Button icon={<icons.upload size={16} />}>{t('Sélectionner un PDF')}</Button>
                         </Upload>
                       </Form.Item>
                     </Col>
@@ -671,9 +708,9 @@ function EnregistrementForm() {
                     <Col xs={24} md={12}>
                       <Form.Item
                         name="description"
-                        label={labelWithAi('Résumé / description (facultatif)', 'description')}
+                        label={labelWithAi(t('Résumé / description (facultatif)'), 'description')}
                       >
-                        <Input.TextArea rows={3} placeholder="Résumé du courrier" />
+                        <Input.TextArea rows={3} placeholder={t('Résumé du courrier')} />
                       </Form.Item>
                     </Col>
                   </Row>
@@ -685,25 +722,27 @@ function EnregistrementForm() {
                   <Col xs={24} md={12}>
                     <Form.Item
                       name="dateEnregistrementCourrier"
-                      label="Date d'enregistrement"
+                      label={t("Date d'enregistrement")}
                       rules={[
-                        { required: true, message: "La date d'enregistrement est obligatoire" },
+                        { required: true, message: t("La date d'enregistrement est obligatoire") },
                       ]}
                     >
                       <DatePicker
                         style={{ width: '100%' }}
                         format="DD/MM/YYYY"
-                        placeholder="JJ/MM/AAAA"
+                        placeholder={t('JJ/MM/AAAA')}
                       />
                     </Form.Item>
                   </Col>
                   <Col xs={24} md={12}>
                     <Form.Item
                       name="nReference"
-                      label="N° d'enregistrement"
-                      rules={[{ required: true, message: "Le n° d'enregistrement est obligatoire" }]}
+                      label={t("N° d'enregistrement")}
+                      rules={[
+                        { required: true, message: t("Le n° d'enregistrement est obligatoire") },
+                      ]}
                     >
-                      <Input className="da-mono" placeholder="Ex. 2026-0001" />
+                      <Input className="da-mono" placeholder={t('Ex. 2026-0001')} />
                     </Form.Item>
                   </Col>
                 </Row>
@@ -720,9 +759,9 @@ function EnregistrementForm() {
                     aria-describedby={blockReason ? 'enregistrement-motif' : undefined}
                     icon={<icons.check size={16} />}
                   >
-                    Enregistrer le courrier
+                    {t('Enregistrer le courrier')}
                   </Button>
-                  <Button onClick={() => router.back()}>Annuler</Button>
+                  <Button onClick={() => router.back()}>{t('Annuler')}</Button>
                 </Space>
                 {blockReason && (
                   <Typography.Paragraph
