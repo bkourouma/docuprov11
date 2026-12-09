@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Alert, Button, Card, Skeleton, Typography } from 'antd';
-import { fmtInt } from '../../../theme/charts';
+import { useT } from '../../../i18n/LocaleProvider';
 import { fontSize } from '../../../theme/tokens';
 import { LoadFailure } from '../../../components/LoadFailure';
 import type { HygieneIndicateur, HygieneResponse } from '../lib/api';
@@ -26,6 +26,7 @@ export function ZoneHygiene({
   failed?: boolean;
   onRetry?: () => void | Promise<void>;
 }) {
+  const { t, tn, format } = useT();
   const [ouvert, setOuvert] = useState(false);
 
   const anomalies = data?.indicateurs.filter((i) => i.count > 0) ?? [];
@@ -35,7 +36,7 @@ export function ZoneHygiene({
     return (
       <LoadFailure
         compact
-        title="Les points de vigilance n’ont pas pu être chargés"
+        title={t('Les points de vigilance n’ont pas pu être chargés')}
         onRetry={onRetry}
       />
     );
@@ -45,7 +46,11 @@ export function ZoneHygiene({
 
   if (total === 0) {
     return (
-      <Alert type="success" showIcon message="Aucun défaut de saisie ou de paramétrage détecté." />
+      <Alert
+        type="success"
+        showIcon
+        message={t('Aucun défaut de saisie ou de paramétrage détecté.')}
+      />
     );
   }
 
@@ -60,13 +65,15 @@ export function ZoneHygiene({
         }}
       >
         <Typography.Text type="secondary" style={{ fontSize: fontSize.sm }}>
-          <strong>{total}</strong>{' '}
-          {total > 1
-            ? 'points de vigilance dégradent la fiabilité des indicateurs ci-dessus.'
-            : 'point de vigilance dégrade la fiabilité des indicateurs ci-dessus.'}
+          {tn(
+            total,
+            '{n} point de vigilance dégrade la fiabilité des indicateurs ci-dessus.',
+            '{n} points de vigilance dégradent la fiabilité des indicateurs ci-dessus.',
+            { n: format.number(total) },
+          )}
         </Typography.Text>
         <Button type="link" onClick={() => setOuvert((v) => !v)}>
-          {ouvert ? 'Masquer' : 'Voir le détail'}
+          {ouvert ? t('Masquer') : t('Voir le détail')}
         </Button>
       </div>
 
@@ -82,6 +89,10 @@ export function ZoneHygiene({
 }
 
 function Ligne({ indicateur }: { indicateur: HygieneIndicateur }) {
+  const { t, format } = useT();
+  // Libellés et conséquences sont des textes fixes du serveur (français) : traduits à l'affichage,
+  // repli sur le texte reçu pour un indicateur que ce dictionnaire ne connaît pas encore.
+  const libelle = t(indicateur.label);
   return (
     <div
       style={{
@@ -95,20 +106,16 @@ function Ligne({ indicateur }: { indicateur: HygieneIndicateur }) {
     >
       <div style={{ minWidth: 0 }}>
         <Typography.Text style={{ fontSize: fontSize.sm }}>
-          {indicateur.lien ? (
-            <Link href={indicateur.lien}>{indicateur.label}</Link>
-          ) : (
-            indicateur.label
-          )}
+          {indicateur.lien ? <Link href={indicateur.lien}>{libelle}</Link> : libelle}
         </Typography.Text>
         <div>
           <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-            {indicateur.consequence}
+            {t(indicateur.consequence)}
           </Typography.Text>
         </div>
       </div>
       <span className="da-mono" style={{ fontSize: fontSize.base, fontWeight: 600, flex: 'none' }}>
-        {fmtInt(indicateur.count)}
+        {format.number(indicateur.count)}
       </span>
     </div>
   );

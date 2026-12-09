@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { App, Button, Card, Grid, Modal, Space, Table, Typography, Upload } from 'antd';
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
-import dayjs from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
 import { LinkButton } from '../../components/LinkButton';
 import { CountBadge } from '../../components/CountBadge';
@@ -16,6 +15,7 @@ import { fontSize } from '../../theme/tokens';
 import { PdfViewer } from '../../components/viewer/PdfViewer';
 import { TableSkeleton } from '../../components/skeletons';
 import { icons } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 import {
   fetchScannedBlobUrl,
   listScannedDocuments,
@@ -27,6 +27,7 @@ import {
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,.tiff,.tif';
 
 export default function DocumentsScannesPage() {
+  const { t, tn, dir, format } = useT();
   const { message } = App.useApp();
   const notify = useNotify();
   const [rows, setRows] = useState<ScannedDocumentRow[]>([]);
@@ -80,30 +81,30 @@ export default function DocumentsScannesPage() {
             await uploadScannedDocument(file);
             ok += 1;
           } catch (e) {
-            failures.push({ name: file.name, reason: errorMessage(e, 'Dépôt impossible.') });
+            failures.push({ name: file.name, reason: errorMessage(e, t('Dépôt impossible.')) });
           }
         }
         if (failures.length === 0) {
           message.success(
             files.length === 1
-              ? `« ${files[0]?.name ?? 'Document'} » déposé.`
-              : `${ok} documents déposés.`,
+              ? t('« {nom} » déposé.', { nom: files[0]?.name ?? t('Document') })
+              : tn(ok, '{count} document déposé.', '{count} documents déposés.'),
           );
         } else if (files.length === 1) {
-          message.error(failures[0]?.reason ?? 'Dépôt impossible.');
+          message.error(failures[0]?.reason ?? t('Dépôt impossible.'));
         } else {
           message.open({
             type: ok > 0 ? 'warning' : 'error',
             duration: 10,
             content: (
-              <div style={{ textAlign: 'left' }}>
+              <div style={{ textAlign: 'start' }}>
                 {ok > 0
-                  ? `${ok} sur ${files.length} documents déposés.`
-                  : `Aucun des ${files.length} documents n’a pu être déposé.`}
+                  ? t('{ok} sur {total} documents déposés.', { ok, total: files.length })
+                  : t('Aucun des {total} documents n’a pu être déposé.', { total: files.length })}
                 {failures.map((f, i) => (
                   // Deux fichiers déposés peuvent porter le même nom : l'indice rend la clé unique.
                   <div key={`${i}-${f.name}`}>
-                    {f.name} : {f.reason}
+                    {t('{nom} : {motif}', { nom: f.name, motif: f.reason })}
                   </div>
                 ))}
               </div>
@@ -117,7 +118,7 @@ export default function DocumentsScannesPage() {
         setUploading(false);
       }
     },
-    [load, message, page],
+    [load, message, page, t, tn],
   );
 
   // Aperçu (§07) : blob révoqué à la fermeture pour ne pas fuiter le binaire en mémoire.
@@ -127,16 +128,16 @@ export default function DocumentsScannesPage() {
       setPreview({ scan, url: null });
       try {
         const url = await fetchScannedBlobUrl(scan.mailScannedDocumentId);
-        if (!url) message.error('Aperçu indisponible (fichier introuvable).');
+        if (!url) message.error(t('Aperçu indisponible (fichier introuvable).'));
         setPreview({ scan, url });
       } catch (e) {
         setPreview(null);
-        notify.error(e, 'Aperçu impossible.');
+        notify.error(e, t('Aperçu impossible.'));
       } finally {
         setPreviewLoading(false);
       }
     },
-    [message, notify],
+    [message, notify, t],
   );
 
   const closePreview = useCallback(() => {
@@ -164,14 +165,14 @@ export default function DocumentsScannesPage() {
         disabled={previewLoading}
         onClick={() => void openPreview(r)}
       >
-        Consulter
+        {t('Consulter')}
       </Button>
       <LinkButton
         style={{ minHeight }}
         href={`/courriers/enregistrement?scanId=${r.mailScannedDocumentId}`}
         icon={<icons.add size={15} />}
       >
-        Enregistrer
+        {t('Enregistrer')}
       </LinkButton>
     </Space>
   );
@@ -179,7 +180,7 @@ export default function DocumentsScannesPage() {
   const columns: TableColumnsType<ScannedDocumentRow> = compact
     ? [
         {
-          title: 'Fichier',
+          title: t('Fichier'),
           key: 'fileName',
           render: (_, r) => (
             <Space direction="vertical" size={4} style={{ width: '100%' }}>
@@ -188,7 +189,7 @@ export default function DocumentsScannesPage() {
                 {r.fileName ?? '—'}
               </span>
               <Typography.Text type="secondary">
-                {dayjs(r.dateScanned).format('DD/MM/YYYY HH:mm')}
+                {format.dateTime(r.dateScanned)}
               </Typography.Text>
               {renderActions(r, 44)}
             </Space>
@@ -197,24 +198,24 @@ export default function DocumentsScannesPage() {
       ]
     : [
         {
-          title: 'Fichier',
+          title: t('Fichier'),
           dataIndex: 'fileName',
           key: 'fileName',
           ellipsis: true,
           render: (v: string | null) => (v ? <span className="da-mono">{v}</span> : '—'),
         },
         {
-          title: 'Scanné le',
+          title: t('Scanné le'),
           dataIndex: 'dateScanned',
           key: 'dateScanned',
           width: 170,
-          render: (v: string) => dayjs(v).format('DD/MM/YYYY HH:mm'),
+          render: (v: string) => format.dateTime(v),
         },
         {
           title: '',
           key: 'actions',
           width: 260,
-          align: 'right',
+          align: dir === 'rtl' ? 'left' : 'right',
           render: (_, r) => renderActions(r, 40),
         },
       ];
@@ -227,7 +228,7 @@ export default function DocumentsScannesPage() {
   return (
     <div>
       <PageHeader
-        title="Documents scannés"
+        title={t('Documents scannés')}
         actions={
           // Rangée qui se replie : la phrase passe à la ligne si la place manque (`flex: 1 1 auto`,
           // `minWidth: 0`), le bouton reste entier (`flexShrink: 0`).
@@ -241,7 +242,7 @@ export default function DocumentsScannesPage() {
                 color: 'var(--ant-color-text-secondary)',
               }}
             >
-              Formats acceptés : PDF, JPG, PNG, TIFF. Plusieurs fichiers à la fois.
+              {t('Formats acceptés : PDF, JPG, PNG, TIFF. Plusieurs fichiers à la fois.')}
             </span>
             <span style={{ flexShrink: 0, display: 'inline-flex' }}>
             <Upload
@@ -262,7 +263,7 @@ export default function DocumentsScannesPage() {
                 aria-describedby="depot-formats"
                 icon={<icons.add size={16} />}
               >
-                Déposer un document
+                {t('Déposer un document')}
               </Button>
             </Upload>
             </span>
@@ -274,19 +275,19 @@ export default function DocumentsScannesPage() {
         styles={{ body: { padding: 0 } }}
         title={
           firstLoad && loading ? (
-            'Chargement…'
+            t('Chargement…')
           ) : loadFailed && rows.length === 0 ? (
-            'Documents en attente'
+            t('Documents en attente')
           ) : (
             <CountBadge
-              value={total}
-              label={total > 1 ? 'documents en attente' : 'document en attente'}
+              value={format.number(total)}
+              label={tn(total, 'document en attente', 'documents en attente')}
             />
           )
         }
         extra={
           <Button icon={<icons.refresh size={15} />} onClick={() => void load()}>
-            Rafraîchir
+            {t('Rafraîchir')}
           </Button>
         }
       >
@@ -296,11 +297,11 @@ export default function DocumentsScannesPage() {
           <AccessDenied />
         ) : loadFailed && rows.length === 0 ? (
           <LoadFailure
-            title="La file des documents scannés n’a pas pu être chargée."
+            title={t('La file des documents scannés n’a pas pu être chargée.')}
             onRetry={load}
           />
         ) : total === 0 && !loading ? (
-          <EmptyState icon="scan" title="Aucun document scanné en attente" />
+          <EmptyState icon="scan" title={t('Aucun document scanné en attente')} />
         ) : (
           // Un seul niveau d'explication : la description de page (et le rappel des formats près
           // du dépôt) disent déjà à quoi sert « Enregistrer » — pas de rappel au-dessus de la
@@ -309,7 +310,7 @@ export default function DocumentsScannesPage() {
             {loadFailed && (
               <LoadFailure
                 variant="inline"
-                title="L’actualisation de la file a échoué. La liste affichée peut ne plus être à jour."
+                title={t('L’actualisation de la file a échoué. La liste affichée peut ne plus être à jour.')}
                 onRetry={load}
               />
             )}
@@ -327,7 +328,8 @@ export default function DocumentsScannesPage() {
                 total,
                 showSizeChanger: true,
                 pageSizeOptions: [10, 25, 50, 100],
-                showTotal: (t) => `${t} ${t > 1 ? 'documents' : 'document'}`,
+                showTotal: (n) =>
+                  tn(n, '{count} document', '{count} documents', { count: format.number(n) }),
               }}
               onChange={onChange}
             />
@@ -348,7 +350,7 @@ export default function DocumentsScannesPage() {
         width="min(1100px, 96vw)"
         style={{ top: 24 }}
         destroyOnHidden
-        title={preview?.scan.fileName ?? 'Document scanné'}
+        title={preview?.scan.fileName ?? t('Document scanné')}
         // Pas de pied : la croix et Échap ferment déjà, comme dans le tiroir — et les 57 px
         // gagnés reviennent à la lecture.
         footer={null}
@@ -379,7 +381,7 @@ export default function DocumentsScannesPage() {
           loading={previewLoading}
           fileName={preview?.scan.fileName ?? 'document.pdf'}
           style={{ flex: 1, minHeight: 0, border: 'none', borderRadius: 0 }}
-          empty={<EmptyState compact icon="document" title="Aperçu indisponible" />}
+          empty={<EmptyState compact icon="document" title={t('Aperçu indisponible')} />}
         />
       </Modal>
     </div>

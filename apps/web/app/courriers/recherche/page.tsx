@@ -21,6 +21,7 @@ import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { SorterResult } from 'antd/es/table/interface';
 import { AnimatePresence, motion } from 'motion/react';
 import dayjs, { type Dayjs } from 'dayjs';
+import { useT } from '../../i18n/LocaleProvider';
 import { PageHeader } from '../../components/PageHeader';
 import { AccessDenied } from '../../components/AccessDenied';
 import { ApiError } from '../../lib/api';
@@ -55,6 +56,7 @@ const { Text } = Typography;
 const { RangePicker } = DatePicker;
 
 function RechercheCourrier() {
+  const { t, tn, format } = useT();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -209,43 +211,61 @@ function RechercheCourrier() {
     setPage(1);
   };
 
-  const fmtDate = (iso?: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '…');
+  const fmtDate = (iso?: string) => (iso ? format.date(iso) : '…');
+
+  // Libellés de sens/statut venant de @archivage/types (français) : traduits à l'affichage.
+  const typeLabel = (v: number) => {
+    const label = MAIL_TYPE_LABELS[v as keyof typeof MAIL_TYPE_LABELS];
+    return label ? t(label) : v;
+  };
+  const statusLabel = (v: number) => {
+    const label = MAIL_STATUS_LABELS[v as keyof typeof MAIL_STATUS_LABELS];
+    return label ? t(label) : v;
+  };
 
   const chips: { key: string; text: string; onClose: () => void }[] = [];
   if (applied.fullText)
     chips.push({
       key: 'q',
-      text: `Texte : « ${applied.fullText} »`,
+      text: t('Texte : « {texte} »', { texte: applied.fullText }),
       onClose: () => clearFilter('fullText'),
     });
   if (applied.mailType != null)
     chips.push({
       key: 'type',
-      text: `Sens : ${MAIL_TYPE_LABELS[applied.mailType as keyof typeof MAIL_TYPE_LABELS] ?? applied.mailType}`,
+      text: t('Sens : {valeur}', {
+        valeur: typeLabel(applied.mailType),
+      }),
       onClose: () => clearFilter('mailType'),
     });
   if (applied.status != null)
     chips.push({
       key: 'status',
-      text: `Statut : ${MAIL_STATUS_LABELS[applied.status as keyof typeof MAIL_STATUS_LABELS] ?? applied.status}`,
+      text: t('Statut : {valeur}', {
+        valeur: statusLabel(applied.status),
+      }),
       onClose: () => clearFilter('status'),
     });
   if (applied.externalEntityId != null)
     chips.push({
       key: 'entity',
-      text: `Correspondant : ${entityLabelById.get(applied.externalEntityId) ?? applied.externalEntityId}`,
+      text: t('Correspondant : {valeur}', {
+        valeur: entityLabelById.get(applied.externalEntityId) ?? applied.externalEntityId,
+      }),
       onClose: () => clearFilter('externalEntityId'),
     });
   if (applied.mailNatureId != null)
     chips.push({
       key: 'nature',
-      text: `Nature : ${natureLabelById.get(applied.mailNatureId) ?? applied.mailNatureId}`,
+      text: t('Nature : {valeur}', {
+        valeur: natureLabelById.get(applied.mailNatureId) ?? applied.mailNatureId,
+      }),
       onClose: () => clearFilter('mailNatureId'),
     });
   if (applied.dateFrom || applied.dateTo)
     chips.push({
       key: 'date',
-      text: `Date : ${fmtDate(applied.dateFrom)} → ${fmtDate(applied.dateTo)}`,
+      text: t('Date : {du} → {au}', { du: fmtDate(applied.dateFrom), au: fmtDate(applied.dateTo) }),
       onClose: () => clearFilter('dateRange'),
     });
 
@@ -257,7 +277,7 @@ function RechercheCourrier() {
 
   const columns: TableColumnsType<MailSearchRow> = [
     {
-      title: compact ? 'N°' : 'N° enregistrement',
+      title: compact ? t('N°') : t('N° enregistrement'),
       dataIndex: 'nReference',
       key: 'nReference',
       // Assez large pour le libellé + la flèche de tri : sans cela l'en-tête passe sur deux lignes.
@@ -270,7 +290,7 @@ function RechercheCourrier() {
       render: (v: string | null) => v ?? '—',
     },
     {
-      title: 'Objet',
+      title: t('Objet'),
       dataIndex: 'title',
       key: 'title',
       sorter: true,
@@ -279,7 +299,7 @@ function RechercheCourrier() {
       render: (v: string, r) => <Link href={`/courriers/recherche/${r.mailId}`}>{v}</Link>,
     },
     {
-      title: 'Sens',
+      title: t('Sens'),
       dataIndex: 'mailType',
       key: 'mailType',
       width: 100,
@@ -290,7 +310,7 @@ function RechercheCourrier() {
       render: (v: number) => <MailTypeTag mailType={v} />,
     },
     {
-      title: 'Correspondant',
+      title: t('Correspondant'),
       dataIndex: 'externalEntity',
       key: 'externalEntity',
       width: 190,
@@ -299,7 +319,7 @@ function RechercheCourrier() {
       render: (v) => v || '—',
     },
     {
-      title: 'Destinataire',
+      title: t('Destinataire'),
       dataIndex: 'destinataire',
       key: 'destinataire',
       width: 190,
@@ -308,21 +328,21 @@ function RechercheCourrier() {
       render: (v) => v || '—',
     },
     {
-      title: 'Statut',
+      title: t('Statut'),
       dataIndex: 'status',
       key: 'status',
       width: 120,
       render: (v: number) => <MailStatusTag status={v} />,
     },
     {
-      title: 'Date',
+      title: t('Date'),
       dataIndex: 'date',
       key: 'date',
       width: 130,
       responsive: ['sm'],
       sorter: true,
       sortOrder: sortOrder('date'),
-      render: (v: string | null) => (v ? dayjs(v).format('DD/MM/YYYY') : '—'),
+      render: (v: string | null) => (v ? format.date(v) : '—'),
     },
   ];
 
@@ -345,13 +365,13 @@ function RechercheCourrier() {
 
   return (
     <div>
-      <PageHeader title="Recherche courrier" />
+      <PageHeader title={t('Recherche courrier')} />
 
       <Card style={{ marginBottom: 16 }}>
         {lookupsFailed && (
           <LoadFailure
             variant="inline"
-            title="Les listes de choix (correspondants, natures) n’ont pas pu être chargées."
+            title={t('Les listes de choix (correspondants, natures) n’ont pas pu être chargées.')}
             onRetry={loadLookups}
           />
         )}
@@ -361,7 +381,7 @@ function RechercheCourrier() {
               allowClear
               // Saisie répétée : focus à l'arrivée, mais pas au retour d'une fiche (critères en URL).
               autoFocus={!hasCriteria(initialCriteria)}
-              aria-label="Rechercher un courrier"
+              aria-label={t('Rechercher un courrier')}
               prefix={
                 <icons.search
                   size={18}
@@ -369,7 +389,7 @@ function RechercheCourrier() {
                   style={{ color: 'var(--ant-color-text-tertiary)' }}
                 />
               }
-              placeholder="Objet, description, référence, n° d'enregistrement…"
+              placeholder={t("Objet, description, référence, n° d'enregistrement…")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onPressEnter={apply}
@@ -383,10 +403,10 @@ function RechercheCourrier() {
                 loading={loading}
                 onClick={apply}
               >
-                Rechercher
+                {t('Rechercher')}
               </Button>
               <Button icon={<icons.reset size={16} />} onClick={reset}>
-                Réinitialiser
+                {t('Réinitialiser')}
               </Button>
             </Space>
           </Col>
@@ -394,43 +414,43 @@ function RechercheCourrier() {
 
         <Row gutter={[16, 16]} style={{ marginTop: 12 }}>
           <Col xs={24} md={12} lg={8}>
-            <FormField label="Sens">
+            <FormField label={t('Sens')}>
               <Select
                 style={{ width: '100%' }}
                 allowClear
-                placeholder="Tous"
+                placeholder={t('Tous')}
                 value={mailType ?? undefined}
                 onChange={(v) => setMailType((v as number) ?? null)}
                 options={Object.entries(MAIL_TYPE_LABELS).map(([k, label]) => ({
                   value: Number(k),
-                  label,
+                  label: t(label),
                 }))}
               />
             </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <FormField label="Statut">
+            <FormField label={t('Statut')}>
               <Select
                 style={{ width: '100%' }}
                 allowClear
-                placeholder="Tous"
+                placeholder={t('Tous')}
                 value={status ?? undefined}
                 onChange={(v) => setStatus((v as number) ?? null)}
                 options={Object.entries(MAIL_STATUS_LABELS).map(([k, label]) => ({
                   value: Number(k),
-                  label,
+                  label: t(label),
                 }))}
               />
             </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <FormField label="Correspondant">
+            <FormField label={t('Correspondant')}>
               <Select
                 style={{ width: '100%' }}
                 allowClear
                 showSearch
                 optionFilterProp="label"
-                placeholder="Tous"
+                placeholder={t('Tous')}
                 value={entityId ?? undefined}
                 onChange={(v) => setEntityId((v as number) ?? null)}
                 options={entityOptions}
@@ -438,13 +458,13 @@ function RechercheCourrier() {
             </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <FormField label="Nature">
+            <FormField label={t('Nature')}>
               <Select
                 style={{ width: '100%' }}
                 allowClear
                 showSearch
                 optionFilterProp="label"
-                placeholder="Toutes"
+                placeholder={t('Toutes')}
                 value={natureId ?? undefined}
                 onChange={(v) => setNatureId((v as number) ?? null)}
                 options={natureOptions}
@@ -452,14 +472,14 @@ function RechercheCourrier() {
             </FormField>
           </Col>
           <Col xs={24} md={12} lg={8}>
-            <FormField label="Date du courrier">
+            <FormField label={t('Date du courrier')}>
               <RangePicker
                 style={{ width: '100%' }}
                 value={dates}
                 onChange={(v) => setDates((v ?? null) as [Dayjs | null, Dayjs | null] | null)}
                 format="DD/MM/YYYY"
                 allowEmpty={[true, true]}
-                placeholder={['Du', 'Au']}
+                placeholder={[t('Du'), t('Au')]}
               />
             </FormField>
           </Col>
@@ -468,7 +488,7 @@ function RechercheCourrier() {
         {chips.length > 0 && (
           <div style={{ marginTop: 12 }}>
             <Space size={[8, 8]} wrap>
-              <Text type="secondary">Filtres actifs :</Text>
+              <Text type="secondary">{t('Filtres actifs :')}</Text>
               <AnimatePresence initial={false}>
                 {chips.map((c) => (
                   <motion.span
@@ -495,7 +515,7 @@ function RechercheCourrier() {
                 ))}
               </AnimatePresence>
               <Button type="link" onClick={reset} style={{ paddingInline: 0 }}>
-                Tout effacer
+                {t('Tout effacer')}
               </Button>
             </Space>
           </div>
@@ -507,11 +527,11 @@ function RechercheCourrier() {
         styles={{ body: { padding: 0 } }}
         title={
           loading && firstLoad ? (
-            'Recherche…'
+            t('Recherche…')
           ) : failed ? (
-            'Résultats'
+            t('Résultats')
           ) : (
-            <CountBadge value={total} label={`résultat${total > 1 ? 's' : ''}`} />
+            <CountBadge value={format.number(total)} label={tn(total, 'résultat', 'résultats')} />
           )
         }
       >
@@ -520,16 +540,16 @@ function RechercheCourrier() {
             {forbidden ? (
               <AccessDenied />
             ) : (
-              <LoadFailure title="La recherche a échoué" onRetry={load} />
+              <LoadFailure title={t('La recherche a échoué')} onRetry={load} />
             )}
           </div>
         ) : firstLoad ? (
           <div style={gutter}>
-            <TableSkeleton columns={6} label="Recherche en cours…" />
+            <TableSkeleton columns={6} label={t('Recherche en cours…')} />
           </div>
         ) : total === 0 && !loading ? (
           <div style={gutter}>
-            <EmptyState icon="search" title="Aucun courrier archivé ne correspond" />
+            <EmptyState icon="search" title={t('Aucun courrier archivé ne correspond')} />
           </div>
         ) : (
           <Table<MailSearchRow>
@@ -546,7 +566,8 @@ function RechercheCourrier() {
               total,
               showSizeChanger: true,
               pageSizeOptions: PAGE_SIZE_OPTIONS,
-              showTotal: (t) => `${t} courrier${t > 1 ? 's' : ''}`,
+              showTotal: (n) =>
+                tn(n, '{count} courrier', '{count} courriers', { count: format.number(n) }),
             }}
             onChange={onChange}
           />
@@ -557,8 +578,9 @@ function RechercheCourrier() {
 }
 
 export default function RechercheCourrierPage() {
+  const { t } = useT();
   return (
-    <Suspense fallback={<TableSkeleton columns={6} label="Chargement…" />}>
+    <Suspense fallback={<TableSkeleton columns={6} label={t('Chargement…')} />}>
       <RechercheCourrier />
     </Suspense>
   );

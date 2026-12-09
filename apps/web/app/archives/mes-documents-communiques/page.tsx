@@ -1,6 +1,7 @@
 'use client';
 
 import { LendingListPage } from '../../components/archives/LendingListPage';
+import { useT } from '../../i18n/LocaleProvider';
 import { lendingsApi } from '../../lib/archives';
 
 /**
@@ -8,10 +9,11 @@ import { lendingsApi } from '../../lib/archives';
  * le bénéficiaire. Le filtrage est fait par le serveur à partir du jeton.
  */
 export default function MesDocumentsCommuniquesPage() {
+  const { t } = useT();
   return (
     <LendingListPage
       icon="users"
-      title="Mes documents communiqués"
+      title={t('Mes documents communiqués')}
       canReturn
       // Écran opérationnel comme « Documents communiqués » : même densité production.
       density="production"

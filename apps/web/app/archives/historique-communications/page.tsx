@@ -1,6 +1,7 @@
 'use client';
 
 import { LendingListPage } from '../../components/archives/LendingListPage';
+import { useT } from '../../i18n/LocaleProvider';
 import { lendingsApi } from '../../lib/archives';
 
 /**
@@ -8,12 +9,13 @@ import { lendingsApi } from '../../lib/archives';
  * d'où l'absence du bouton « Retour » présent sur les deux écrans opérationnels.
  */
 export default function HistoriqueCommunicationsPage() {
+  const { t } = useT();
   return (
     <LendingListPage
       // L'horloge « pending » annonçait une attente sur un écran où tout est clos ; la map
       // d'icônes n'a pas d'entrée « historique », `validated` dit le fait accompli.
       icon="validated"
-      title="Historique des documents communiqués"
+      title={t('Historique des documents communiqués')}
       canReturn={false}
       // Registre clos, consulté ponctuellement : densité consultation (plan §5.3).
       density="consultation"
