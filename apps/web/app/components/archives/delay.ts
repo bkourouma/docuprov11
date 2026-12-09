@@ -1,4 +1,6 @@
 import dayjs from 'dayjs';
+import { getTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
 
 /**
  * Délais écrits des écrans Docu-Archives (logique pure, testable sous Node).
@@ -47,15 +49,16 @@ export function daysUntil(
 export function formatDelay(
   iso: string | null | undefined,
   now: Date | string | number = new Date(),
+  t: TFunction = getTranslator('fr').t,
 ): Delay | null {
   const days = daysUntil(iso, now);
   if (days === null) return null;
-  if (days < 0) return { kind: 'overdue', days, text: `échue depuis ${-days} j`, tone: 'danger' };
-  if (days === 0) return { kind: 'today', days, text: 'aujourd’hui', tone: 'warning' };
+  if (days < 0) return { kind: 'overdue', days, text: t('échue depuis {n} j', { n: -days }), tone: 'danger' };
+  if (days === 0) return { kind: 'today', days, text: t('aujourd’hui'), tone: 'warning' };
   return {
     kind: 'upcoming',
     days,
-    text: `dans ${days} j`,
+    text: t('dans {n} j', { n: days }),
     tone: days <= WARNING_WITHIN_DAYS ? 'warning' : 'neutral',
   };
 }
@@ -68,9 +71,10 @@ export function formatDelay(
 export function lateLabel(
   projectedReturnIso: string | null | undefined,
   now: Date | string | number = new Date(),
+  t: TFunction = getTranslator('fr').t,
 ): string {
   const days = daysUntil(projectedReturnIso, now);
-  return days !== null && days < 0 ? `retard ${-days} j` : 'retard';
+  return days !== null && days < 0 ? t('retard {n} j', { n: -days }) : t('retard');
 }
 
 /**
@@ -81,10 +85,11 @@ export function lateLabel(
 export function formatDuaDelay(
   iso: string | null | undefined,
   now: Date | string | number = new Date(),
+  t: TFunction = getTranslator('fr').t,
 ): Delay | null {
-  const delay = formatDelay(iso, now);
+  const delay = formatDelay(iso, now, t);
   if (delay && delay.kind === 'today') {
-    return { ...delay, kind: 'overdue', text: 'échue aujourd’hui', tone: 'danger' };
+    return { ...delay, kind: 'overdue', text: t('échue aujourd’hui'), tone: 'danger' };
   }
   return delay;
 }

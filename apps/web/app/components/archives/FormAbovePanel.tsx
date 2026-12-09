@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { Button, Card } from 'antd';
 import { icons } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 import { useConfirm } from '../feedback';
-import { ABANDON_PROMPT } from './form-dirty';
+import { ABANDON_PROMPT, abandonPrompt } from './form-dirty';
 
 /**
  * Motif « formulaire au-dessus » — SECOND motif officiel des écrans de paramétrage
@@ -37,6 +38,7 @@ export function FormAboveTrigger({
   label: string;
   onClick: () => void;
 }) {
+  const { t } = useT();
   return (
     <Button
       type="primary"
@@ -44,7 +46,7 @@ export function FormAboveTrigger({
       icon={open ? <icons.close size={16} /> : <icons.add size={16} />}
       onClick={onClick}
     >
-      {open ? 'Fermer' : label}
+      {open ? t('Fermer') : label}
     </Button>
   );
 }
@@ -64,6 +66,7 @@ export function useFormAboveToggle({
   onToggle: () => void;
 }): () => void {
   const { confirm } = useConfirm();
+  const { t } = useT();
   return useCallback(() => {
     if (!(open && dirty)) {
       onToggle();
@@ -71,15 +74,18 @@ export function useFormAboveToggle({
     }
     // « Annuler » serait ambigu face à « Abandonner » : le choix de continuer se dit
     // « Continuer la saisie » (`cancelText`).
+    // `useConfirm` traduit lui-même `okText` et `cancelText` (clés françaises) ; titre et contenu
+    // le sont ici.
+    const prompt = abandonPrompt(t);
     confirm({
-      title: ABANDON_PROMPT.title,
-      content: ABANDON_PROMPT.content,
+      title: prompt.title,
+      content: prompt.content,
       okText: ABANDON_PROMPT.okText,
       cancelText: ABANDON_PROMPT.cancelText,
       danger: true,
       onOk: () => onToggle(),
     });
-  }, [confirm, open, dirty, onToggle]);
+  }, [confirm, t, open, dirty, onToggle]);
 }
 
 export function FormAbovePanel({

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Input, Popconfirm, Select, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
@@ -9,7 +9,6 @@ import { LinkButton } from '../../../components/LinkButton';
 import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
 import {
-  bulkMessage,
   metaDatasApi,
   MetaDataType,
   METADATA_TYPE_LABELS,
@@ -17,9 +16,8 @@ import {
   type MetaDataRow,
 } from '../../../lib/archives';
 import { isForbidden } from '../../../components/archives/forbidden';
-
-const typeLabel = (dataType: number) =>
-  METADATA_TYPE_LABELS[dataType as MetaDataType] ?? METADATA_TYPE_LABELS[MetaDataType.Aucun];
+import { useT } from '../../../i18n/LocaleProvider';
+import { bulkResultMessage } from '../bulk-message';
 
 /**
  * Conséquences énoncées dans les confirmations (« verbe + objet + conséquence ») : la
@@ -38,6 +36,14 @@ const EFFET_PLUSIEURS =
  */
 export default function MetaDatasPage() {
   const { message } = App.useApp();
+  const { t, tn } = useT();
+  /** Libellés du type de saisie (clés françaises du paquet partagé), traduits à l'affichage. */
+  const typeLabel = (dataType: number) =>
+    t(METADATA_TYPE_LABELS[dataType as MetaDataType] ?? METADATA_TYPE_LABELS[MetaDataType.Aucun]);
+  const typeOptions = useMemo(
+    () => METADATA_TYPE_OPTIONS.map((o) => ({ ...o, label: t(o.label) })),
+    [t],
+  );
   const [rows, setRows] = useState<MetaDataRow[]>([]);
   const [labels, setLabels] = useState('');
   const [dataType, setDataType] = useState<number>(MetaDataType.Texte);
@@ -58,11 +64,11 @@ export default function MetaDatasPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      message.error(e instanceof Error ? e.message : t('Erreur de chargement'));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, t]);
 
   useEffect(() => {
     void load();
@@ -76,10 +82,12 @@ export default function MetaDatasPage() {
       const result = await metaDatasApi.create([{ label, dataType }]);
       setLabels('');
       await load();
-      message.success(bulkMessage(result, 'métadonnée créée', 'métadonnées créées'));
+      message.success(
+        bulkResultMessage(t, tn, result, '{count} métadonnée créée', '{count} métadonnées créées'),
+      );
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      message.error(e instanceof Error ? e.message : t('Création impossible'));
     } finally {
       setBusy(false);
     }
@@ -89,9 +97,9 @@ export default function MetaDatasPage() {
     try {
       await metaDatasApi.update(id, body);
       await load();
-      message.success('Modifié');
+      message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      message.error(e instanceof Error ? e.message : t('Modification impossible'));
       await load();
     }
   };
@@ -101,31 +109,29 @@ export default function MetaDatasPage() {
       await metaDatasApi.remove(ids);
       setSelected((s) => s.filter((id) => !ids.includes(id)));
       await load();
-      message.success(
-        ids.length > 1 ? `${ids.length} métadonnées désactivées` : 'Métadonnée désactivée',
-      );
+      message.success(tn(ids.length, 'Métadonnée désactivée', '{count} métadonnées désactivées'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      message.error(e instanceof Error ? e.message : t('Désactivation impossible'));
     }
   };
 
   const columns: TableColumnsType<MetaDataRow> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       key: 'label',
       render: (_, r) => (
         <EditableText value={r.label} required onSave={(v) => patch(r.metaDataId, { label: v })} />
       ),
     },
     {
-      title: 'Type de saisie',
+      title: t('Type de saisie'),
       key: 'dataType',
       width: 200,
       render: (_, r) => (
         <EditableSelect
           currentId={r.dataType}
           currentLabel={typeLabel(r.dataType)}
-          options={METADATA_TYPE_OPTIONS}
+          options={typeOptions}
           onSave={async (v) => {
             if (v != null) await patch(r.metaDataId, { dataType: v });
           }}
@@ -143,29 +149,29 @@ export default function MetaDatasPage() {
               accepte déjà ?metaDataId=, mais rien ne l'annonçait — il fallait connaître
               l'autre écran de tête. */}
           {r.dataType === MetaDataType.Liste && (
-            <Tooltip title="Gérer les valeurs de cette liste">
+            <Tooltip title={t('Gérer les valeurs de cette liste')}>
               <LinkButton
                 type="text"
                 size="small"
-                aria-label="Gérer les valeurs de cette liste"
+                aria-label={t('Gérer les valeurs de cette liste')}
                 icon={<icons.folderTree size={16} />}
                 href={`/admin/archives/elements-listes?metaDataId=${r.metaDataId}`}
               />
             </Tooltip>
           )}
           <Popconfirm
-            title="Désactiver cette métadonnée ?"
-            description={EFFET_UNE}
-            okText="Désactiver"
+            title={t('Désactiver cette métadonnée ?')}
+            description={t(EFFET_UNE)}
+            okText={t('Désactiver')}
             okButtonProps={{ danger: true }}
-            cancelText="Annuler"
+            cancelText={t('Annuler')}
             onConfirm={() => void remove([r.metaDataId])}
           >
             <Button
               type="text"
               size="small"
               className="da-ref-remove"
-              aria-label="Désactiver cette métadonnée"
+              aria-label={t('Désactiver cette métadonnée')}
               icon={<icons.disable size={16} />}
             />
           </Popconfirm>
@@ -181,9 +187,9 @@ export default function MetaDatasPage() {
       loading={loading && rows.length === 0}
       onRetry={load}
       icon="document"
-      title="Gestion des métadonnées"
-      tableTitle="Métadonnées"
-      formTitle="Nouvelle métadonnée"
+      title={t('Gestion des métadonnées')}
+      tableTitle={t('Métadonnées')}
+      formTitle={t('Nouvelle métadonnée')}
       table={
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {/* Emplacement RÉSERVÉ (même parti pris que BulkRefPage) : la barre de lot poussait la
@@ -193,24 +199,24 @@ export default function MetaDatasPage() {
             {selected.length > 0 ? (
               <>
                 <Typography.Text type="secondary">
-                  {selected.length} sélectionnée(s)
+                  {t('{count} sélectionnée(s)', { count: selected.length })}
                 </Typography.Text>
                 <Popconfirm
-                  title={`Désactiver ces ${selected.length} métadonnées ?`}
-                  description={EFFET_PLUSIEURS}
-                  okText="Désactiver"
+                  title={t('Désactiver ces {count} métadonnées ?', { count: selected.length })}
+                  description={t(EFFET_PLUSIEURS)}
+                  okText={t('Désactiver')}
                   okButtonProps={{ danger: true }}
-                  cancelText="Annuler"
+                  cancelText={t('Annuler')}
                   onConfirm={() => void remove(selected)}
                 >
                   <Button danger size="small" icon={<icons.disable size={14} />}>
-                    Désactiver la sélection
+                    {t('Désactiver la sélection')}
                   </Button>
                 </Popconfirm>
               </>
             ) : (
               <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Cochez des lignes pour les désactiver en lot.
+                {t('Cochez des lignes pour les désactiver en lot.')}
               </Typography.Text>
             )}
           </div>
@@ -227,27 +233,27 @@ export default function MetaDatasPage() {
             pagination={{
               pageSize: 10,
               showSizeChanger: true,
-              showTotal: (t) => `${t} élément(s)`,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
             }}
           />
         </Space>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label="Libellé" required>
+          <NewItemField label={t('Libellé')} required>
             <Input
               value={labels}
               onChange={(e) => setLabels(e.target.value)}
               onPressEnter={() => labels.trim() && void create(close)}
-              placeholder="Ex. Montant"
+              placeholder={t('Ex. Montant')}
             />
           </NewItemField>
-          <NewItemField label="Type de saisie" required>
+          <NewItemField label={t('Type de saisie')} required>
             <Select
               style={{ width: '100%' }}
               value={dataType}
               onChange={setDataType}
-              options={METADATA_TYPE_OPTIONS}
+              options={typeOptions}
             />
           </NewItemField>
           <Button
@@ -257,7 +263,7 @@ export default function MetaDatasPage() {
             disabled={!labels.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

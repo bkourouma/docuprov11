@@ -6,6 +6,7 @@ import { Skeleton } from 'antd';
 import { icons, iconDefaults, type IconName } from '../theme/icons';
 import { figureText } from './figure-format';
 import { fontSize, radii, type TileTone } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 import { TileFailure } from './TileFailure';
 
 /**
@@ -89,8 +90,9 @@ export function Tile({
   error?: boolean;
   onRetry?: () => void | Promise<void>;
 }) {
+  const { locale } = useT();
   const Glyph = icon ? icons[icon] : null;
-  const affichage = figureText(value);
+  const affichage = figureText(value, locale);
   const secondary = 'var(--ant-color-text-secondary)';
 
   const body = (
