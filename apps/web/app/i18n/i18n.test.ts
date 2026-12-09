@@ -192,11 +192,11 @@ describe('complétude des dictionnaires', () => {
     assert.deepEqual(problems, [], problems.join('\n'));
   });
 
-  it('les 23 zones attendues sont branchées au registre', () => {
+  it('les 24 zones attendues sont branchées au registre', () => {
     const expected = [
       'shared', 'shell', 'login', 'profil', 'lib', 'workflows', 'admin', 'courriers', 'archives',
       'acquisition', 'intercalaires', 'connecteurs', 'gouvernance', 'dashboards', 'design', 'search',
-      'recherche-ia', 'espaces', 'editeur', 'documents', 'assistant', 'viewer', 'mail',
+      'recherche-ia', 'espaces', 'editeur', 'documents', 'assistant', 'viewer', 'mail', 'i18n',
     ];
     for (const z of expected) assert.ok(z in zones, `zone « ${z} » absente du registre`);
   });

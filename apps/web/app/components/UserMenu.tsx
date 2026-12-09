@@ -39,7 +39,7 @@ export function UserMenu({
   variant: 'rail' | 'bar';
 }) {
   const router = useRouter();
-  const { t } = useT();
+  const { t, dir } = useT();
   const { token } = theme.useToken();
   const onRail = variant === 'rail';
   const name = me?.fullName ?? me?.username ?? '—';
@@ -64,7 +64,9 @@ export function UserMenu({
     <Dropdown
       menu={{ items }}
       trigger={['click']}
-      placement={onRail ? 'topLeft' : 'bottomRight'}
+      placement={
+        dir === 'rtl' ? (onRail ? 'topRight' : 'bottomLeft') : onRail ? 'topLeft' : 'bottomRight'
+      }
       popupRender={(menu) => (
         <div
           style={{

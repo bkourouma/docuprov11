@@ -1805,7 +1805,7 @@ export default {
   'Les imputations de ces courriers seront closes : il ne sera plus possible de les rouvrir depuis l’application.': {
     en: { one: 'The assignments of this mail item will be closed: they can no longer be reopened from the application.', other: 'The assignments of these mail items will be closed: they can no longer be reopened from the application.' },
     es: { one: 'Las asignaciones de esta correspondencia se cerrarán: ya no se podrán reabrir desde la aplicación.', other: 'Las asignaciones de estas correspondencias se cerrarán: ya no se podrán reabrir desde la aplicación.' },
-    ar: { one: 'سيتم إغلاق إسنادات هذه المراسلة: ولن يكون بالإمكان إعادة فتحها من التطبيق.', other: 'سيتم إغلاق إسنادات هذه المراسلات: ولن يكون بالإمكان إعادة فتحها من التطبيق.' },
+    ar: { zero: 'سيتم إغلاق إسنادات هذه المراسلات: ولن يكون بالإمكان إعادة فتحها من التطبيق.', one: 'سيتم إغلاق إسنادات هذه المراسلة: ولن يكون بالإمكان إعادة فتحها من التطبيق.', two: 'سيتم إغلاق إسنادات هاتين المراسلتين: ولن يكون بالإمكان إعادة فتحها من التطبيق.', few: 'سيتم إغلاق إسنادات هذه المراسلات: ولن يكون بالإمكان إعادة فتحها من التطبيق.', many: 'سيتم إغلاق إسنادات هذه المراسلات: ولن يكون بالإمكان إعادة فتحها من التطبيق.', other: 'سيتم إغلاق إسنادات هذه المراسلات: ولن يكون بالإمكان إعادة فتحها من التطبيق.' },
   },
   '{count} courriers marqués comme traités.': {
     en: { one: '{count} mail item marked as processed.', other: '{count} mail items marked as processed.' },

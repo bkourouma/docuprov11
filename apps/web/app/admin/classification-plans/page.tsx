@@ -7,6 +7,7 @@ import { apiJson, errorMessage } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
 import { useT } from '../../i18n/LocaleProvider';
+import { intlTag } from '../../i18n/config';
 import { icons } from '../../theme/icons';
 import { isForbidden } from '../../components/archives/forbidden';
 
@@ -46,14 +47,14 @@ interface TreeOpt {
  * non cotées (dossiers, géolocalisation), et c'est bien le plan de classement — seul référentiel
  * dont la cote porte l'ordre — qui a besoin d'être présenté autrement.
  */
-function compareParCote(a: Plan, b: Plan): number {
-  if (a.code && b.code) return a.code.localeCompare(b.code, 'fr', { numeric: true });
+function compareParCote(a: Plan, b: Plan, tag: string): number {
+  if (a.code && b.code) return a.code.localeCompare(b.code, tag, { numeric: true });
   if (a.code) return -1;
   if (b.code) return 1;
-  return a.label.localeCompare(b.label, 'fr');
+  return a.label.localeCompare(b.label, tag);
 }
 
-function buildTree(rows: Plan[]): PlanNode[] {
+function buildTree(rows: Plan[], tag: string): PlanNode[] {
   const byId = new Map<number, PlanNode>();
   rows.forEach((r) => byId.set(r.planId, { ...r }));
   const roots: PlanNode[] = [];
@@ -63,7 +64,7 @@ function buildTree(rows: Plan[]): PlanNode[] {
     else roots.push(node);
   });
   const trier = (nodes: PlanNode[]): void => {
-    nodes.sort(compareParCote);
+    nodes.sort((a, b) => compareParCote(a, b, tag));
     nodes.forEach((n) => n.children && trier(n.children));
   };
   trier(roots);
@@ -79,7 +80,7 @@ function toTreeSelect(nodes: PlanNode[]): TreeOpt[] {
 }
 
 export default function ClassificationPlansPage() {
-  const { t, tn } = useT();
+  const { t, tn, locale } = useT();
   const { message } = App.useApp();
   const [rows, setRows] = useState<Plan[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<number[]>([]);
@@ -114,7 +115,7 @@ export default function ClassificationPlansPage() {
     void load();
   }, [load]);
 
-  const tree = useMemo(() => buildTree(rows), [rows]);
+  const tree = useMemo(() => buildTree(rows, intlTag(locale)), [rows, locale]);
   const parentOptions = useMemo(() => toTreeSelect(tree), [tree]);
 
   const flash = (id: number) => {
