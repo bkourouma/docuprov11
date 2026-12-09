@@ -2,8 +2,9 @@
 
 import type { DragEvent } from 'react';
 import type { WfTaskTypeKey } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { stepTypeLabel } from '../../../_lib/labels';
-import { PALETTE_ITEMS } from './canvas-logic';
+import { paletteItems } from './canvas-logic';
 import { StepTypeIcon } from './step-visuals';
 import { STEP_DRAG_MIME } from './types';
 
@@ -14,6 +15,7 @@ export interface StepPaletteProps {
 
 /** Palette des types d'étape : clic/Entrée pour ajouter, ou glisser-déposer vers le canevas. */
 export function StepPalette({ disabled, onAdd }: StepPaletteProps) {
+  const { t } = useT();
   const onDragStart = (event: DragEvent<HTMLButtonElement>, type: WfTaskTypeKey) => {
     event.dataTransfer.setData(STEP_DRAG_MIME, type);
     event.dataTransfer.effectAllowed = 'copy';
@@ -22,11 +24,11 @@ export function StepPalette({ disabled, onAdd }: StepPaletteProps) {
   return (
     <section className="wfc-palette" aria-labelledby="wfc-palette-title">
       <h2 id="wfc-palette-title" className="wfc-palette-title">
-        Ajouter une étape
+        {t('Ajouter une étape')}
       </h2>
-      {disabled && <p className="wfc-palette-note">Version en lecture seule</p>}
+      {disabled && <p className="wfc-palette-note">{t('Version en lecture seule')}</p>}
       <ul className="wfc-palette-list">
-        {PALETTE_ITEMS.map(({ type, description }) => (
+        {paletteItems(t).map(({ type, description }) => (
           <li key={type}>
             <button
               type="button"
@@ -41,8 +43,8 @@ export function StepPalette({ disabled, onAdd }: StepPaletteProps) {
               </span>
               <span className="wfc-palette-text">
                 <span className="wfc-palette-label">
-                  {stepTypeLabel(type)}
-                  {type === 'agent' && <span className="wfc-badge wfc-badge--ai">IA</span>}
+                  {stepTypeLabel(type, t)}
+                  {type === 'agent' && <span className="wfc-badge wfc-badge--ai">{t('IA')}</span>}
                 </span>
                 <span className="wfc-palette-desc">{description}</span>
               </span>

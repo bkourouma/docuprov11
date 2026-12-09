@@ -6,6 +6,7 @@ import { useConfirm } from '../../../components/feedback';
 import { workflowsApi, workflowErrorMessage } from '../../../lib/workflows-api';
 import type { WfInboxEntry, WfInstanceDetail } from '../../../lib/workflows-api';
 import { icons, iconDefaults } from '../../../theme/icons';
+import { useT } from '../../../i18n/LocaleProvider';
 import type { WfAccess } from '../../_lib/access';
 import { formatDateTime } from '../../_lib/format';
 import { allowedActions, entryDueAt, isOpenEntry, noActionReason, proposalAsResult } from '../../_lib/inbox-logic';
@@ -54,6 +55,7 @@ export function InboxDrawer({
   onClose: () => void;
   onAfterClose: () => void;
 }) {
+  const { t, locale } = useT();
   const screens = Grid.useBreakpoint();
   const wide = screens.md === true;
   const canDesign = access?.canDesign === true;
@@ -115,7 +117,7 @@ export function InboxDrawer({
       } catch (e) {
         // Une actualisation qui échoue ne retire pas un détail déjà affiché (la clôture reste possible,
         // le serveur arbitrera avec expectedRowVersion).
-        if (alive && loadedFor.current !== itemId) setDetailError(workflowErrorMessage(e));
+        if (alive && loadedFor.current !== itemId) setDetailError(workflowErrorMessage(e, t));
         return;
       }
       if (!alive) return;
@@ -163,9 +165,9 @@ export function InboxDrawer({
 
   const { item, task } = entry;
   const allowed = allowedActions(entry);
-  const reason = noActionReason(entry);
+  const reason = noActionReason(entry, t);
   const rowVersion = detail?.instance.rowVersion ?? null;
-  const taskInput = detail?.tasks.find((t) => t.wfTaskId === task.wfTaskId)?.input ?? null;
+  const taskInput = detail?.tasks.find((tk) => tk.wfTaskId === task.wfTaskId)?.input ?? null;
   const isAgent = item.kind === 1;
   const proposalObject = proposalAsResult(entry);
   const busy = pending !== null;
@@ -179,7 +181,13 @@ export function InboxDrawer({
       onClose();
       return;
     }
-    confirm({ title: ABANDON_TITLE, content: ABANDON_CONTENT, kind: 'confirm', okText: ABANDON_OK, onOk: onClose });
+    confirm({
+      title: t(ABANDON_TITLE),
+      content: t(ABANDON_CONTENT),
+      kind: 'confirm',
+      okText: t(ABANDON_OK),
+      onOk: onClose,
+    });
   };
 
   const submitForm = async (result: Record<string, unknown>) => {
@@ -213,7 +221,7 @@ export function InboxDrawer({
                   disabled={busy && pending !== 'claim'}
                   onClick={() => void run(actions.onClaim, setActionError)}
                 >
-                  Prendre en charge
+                  {t('Prendre en charge')}
                 </Button>
               )}
               {allowed.complete && isAgent && proposalObject && (
@@ -228,7 +236,7 @@ export function InboxDrawer({
                     void run(() => actions.onComplete(proposalObject, rowVersion, true), setActionError);
                   }}
                 >
-                  Accepter la proposition
+                  {t('Accepter la proposition')}
                 </Button>
               )}
               {allowed.complete && (
@@ -242,17 +250,17 @@ export function InboxDrawer({
                     setMode(isAgent ? 'modify' : 'complete');
                   }}
                 >
-                  {isAgent ? 'Modifier puis valider' : 'Terminer'}
+                  {isAgent ? t('Modifier puis valider') : t('Terminer')}
                 </Button>
               )}
               {allowed.delegate && (
                 <Button icon={<icons.users {...iconDefaults} />} disabled={busy} onClick={() => setModal('delegate')}>
-                  Déléguer
+                  {t('Déléguer')}
                 </Button>
               )}
               {allowed.reject && (
                 <Button danger icon={<icons.close {...iconDefaults} />} disabled={busy} onClick={() => setModal('reject')}>
-                  Rejeter
+                  {t('Rejeter')}
                 </Button>
               )}
             </div>
@@ -268,37 +276,37 @@ export function InboxDrawer({
 
           <dl className="wfb-meta">
             <div>
-              <dt>Workflow</dt>
+              <dt>{t('Workflow')}</dt>
               <dd>{entry.definitionName}</dd>
             </div>
             <div>
-              <dt>Type d’étape</dt>
-              <dd>{stepTypeLabel(stepType)}</dd>
+              <dt>{t('Type d’étape')}</dt>
+              <dd>{stepTypeLabel(stepType, t)}</dd>
             </div>
             <div>
-              <dt>Échéance</dt>
+              <dt>{t('Échéance')}</dt>
               <dd>
-                {formatDateTime(entryDueAt(entry))}{' '}
+                {formatDateTime(entryDueAt(entry), locale)}{' '}
                 {isOpenEntry(entry) && entryDueAt(entry) && <DueTag dueAt={entryDueAt(entry)} />}
               </dd>
             </div>
           </dl>
 
           <details className="wfb-tech">
-            <summary>Détails techniques</summary>
+            <summary>{t('Détails techniques')}</summary>
             <p>
-              Clé de l’étape : {task.stepKey} · Tentative n° {task.attempt}
+              {t('Clé de l’étape : {key} · Tentative n° {attempt}', { key: task.stepKey, attempt: task.attempt })}
             </p>
           </details>
 
           <section aria-labelledby="wfb-instr-title" className="wfb-section">
             <h3 id="wfb-instr-title" className="wfb-sub">
-              Consigne
+              {t('Consigne')}
             </h3>
             {task.instructions && task.instructions.trim() !== '' ? (
               <p className="wfb-text">{task.instructions}</p>
             ) : (
-              <p className="wf-muted">Aucune consigne n’a été fournie pour cette étape.</p>
+              <p className="wf-muted">{t('Aucune consigne n’a été fournie pour cette étape.')}</p>
             )}
           </section>
 
@@ -308,11 +316,11 @@ export function InboxDrawer({
             <Alert
               type="warning"
               showIcon
-              message="Le détail du workflow n’a pas pu être lu"
-              description={`${detailError} La clôture n’est possible qu’une fois ce détail chargé.`}
+              message={t('Le détail du workflow n’a pas pu être lu')}
+              description={t('{error} La clôture n’est possible qu’une fois ce détail chargé.', { error: detailError })}
               action={
                 <Button size="small" onClick={() => setReloadKey((k) => k + 1)}>
-                  Réessayer
+                  {t('Réessayer')}
                 </Button>
               }
             />
@@ -330,11 +338,11 @@ export function InboxDrawer({
               onInput={() => setFormDirty(true)}
             >
               <h3 id="wfb-form-title" className="wfb-sub">
-                {mode === 'modify' ? 'Modifier puis valider' : 'Terminer la tâche'}
+                {mode === 'modify' ? t('Modifier puis valider') : t('Terminer la tâche')}
               </h3>
               {genericConfigNote && (
                 <p className="wf-muted">
-                  La configuration de l’étape n’est pas accessible avec votre profil : un formulaire générique est utilisé.
+                  {t('La configuration de l’étape n’est pas accessible avec votre profil : un formulaire générique est utilisé.')}
                 </p>
               )}
               <TaskForm
@@ -345,7 +353,7 @@ export function InboxDrawer({
                 submitting={pending === 'complete'}
                 disabled={busy}
                 serverError={formError}
-                submitLabel={mode === 'modify' ? 'Valider ma version' : 'Terminer la tâche'}
+                submitLabel={mode === 'modify' ? t('Valider ma version') : t('Terminer la tâche')}
                 onSubmit={(r) => void submitForm(r)}
                 onValuesChange={() => setFormDirty(true)}
                 onCancel={() => {

@@ -2,6 +2,10 @@
 // Règles : jamais d'écrasement des clés inconnues, jamais de mutation de l'entrée, un objet vide devient `undefined`
 // (le graphe publié ne garde pas de `config: {}` inutile).
 import { wfEscalationConfigSchema, type WfEscalationConfig } from '@archivage/types';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
+
+const FR_T: TFunction = createTranslator('fr').t;
 
 export type StepConfig = Record<string, unknown> | undefined;
 
@@ -71,14 +75,14 @@ export const readItems = (config: StepConfig): ConfigListItem[] => readList(conf
 export const writeItems = (config: StepConfig, list: readonly ConfigListItem[]): StepConfig =>
   writeList(config, 'items', list);
 
-/** Message d'erreur FR si la clé de champ est refusée, sinon null. `others` = les AUTRES clés de la liste. */
-export function validateFieldKey(key: string, others: readonly string[]): string | null {
-  if (key.trim() === '') return 'La clé est obligatoire.';
-  if (key.length > 100) return 'La clé ne peut pas dépasser 100 caractères.';
+/** Message d'erreur traduit si la clé de champ est refusée, sinon null. `others` = les AUTRES clés de la liste. */
+export function validateFieldKey(key: string, others: readonly string[], t: TFunction = FR_T): string | null {
+  if (key.trim() === '') return t('La clé est obligatoire.');
+  if (key.length > 100) return t('La clé ne peut pas dépasser 100 caractères.');
   if (!STEP_KEY_RE.test(key)) {
-    return 'Clé invalide : minuscules, chiffres et _, en commençant par une lettre.';
+    return t('Clé invalide : minuscules, chiffres et _, en commençant par une lettre.');
   }
-  if (others.includes(key)) return 'Cette clé est déjà utilisée dans la liste.';
+  if (others.includes(key)) return t('Cette clé est déjà utilisée dans la liste.');
   return null;
 }
 

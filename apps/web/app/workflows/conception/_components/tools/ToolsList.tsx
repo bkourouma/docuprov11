@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import type { ReactNode } from 'react';
 import { WfToolSideEffect } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { sideEffectLabel, toolRiskNote } from '../../../_lib/guardrails-logic';
 import { rowError, usedByLabel, type EditRow } from './tools-logic';
 
@@ -43,24 +44,25 @@ function safeId(key: string, index: number): string {
  * cartes empilées sous 768 px (CSS). Tout texte de l'API est affiché en texte brut (échappé par React).
  */
 export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: ToolsListProps) {
+  const { t, locale } = useT();
   return (
     <table className="wft-table">
-      <caption className="wf-sr-only">Outils du catalogue et autorisations pour ce workflow</caption>
+      <caption className="wf-sr-only">{t('Outils du catalogue et autorisations pour ce workflow')}</caption>
       <thead>
         <tr>
-          <th scope="col">Autoriser</th>
-          <th scope="col">Outil</th>
-          <th scope="col">Effet</th>
-          <th scope="col">Validation humaine</th>
-          <th scope="col">Statut</th>
-          <th scope="col">Plafond d’appels par instance</th>
+          <th scope="col">{t('Autoriser')}</th>
+          <th scope="col">{t('Outil')}</th>
+          <th scope="col">{t('Effet')}</th>
+          <th scope="col">{t('Validation humaine')}</th>
+          <th scope="col">{t('Statut')}</th>
+          <th scope="col">{t('Plafond d’appels par instance')}</th>
         </tr>
       </thead>
       <tbody>
         {rows.map((r, i) => {
           const id = safeId(r.toolKey, i);
           const usedNames = usedBy.get(r.toolKey) ?? [];
-          const error = rowError(r);
+          const error = rowError(r, t, locale);
           const availabilityError = error !== undefined && r.granted && !r.isEnabled ? error : undefined;
           const maxError = error !== undefined && !availabilityError ? error : undefined;
           const cannotGrant = !r.granted && !r.isEnabled;
@@ -74,7 +76,7 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
             .join(' ');
           return (
             <tr key={r.toolKey} className={r.granted ? 'wft-row wft-row--granted' : 'wft-row'}>
-              <td data-label="Autoriser" className="wft-cell-check">
+              <td data-label={t('Autoriser')} className="wft-cell-check">
                 <input
                   id={`${id}-check`}
                   type="checkbox"
@@ -85,23 +87,25 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
                   onChange={(e) => onToggle(r.toolKey, e.target.checked)}
                 />
                 <label htmlFor={`${id}-check`} className="wft-check-label">
-                  Autoriser<span className="wf-sr-only"> l’outil {r.label}</span>
+                  {t('Autoriser')}
+                  <span className="wf-sr-only"> {t('l’outil {label}', { label: r.label })}</span>
                 </label>
               </td>
-              <th scope="row" data-label="Outil" className="wft-cell-tool">
+              <th scope="row" data-label={t('Outil')} className="wft-cell-tool">
                 <div className="wft-tool-inner">
                 <span className="wft-tool-label">{r.label}</span>
                 <code className="wft-tool-key">{r.toolKey}</code>
                 {r.description ? <span className="wft-tool-desc">{r.description}</span> : null}
                 {usedNames.length > 0 ? (
                   <span id={`${id}-used`} className="wft-used">
-                    {usedByLabel(usedNames)}
+                    {usedByLabel(usedNames, t)}
                   </span>
                 ) : null}
                 {cannotGrant ? (
                   <span id={`${id}-why`} className="wft-note">
-                    Désactivé dans le catalogue : cet outil ne peut pas être autorisé tant qu’un administrateur ne
-                    l’a pas réactivé.
+                    {t(
+                      'Désactivé dans le catalogue : cet outil ne peut pas être autorisé tant qu’un administrateur ne l’a pas réactivé.',
+                    )}
                   </span>
                 ) : null}
                 {availabilityError ? (
@@ -111,31 +115,31 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
                 ) : null}
                 </div>
               </th>
-              <td data-label="Effet">
+              <td data-label={t('Effet')}>
                 <span className={effectClass(r.sideEffect)}>
-                  {effectIcon(r.sideEffect)} {sideEffectLabel(r.sideEffect)}
+                  {effectIcon(r.sideEffect)} {sideEffectLabel(r.sideEffect, t)}
                 </span>
-                <span className="wft-note">{toolRiskNote(r)}</span>
+                <span className="wft-note">{toolRiskNote(r, t)}</span>
               </td>
-              <td data-label="Validation humaine">{r.requiresValidation ? 'Requise' : 'Non requise'}</td>
-              <td data-label="Statut">
+              <td data-label={t('Validation humaine')}>{r.requiresValidation ? t('Requise') : t('Non requise')}</td>
+              <td data-label={t('Statut')}>
                 {r.orphan ? (
                   <span className="wft-status wft-status--off">
-                    <StopOutlined aria-hidden="true" /> Absent du catalogue
+                    <StopOutlined aria-hidden="true" /> {t('Absent du catalogue')}
                   </span>
                 ) : r.isEnabled ? (
                   <span className="wft-status wft-status--on">
-                    <CheckCircleOutlined aria-hidden="true" /> Activé
+                    <CheckCircleOutlined aria-hidden="true" /> {t('Activé')}
                   </span>
                 ) : (
                   <span className="wft-status wft-status--off">
-                    <StopOutlined aria-hidden="true" /> Désactivé
+                    <StopOutlined aria-hidden="true" /> {t('Désactivé')}
                   </span>
                 )}
               </td>
-              <td data-label="Plafond d’appels par instance">
+              <td data-label={t('Plafond d’appels par instance')}>
                 <label htmlFor={`${id}-max`} className="wf-sr-only">
-                  Plafond d’appels par instance pour {r.label} (vide : illimité)
+                  {t('Plafond d’appels par instance pour {label} (vide : illimité)', { label: r.label })}
                 </label>
                 <input
                   id={`${id}-max`}
@@ -143,7 +147,7 @@ export function ToolsList({ rows, usedBy, busy = false, onToggle, onMaxCalls }: 
                   inputMode="numeric"
                   autoComplete="off"
                   className="wft-input"
-                  placeholder="Illimité"
+                  placeholder={t('Illimité')}
                   value={r.maxCallsText}
                   disabled={busy || !r.granted}
                   aria-invalid={maxError ? true : undefined}

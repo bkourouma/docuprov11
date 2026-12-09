@@ -271,3 +271,14 @@ test('mergeIssues : ESCALATION_INVALID local et serveur (messages différents) =
   assert.equal(merged.length, 2);
   assert.equal(merged[0], live[0]);
 });
+
+test('summarizeIssues et explainIssue (traduction en)', async () => {
+  const { createTranslator } = await import('../../i18n/translate');
+  const { t: en, tn: enN } = createTranslator('en');
+  const i = (stepKey?: string): WfDefinitionIssue => ({ code: 'SELF_LOOP', message: 'm', ...(stepKey ? { stepKey } : {}) });
+  assert.equal(summarizeIssues([], en, enN), 'No issues');
+  assert.equal(summarizeIssues([i('a')], en, enN), '1 issue');
+  assert.equal(summarizeIssues([i('a'), i('a'), i('b')], en, enN), '3 issues on 2 steps');
+  assert.equal(summarizeIssues([i('a'), i('a')], en, enN), '2 issues on 1 step');
+  assert.equal(explainIssue(i('a'), undefined, { t: en }).title, 'A step points back to itself');
+});
