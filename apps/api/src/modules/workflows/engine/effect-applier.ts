@@ -1,5 +1,6 @@
 import { WfInboxItemKind, type WfStep } from '@archivage/types';
 import { z } from 'zod';
+import { t } from '../../../i18n';
 import {
   WfEffectApplyError,
   WfEngineError,
@@ -86,7 +87,7 @@ export function selectValidatedActions(
     if (left <= 0) {
       throw new WfEngineError(
         'INVALID_INPUT',
-        `Action « ${a.tool} » non proposée par l'agent (ou en nombre supérieur) : une modification ne peut pas ajouter d'action. Rien n'a été enregistré.`,
+        t("Action « {tool} » non proposée par l'agent (ou en nombre supérieur) : une modification ne peut pas ajouter d'action. Rien n'a été enregistré.", { tool: a.tool }),
         { code: 'action_not_proposed', tool: a.tool },
       );
     }
@@ -98,15 +99,19 @@ export function selectValidatedActions(
 function parseActions(raw: unknown, where: string): WfEffectAction[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) {
-    throw new WfEngineError('INVALID_INPUT', `Actions préparées illisibles dans ${where} : rien n'a été enregistré.`, {
-      code: 'actions_invalid',
-      tool: null,
-    });
+    throw new WfEngineError(
+      'INVALID_INPUT',
+      t("Actions préparées illisibles dans {where} : rien n'a été enregistré.", { where: t(where) }),
+      { code: 'actions_invalid', tool: null },
+    );
   }
   if (raw.length > WF_EFFECT_ACTIONS_MAX) {
     throw new WfEngineError(
       'INVALID_INPUT',
-      `Trop d'actions préparées dans ${where} (au plus ${WF_EFFECT_ACTIONS_MAX}) : rien n'a été enregistré.`,
+      t("Trop d'actions préparées dans {where} (au plus {max}) : rien n'a été enregistré.", {
+        where: t(where),
+        max: WF_EFFECT_ACTIONS_MAX,
+      }),
       { code: 'actions_too_many', tool: null },
     );
   }
@@ -115,7 +120,7 @@ function parseActions(raw: unknown, where: string): WfEffectAction[] {
     if (!parsed.success) {
       throw new WfEngineError(
         'INVALID_INPUT',
-        `Action préparée n°${index + 1} illisible dans ${where} : rien n'a été enregistré.`,
+        t("Action préparée n°{n} illisible dans {where} : rien n'a été enregistré.", { n: index + 1, where: t(where) }),
         { code: 'action_invalid', tool: null },
       );
     }
@@ -133,14 +138,14 @@ export function toEffectEngineError(err: unknown): WfEngineError {
   if (err instanceof WfEffectApplyError) {
     return new WfEngineError('INVALID_INPUT', err.message, { code: err.code, tool: err.tool });
   }
-  return new WfEngineError('INVALID_INPUT', WF_EFFECT_TECHNICAL_MESSAGE, { code: 'effect_failed', tool: null });
+  return new WfEngineError('INVALID_INPUT', t(WF_EFFECT_TECHNICAL_MESSAGE), { code: 'effect_failed', tool: null });
 }
 
 /** Action retenue sans applicateur (port absent ou action ignorée) : refus, jamais d'acceptation silencieuse. */
 export function noApplierError(tool: string): WfEngineError {
   return new WfEngineError(
     'INVALID_INPUT',
-    `Aucun applicateur pour l'action « ${tool} » : elle ne peut pas être appliquée et rien n'a été enregistré. Refuser la proposition ou la modifier sans cette action.`,
+    t("Aucun applicateur pour l'action « {tool} » : elle ne peut pas être appliquée et rien n'a été enregistré. Refuser la proposition ou la modifier sans cette action.", { tool }),
     { code: 'no_applier', tool },
   );
 }

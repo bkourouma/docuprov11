@@ -3,6 +3,7 @@ import { WF_EVAL_ACCURACY_FLOOR, WfEvalRunStatus } from '@archivage/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { evalCasesHash } from '../../workflows/agent-spec-hash';
 import { AgentConfigLoader } from '../agent-config.loader';
+import { t } from '../../../i18n';
 
 // Docu-Flow (lot W2) — éligibilité d'une étape agent à l'autonomie « autonome » À L'INSTANT T, relue en base à
 // chaque exécution (jamais mise en cache). Miroir applicatif du déclencheur SQL `wf_agent_config_autonomy_guard`,
@@ -16,7 +17,7 @@ export interface AutonomyEligibility {
   reason?: string;
 }
 
-const NO = (reason: string): AutonomyEligibility => ({ eligible: false, reason });
+const NO = (reason: string): AutonomyEligibility => ({ eligible: false, reason: t(reason) });
 /** Comparaison de précisions en millièmes entiers (colonnes DECIMAL(4,3)) : pas d'erreur d'arrondi flottant. */
 const milli = (v: unknown): number => Math.round(Number(v) * 1000);
 

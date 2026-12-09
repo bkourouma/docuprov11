@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { t, tFor } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
 import { effectiveMenuKeys } from '../../auth/menu-access';
 import {
@@ -13,7 +14,7 @@ import {
   type RelanceArgs,
 } from '../catalog.contracts';
 import { RELANCE_MESSAGE_PREFIX, countInstanceRelancesToday, countTargetRelancesToday } from '../shared/relance-cap';
-import { parseStrict } from './extra/extra-applier.utils';
+import { localeFor, parseStrict, recipientLocales } from './extra/extra-applier.utils';
 import { IMPUTATION_MENU_KEYS } from './imputable-actors.service';
 import { lockMailInputationRow, lockMailRow } from './row-locks';
 
@@ -49,26 +50,29 @@ export class RelanceApplier implements ActionApplier<RelanceArgs> {
       select: { mailId: true, userId: true, dateTreated: true, deadline: true, createdBy: true },
     });
     if (!inputation || inputation.mailId !== args.mailId) {
-      throw new EffectRefusedError('Relance refusée : imputation introuvable pour ce courrier.', 'inputation_not_found');
+      throw new EffectRefusedError(
+        t('Relance refusée : imputation introuvable pour ce courrier.'),
+        'inputation_not_found',
+      );
     }
     if (inputation.dateTreated !== null) {
-      throw new EffectRefusedError('Relance refusée : imputation déjà traitée.', 'inputation_treated');
+      throw new EffectRefusedError(t('Relance refusée : imputation déjà traitée.'), 'inputation_treated');
     }
     if (inputation.userId !== args.recipientUserGroupId) {
-      throw new EffectRefusedError('Relance refusée : le destinataire n’est pas l’imputé.', 'recipient_mismatch');
+      throw new EffectRefusedError(t('Relance refusée : le destinataire n’est pas l’imputé.'), 'recipient_mismatch');
     }
     await this.assertActiveAccount(ctx, args.recipientUserGroupId, 'l’imputé');
     await this.assertMayRemind(ctx, inputation.createdBy);
 
     if (inputation.deadline === null || inputation.deadline.getTime() >= ctx.now.getTime()) {
-      throw new EffectRefusedError('Relance refusée : imputation pas en retard.', 'not_late');
+      throw new EffectRefusedError(t('Relance refusée : imputation pas en retard.'), 'not_late');
     }
 
     const escalateTo = args.escalateToUserGroupId;
     if (escalateTo !== undefined) {
       if (inputation.createdBy === null || inputation.createdBy !== escalateTo) {
         throw new EffectRefusedError(
-          'Relance refusée : seul l’auteur de l’imputation peut être prévenu en plus.',
+          t('Relance refusée : seul l’auteur de l’imputation peut être prévenu en plus.'),
           'escalation_not_author',
         );
       }
@@ -79,7 +83,7 @@ export class RelanceApplier implements ActionApplier<RelanceArgs> {
     const targetToday = await countTargetRelancesToday(ctx.tx, args.mailId, args.recipientUserGroupId, ctx.now);
     if (targetToday >= RELANCE_MAX_PER_TARGET_PER_DAY) {
       throw new EffectRefusedError(
-        'Relance refusée : plafond quotidien atteint pour cet imputé sur ce courrier.',
+        t('Relance refusée : plafond quotidien atteint pour cet imputé sur ce courrier.'),
         'relance_cap_target',
       );
     }
@@ -87,7 +91,7 @@ export class RelanceApplier implements ActionApplier<RelanceArgs> {
     const instanceToday = await countInstanceRelancesToday(ctx.tx, ctx.instanceId, ctx.now);
     if (instanceToday + batchCount >= RELANCE_MAX_PER_INSTANCE_PER_DAY) {
       throw new EffectRefusedError(
-        'Relance refusée : plafond quotidien de relances atteint pour ce workflow. Tout le lot est annulé.',
+        t('Relance refusée : plafond quotidien de relances atteint pour ce workflow. Tout le lot est annulé.'),
         'relance_cap_instance',
       );
     }
@@ -105,7 +109,8 @@ export class RelanceApplier implements ActionApplier<RelanceArgs> {
       await ctx.tx.notification.create({
         data: {
           recipientUserGroupId: escalateTo,
-          message: `${message} (copie à l’auteur de l’imputation)`,
+          // Le préfixe « Relance : » reste en français (repère du plafond quotidien) ; la mention finale suit la langue du destinataire.
+          message: `${message} ${tFor(localeFor(await recipientLocales(ctx, [escalateTo]), escalateTo), '(copie à l’auteur de l’imputation)')}`,
           targetType: 'mail',
           targetId: args.mailId,
         },
@@ -145,7 +150,9 @@ export class RelanceApplier implements ActionApplier<RelanceArgs> {
       if (isAuthor) continue;
       if (!(await this.hasImputationMenu(ctx, user))) {
         throw new EffectRefusedError(
-          `Relance refusée : le ${role} n’a ni le droit d’imputer ni la qualité d’auteur de l’imputation.`,
+          t('Relance refusée : le {role} n’a ni le droit d’imputer ni la qualité d’auteur de l’imputation.', {
+            role: t(role),
+          }),
           'relance_not_allowed',
         );
       }
@@ -178,7 +185,10 @@ export class RelanceApplier implements ActionApplier<RelanceArgs> {
       select: { user: { select: { isDisabled: true } } },
     });
     if (!row || row.user.isDisabled) {
-      throw new EffectRefusedError(`Relance refusée : le compte de ${who} n’est pas actif.`, 'account_inactive');
+      throw new EffectRefusedError(
+        t('Relance refusée : le compte de {who} n’est pas actif.', { who: t(who) }),
+        'account_inactive',
+      );
     }
   }
 }

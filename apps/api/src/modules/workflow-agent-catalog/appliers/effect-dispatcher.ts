@@ -1,6 +1,8 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { localeOfUserRecord, t, type Locale } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
+import { PrismaService } from '../../prisma/prisma.service';
 import {
   AgentIdentityError,
   WF_AGENT_IDENTITY,
@@ -51,6 +53,7 @@ export class EffectDispatcher implements WfEffectApplierPort {
     private readonly registry: ActionApplierRegistry,
     @Inject(WF_AGENT_IDENTITY) private readonly identity: WfAgentIdentityPort,
     @Inject(ApplierRightsService) private readonly rightsFactory: ApplierRightsFactory,
+    @Optional() @Inject(PrismaService) private readonly prisma?: PrismaService,
   ) {}
 
   async apply(input: WfEffectApplyInput): Promise<WfEffectApplyOutput> {
@@ -73,6 +76,7 @@ export class EffectDispatcher implements WfEffectApplierPort {
       validatorPrincipal: input.validator,
       rights,
       scratch: new Map<string, unknown>(),
+      recipientLocales: (ids) => this.readLocales(ids),
     };
 
     const effects: WfEffectSummary[] = [];
@@ -88,7 +92,7 @@ export class EffectDispatcher implements WfEffectApplierPort {
         } catch (err) {
           if (err instanceof EffectRefusedError) throw err;
           throw new EffectRefusedError(
-            `Arguments invalides pour l'action « ${action.tool} » : aucune action n'a été appliquée.`,
+            t("Arguments invalides pour l'action « {tool} » : aucune action n'a été appliquée.", { tool: action.tool }),
             'invalid_arguments',
           );
         }
@@ -104,7 +108,9 @@ export class EffectDispatcher implements WfEffectApplierPort {
         }
         this.logger.error(`application de « ${action.tool} » en échec (tâche ${input.taskId}) : ${errorName(err)}`);
         throw new WfEffectApplyError(
-          `L'action « ${action.tool} » n'a pas pu être appliquée (erreur technique) : rien n'a été enregistré.`,
+          t("L'action « {tool} » n'a pas pu être appliquée (erreur technique) : rien n'a été enregistré.", {
+            tool: action.tool,
+          }),
           'effect_failed',
           action.tool,
           compensate,
@@ -114,13 +120,32 @@ export class EffectDispatcher implements WfEffectApplierPort {
     return { effects, ...(compensations.length > 0 ? { compensate: combine(compensations) } : {}) };
   }
 
+  /** Langues des destinataires : une lecture groupée HORS transaction (un échec n'invalide pas `tx`). Ne lève jamais. */
+  private async readLocales(userGroupIds: readonly number[]): Promise<ReadonlyMap<number, Locale>> {
+    const out = new Map<number, Locale>();
+    if (!this.prisma || userGroupIds.length === 0) return out;
+    try {
+      const rows = await this.prisma.appUserGroup.findMany({
+        where: { userGroupId: { in: [...userGroupIds] } },
+        select: { userGroupId: true, user: { select: { locale: true } } },
+      });
+      for (const row of rows) out.set(row.userGroupId, localeOfUserRecord(row.user));
+    } catch {
+      // repli français
+    }
+    return out;
+  }
+
   private async resolveLauncher(userGroupId: number): Promise<AuthUser> {
     try {
       return (await this.identity.resolve(userGroupId)).user;
     } catch (err) {
       if (err instanceof AgentIdentityError) {
         const base = LAUNCHER_REFUSAL[err.code] ?? 'Identité du lanceur du workflow refusée';
-        throw new WfEffectApplyError(`${base} : aucune action n'a été appliquée.`, `launcher_${err.code}`);
+        throw new WfEffectApplyError(
+          t("{what} : aucune action n'a été appliquée.", { what: t(base) }),
+          `launcher_${err.code}`,
+        );
       }
       throw err;
     }
@@ -129,7 +154,10 @@ export class EffectDispatcher implements WfEffectApplierPort {
   /** Valideur relu en base (pas le jeton) : acteur existant, cohérent avec le principal, compte actif. */
   private async resolveValidator(tx: Prisma.TransactionClient, principal: WfPrincipal): Promise<AuthUser> {
     const refuse = (code: string, what: string): never => {
-      throw new WfEffectApplyError(`${what} : aucune action n'a été appliquée.`, `validator_${code}`);
+      throw new WfEffectApplyError(
+        t("{what} : aucune action n'a été appliquée.", { what: t(what) }),
+        `validator_${code}`,
+      );
     };
     if (!principal || !Number.isSafeInteger(principal.userGroupId) || principal.userGroupId < 1) {
       return refuse('invalid', 'Identité du valideur invalide');
@@ -169,7 +197,10 @@ function combine(compensations: ReadonlyArray<() => Promise<void>>): (() => Prom
 /** Refus d'une action sans applicateur : jamais ignorée en silence. */
 function noApplier(tool: string, compensate?: () => Promise<void>): WfEffectApplyError {
   return new WfEffectApplyError(
-    `Aucun applicateur pour l'action « ${tool} » : elle ne peut pas être appliquée et rien n'a été enregistré. Refuser la proposition ou la modifier sans cette action.`,
+    t(
+      "Aucun applicateur pour l'action « {tool} » : elle ne peut pas être appliquée et rien n'a été enregistré. Refuser la proposition ou la modifier sans cette action.",
+      { tool },
+    ),
     'no_applier',
     tool,
     compensate,

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { currentLocale, t } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
 import { effectiveMenuKeys } from '../../auth/menu-access';
 import { AgentDataAdapter } from '../../workflow-agents/tools/agent-data.adapter';
@@ -36,7 +37,10 @@ export class JointApplierRights implements ApplierRights {
       const granted = await this.menusOf(user);
       if (!menuKeys.some((k) => granted.includes(k))) {
         throw new EffectRefusedError(
-          `Le ${role} n'a pas le droit ${withDe(what)} (menu requis absent) : aucune action n'a été appliquée.`,
+          t("Le {role} n'a pas le droit {what} (menu requis absent) : aucune action n'a été appliquée.", {
+            role: t(role),
+            what: currentLocale() === 'fr' ? withDe(what) : t(what),
+          }),
           'menu_denied',
         );
       }
@@ -45,12 +49,15 @@ export class JointApplierRights implements ApplierRights {
 
   async requireMailReadable(mailId: number): Promise<void> {
     if (!Number.isSafeInteger(mailId) || mailId < 1) {
-      throw new EffectRefusedError('Identifiant de courrier invalide : aucune action n’a été appliquée.', 'mail_invalid');
+      throw new EffectRefusedError(t('Identifiant de courrier invalide : aucune action n’a été appliquée.'), 'mail_invalid');
     }
     for (const [role, user] of this.parties()) {
       if (!(await this.canRead(user, mailId))) {
         throw new EffectRefusedError(
-          `Le courrier n°${mailId} est introuvable ou n'est pas lisible par le ${role} : aucune action n'a été appliquée.`,
+          t("Le courrier n°{mailId} est introuvable ou n'est pas lisible par le {role} : aucune action n'a été appliquée.", {
+            mailId,
+            role: t(role),
+          }),
           'mail_not_readable',
         );
       }
