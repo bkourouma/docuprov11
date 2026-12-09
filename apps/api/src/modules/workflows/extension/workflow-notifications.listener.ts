@@ -1,4 +1,5 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { type Locale, localeOfUserRecord, tFor } from '../../../i18n';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { WfAssigneeRef, WfEngineEvent } from '../engine/engine.types';
@@ -15,6 +16,12 @@ const INSTANCE_MESSAGES: Record<string, string> = {
   'instance.cancelled': 'Votre workflow a été annulé.',
   'instance.suspended': 'Votre workflow a été suspendu.',
 };
+
+/** Message d'un événement dans la langue du destinataire (clé + variables si le moteur les fournit). */
+function eventMessage(event: WfEngineEvent, locale: Locale): string {
+  if (event.messageKey !== undefined) return tFor(locale, event.messageKey, event.messageVars);
+  return event.message ?? '';
+}
 
 /**
  * Notifie via `NotificationsService` APRÈS commit (appelé par `WorkflowEventsPublisher`) :
@@ -53,19 +60,45 @@ export class WorkflowNotificationsListener implements OnModuleInit {
     if (event.type === 'task.assigned' || event.type === 'task.delegated') {
       if (!event.assignee) return;
       const recipients = await this.expandAssignee(event.assignee);
-      const title = event.title ?? 'Tâche de workflow';
-      const message =
-        event.message ??
-        (event.type === 'task.delegated'
-          ? `Une tâche vous a été déléguée : ${title}.`
-          : `Nouvelle tâche à traiter : ${title}.`);
-      await this.notifyAll(recipients, message, event.taskId);
+      const title = event.title;
+      const render = (locale: Locale): string => {
+        if (event.message !== undefined) return eventMessage(event, locale);
+        const shown = title ?? tFor(locale, 'Tâche de workflow');
+        return tFor(
+          locale,
+          event.type === 'task.delegated' ? 'Une tâche vous a été déléguée : {title}.' : 'Nouvelle tâche à traiter : {title}.',
+          { title: shown },
+        );
+      };
+      await this.notifyAll(recipients, render, event.taskId);
       return;
     }
     const fallback = INSTANCE_MESSAGES[event.type];
     if (fallback && event.startedBy != null) {
-      await this.notifyAll([event.startedBy], event.message ?? fallback, undefined);
+      await this.notifyAll(
+        [event.startedBy],
+        (locale) => (event.message !== undefined ? eventMessage(event, locale) : tFor(locale, fallback)),
+        undefined,
+      );
     }
+  }
+
+  /** Langue de chaque destinataire (`user_group_id` -> `app_user.locale`) ; repli français. */
+  private async localesOf(recipients: readonly number[]): Promise<Map<number, Locale>> {
+    const locales = new Map<number, Locale>();
+    if (recipients.length === 0) return locales;
+    try {
+      const rows = await this.prisma.appUserGroup.findMany({
+        where: { userGroupId: { in: [...recipients] } },
+        select: { userGroupId: true, user: { select: { locale: true } } },
+      });
+      for (const row of Array.isArray(rows) ? rows : []) {
+        locales.set(row.userGroupId, localeOfUserRecord(row.user));
+      }
+    } catch {
+      // Langue inconnue : français.
+    }
+    return locales;
   }
 
   /** Utilisateur => lui-même ; groupe / rôle => `user_group_id` des membres actifs (plafonné). */
@@ -92,14 +125,19 @@ export class WorkflowNotificationsListener implements OnModuleInit {
     return [];
   }
 
-  private async notifyAll(recipients: readonly number[], message: string, taskId: string | undefined): Promise<void> {
+  private async notifyAll(
+    recipients: readonly number[],
+    message: (locale: Locale) => string,
+    taskId: string | undefined,
+  ): Promise<void> {
+    const locales = await this.localesOf(recipients);
     const parsed = taskId !== undefined && /^\d{1,18}$/.test(taskId) ? Number(taskId) : null;
     const targetId = parsed !== null && parsed <= INT32_MAX ? parsed : null;
     const results = await Promise.allSettled(
       recipients.map((recipientUserGroupId) =>
         this.notifications.create({
           recipientUserGroupId,
-          message,
+          message: message(locales.get(recipientUserGroupId) ?? 'fr'),
           targetType: 'workflow_task',
           targetId,
         }),

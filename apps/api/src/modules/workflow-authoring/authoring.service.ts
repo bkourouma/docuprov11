@@ -29,6 +29,7 @@ import {
 import { AiService } from '../ai/ai.service';
 import { AiMaskingRequiredError, AiUnsupportedInputError, type AiRunResult } from '../ai/ai.types';
 import { AiConfigurationError } from '../ai/ai-provider.factory';
+import { t } from '../../i18n';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -172,14 +173,14 @@ export class AuthoringService {
       mode = (await this.ai.getEffectiveConfig()).mode;
     } catch (e) {
       this.logger.warn(`Configuration IA illisible (${errorName(e)}).`);
-      throw new AuthoringFailure('provider_error', new BadGatewayException(AUTHORING_MSG.provider));
+      throw new AuthoringFailure('provider_error', new BadGatewayException(t(AUTHORING_MSG.provider)));
     }
     if (mode === GedAiMode.Desactivee) {
-      throw new AuthoringFailure('ai_disabled', new ConflictException(AUTHORING_MSG.aiDisabled));
+      throw new AuthoringFailure('ai_disabled', new ConflictException(t(AUTHORING_MSG.aiDisabled)));
     }
 
     const tools = await this.loadTools();
-    const allowedTools = new Set(tools.map((t) => t.key));
+    const allowedTools = new Set(tools.map((tool) => tool.key));
 
     // Première génération, puis AU PLUS UNE réparation (nouvel appel complet, nouvelle garde, nouveau jeton).
     const first = await this.attempt(input, tools, allowedTools, userGroupId, stats, undefined);
@@ -204,7 +205,7 @@ export class AuthoringService {
       stats.removed = last?.guard.removed ?? null;
       throw new AuthoringFailure(
         'invalid_output',
-        new UnprocessableEntityException({ message: AUTHORING_MSG.unusable, code: 'AUTHORING_INVALID', issues }),
+        new UnprocessableEntityException({ message: t(AUTHORING_MSG.unusable), code: 'AUTHORING_INVALID', issues }),
       );
     }
     stats.removed = best.guard.removed;
@@ -287,28 +288,28 @@ export class AuthoringService {
     } catch (e) {
       if (e instanceof AiMaskingRequiredError) {
         await this.release(reservation); // refus avant tout appel au fournisseur
-        throw new AuthoringFailure('masking_required', new ConflictException(AUTHORING_MSG.masking));
+        throw new AuthoringFailure('masking_required', new ConflictException(t(AUTHORING_MSG.masking)));
       }
       if (e instanceof AiUnsupportedInputError) {
         await this.release(reservation);
-        throw new AuthoringFailure('provider_error', new BadGatewayException(AUTHORING_MSG.provider));
+        throw new AuthoringFailure('provider_error', new BadGatewayException(t(AUTHORING_MSG.provider)));
       }
       if (e instanceof AiConfigurationError) {
         // Configuration IA inexploitable : levée par `createProvider` AVANT tout appel au fournisseur, rien n'est consommé.
         await this.release(reservation);
         this.logger.warn(`Configuration IA inexploitable (${errorName(e)}).`);
-        throw new AuthoringFailure('provider_error', new BadGatewayException(AUTHORING_MSG.provider));
+        throw new AuthoringFailure('provider_error', new BadGatewayException(t(AUTHORING_MSG.provider)));
       }
       // L'appel est parti (ou a pu partir) : le coût est engagé, on solde l'estimation (prudent).
       await this.settle(reservation, estimate, stats);
       if (e instanceof AuthoringOutputError) return null;
       this.logger.warn(`Appel au modèle en échec (${errorName(e)}).`);
-      throw new AuthoringFailure('provider_error', new BadGatewayException(AUTHORING_MSG.provider));
+      throw new AuthoringFailure('provider_error', new BadGatewayException(t(AUTHORING_MSG.provider)));
     }
 
     if (raw.disabled) {
       await this.release(reservation);
-      throw new AuthoringFailure('ai_disabled', new ConflictException(AUTHORING_MSG.aiDisabled));
+      throw new AuthoringFailure('ai_disabled', new ConflictException(t(AUTHORING_MSG.aiDisabled)));
     }
     await this.settle(reservation, this.actualUsage(raw) ?? estimate, stats);
 
@@ -331,17 +332,17 @@ export class AuthoringService {
   async explain(definitionId: number, actor: AuthUser): Promise<WfAuthoringExplanation> {
     this.actorId(actor);
     const def = await this.prisma.wfDefinition.findUnique({ where: { wfDefinitionId: definitionId } });
-    if (!def) throw new NotFoundException(AUTHORING_MSG.notFound);
+    if (!def) throw new NotFoundException(t(AUTHORING_MSG.notFound));
     const versions = await this.prisma.wfDefinitionVersion.findMany({
       where: { definitionId },
       orderBy: { versionNumber: 'desc' },
     });
     const version = versions.find((v) => v.status === WfDefinitionVersionStatus.Draft) ?? versions[0];
-    if (!version) throw new NotFoundException(AUTHORING_MSG.notFound);
+    if (!version) throw new NotFoundException(t(AUTHORING_MSG.notFound));
     const parsed = wfGraphSchema.safeParse(version.graph);
     if (!parsed.success) {
       throw new UnprocessableEntityException({
-        message: 'Le graphe de ce workflow est invalide : il ne peut pas être expliqué.',
+        message: t('Le graphe de ce workflow est invalide : il ne peut pas être expliqué.'),
         code: 'AUTHORING_INVALID',
       });
     }
@@ -373,7 +374,7 @@ export class AuthoringService {
     c.output.assumptions.slice(0, AUTHORING_MAX_ASSUMPTIONS).forEach(add);
     c.guard.notes.forEach(add);
     extractFigures(description).forEach(add);
-    add(AUTHORING_MSG.reviewLine);
+    add(t(AUTHORING_MSG.reviewLine));
     return out;
   }
 
@@ -424,7 +425,7 @@ export class AuthoringService {
         throw e;
       }
     }
-    throw new AuthoringFailure('name_taken', new ConflictException(AUTHORING_MSG.nameTaken));
+    throw new AuthoringFailure('name_taken', new ConflictException(t(AUTHORING_MSG.nameTaken)));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -435,15 +436,15 @@ export class AuthoringService {
     if (e instanceof AgentBlockedError) {
       switch (e.reason) {
         case 'ai_disabled':
-          return new AuthoringFailure('ai_disabled', new ConflictException(AUTHORING_MSG.aiDisabled));
+          return new AuthoringFailure('ai_disabled', new ConflictException(t(AUTHORING_MSG.aiDisabled)));
         case 'emergency_stop_global':
         case 'emergency_stop_workflow':
-          return new AuthoringFailure(`blocked:${e.reason}`, new ConflictException(AUTHORING_MSG.emergencyStop));
+          return new AuthoringFailure(`blocked:${e.reason}`, new ConflictException(t(AUTHORING_MSG.emergencyStop)));
         case 'budget_exceeded_global':
         case 'budget_exceeded_workflow':
           return new AuthoringFailure(
             `blocked:${e.reason}`,
-            new HttpException(AUTHORING_MSG.budgetExceeded, HttpStatus.TOO_MANY_REQUESTS),
+            new HttpException(t(AUTHORING_MSG.budgetExceeded), HttpStatus.TOO_MANY_REQUESTS),
           );
         default:
           break;
@@ -454,7 +455,7 @@ export class AuthoringService {
     // Toute erreur non typée est traitée comme un budget illisible : échec fermé.
     return new AuthoringFailure(
       'blocked:budget_unavailable',
-      new ServiceUnavailableException(AUTHORING_MSG.budgetUnavailable),
+      new ServiceUnavailableException(t(AUTHORING_MSG.budgetUnavailable)),
     );
   }
 
@@ -525,7 +526,7 @@ export class AuthoringService {
 
   private actorId(actor: AuthUser): number {
     if (actor.isScanAgent || actor.userGroupId === null || actor.userGroupId === undefined) {
-      throw new ForbiddenException(AUTHORING_MSG.forbidden);
+      throw new ForbiddenException(t(AUTHORING_MSG.forbidden));
     }
     return actor.userGroupId;
   }

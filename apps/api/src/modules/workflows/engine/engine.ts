@@ -56,6 +56,7 @@ import {
   selectValidatedActions,
   toEffectEngineError,
 } from './effect-applier';
+import { interpolate, t } from '../../../i18n';
 import {
   WF_AUTO_CHAIN_LIMIT,
   WF_COMMENT_MAX,
@@ -234,16 +235,19 @@ export class WorkflowEngine implements WorkflowEngineApi {
     const startedBy = requirePositiveInt(input.startedBy, 'lanceur');
     const contextInput = input.context ?? {};
     if (!isPlainObject(contextInput)) {
-      throw new WfEngineError('INVALID_INPUT', "Les données d'entrée doivent être un objet.");
+      throw new WfEngineError('INVALID_INPUT', t("Les données d'entrée doivent être un objet."));
     }
     if (jsonByteLength(contextInput) > WF_CONTEXT_INPUT_MAX_BYTES) {
-      throw new WfEngineError('INVALID_INPUT', `Les données d'entrée dépassent ${WF_CONTEXT_INPUT_MAX_BYTES} octets.`);
+      throw new WfEngineError(
+        'INVALID_INPUT',
+        t("Les données d'entrée dépassent {max} octets.", { max: WF_CONTEXT_INPUT_MAX_BYTES }),
+      );
     }
     const subject = parseSubject(input.subjectType, input.subjectId);
     const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
     const triggerId = input.triggerId == null ? null : requirePositiveInt(input.triggerId, 'déclencheur');
     if (input.dueAt != null && (!(input.dueAt instanceof Date) || Number.isNaN(input.dueAt.getTime()))) {
-      throw new WfEngineError('INVALID_INPUT', "L'échéance de l'instance est invalide.");
+      throw new WfEngineError('INVALID_INPUT', t("L'échéance de l'instance est invalide."));
     }
 
     if (idempotencyKey !== null) {
@@ -269,7 +273,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
         if (!definition || !version) {
           throw new WfEngineError(
             'DEFINITION_NOT_PUBLISHED',
-            "Ce workflow n'a pas de version publiée (ou il est archivé) : lancement impossible.",
+            t("Ce workflow n'a pas de version publiée (ou il est archivé) : lancement impossible."),
           );
         }
         const graph = this.parseGraph(version.wfDefinitionVersionId, version.graph);
@@ -308,7 +312,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
           instanceId: row.wfInstanceId.toString(),
           startedBy,
           title: definition.name,
-          message: `Le workflow « ${definition.name} » a démarré.`,
+          ...eventText('Le workflow « {name} » a démarré.', { name: definition.name }),
         });
         await this.enterStep(r, graph.start);
         r.row = await this.finalize(r);
@@ -333,7 +337,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
   /** Rejeu d'une clé : même lanceur => l'instance existante, sans aucune écriture ; sinon refus muet. */
   private idempotentReplay(existing: WfInstance, startedBy: number): WfStartInstanceResult {
     if (existing.startedBy !== startedBy) {
-      throw new WfEngineError('IDEMPOTENCY_CONFLICT', "Cette clé d'idempotence est déjà utilisée.");
+      throw new WfEngineError('IDEMPOTENCY_CONFLICT', t("Cette clé d'idempotence est déjà utilisée."));
     }
     return { instance: toInstanceDto(existing), closedTasks: [], openedTasks: [], events: [], created: false };
   }
@@ -495,14 +499,20 @@ export class WorkflowEngine implements WorkflowEngineApi {
       if (!validation.ok) {
         throw new WfEngineError(
           'INVALID_INPUT',
-          `Résultat refusé pour l'étape « ${scope.step.name} » : ${validation.issues.join(' ; ')}.`,
+          t("Résultat refusé pour l'étape « {step} » : {issues}.", {
+            step: scope.step.name,
+            issues: validation.issues.join(' ; '),
+          }),
           { issues: validation.issues },
         );
       }
       if (scope.step.type === 'affectation') {
         const target = assignmentFromResult(validation.value);
         if (target?.userGroupId != null && this.directory && !(await this.directory.isUserGroupActive(target.userGroupId))) {
-          throw new WfEngineError('INVALID_INPUT', "La personne désignée est introuvable ou son compte est désactivé.");
+          throw new WfEngineError(
+            'INVALID_INPUT',
+            t('La personne désignée est introuvable ou son compte est désactivé.'),
+          );
         }
       }
       await this.closeTaskAndAdvance(run, scope, {
@@ -534,13 +544,16 @@ export class WorkflowEngine implements WorkflowEngineApi {
   }): Promise<WfTransitionResult> {
     return this.taskTransition(input.taskId, input.principal, undefined, async (run, scope) => {
       const to = input.toUserGroupId;
-      if (!isPositiveInt(to)) throw new WfEngineError('INVALID_INPUT', 'Destinataire de la délégation invalide.');
+      if (!isPositiveInt(to)) throw new WfEngineError('INVALID_INPUT', t('Destinataire de la délégation invalide.'));
       const { task } = scope;
       if (task.assigneeUserGroupId === to) {
-        throw new WfEngineError('INVALID_INPUT', 'La tâche est déjà affectée à cette personne.');
+        throw new WfEngineError('INVALID_INPUT', t('La tâche est déjà affectée à cette personne.'));
       }
       if (this.directory && !(await this.directory.isUserGroupActive(to))) {
-        throw new WfEngineError('INVALID_INPUT', 'Le destinataire de la délégation est introuvable ou son compte est désactivé.');
+        throw new WfEngineError(
+          'INVALID_INPUT',
+          t('Le destinataire de la délégation est introuvable ou son compte est désactivé.'),
+        );
       }
       const comment = typeof input.comment === 'string' && input.comment.trim() ? truncateText(input.comment.trim(), WF_COMMENT_MAX) : null;
       await run.tx.wfTask.update({
@@ -582,7 +595,10 @@ export class WorkflowEngine implements WorkflowEngineApi {
         assignee: { userGroupId: to },
         startedBy: run.row.startedBy,
         title: task.title,
-        message: `Une tâche vous a été déléguée : « ${task.title} » (workflow « ${run.definitionName} »).`,
+        ...eventText('Une tâche vous a été déléguée : « {title} » (workflow « {name} »).', {
+          title: task.title,
+          name: run.definitionName,
+        }),
       });
     });
   }
@@ -600,10 +616,10 @@ export class WorkflowEngine implements WorkflowEngineApi {
     assertPrincipal(principal);
     const taskId = parseId(taskIdRaw, 'Tâche');
     if (expectedRowVersion !== undefined && !(Number.isInteger(expectedRowVersion) && expectedRowVersion >= 0)) {
-      throw new WfEngineError('INVALID_INPUT', 'Version attendue invalide.');
+      throw new WfEngineError('INVALID_INPUT', t('Version attendue invalide.'));
     }
     const ref = await this.prisma.wfTask.findUnique({ where: { wfTaskId: taskId }, select: { instanceId: true } });
-    if (!ref) throw new WfEngineError('NOT_FOUND', 'Tâche introuvable.');
+    if (!ref) throw new WfEngineError('NOT_FOUND', t('Tâche introuvable.'));
 
     // (Ajout W6) Effets non transactionnels appliqués puis transaction en échec : compensations, jamais bloquantes.
     const compensations: Array<() => Promise<void>> = [];
@@ -611,29 +627,34 @@ export class WorkflowEngine implements WorkflowEngineApi {
       const r = await this.lockRun(tx, ref.instanceId);
       r.compensations = compensations;
       const task = await tx.wfTask.findUnique({ where: { wfTaskId: taskId } });
-      if (!task) throw new WfEngineError('NOT_FOUND', 'Tâche introuvable.');
+      if (!task) throw new WfEngineError('NOT_FOUND', t('Tâche introuvable.'));
       if (!isTaskAssignee(principal, task)) {
-        throw new WfEngineError('FORBIDDEN', "Vous n'êtes pas le bénéficiaire de cette tâche.");
+        throw new WfEngineError('FORBIDDEN', t("Vous n'êtes pas le bénéficiaire de cette tâche."));
       }
       this.assertActive(r);
       if (expectedRowVersion !== undefined && expectedRowVersion !== r.lockedRowVersion) {
-        throw new WfEngineError('CONFLICT', "L'instance a été modifiée entre-temps : recharger puis réessayer.");
+        throw new WfEngineError('CONFLICT', t("L'instance a été modifiée entre-temps : recharger puis réessayer."));
       }
       if (task.status === WfTaskStatus.Done) {
-        throw new WfEngineError('CONFLICT', 'Cette tâche a déjà été traitée.');
+        throw new WfEngineError('CONFLICT', t('Cette tâche a déjà été traitée.'));
       }
       if (!OPEN_TASK.includes(task.status)) {
-        throw new WfEngineError('INVALID_STATE', "Cette tâche n'est plus ouverte.");
+        throw new WfEngineError('INVALID_STATE', t("Cette tâche n'est plus ouverte."));
       }
       const step = findStep(r.graph.steps, task.stepKey);
-      if (!step) throw new WfEngineError('INVALID_STATE', "L'étape de cette tâche n'existe pas dans la version du workflow.");
+      if (!step) {
+        throw new WfEngineError(
+          'INVALID_STATE',
+          t("L'étape de cette tâche n'existe pas dans la version du workflow."),
+        );
+      }
       const items = await tx.wfInboxItem.findMany({
         where: { taskId, status: { in: [...OPEN_INBOX] } },
         orderBy: { wfInboxItemId: 'asc' },
       });
       const claimedBy = items.find((i) => i.claimedBy !== null)?.claimedBy ?? null;
       if (claimedBy !== null && claimedBy !== principal.userGroupId) {
-        throw new WfEngineError('CONFLICT', 'Cette tâche est déjà prise en charge par une autre personne.');
+        throw new WfEngineError('CONFLICT', t('Cette tâche est déjà prise en charge par une autre personne.'));
       }
       await body(r, { task, step, items, claimedBy });
       if (r.dirty) r.row = await this.finalize(r);
@@ -655,13 +676,13 @@ export class WorkflowEngine implements WorkflowEngineApi {
     const reason = cleanReason(input.reason);
     return this.instanceTransition(input.instanceId, async (run) => {
       if (isTerminal(run.status)) {
-        throw new WfEngineError('INVALID_STATE', "L'instance est déjà terminée, échouée ou annulée.");
+        throw new WfEngineError('INVALID_STATE', t("L'instance est déjà terminée, échouée ou annulée."));
       }
       await this.closeOpenWork(run, actor, 'annulation');
       run.status = WfInstanceStatus.Cancelled;
       run.finishedAt = run.now;
       await this.log(run, { type: 'instance.cancelled', actor, decision: { reason } });
-      run.events.push(this.instanceEvent(run, 'instance.cancelled', `Le workflow « ${run.definitionName} » a été annulé.`));
+      run.events.push(this.instanceEvent(run, 'instance.cancelled', 'Le workflow « {name} » a été annulé.'));
     });
   }
 
@@ -670,7 +691,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
     const reason = cleanReason(input.reason) ?? 'Suspension manuelle.';
     return this.instanceTransition(input.instanceId, async (run) => {
       if (!ACTIVE_INSTANCE.includes(run.status)) {
-        throw new WfEngineError('INVALID_STATE', 'Seule une instance en cours ou en attente peut être suspendue.');
+        throw new WfEngineError('INVALID_STATE', t('Seule une instance en cours ou en attente peut être suspendue.'));
       }
       await this.suspendRun(run, actor, reason);
     });
@@ -680,7 +701,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
     const actor = assertActor(input.actor);
     return this.instanceTransition(input.instanceId, async (run) => {
       if (run.status !== WfInstanceStatus.Suspended) {
-        throw new WfEngineError('INVALID_STATE', "Seule une instance suspendue peut être reprise.");
+        throw new WfEngineError('INVALID_STATE', t('Seule une instance suspendue peut être reprise.'));
       }
       const { tx, instanceId } = run;
       const suspended = await tx.wfEventLog.findFirst({
@@ -705,7 +726,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
         orderBy: { wfTaskId: 'asc' },
       });
       await this.log(run, { type: 'instance.resumed', actor, decision: { pausedSeconds, openTasks: open.length } });
-      run.events.push(this.instanceEvent(run, 'instance.resumed', `Le workflow « ${run.definitionName} » a repris.`));
+      run.events.push(this.instanceEvent(run, 'instance.resumed', 'Le workflow « {name} » a repris.'));
       run.status = WfInstanceStatus.Running;
       if (open.length > 0) {
         const openItems = await tx.wfInboxItem.count({ where: { instanceId, status: { in: [...OPEN_INBOX] } } });
@@ -1009,7 +1030,10 @@ export class WorkflowEngine implements WorkflowEngineApi {
       assignee: assigneeRefOf(task),
       startedBy: run.row.startedBy,
       title: item.title,
-      message: `Une proposition attend votre validation : « ${task.title} » (workflow « ${run.definitionName} »).`,
+      ...eventText('Une proposition attend votre validation : « {title} » (workflow « {name} »).', {
+        title: task.title,
+        name: run.definitionName,
+      }),
     });
   }
 
@@ -1144,9 +1168,12 @@ export class WorkflowEngine implements WorkflowEngineApi {
       stepKey: step.key,
       startedBy: run.row.startedBy,
       title: task.title,
-      message: rejected
-        ? `L'étape « ${step.name} » a été refusée (workflow « ${run.definitionName} »).`
-        : `L'étape « ${step.name} » est terminée (workflow « ${run.definitionName} »).`,
+      ...eventText(
+        rejected
+          ? "L'étape « {step} » a été refusée (workflow « {name} »)."
+          : "L'étape « {step} » est terminée (workflow « {name} »).",
+        { step: step.name, name: run.definitionName },
+      ),
     });
 
     if (choice.kind === 'terminal') {
@@ -1496,7 +1523,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
     run.finishedAt = run.now;
     run.errorMessage = null;
     await this.log(run, { type: 'instance.completed', actor: SYSTEM });
-    run.events.push(this.instanceEvent(run, 'instance.completed', `Le workflow « ${run.definitionName} » est terminé.`));
+    run.events.push(this.instanceEvent(run, 'instance.completed', 'Le workflow « {name} » est terminé.'));
   }
 
   private async failInstance(run: Run, message: string): Promise<void> {
@@ -1506,7 +1533,9 @@ export class WorkflowEngine implements WorkflowEngineApi {
     run.errorMessage = truncateText(message, ERROR_MESSAGE_MAX);
     await this.log(run, { type: 'instance.failed', actor: SYSTEM, decision: { reason: run.errorMessage } });
     run.events.push(
-      this.instanceEvent(run, 'instance.failed', `Le workflow « ${run.definitionName} » a échoué : ${run.errorMessage}`),
+      this.instanceEvent(run, 'instance.failed', 'Le workflow « {name} » a échoué : {error}', {
+        error: run.errorMessage ?? '',
+      }),
     );
   }
 
@@ -1516,7 +1545,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
     run.status = WfInstanceStatus.Suspended;
     await this.log(run, { type: 'instance.suspended', actor, decision: { reason, previousStatus: previous } });
     run.events.push(
-      this.instanceEvent(run, 'instance.suspended', `Le workflow « ${run.definitionName} » est suspendu : ${reason}`),
+      this.instanceEvent(run, 'instance.suspended', 'Le workflow « {name} » est suspendu : {reason}', { reason }),
     );
   }
 
@@ -1565,7 +1594,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
   private async lockRun(tx: Tx, instanceId: bigint): Promise<Run> {
     const locked = await tx.$queryRaw<Array<{ row_version: number }>>`
       SELECT "row_version" FROM "wf_instance" WHERE "wf_instance_id" = ${instanceId} FOR UPDATE`;
-    if (locked.length === 0) throw new WfEngineError('NOT_FOUND', 'Instance de workflow introuvable.');
+    if (locked.length === 0) throw new WfEngineError('NOT_FOUND', t('Instance de workflow introuvable.'));
     const row = await tx.wfInstance.findUniqueOrThrow({ where: { wfInstanceId: instanceId } });
     const version = await tx.wfDefinitionVersion.findUniqueOrThrow({
       where: { wfDefinitionVersionId: row.definitionVersionId },
@@ -1611,17 +1640,20 @@ export class WorkflowEngine implements WorkflowEngineApi {
       },
     });
     if (res.count !== 1) {
-      throw new WfEngineError('CONFLICT', "L'instance a été modifiée entre-temps : recharger puis réessayer.");
+      throw new WfEngineError('CONFLICT', t("L'instance a été modifiée entre-temps : recharger puis réessayer."));
     }
     return run.tx.wfInstance.findUniqueOrThrow({ where: { wfInstanceId: run.instanceId } });
   }
 
   private assertActive(run: Run): void {
     if (run.status === WfInstanceStatus.Suspended) {
-      throw new WfEngineError('INVALID_STATE', "L'instance est suspendue : aucune action n'est possible avant sa reprise.");
+      throw new WfEngineError(
+        'INVALID_STATE',
+        t("L'instance est suspendue : aucune action n'est possible avant sa reprise."),
+      );
     }
     if (!ACTIVE_INSTANCE.includes(run.status)) {
-      throw new WfEngineError('INVALID_STATE', "L'instance n'est plus active (terminée, échouée ou annulée).");
+      throw new WfEngineError('INVALID_STATE', t("L'instance n'est plus active (terminée, échouée ou annulée)."));
     }
   }
 
@@ -1630,7 +1662,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
       entry.actor.kind === 'user' ? WfActorKind.User : entry.actor.kind === 'agent' ? WfActorKind.Agent : WfActorKind.System;
     const actorUserGroupId = entry.actor.userGroupId ?? null;
     if (actorKind === WfActorKind.User && actorUserGroupId === null) {
-      throw new WfEngineError('INVALID_INPUT', "Un événement d'utilisateur doit nommer l'utilisateur.");
+      throw new WfEngineError('INVALID_INPUT', t("Un événement d'utilisateur doit nommer l'utilisateur."));
     }
     const decision = entry.decision === undefined ? null : boundJson(entry.decision);
     const sources = entry.sources === undefined || entry.sources === null ? null : boundJson(entry.sources);
@@ -1681,7 +1713,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
     if (cached) return cached;
     const parsed = wfGraphSchema.safeParse(raw);
     if (!parsed.success) {
-      throw new WfEngineError('INVALID_STATE', 'Le graphe de la version publiée est illisible.');
+      throw new WfEngineError('INVALID_STATE', t('Le graphe de la version publiée est illisible.'));
     }
     // Une version publiée est immuable (déclencheur SQL) : le cache ne peut pas devenir faux.
     if (this.graphCache.size > 500) this.graphCache.clear();
@@ -1699,17 +1731,22 @@ export class WorkflowEngine implements WorkflowEngineApi {
       assignee: assigneeRefOf(task),
       startedBy: run.row.startedBy,
       title: task.title,
-      message: `Nouvelle tâche : « ${task.title} » (workflow « ${run.definitionName} »).`,
+      ...eventText('Nouvelle tâche : « {title} » (workflow « {name} »).', { title: task.title, name: run.definitionName }),
     };
   }
 
-  private instanceEvent(run: Run, type: WfEngineEvent['type'], message: string): WfEngineEvent {
+  private instanceEvent(
+    run: Run,
+    type: WfEngineEvent['type'],
+    key: string,
+    extra: Record<string, string> = {},
+  ): WfEngineEvent {
     return {
       type,
       instanceId: run.instanceId.toString(),
       startedBy: run.row.startedBy,
       title: run.definitionName,
-      message,
+      ...eventText(key, { name: run.definitionName, ...extra }),
     };
   }
 
@@ -1752,8 +1789,21 @@ function isPositiveInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
-function requirePositiveInt(value: unknown, what: string): number {
-  if (!isPositiveInt(value)) throw new WfEngineError('INVALID_INPUT', `Identifiant de ${what} invalide.`);
+/** Texte d'un événement : français prêt à afficher + clé et variables pour le traduire par destinataire. */
+function eventText(key: string, vars: Record<string, string>): Pick<WfEngineEvent, 'message' | 'messageKey' | 'messageVars'> {
+  return { message: interpolate(key, vars), messageKey: key, messageVars: vars };
+}
+
+function requirePositiveInt(value: unknown, what: 'définition' | 'lanceur' | 'déclencheur'): number {
+  if (!isPositiveInt(value)) {
+    const message =
+      what === 'définition'
+        ? t('Identifiant de définition invalide.')
+        : what === 'lanceur'
+          ? t('Identifiant de lanceur invalide.')
+          : t('Identifiant de déclencheur invalide.');
+    throw new WfEngineError('INVALID_INPUT', message);
+  }
   return value;
 }
 
@@ -1776,19 +1826,19 @@ function assertPrincipal(principal: WfPrincipal): void {
     !Array.isArray(principal.groupIds) ||
     !(principal.roleId === null || isPositiveInt(principal.roleId))
   ) {
-    throw new WfEngineError('FORBIDDEN', 'Identité de l’utilisateur invalide.');
+    throw new WfEngineError('FORBIDDEN', t('Identité de l’utilisateur invalide.'));
   }
 }
 
 function assertActor(actor: WfActorRef): WfActorRef {
   if (!actor || !['system', 'user', 'agent'].includes(actor.kind)) {
-    throw new WfEngineError('INVALID_INPUT', 'Auteur de la transition invalide.');
+    throw new WfEngineError('INVALID_INPUT', t('Auteur de la transition invalide.'));
   }
   if (actor.kind === 'user' && !isPositiveInt(actor.userGroupId)) {
-    throw new WfEngineError('INVALID_INPUT', "Une action d'utilisateur doit nommer l'utilisateur.");
+    throw new WfEngineError('INVALID_INPUT', t("Une action d'utilisateur doit nommer l'utilisateur."));
   }
   if (actor.userGroupId !== undefined && !isPositiveInt(actor.userGroupId)) {
-    throw new WfEngineError('INVALID_INPUT', 'Auteur de la transition invalide.');
+    throw new WfEngineError('INVALID_INPUT', t('Auteur de la transition invalide.'));
   }
   return actor.userGroupId === undefined ? { kind: actor.kind } : { kind: actor.kind, userGroupId: actor.userGroupId };
 }
@@ -1802,28 +1852,28 @@ function parseSubject(type: string | null | undefined, id: string | null | undef
   const hasId = id !== null && id !== undefined && id !== '';
   if (!hasType && !hasId) return null;
   if (!hasType || !hasId) {
-    throw new WfEngineError('INVALID_INPUT', "L'objet lié exige un type ET un identifiant.");
+    throw new WfEngineError('INVALID_INPUT', t("L'objet lié exige un type ET un identifiant."));
   }
   if (typeof type !== 'string' || type.length > WF_SUBJECT_TYPE_MAX_LENGTH || !WF_KEY_PATTERN.test(type)) {
-    throw new WfEngineError('INVALID_INPUT', "Type d'objet lié invalide.");
+    throw new WfEngineError('INVALID_INPUT', t("Type d'objet lié invalide."));
   }
   const parsed = tryParseId(id);
-  if (parsed === null) throw new WfEngineError('INVALID_INPUT', "Identifiant d'objet lié invalide.");
+  if (parsed === null) throw new WfEngineError('INVALID_INPUT', t("Identifiant d'objet lié invalide."));
   return { type, id: parsed };
 }
 
 function parseIdempotencyKey(raw: string | null | undefined): string | null {
   if (raw === null || raw === undefined) return null;
-  if (typeof raw !== 'string') throw new WfEngineError('INVALID_INPUT', "Clé d'idempotence invalide.");
+  if (typeof raw !== 'string') throw new WfEngineError('INVALID_INPUT', t("Clé d'idempotence invalide."));
   const key = raw.trim();
   if (key.length === 0) return null;
-  if (key.length > 200) throw new WfEngineError('INVALID_INPUT', "Clé d'idempotence trop longue (200 caractères au plus).");
+  if (key.length > 200) throw new WfEngineError('INVALID_INPUT', t("Clé d'idempotence trop longue (200 caractères au plus)."));
   return key;
 }
 
 function sanitizeStatuses(statuses: number[], max: number): number[] {
   const valid = statuses.filter((s) => Number.isInteger(s) && s >= 0 && s <= max);
-  if (valid.length !== statuses.length) throw new WfEngineError('INVALID_INPUT', 'Filtre de statut invalide.');
+  if (valid.length !== statuses.length) throw new WfEngineError('INVALID_INPUT', t('Filtre de statut invalide.'));
   return [...new Set(valid)];
 }
 

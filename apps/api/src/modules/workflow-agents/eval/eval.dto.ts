@@ -6,6 +6,7 @@ import {
   evalCaseInputSchema,
   evalExpectedSchema,
 } from './eval-expected';
+import { t } from '../../../i18n';
 
 // Docu-Flow (lot W2) — évaluation des agents : corps d'entrée (zod, champs inconnus refusés).
 // Les réponses sont les DTO de @archivage/types (WfEvalSetDto, WfEvalCaseDto, WfEvalRunDto).
@@ -48,7 +49,7 @@ export type UpdateEvalSetInput = z.infer<typeof updateEvalSetSchema>;
 
 const sizeIssue = (input: unknown, expected: unknown, ctx: z.RefinementCtx): void => {
   if (evalCaseByteSize(input, expected) > EVAL_CASE_MAX_BYTES) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `cas trop volumineux (${EVAL_CASE_MAX_BYTES / 1024} Kio au plus)` });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: t('cas trop volumineux ({size} Kio au plus)', { size: EVAL_CASE_MAX_BYTES / 1024 }) });
   }
 };
 

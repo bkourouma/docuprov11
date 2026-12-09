@@ -8,6 +8,7 @@ import type {
   WfToolGrantDto,
   WfToolGrantsResponse,
 } from './tool-grants.dto';
+import { t } from '../../../i18n';
 
 /**
  * Autorisations d'outils par workflow (liste blanche : sans ligne, l'outil est interdit). Réservé aux
@@ -24,14 +25,14 @@ export class ToolGrantsService {
   async listCatalog(actor: AuthUser): Promise<WfToolCatalogEntryDto[]> {
     this.actorId(actor);
     const rows = await this.prisma.wfTool.findMany({ orderBy: { toolKey: 'asc' } });
-    return rows.map((t) => ({
-      toolKey: t.toolKey,
-      label: t.label,
-      description: t.description ?? null,
-      sideEffect: t.sideEffect,
-      requiresValidation: t.requiresValidation,
-      inputSchema: t.inputSchema ?? null,
-      isEnabled: t.isEnabled,
+    return rows.map((tool) => ({
+      toolKey: tool.toolKey,
+      label: t(tool.label),
+      description: tool.description === null ? null : t(tool.description),
+      sideEffect: tool.sideEffect,
+      requiresValidation: tool.requiresValidation,
+      inputSchema: tool.inputSchema ?? null,
+      isEnabled: tool.isEnabled,
     }));
   }
 
@@ -52,10 +53,10 @@ export class ToolGrantsService {
 
     const keys = input.grants.map((g) => g.toolKey);
     const tools = keys.length ? await this.prisma.wfTool.findMany({ where: { toolKey: { in: keys } } }) : [];
-    const byKey = new Map(tools.map((t) => [t.toolKey, t]));
+    const byKey = new Map(tools.map((row) => [row.toolKey, row]));
     const invalid = keys.filter((k) => byKey.get(k)?.isEnabled !== true);
     if (invalid.length > 0) {
-      throw new UnprocessableEntityException(`Outil inconnu ou désactivé : ${invalid.join(', ')}.`);
+      throw new UnprocessableEntityException(t('Outil inconnu ou désactivé : {outils}.', { outils: invalid.join(', ') }));
     }
 
     const before = await this.readGrants(definitionId);
@@ -91,7 +92,10 @@ export class ToolGrantsService {
         });
         for (const u of used) {
           warnings.push(
-            `L'outil « ${u.tool.toolKey} » est retiré des autorisations mais reste utilisé par l'étape « ${u.agentConfig.stepKey} » du brouillon.`,
+            t("L'outil « {outil} » est retiré des autorisations mais reste utilisé par l'étape « {etape} » du brouillon.", {
+              outil: u.tool.toolKey,
+              etape: u.agentConfig.stepKey,
+            }),
           );
         }
         await tx.wfToolGrant.deleteMany({ where: { definitionId, toolId: { in: removedIds } } });

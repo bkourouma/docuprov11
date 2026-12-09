@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tFor, type Locale } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
 import { EffectRefusedError, type ApplierContext } from '../catalog.contracts';
 import { RELANCE_MESSAGE_PREFIX } from '../shared/relance-cap';
@@ -261,5 +262,34 @@ describe('RelanceApplier', () => {
     } catch (e) {
       expect((e as Error).message).not.toContain('CONTENU-SENSIBLE');
     }
+  });
+});
+
+describe('RelanceApplier : langue du destinataire de la copie (i18n)', () => {
+  const COPY = '(copie à l’auteur de l’imputation)';
+  const run = async (reader: ApplierContext['recipientLocales']) => {
+    const { applier, ctx, tx } = setup();
+    (ctx as { recipientLocales?: ApplierContext['recipientLocales'] }).recipientLocales = reader;
+    await applier.apply(ctx, applier.parse({ ...validArgs, escalateToUserGroupId: 11 }));
+    return tx.created.map((n) => n.message);
+  };
+
+  it.each<Locale>(['en', 'ar'])('mention de copie en %s, préfixe de relance inchangé', async (locale) => {
+    const reader = jest.fn(async () => new Map<number, Locale>([[11, locale]]));
+    const [first, second] = await run(reader);
+    expect(reader).toHaveBeenCalledWith([11]);
+    expect(first).toBe(`${RELANCE_MESSAGE_PREFIX}Merci de traiter ce courrier.`);
+    expect(second).toBe(`${first} ${tFor(locale, COPY)}`);
+    expect(second).not.toContain('copie à');
+    if (locale === 'ar') expect(second).toMatch(/[؀-ۿ]/);
+  });
+
+  it('lecture en échec ou absente : repli français, aucune erreur', async () => {
+    const expected = [
+      `${RELANCE_MESSAGE_PREFIX}Merci de traiter ce courrier.`,
+      `${RELANCE_MESSAGE_PREFIX}Merci de traiter ce courrier. ${COPY}`,
+    ];
+    expect(await run(jest.fn(async () => { throw new Error('db'); }))).toEqual(expected);
+    expect(await run(undefined)).toEqual(expected);
   });
 });
