@@ -3,6 +3,12 @@
  * Aucune dépendance à React : testée dans `permissions-matrix.test.ts`.
  */
 
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction, TnFunction } from '../../i18n/types';
+
+/** Traducteur par défaut : français (les littéraux sont les clés du dictionnaire). */
+const frTranslator = createTranslator('fr');
+
 /** État des cases d’une section : tout accordé, une partie, ou rien. */
 export type SectionState = 'all' | 'partial' | 'none';
 
@@ -56,18 +62,32 @@ export function countGranted(
 }
 
 /** « 3 menus accordés sur 12 » (accord au singulier pour 0 et 1). */
-export function grantedSummary(granted: number, total: number): string {
-  return `${granted} ${granted > 1 ? 'menus accordés' : 'menu accordé'} sur ${total}`;
+export function grantedSummary(
+  granted: number,
+  total: number,
+  tn: TnFunction = frTranslator.tn,
+  t: TFunction = frTranslator.t,
+): string {
+  return t('{granted} sur {total}', {
+    granted: tn(granted, '{count} menu accordé', '{count} menus accordés'),
+    total,
+  });
 }
 
 /** Libellé du bouton de section : il propose l’inverse de ce qui est entièrement acquis. */
-export function sectionToggleLabel(state: SectionState): 'Tout cocher' | 'Tout décocher' {
-  return state === 'all' ? 'Tout décocher' : 'Tout cocher';
+export function sectionToggleLabel(
+  state: SectionState,
+  t: TFunction = frTranslator.t,
+): string {
+  return state === 'all' ? t('Tout décocher') : t('Tout cocher');
 }
 
 /** Compteur de section en toutes lettres (ne repose pas sur la couleur). */
-export function sectionStatusText({ granted, total, state }: SectionSelection): string {
-  if (state === 'all') return total > 1 ? `Tous accordés (${total})` : 'Accordé';
-  if (state === 'none') return `Aucun accordé sur ${total}`;
-  return `${granted} sur ${total} accordés`;
+export function sectionStatusText(
+  { granted, total, state }: SectionSelection,
+  t: TFunction = frTranslator.t,
+): string {
+  if (state === 'all') return total > 1 ? t('Tous accordés ({total})', { total }) : t('Accordé');
+  if (state === 'none') return t('Aucun accordé sur {total}', { total });
+  return t('{granted} sur {total} accordés', { granted, total });
 }

@@ -6,6 +6,7 @@ import type { TableColumnsType } from 'antd';
 import { apiJson } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { isForbidden } from '../../components/archives/forbidden';
 
@@ -13,6 +14,7 @@ import { isForbidden } from '../../components/archives/forbidden';
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
  * une DÉSACTIVATION (`isActive = false`). Le paramétrage et la règle de cycle de vie du type
  * restent en base — ils cessent simplement de s'appliquer, faute de type à proposer.
+ * Clé du dictionnaire (traduite à l'affichage, jamais au niveau du module).
  */
 const EFFET_DESACTIVATION =
   'Le type disparaît des listes de choix : son paramétrage (dossier, plan, confidentialité) et sa règle de cycle de vie ne s’appliqueront plus. Les documents déjà typés gardent leur libellé.';
@@ -23,6 +25,7 @@ interface DocType {
 }
 
 export default function DocumentTypesPage() {
+  const { t, tn } = useT();
   const { message } = App.useApp();
   const [rows, setRows] = useState<DocType[]>([]);
   const [label, setLabel] = useState('');
@@ -43,11 +46,11 @@ export default function DocumentTypesPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      message.error(e instanceof Error ? e.message : t('Erreur de chargement'));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, t]);
 
   useEffect(() => {
     void load();
@@ -68,10 +71,10 @@ export default function DocumentTypesPage() {
       setLabel('');
       await load();
       if (created?.documentTypeId) flash(created.documentTypeId);
-      message.success('Type de document créé');
+      message.success(t('Type de document créé'));
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      message.error(e instanceof Error ? e.message : t('Création impossible'));
     } finally {
       setBusy(false);
     }
@@ -84,9 +87,9 @@ export default function DocumentTypesPage() {
         body: JSON.stringify({ label: next }),
       });
       await load();
-      message.success('Modifié');
+      message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      message.error(e instanceof Error ? e.message : t('Modification impossible'));
       await load();
     }
   };
@@ -96,15 +99,15 @@ export default function DocumentTypesPage() {
     try {
       await apiJson(`/referentials/document-types/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Type de document désactivé');
+      message.success(t('Type de document désactivé'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      message.error(e instanceof Error ? e.message : t('Désactivation impossible'));
     }
   };
 
   const columns: TableColumnsType<DocType> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -118,18 +121,18 @@ export default function DocumentTypesPage() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Désactiver ce type de document ?"
-          description={EFFET_DESACTIVATION}
-          okText="Désactiver"
+          title={t('Désactiver ce type de document ?')}
+          description={t(EFFET_DESACTIVATION)}
+          okText={t('Désactiver')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void remove(r.documentTypeId)}
         >
           <Button
             type="text"
             size="small"
             className="da-ref-remove"
-            aria-label="Désactiver ce type de document"
+            aria-label={t('Désactiver ce type de document')}
             icon={<icons.disable size={16} />}
           />
         </Popconfirm>
@@ -144,12 +147,12 @@ export default function DocumentTypesPage() {
       loading={loading && rows.length === 0}
       onRetry={load}
       icon="documentType"
-      title="Types de document"
+      title={t('Types de document')}
       exportPath="/referentials/document-types/export"
       exportFilename="types-document"
       // Titre de carte distinct du titre de page : les répéter à l'identique ne renseignait rien.
-      tableTitle="Types enregistrés"
-      formTitle="Nouveau type de document"
+      tableTitle={t('Types enregistrés')}
+      formTitle={t('Nouveau type de document')}
       table={
         <>
           <Table<DocType>
@@ -163,19 +166,19 @@ export default function DocumentTypesPage() {
               pageSize: 10,
               showSizeChanger: true,
               pageSizeOptions: ['10', '20', '50', '100'],
-              showTotal: (total) => `${total} élément(s)`,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
             }}
           />
         </>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label="Libellé" required>
+          <NewItemField label={t('Libellé')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
-              placeholder="Ex. Facture"
+              placeholder={t('Ex. Facture')}
             />
           </NewItemField>
           <Button
@@ -185,7 +188,7 @@ export default function DocumentTypesPage() {
             disabled={!label.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

@@ -6,6 +6,7 @@ import type { TableColumnsType } from 'antd';
 import { apiJson } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText, type TreeOption } from '../../components/editable';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { isForbidden } from '../../components/archives/forbidden';
 
@@ -13,6 +14,7 @@ import { isForbidden } from '../../components/archives/forbidden';
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
  * une DÉSACTIVATION en cascade côté serveur (la branche entière passe à `isActive = false`), jamais
  * un effacement des documents qui y sont rangés.
+ * Clé du dictionnaire (traduite à l'affichage, jamais au niveau du module).
  */
 const EFFET_SUPPRESSION =
   'Les sous-dossiers partent avec lui. Les documents déjà rangés restent lisibles, mais le dossier ne sera plus proposé au classement.';
@@ -59,6 +61,7 @@ function toTreeOptions<T extends { children?: T[]; label: string }>(
 }
 
 export default function DossiersPage() {
+  const { t, tn } = useT();
   const { message } = App.useApp();
   const [rows, setRows] = useState<Dossier[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<number[]>([]);
@@ -83,11 +86,11 @@ export default function DossiersPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      message.error(e instanceof Error ? e.message : t('Erreur de chargement'));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, t]);
 
   useEffect(() => {
     void load();
@@ -117,10 +120,10 @@ export default function DossiersPage() {
       setParentId(null);
       await load();
       if (created?.dossierId) flash(created.dossierId);
-      message.success('Dossier créé');
+      message.success(t('Dossier créé'));
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      message.error(e instanceof Error ? e.message : t('Création impossible'));
     } finally {
       setBusy(false);
     }
@@ -133,9 +136,9 @@ export default function DossiersPage() {
         body: JSON.stringify(patch),
       });
       await load();
-      message.success('Modifié');
+      message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      message.error(e instanceof Error ? e.message : t('Modification impossible'));
       await load();
     }
   };
@@ -144,15 +147,15 @@ export default function DossiersPage() {
     try {
       await apiJson(`/referentials/dossiers/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Dossier désactivé');
+      message.success(t('Dossier désactivé'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      message.error(e instanceof Error ? e.message : t('Désactivation impossible'));
     }
   };
 
   const columns: TableColumnsType<DossierNode> = [
     {
-      title: "Nom de l’élément",
+      title: t('Nom de l’élément'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -164,7 +167,7 @@ export default function DossiersPage() {
       ),
     },
     {
-      title: 'Code',
+      title: t('Code'),
       dataIndex: 'code',
       key: 'code',
       width: 200,
@@ -179,18 +182,18 @@ export default function DossiersPage() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Désactiver ce dossier et ses sous-dossiers ?"
-          description={EFFET_SUPPRESSION}
-          okText="Désactiver"
+          title={t('Désactiver ce dossier et ses sous-dossiers ?')}
+          description={t(EFFET_SUPPRESSION)}
+          okText={t('Désactiver')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void remove(r.dossierId)}
         >
           <Button
             type="text"
             className="da-ref-remove"
             size="small"
-            aria-label="Désactiver ce dossier"
+            aria-label={t('Désactiver ce dossier')}
             icon={<icons.disable size={16} />}
           />
         </Popconfirm>
@@ -205,11 +208,11 @@ export default function DossiersPage() {
       accessDenied={denied && rows.length === 0}
       onRetry={load}
       icon="dossier"
-      title="Gestion des dossiers"
+      title={t('Gestion des dossiers')}
       exportPath="/referentials/dossiers/export"
       exportFilename="dossiers"
-      tableTitle="Dossiers"
-      formTitle="Nouveau dossier"
+      tableTitle={t('Dossiers')}
+      formTitle={t('Nouveau dossier')}
       tableSpan={16}
       table={
         <Table<DossierNode>
@@ -234,7 +237,7 @@ export default function DossiersPage() {
             pageSizeOptions: ['10', '20', '50', '100'],
             // La pagination porte sur les RACINES : l'arbre étant déplié, « 10 » peut couvrir
             // beaucoup plus de lignes à l'écran — le compteur le dit plutôt que de le masquer.
-            showTotal: (total) => `${total} racine${total > 1 ? 's' : ''}`,
+            showTotal: (total) => tn(total, '{count} racine', '{count} racines'),
           }}
           expandable={{
             expandedRowKeys: expandedKeys,
@@ -246,23 +249,23 @@ export default function DossiersPage() {
         // Ordre Nom → Code → Parent, identique aux deux autres arbres (plan de classement,
         // géolocalisation) : l'identité de l'élément d'abord, son emplacement ensuite.
         <NewItemForm>
-          <NewItemField label="Nom de l’élément" required>
+          <NewItemField label={t('Nom de l’élément')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && code.trim() && void create(close)}
-              placeholder="Ex. Comptabilité 2026"
+              placeholder={t('Ex. Comptabilité 2026')}
             />
           </NewItemField>
-          <NewItemField label="Code" required>
+          <NewItemField label={t('Code')} required>
             <Input
               value={code}
               onChange={(e) => setCode(e.target.value)}
               onPressEnter={() => label.trim() && code.trim() && void create(close)}
-              placeholder="Ex. CPTA-2026"
+              placeholder={t('Ex. CPTA-2026')}
             />
           </NewItemField>
-          <NewItemField label="Élément parent">
+          <NewItemField label={t('Élément parent')}>
             <TreeSelect
               style={{ width: '100%' }}
               value={parentId ?? undefined}
@@ -272,7 +275,7 @@ export default function DossiersPage() {
               allowClear
               showSearch
               treeNodeFilterProp="title"
-              placeholder="Aucun (dossier racine)"
+              placeholder={t('Aucun (dossier racine)')}
             />
           </NewItemField>
           <Button
@@ -282,7 +285,7 @@ export default function DossiersPage() {
             disabled={!label.trim() || !code.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}
