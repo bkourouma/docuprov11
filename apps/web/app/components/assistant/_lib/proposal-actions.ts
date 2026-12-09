@@ -16,12 +16,22 @@ import {
   type createSubmitLock,
 } from './proposal-logic';
 import { isAbortError, toUiError } from './ui-error';
+import { createTranslator, type Translator } from '../../../i18n/translate';
 
-/** Avis affiché quand la relecture d'une proposition échoue. */
-export const RELOAD_NEEDED: CardNotice = {
-  kind: 'reload-needed',
-  message: 'Impossible de relire la proposition. Rechargez-la avant de continuer.',
-};
+/** Traducteur par défaut : le français (clés = texte français). */
+const FR = createTranslator('fr');
+
+/** Avis affiché quand la relecture d'une proposition échoue (dans la langue de `tr`, français par défaut). */
+export function reloadNeededNotice(tr: Translator = FR): CardNotice {
+  const { t } = tr;
+  return {
+    kind: 'reload-needed',
+    message: t('Impossible de relire la proposition. Rechargez-la avant de continuer.'),
+  };
+}
+
+/** Avis « à recharger » en français (valeur par défaut, conservée pour les tests). */
+export const RELOAD_NEEDED: CardNotice = reloadNeededNotice();
 
 export interface ProposalApi {
   confirm(id: string, argsHash: string): Promise<AsstProposalDto>;
@@ -41,6 +51,8 @@ export interface ProposalActionDeps {
   isAlive(gen: number): boolean;
   /** Signale une erreur globale (503/501 verrouillent la saisie). */
   noteError(e: unknown): void;
+  /** Traducteur des avis affichés (français si absent). */
+  tr?: Translator;
 }
 
 /** Relit la proposition après une erreur « à recharger » ; en cas d'échec, invite à recharger manuellement. */
@@ -53,7 +65,7 @@ async function reloadAfterError(deps: ProposalActionDeps, proposalId: string, no
     if (!deps.isAlive(deps.gen)) return;
     if (!isAbortError(e)) deps.noteError(e);
     deps.dispatch({ type: 'proposalBusy', id: proposalId, busy: null });
-    deps.dispatch({ type: 'proposalNotice', id: proposalId, notice: RELOAD_NEEDED });
+    deps.dispatch({ type: 'proposalNotice', id: proposalId, notice: reloadNeededNotice(deps.tr) });
   }
 }
 
@@ -64,13 +76,20 @@ async function handleFailure(
   kind: 'confirm' | 'refuse',
   e: unknown,
 ): Promise<void> {
+  const tr = deps.tr ?? FR;
+  const { t } = tr;
   const api = e instanceof AssistantApiError ? e : null;
-  const outcome = resolveProposalError(kind, {
-    status: api?.status ?? 0,
-    errorCode: api?.errorCode ?? null,
-    message: api ? assistantErrorMessage(api) : toUiError(e).message,
-    proposal: api?.proposal ?? null,
-  });
+  const outcome = resolveProposalError(
+    kind,
+    {
+      status: api?.status ?? 0,
+      errorCode: api?.errorCode ?? null,
+      // Message français du client API traduit par clé (les phrases dynamiques restent en français).
+      message: api ? t(assistantErrorMessage(api)) : toUiError(e, tr).message,
+      proposal: api?.proposal ?? null,
+    },
+    tr,
+  );
   switch (outcome.kind) {
     case 'replace':
       deps.dispatch({ type: 'proposalReplaced', proposal: outcome.proposal, notice: outcome.notice });
@@ -144,7 +163,7 @@ export function reloadProposalAction(deps: ProposalActionDeps, proposalId: strin
       if (e instanceof AssistantApiError && e.status === 404) {
         deps.dispatch({ type: 'proposalRemoved', id: proposalId });
       } else {
-        deps.dispatch({ type: 'proposalNotice', id: proposalId, notice: RELOAD_NEEDED });
+        deps.dispatch({ type: 'proposalNotice', id: proposalId, notice: reloadNeededNotice(deps.tr) });
       }
     } finally {
       deps.lock.release(key);

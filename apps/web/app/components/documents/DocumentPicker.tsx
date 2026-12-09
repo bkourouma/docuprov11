@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Select } from 'antd';
 import { errorMessage } from '../../lib/api';
 import { searchDocumentsByLabel, type DocumentSearchRow } from '../../lib/espaces';
+import { useT } from '../../i18n/LocaleProvider';
 import { space as spacing } from '../../theme/tokens';
 import { createSequence, numericDocumentId } from './picker-logic';
 
@@ -56,7 +57,8 @@ type MultiProps = CommonProps & {
  * « Aucun résultat ».
  */
 export function DocumentPicker(props: SingleProps | MultiProps) {
-  const { id, disabledIds = [], disabledSuffix = ' (déjà rattaché)', placeholder, disabled, autoFocus, status } = props;
+  const { t } = useT();
+  const { id, disabledIds = [], disabledSuffix = ` (${t('déjà rattaché')})`, placeholder, disabled, autoFocus, status } = props;
   const [options, setOptions] = useState<DocumentSearchRow[]>([]);
   // Libellés des documents déjà choisis : l'option disparaît de la liste à la recherche suivante.
   const known = useRef(new Map<number, DocumentSearchRow>());
@@ -89,7 +91,7 @@ export function DocumentPicker(props: SingleProps | MultiProps) {
       setOptions(rows);
     } catch (e) {
       if (!sequence.current.isCurrent(seq)) return;
-      const msg = errorMessage(e, 'La recherche a échoué.');
+      const msg = errorMessage(e, t('La recherche a échoué.'));
       setFailure(msg);
       setOptions([]);
       onSearchErrorRef.current?.(msg);
@@ -124,7 +126,7 @@ export function DocumentPicker(props: SingleProps | MultiProps) {
       ? null
       : (known.current.get(typedId) ?? {
           documentId: typedId,
-          label: `Document n° ${typedId}`,
+          label: t('Document n° {id}', { id: typedId }),
           documentType: null,
           documentDate: null,
         });
@@ -149,13 +151,13 @@ export function DocumentPicker(props: SingleProps | MultiProps) {
     <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
       <span>{failure}</span>
       <Button type="link" onClick={() => void run(lastText.current)}>
-        Réessayer
+        {t('Réessayer')}
       </Button>
     </div>
   ) : searching ? (
-    'Recherche…'
+    t('Recherche…')
   ) : (
-    'Aucun résultat'
+    t('Aucun résultat')
   );
 
   const common = {
@@ -171,7 +173,7 @@ export function DocumentPicker(props: SingleProps | MultiProps) {
     'aria-invalid': props['aria-invalid'],
     'aria-required': props['aria-required'],
     style: { width: '100%' },
-    placeholder: placeholder ?? 'Saisissez au moins 2 caractères',
+    placeholder: placeholder ?? t('Saisissez au moins 2 caractères'),
     notFoundContent: notFound,
     options: rows.map((d) => ({
       value: d.documentId,

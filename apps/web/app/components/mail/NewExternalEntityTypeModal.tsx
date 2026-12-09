@@ -6,6 +6,7 @@ import type { InputRef } from 'antd';
 import { FormField } from '../FieldLabel';
 import { useNotify } from '../feedback';
 import { externalEntityTypesApi, type ExternalEntityTypeRow } from '../../lib/courriers';
+import { useT } from '../../i18n/LocaleProvider';
 
 /**
  * Création d'un type d'entité externe (§16) depuis l'écran des entités externes — le type se crée
@@ -24,6 +25,7 @@ export function NewExternalEntityTypeModal({
   onCreated: (created: ExternalEntityTypeRow) => void;
 }) {
   const notify = useNotify();
+  const { t } = useT();
   const labelRef = useRef<InputRef>(null);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,12 +42,12 @@ export function NewExternalEntityTypeModal({
     setBusy(true);
     try {
       const created = await externalEntityTypesApi.create({ label: value });
-      notify.success('Type d’entité externe créé');
+      notify.success(t('Type d’entité externe créé'));
       onCreated(created);
       onClose();
     } catch (e) {
       // Le back normalise et dédoublonne les libellés (§16) : son message porte le motif exact.
-      notify.error(e, 'Création impossible.');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -56,21 +58,22 @@ export function NewExternalEntityTypeModal({
       open={open}
       onCancel={onClose}
       onOk={() => void submit()}
-      okText="Créer"
-      cancelText="Annuler"
+      okText={t('Créer')}
+      cancelText={t('Annuler')}
       okButtonProps={{ loading: busy, disabled: !label.trim() }}
-      title="Nouveau type d'entité externe"
+      title={t("Nouveau type d'entité externe")}
       destroyOnHidden
       afterOpenChange={(opened) => opened && labelRef.current?.focus()}
     >
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-        Catégorie de correspondant (ex. Ministère, Entreprise). Les libellés sont normalisés et
-        dédoublonnés à l&apos;enregistrement.
+        {t(
+          "Catégorie de correspondant (ex. Ministère, Entreprise). Les libellés sont normalisés et dédoublonnés à l'enregistrement.",
+        )}
       </Typography.Paragraph>
       <FormField
-        label="Libellé"
+        label={t('Libellé')}
         required
-        help={label.trim() ? undefined : 'Le libellé est obligatoire pour créer le type.'}
+        help={label.trim() ? undefined : t('Le libellé est obligatoire pour créer le type.')}
       >
         <Input
           id="new-entity-type-label"
@@ -79,7 +82,7 @@ export function NewExternalEntityTypeModal({
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           onPressEnter={() => void submit()}
-          placeholder="Ex. Ministère"
+          placeholder={t('Ex. Ministère')}
         />
       </FormField>
     </Modal>

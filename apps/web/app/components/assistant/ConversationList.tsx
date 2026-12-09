@@ -3,6 +3,7 @@
 // Liste des échanges avec l'assistant. Présentationnel : l'état et les actions viennent du parent.
 // Les titres viennent du serveur/modèle : rendus en TEXTE uniquement (aucun lien, aucun HTML).
 import { Button, Popconfirm, Skeleton } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import type { AsstConversationDto } from '@archivage/types';
 import { conversationTitle, formatDateTimeFr, relativePurgeLabel } from './_lib/conversation-logic';
 import type { UiError } from './_lib/ui-error';
@@ -24,10 +25,6 @@ export interface ConversationListProps {
   onDismissDeleteError?: () => void;
 }
 
-function countLabel(n: number): string {
-  return n > 1 ? `${n} messages` : `${n} message`;
-}
-
 export function ConversationList({
   items,
   total,
@@ -42,23 +39,25 @@ export function ConversationList({
   deleteError = null,
   onDismissDeleteError,
 }: ConversationListProps) {
+  const tr = useT();
+  const { t, tn } = tr;
   const loading = status === 'loading' || status === 'idle';
   const hasItems = items.length > 0;
   return (
-    <section className="asst-list" aria-label="Vos échanges" aria-busy={loading || undefined}>
+    <section className="asst-list" aria-label={t('Vos échanges')} aria-busy={loading || undefined}>
       <header className="asst-list-head">
-        <h2 className="asst-list-title">Vos échanges</h2>
+        <h2 className="asst-list-title">{t('Vos échanges')}</h2>
         <Button type="primary" className="asst-btn" htmlType="button" onClick={() => onNew()}>
-          Nouvel échange
+          {t('Nouvel échange')}
         </Button>
       </header>
 
       {deleteError && (
         <div className="asst-list-delete-error">
-          <UiErrorBanner error={{ ...deleteError, message: `Suppression impossible. ${deleteError.message}` }} />
+          <UiErrorBanner error={{ ...deleteError, message: t('Suppression impossible. {message}', { message: deleteError.message }) }} />
           {onDismissDeleteError && (
             <Button type="text" className="asst-btn" htmlType="button" onClick={() => onDismissDeleteError()}>
-              Masquer ce message
+              {t('Masquer ce message')}
             </Button>
           )}
         </div>
@@ -75,11 +74,12 @@ export function ConversationList({
       {status === 'ready' && !hasItems && (
         <div className="asst-empty">
           <p className="asst-empty-text">
-            Aucun échange pour l’instant. Posez une question ou demandez une action, par exemple « impute ce courrier
-            à la DAF sous 3 jours ».
+            {t(
+              'Aucun échange pour l’instant. Posez une question ou demandez une action, par exemple « impute ce courrier à la DAF sous 3 jours ».',
+            )}
           </p>
           <Button type="primary" className="asst-btn" htmlType="button" onClick={() => onNew()}>
-            Nouvel échange
+            {t('Nouvel échange')}
           </Button>
         </div>
       )}
@@ -87,7 +87,7 @@ export function ConversationList({
       {hasItems && (
         <ul className="asst-list-items">
           {items.map((c) => {
-            const title = conversationTitle(c);
+            const title = conversationTitle(c, tr);
             const selected = c.conversationId === selectedId;
             return (
               <li key={c.conversationId} className={`asst-item${selected ? ' asst-item--selected' : ''}`}>
@@ -99,20 +99,20 @@ export function ConversationList({
                 >
                   <span className="asst-item-title">{title}</span>
                   <span className="asst-item-meta">
-                    {formatDateTimeFr(c.lastMessageAt)} · {countLabel(c.messageCount)}
+                    {formatDateTimeFr(c.lastMessageAt, tr)} · {tn(c.messageCount, '{count} message', '{count} messages')}
                   </span>
-                  <span className="asst-item-purge">{relativePurgeLabel(c.purgeAt, nowMs)}</span>
+                  <span className="asst-item-purge">{relativePurgeLabel(c.purgeAt, nowMs, tr)}</span>
                 </button>
                 <Popconfirm
-                  title="Supprimer cet échange ?"
-                  description="Il disparaîtra de votre liste. Les actions déjà appliquées ne sont pas annulées."
-                  okText="Supprimer"
-                  cancelText="Annuler"
+                  title={t('Supprimer cet échange ?')}
+                  description={t('Il disparaîtra de votre liste. Les actions déjà appliquées ne sont pas annulées.')}
+                  okText={t('Supprimer')}
+                  cancelText={t('Annuler')}
                   okButtonProps={{ danger: true }}
                   onConfirm={() => onDelete(c.conversationId)}
                 >
-                  <button type="button" className="asst-item-delete" aria-label={`Supprimer l’échange ${title}`}>
-                    Supprimer
+                  <button type="button" className="asst-item-delete" aria-label={t('Supprimer l’échange {titre}', { titre: title })}>
+                    {t('Supprimer')}
                   </button>
                 </Popconfirm>
               </li>
@@ -121,7 +121,7 @@ export function ConversationList({
         </ul>
       )}
 
-      {hasItems && total > items.length && <p className="asst-list-total">{total} échanges au total</p>}
+      {hasItems && total > items.length && <p className="asst-list-total">{tn(total, '{count} échange au total', '{count} échanges au total')}</p>}
     </section>
   );
 }
