@@ -26,6 +26,7 @@ import {
   type GovernanceProposalView,
   type GovernanceStatus,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { AiService } from '../ai/ai.service';
 import type { AuthUser } from '../auth/auth.types';
 import { DocumentsService } from '../documents/documents.service';
@@ -298,7 +299,7 @@ export class GovernanceQueryService {
     const status = await this.ai.status();
     return {
       aiEnabled: status.enabled,
-      aiMessage: status.enabled ? null : GED_GOVERNANCE_AI_OFF_MESSAGE,
+      aiMessage: status.enabled ? null : t(GED_GOVERNANCE_AI_OFF_MESSAGE),
       byKind,
       totals,
       openDuplicateGroups,
@@ -351,7 +352,7 @@ export class GovernanceQueryService {
       queued,
       ignored,
       aiEnabled: status.enabled,
-      message: status.enabled ? null : GED_GOVERNANCE_AI_OFF_MESSAGE,
+      message: status.enabled ? null : t(GED_GOVERNANCE_AI_OFF_MESSAGE),
     };
   }
 

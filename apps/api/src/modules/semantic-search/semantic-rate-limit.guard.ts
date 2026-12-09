@@ -7,6 +7,7 @@ import {
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 
 export type SemanticRateBucket = 'search' | 'ask';
@@ -63,7 +64,7 @@ export class SemanticRateLimitGuard implements CanActivate {
 
     const key = `${bucket}:${user.userId}`;
     const limit = SEMANTIC_RATE_LIMITS[bucket];
-    const recent = (this.hits.get(key) ?? []).filter((t) => t > now - SEMANTIC_RATE_WINDOW_MS);
+    const recent = (this.hits.get(key) ?? []).filter((ts) => ts > now - SEMANTIC_RATE_WINDOW_MS);
 
     if (recent.length >= limit) {
       this.hits.set(key, recent);
@@ -71,7 +72,10 @@ export class SemanticRateLimitGuard implements CanActivate {
       const res = http.getResponse<{ setHeader?: (name: string, value: string) => void }>();
       res.setHeader?.('Retry-After', String(retryAfter));
       throw new HttpException(
-        `Trop de requêtes : limite de ${limit} par minute atteinte. Réessayez dans ${retryAfter} s.`,
+        t('Trop de requêtes : limite de {limit} par minute atteinte. Réessayez dans {seconds} s.', {
+          limit,
+          seconds: retryAfter,
+        }),
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }

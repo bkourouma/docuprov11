@@ -10,6 +10,7 @@ import {
   GedAiDecisionStatus,
   GedAiMode,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { AiDecisionService } from './ai-decision.service';
 import { AiMaskingService } from './ai-masking.service';
 import { createProvider } from './ai-provider.factory';
@@ -61,7 +62,7 @@ export class AiService {
     const enabled = config.mode !== GedAiMode.Desactivee;
     return enabled
       ? { enabled, mode: config.mode }
-      : { enabled, mode: config.mode, message: GED_AI_DISABLED_MESSAGE };
+      : { enabled, mode: config.mode, message: t(GED_AI_DISABLED_MESSAGE) };
   }
 
   async run<T>(opts: AiRunOptions<T>): Promise<AiRunResult<T>> {
