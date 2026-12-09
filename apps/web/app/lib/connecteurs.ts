@@ -23,6 +23,8 @@ import {
   type GedSourceSyncRunView,
 } from '@archivage/types';
 import { apiJson } from './api';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/config';
+import { formatDateTime as formatDateTimeIn } from '../i18n/format';
 
 export {
   GedSourceConnectorStatus,
@@ -363,9 +365,9 @@ export function buildUpdateBody(
 // Affichage
 // ---------------------------------------------------------------------------
 
-/** Date et heure locales courtes ; chaîne vide si absente. */
-export const formatDateTime = (iso: string | null | undefined): string =>
-  iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+/** Date et heure courtes dans la langue donnée (français par défaut) ; chaîne vide si absente. */
+export const formatDateTime = (iso: string | null | undefined, locale: Locale = DEFAULT_LOCALE): string =>
+  formatDateTimeIn(locale, iso);
 
 /** Tronque un texte long (empreinte, erreur) en gardant le début. */
 export function truncate(text: string, max: number): string {
