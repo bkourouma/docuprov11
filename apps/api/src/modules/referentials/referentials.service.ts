@@ -495,7 +495,7 @@ export class ReferentialsService {
       userGroupId: r.userGroupId,
       label:
         r.roleId != null
-          ? (r.role?.name ?? `Rôle #${r.roleId}`)
+          ? (r.role?.name ?? t('Rôle #{id}', { id: r.roleId }))
           : r.userGroup?.user?.fullName || r.userGroup?.user?.username || `#${r.userGroupId}`,
       // Profil de l'acteur nommé, affiché en second rang par l'écran « par utilisateur ». Un droit
       // « par rôle » n'a pas d'acteur, donc pas de profil à montrer.

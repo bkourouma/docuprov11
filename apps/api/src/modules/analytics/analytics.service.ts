@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import type { AuthUser } from '../auth/auth.types';
 import { t } from '../../i18n';
+import type { AuthUser } from '../auth/auth.types';
 import type { AnalyticsFilterDto, AnalyticsTargetsDto } from './analytics.dto';
 
 // ---- Formes de réponse (contrat consommé par apps/web) ----
@@ -492,7 +492,7 @@ export class AnalyticsService {
           targetId: r.target_id,
           scope: r.scope,
           scopeRefId: r.scope_ref_id,
-          scopeLabel: r.scope_label,
+          scopeLabel: r.scope === 'global' ? t('Global') : r.scope_label,
           metric: r.metric,
           periodKind: r.period_kind,
           periodStart: r.period_start,
@@ -515,7 +515,7 @@ export class AnalyticsService {
       { section: t('Synthèse'), libelle: t("Taux d'indexation"), valeur: `${Math.round(o.kpis.indexationRate * 100)}%` },
       { section: t('Synthèse'), libelle: t("Taux d'échec des lots"), valeur: `${Math.round(o.pipeline.failureRate * 100)}%` },
     ];
-    for (const ty of o.byType) rows.push({ section: t('Par type'), libelle: ty.name, valeur: ty.value });
+    for (const row of o.byType) rows.push({ section: t('Par type'), libelle: row.name, valeur: row.value });
     for (const d of o.byDossier) rows.push({ section: t('Par dossier'), libelle: d.name, valeur: d.value });
     return rows;
   }

@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { ForbiddenException, Logger, NotFoundException, type ArgumentsHost } from '@nestjs/common';
 import { z, ZodError } from 'zod';
 import { ASST_ERROR_CODE_VALUES, ASST_ERROR_HTTP_STATUS } from '@archivage/types';
+import { runWithLocale } from '../../i18n';
 import { AssistantErrorFilter } from './assistant-error.filter';
 import { AsstError } from './assistant.contracts';
 
@@ -99,5 +100,44 @@ describe('AssistantErrorFilter', () => {
 
   it('valeur levée non-Error : 500', () => {
     expect(run('boom').code).toBe(500);
+  });
+
+  describe('langue de la requête', () => {
+    it('AsstError statique : message traduit (en, es, ar), repli français', () => {
+      const msg = 'Échange introuvable.';
+      expect((runWithLocale('en', () => run(new AsstError('not_found', msg))).body as { message: string }).message).toBe('Conversation not found.');
+      expect((runWithLocale('es', () => run(new AsstError('not_found', msg))).body as { message: string }).message).toBe('Conversación no encontrada.');
+      expect((runWithLocale('ar', () => run(new AsstError('not_found', msg))).body as { message: string }).message).toBe('المحادثة غير موجودة.');
+      expect((run(new AsstError('not_found', msg)).body as { message: string }).message).toBe(msg);
+    });
+
+    it('AsstError dont le message n’est pas une clé : inchangé ; details inchangés', () => {
+      const r = runWithLocale('en', () => run(new AsstError('effect_failed', 'Message libre.', [{ a: 1 }])));
+      expect(r.body).toEqual({ statusCode: 422, errorCode: 'effect_failed', message: 'Message libre.', details: [{ a: 1 }] });
+    });
+
+    it('ZodError : message traduit, issues inchangées', () => {
+      const result = z.object({ a: z.string() }).safeParse({ a: 1 });
+      if (result.success) throw new Error('attendu : échec');
+      const r = runWithLocale('en', () => run(result.error)).body as { message: string; details: Array<{ path: string; message: string }> };
+      expect(r.message).toBe('Invalid request.');
+      expect(r.details[0]?.path).toBe('a');
+      expect(r.details[0]?.message).toBe(result.error.issues[0]?.message);
+    });
+
+    it('HttpException 4xx : message traduit si clé, corps conservé', () => {
+      const r = runWithLocale('es', () => run(new NotFoundException('Proposition introuvable.')));
+      expect(r.code).toBe(404);
+      expect(r.body).toMatchObject({ message: 'Propuesta no encontrada.', statusCode: 404 });
+      const other = runWithLocale('es', () => run(new ForbiddenException('Non.')));
+      expect(other.body).toEqual(new ForbiddenException('Non.').getResponse());
+    });
+
+    it('500 : seul le message générique est traduit', () => {
+      const r = runWithLocale('en', () => run(new Error('x')));
+      expect(r.body).toEqual({ statusCode: 500, message: 'Internal server error' });
+      const ar = runWithLocale('ar', () => run(new Error('x')));
+      expect(ar.body).toEqual({ statusCode: 500, message: 'خطأ داخلي في الخادم' });
+    });
   });
 });

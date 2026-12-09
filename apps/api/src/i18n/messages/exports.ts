@@ -60,26 +60,10 @@ export default {
   'dossiers': { en: 'folders', es: 'carpetas', ar: 'المجلدات' },
 
   // --- Export de la synthèse du tableau de bord ---------------------------------------------------
-  'Tableau de bord — synthèse': {
-    en: 'Dashboard summary',
-    es: 'Resumen del panel',
-    ar: 'ملخص لوحة المتابعة',
-  },
   'Section': { en: 'Section', es: 'Sección', ar: 'القسم' },
   'Valeur': { en: 'Value', es: 'Valor', ar: 'القيمة' },
   'Synthèse': { en: 'Summary', es: 'Resumen', ar: 'ملخص' },
-  'Total archivé (documents)': {
-    en: 'Total archived (documents)',
-    es: 'Total archivado (documentos)',
-    ar: 'إجمالي الوثائق المؤرشفة',
-  },
-  'Pages numérisées': { en: 'Scanned pages', es: 'Páginas digitalizadas', ar: 'الصفحات الممسوحة ضوئياً' },
   'Volume (octets)': { en: 'Volume (bytes)', es: 'Volumen (bytes)', ar: 'الحجم (بايت)' },
-  'Documents sur la période': {
-    en: 'Documents in the period',
-    es: 'Documentos del período',
-    ar: 'وثائق الفترة',
-  },
   "Taux d'indexation": { en: 'Indexing rate', es: 'Tasa de indexación', ar: 'معدل الفهرسة' },
   "Taux d'échec des lots": {
     en: 'Batch failure rate',

@@ -43,7 +43,7 @@ const EXPECT: Record<
     byDossier: 'Par dossier',
   },
   en: {
-    title: 'Dashboard summary',
+    title: 'Dashboard — summary',
     headers: ['Section', 'Label', 'Value'],
     file: 'documents.xlsx',
     summary: 'Summary',
@@ -53,7 +53,7 @@ const EXPECT: Record<
     byDossier: 'By folder',
   },
   es: {
-    title: 'Resumen del panel',
+    title: 'Panel de control — resumen',
     headers: ['Sección', 'Etiqueta', 'Valor'],
     file: 'documentos.xlsx',
     summary: 'Resumen',
@@ -63,11 +63,11 @@ const EXPECT: Record<
     byDossier: 'Por carpeta',
   },
   ar: {
-    title: 'ملخص لوحة المتابعة',
+    title: 'لوحة المتابعة — ملخص',
     headers: ['القسم', 'التسمية', 'القيمة'],
     file: 'الوثائق.xlsx',
     summary: 'ملخص',
-    first: 'إجمالي الوثائق المؤرشفة',
+    first: 'إجمالي المؤرشف (وثائق)',
     indexation: 'معدل الفهرسة',
     byType: 'حسب النوع',
     byDossier: 'حسب المجلد',
@@ -152,7 +152,7 @@ describe('export de la synthèse analytics (i18n)', () => {
     const file = await runWithLocale('ar', () => makeController().export(body('docx'), admin));
     const zip = await JSZip.loadAsync(await bodyOf(file));
     const xml = await zip.file('word/document.xml')!.async('string');
-    expect(xml).toContain('ملخص لوحة المتابعة');
+    expect(xml).toContain('لوحة المتابعة — ملخص');
     expect(xml).toContain('القسم');
     expect(xml).toMatch(/<w:bidi|<w:rtl/);
   });

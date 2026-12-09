@@ -11,6 +11,7 @@ import {
   type WfTriggerConditions,
 } from './contracts';
 import { STRING_FIELD_PATTERN, WF_EVENT_CATALOG, type WfFieldKind } from './event-catalog';
+import { t } from '../../../i18n';
 
 // Conditions des déclencheurs. DEUX garanties :
 //  1. champs STRUCTURÉS seulement : `subject.<champ du catalogue>` ; aucun chemin libre, donc jamais de texte libre
@@ -74,7 +75,7 @@ export function parseTriggerConditions(
   raw: unknown,
 ): WfParseResult<WfTriggerConditions> {
   const spec = WF_EVENT_CATALOG[eventType];
-  if (!spec) return { ok: false, issues: [`Type d'événement inconnu : « ${String(eventType)} ».`] };
+  if (!spec) return { ok: false, issues: [t("Type d'événement inconnu : « {type} ».", { type: String(eventType) })] };
 
   const parsed = conditionsSchema.safeParse(raw == null ? {} : raw);
   if (!parsed.success) {
@@ -89,17 +90,17 @@ export function parseTriggerConditions(
   (parsed.data.match ?? []).forEach((c, idx) => {
     const where = `match.${idx}`;
     if (!c.field.startsWith(SUBJECT_PREFIX)) {
-      issues.push(`${where} : le champ doit commencer par « subject. ».`);
+      issues.push(t('{where} : le champ doit commencer par « subject. ».', { where }));
       return;
     }
     const fieldName = c.field.slice(SUBJECT_PREFIX.length);
     const field = Object.prototype.hasOwnProperty.call(spec.fields, fieldName) ? spec.fields[fieldName] : undefined;
     if (!field) {
-      issues.push(`${where} : champ « ${fieldName} » absent du catalogue de ${eventType}.`);
+      issues.push(t('{where} : champ « {field} » absent du catalogue de {type}.', { where, field: fieldName, type: eventType }));
       return;
     }
     if (['gt', 'gte', 'lt', 'lte'].includes(c.op) && field.kind !== 'number') {
-      issues.push(`${where} : « ${c.op} » n'est permis que sur un champ numérique.`);
+      issues.push(t("{where} : « {op} » n'est permis que sur un champ numérique.", { where, op: c.op }));
       return;
     }
     if (c.op === 'exists') {
@@ -107,29 +108,29 @@ export function parseTriggerConditions(
       return;
     }
     if (c.value === undefined) {
-      issues.push(`${where} : valeur obligatoire pour « ${c.op} ».`);
+      issues.push(t('{where} : valeur obligatoire pour « {op} ».', { where, op: c.op }));
       return;
     }
     if (c.op === 'in') {
       if (!Array.isArray(c.value) || c.value.length === 0 || !c.value.every((v) => checkValueKind(field.kind, v))) {
-        issues.push(`${where} : « in » attend une liste non vide de valeurs de type ${field.kind}.`);
+        issues.push(t('{where} : « in » attend une liste non vide de valeurs de type {kind}.', { where, kind: field.kind }));
         return;
       }
     } else if (Array.isArray(c.value) || !checkValueKind(field.kind, c.value)) {
-      issues.push(`${where} : la valeur doit être de type ${field.kind}.`);
+      issues.push(t('{where} : la valeur doit être de type {kind}.', { where, kind: field.kind }));
       return;
     }
     match.push({ field: c.field, op: c.op as WfTriggerCondition['op'], value: c.value });
   });
 
   if (parsed.data.deadline && eventType !== 'deadline.reached') {
-    issues.push('deadline : réservé au type deadline.reached.');
+    issues.push(t('deadline : réservé au type deadline.reached.'));
   }
   if (parsed.data.threshold && eventType !== 'threshold.crossed') {
-    issues.push('threshold : réservé au type threshold.crossed.');
+    issues.push(t('threshold : réservé au type threshold.crossed.'));
   }
   if (eventType === 'threshold.crossed' && !parsed.data.threshold) {
-    issues.push('threshold : obligatoire pour un déclencheur threshold.crossed (métadonnée, opérateur, seuil).');
+    issues.push(t('threshold : obligatoire pour un déclencheur threshold.crossed (métadonnée, opérateur, seuil).'));
   }
   if (issues.length > 0) return { ok: false, issues };
 
