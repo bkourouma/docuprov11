@@ -823,10 +823,9 @@ export default {
     es: '{n} h',
     ar: '{n} س',
   },
-  '{n} j': {
-    en: '{n} d',
+  '{n} j': {    en: '{n} d',
     es: '{n} d',
-    ar: '{n} ي',
+    ar: '{n} يوم',
   },
   'Sans échéance': {
     en: 'No due date',
@@ -2196,10 +2195,9 @@ export default {
     es: 'Decisión',
     ar: 'قرار',
   },
-  Agent: {
-    en: 'Agent',
+  Agent: {    en: 'Agent',
     es: 'Agente',
-    ar: 'وكيل',
+    ar: 'الموظف',
   },
   'En cours': {
     en: 'In progress',
@@ -3170,8 +3168,7 @@ export default {
     es: 'Veredicto',
     ar: 'النتيجة',
   },
-  Détail: {
-    en: 'Detail',
+  Détail: {    en: 'Details',
     es: 'Detalle',
     ar: 'التفاصيل',
   },
@@ -5569,10 +5566,9 @@ export default {
     es: 'Orden',
     ar: 'الترتيب',
   },
-  Réinitialiser: {
-    en: 'Reset',
+  Réinitialiser: {    en: 'Reset',
     es: 'Restablecer',
-    ar: 'إعادة تعيين',
+    ar: 'إعادة التعيين',
   },
   'Validation d’agent': {
     en: 'Agent approval',
@@ -5798,9 +5794,8 @@ export default {
     es: 'Aprobaciones de agente',
     ar: 'موافقات الوكلاء',
   },
-  'En retard': {
-    en: 'Overdue',
-    es: 'Vencidas',
+  'En retard': {    en: 'Overdue',
+    es: 'Con retraso',
     ar: 'متأخرة',
   },
   'Dans les 24 h': {
@@ -5963,10 +5958,9 @@ export default {
     es: 'No puede delegarse la tarea a sí mismo.',
     ar: 'لا يمكنك تفويض المهمة لنفسك.',
   },
-  'Document n° {id}': {
-    en: 'Document #{id}',
+  'Document n° {id}': {    en: 'Document no. {id}',
     es: 'Documento n.º {id}',
-    ar: 'المستند رقم {id}',
+    ar: 'الوثيقة رقم {id}',
   },
   'Suivi des workflows': {
     en: 'Workflow tracking',
@@ -6296,8 +6290,7 @@ export default {
     es: 'Vencimiento:',
     ar: 'الموعد النهائي:',
   },
-  'Voir le détail': {
-    en: 'View details',
+  'Voir le détail': {    en: 'Show details',
     es: 'Ver el detalle',
     ar: 'عرض التفاصيل',
   },
@@ -6658,10 +6651,9 @@ export default {
     es: '{label} n.º {id}',
     ar: '{label} رقم {id}',
   },
-  Courrier: {
-    en: 'Mail',
-    es: 'Correo',
-    ar: 'بريد',
+  Courrier: {    en: 'Mail',
+    es: 'Correspondencia',
+    ar: 'المراسلة',
   },
   Dossier: {
     en: 'Folder',
