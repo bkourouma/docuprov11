@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import type { FileStore } from '@archivage/storage';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { t } from '../../i18n';
 import { DocumentsService, actorName } from './documents.service';
 import {
   canonicalSealPayload,
@@ -1148,7 +1149,7 @@ export class DocumentTabsService {
           key: `change-${c.dataChangeAuditId}`,
           at: c.changedAt,
           kind: 'change' as const,
-          action: readable ?? c.auditAction?.description ?? 'Modification',
+          action: readable ? t(readable) : (c.auditAction?.description ?? t('Modification')),
           // Avec un libellé lisible, `newValue` ne serait qu'un doublon technique de ce libellé —
           // mais `oldValue` porte, lui, ce que l'action a REMPLACÉ (2026-09-15 : le cachet écrasé
           // par un renouvellement). Le taire aurait rendu la trace inutile là où elle compte.
@@ -1164,7 +1165,9 @@ export class DocumentTabsService {
         kind: 'visit' as const,
         // Les activités sont journalisées avec un code technique anglais : on le traduit ici
         // plutôt qu'à l'écran, pour que tout consommateur du journal lise la même chose.
-        action: NAVIGATION_LABELS[v.activity ?? ''] ?? v.activity ?? 'Consultation',
+        action: NAVIGATION_LABELS[v.activity ?? '']
+          ? t(NAVIGATION_LABELS[v.activity ?? ''])
+          : (v.activity ?? t('Consultation')),
         details: null,
         actor: v.actorFullName || v.userGroup?.user?.fullName || v.userGroup?.user?.username || null,
       })),
