@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { exportRows } from '@archivage/exports';
+import { t } from '../../i18n';
 import { DiskFileStore } from '@archivage/storage';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -39,14 +40,15 @@ import {
 } from './documents.dto';
 import { exportSchema, searchSchema, type ExportDto, type SearchDto } from '../search/search.dto';
 
-const EXPORT_COLUMNS = [
-  { key: 'label', header: 'Libellé' },
-  { key: 'documentType', header: 'Type de document' },
-  { key: 'cote', header: 'N° pièce' },
-  { key: 'documentDate', header: 'Date document' },
-  { key: 'dossier', header: 'Dossier' },
-  { key: 'plan', header: 'Plan de classement' },
-  { key: 'location', header: 'Localisation' },
+/** En-têtes de l'export, dans la langue de la requête (évalués à l'appel, jamais au chargement du module). */
+const exportColumns = () => [
+  { key: 'label', header: t('Libellé') },
+  { key: 'documentType', header: t('Type de document') },
+  { key: 'cote', header: t('N° pièce') },
+  { key: 'documentDate', header: t('Date document') },
+  { key: 'dossier', header: t('Dossier') },
+  { key: 'plan', header: t('Plan de classement') },
+  { key: 'location', header: t('Localisation') },
 ];
 
 @Controller('documents')
@@ -76,8 +78,8 @@ export class DocumentsController {
   ): Promise<StreamableFile> {
     const rows = await this.search.searchAll(body, user);
     const { buffer, contentType, filename } = await exportRows(body.format, {
-      title: 'Documents',
-      columns: EXPORT_COLUMNS,
+      title: t('Documents'),
+      columns: exportColumns(),
       rows: rows as unknown as Array<Record<string, unknown>>,
     });
     return new StreamableFile(buffer, {

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAIL_ACTION_LABELS, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS } from '@archivage/types';
 import { fichePdfDoc, fillDocxTemplate, renderFichePdf } from '@archivage/exports';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildFiche, type FicheInputs } from './domain';
 
@@ -98,7 +99,7 @@ export class MailFicheService {
       const buf = await readFile(path).catch(() => null);
       if (buf) return buf;
     }
-    throw new NotFoundException(`Modèle de document non trouvé : ${fileName}`);
+    throw new NotFoundException(t('Modèle de document non trouvé : {fileName}', { fileName }));
   }
 
   /** Nom du 1er fichier joint SANS extension — alimente %description% (cf. règle 1 du domaine). */

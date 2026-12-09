@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { GED_DRAFT_RATE_LIMIT_PER_MINUTE } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
+import { t } from '../../i18n';
 
 /** Largeur de la fenêtre glissante. */
 export const DRAFTING_RATE_WINDOW_MS = 60_000;
@@ -39,7 +40,7 @@ export class DraftingRateLimitGuard implements CanActivate {
     this.purge(now);
 
     const limit = GED_DRAFT_RATE_LIMIT_PER_MINUTE;
-    const recent = (this.hits.get(user.userId) ?? []).filter((t) => t > now - DRAFTING_RATE_WINDOW_MS);
+    const recent = (this.hits.get(user.userId) ?? []).filter((hit) => hit > now - DRAFTING_RATE_WINDOW_MS);
 
     if (recent.length >= limit) {
       this.hits.set(user.userId, recent);
@@ -47,7 +48,10 @@ export class DraftingRateLimitGuard implements CanActivate {
       const res = http.getResponse<{ setHeader?: (name: string, value: string) => void }>();
       res.setHeader?.('Retry-After', String(retryAfter));
       throw new HttpException(
-        `Trop de requêtes : limite de ${limit} brouillons par minute atteinte. Réessayez dans ${retryAfter} s.`,
+        t('Trop de requêtes : limite de {limit} brouillons par minute atteinte. Réessayez dans {retryAfter} s.', {
+          limit,
+          retryAfter,
+        }),
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
