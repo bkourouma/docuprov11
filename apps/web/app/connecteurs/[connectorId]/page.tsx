@@ -3,19 +3,19 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Alert, Button, Card, Descriptions, Space, Tabs, Typography } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { PageHeader } from '../../components/PageHeader';
 import { LinkButton } from '../../components/LinkButton';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { StateMark } from '../../components/StateMark';
 import { DetailSkeleton } from '../../components/skeletons';
+import type { TFunction } from '../../i18n/types';
 import { ApiError } from '../../lib/api';
 import { icons, iconDefaults } from '../../theme/icons';
 import { space as spacing } from '../../theme/tokens';
 import {
-  GED_SOURCE_MODE_LABELS,
   connecteursApi,
-  displayConfig,
   formatDateTime,
   isForbiddenError,
   type ConnectorTestResult,
@@ -35,6 +35,7 @@ import { useConnectorActions } from '../_components/useConnectorActions';
 import { useDocuproGroups, type GroupOptions } from '../_components/useDocuproGroups';
 import { useSyncWatch } from '../_components/useSyncWatch';
 import { SYNC_WATCH_INTERRUPTED_TEXT } from '../_components/sync-watch';
+import { displayConfigText, modeLabel } from '../_components/connector-text';
 
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
 /** Une date ou un mot d'état ne se coupe jamais en fin de ligne. */
@@ -47,10 +48,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /** Groupe DocuPro par son nom ; si la liste n'a pas pu se charger, « groupe n° N ». */
-function groupText(groups: GroupOptions, id: unknown): string {
+function groupText(groups: GroupOptions, id: unknown, t: TFunction): string {
   const n = Number(id);
   const name = groups.options.find((o) => o.value === n)?.label;
-  return name ?? `groupe n° ${String(id)}`;
+  return name ?? t('groupe n° {id}', { id: String(id) });
 }
 
 /** Droits d'origine configurés (clé `rights` de la config) : correspondances et groupes de repli. */
@@ -61,27 +62,32 @@ function RightsSummary({
   config: Record<string, unknown> | null;
   groups: GroupOptions;
 }) {
+  const { t } = useT();
   const rights = isRecord(config?.rights) ? config.rights : {};
   const map = isRecord(rights.principalMap) ? Object.entries(rights.principalMap) : [];
   const fallback = Array.isArray(rights.fallbackUserGroupIds) ? rights.fallbackUserGroupIds : [];
   return (
     <Space direction="vertical" size={spacing.xs}>
       <Typography.Text>
-        Groupes de repli :{' '}
-        {fallback.length > 0 ? fallback.map((id) => groupText(groups, id)).join(', ') : 'aucun'}
+        {t('Groupes de repli : {groups}', {
+          groups:
+            fallback.length > 0
+              ? fallback.map((id) => groupText(groups, id, t)).join(', ')
+              : t('aucun'),
+        })}
       </Typography.Text>
       {map.length === 0 ? (
         <Typography.Text type="secondary">
-          Aucune correspondance d’adresse ou de compte de la source.
+          {t('Aucune correspondance d’adresse ou de compte de la source.')}
         </Typography.Text>
       ) : (
         <>
           <Typography.Text type="secondary">
-            Adresse ou compte de la source → groupe DocuPro
+            {t('Adresse ou compte de la source → groupe DocuPro')}
           </Typography.Text>
           {map.map(([principal, group]) => (
             <Typography.Text key={principal}>
-              {principal} → {groupText(groups, group)}
+              {principal} → {groupText(groups, group, t)}
             </Typography.Text>
           ))}
         </>
@@ -95,6 +101,7 @@ function RightsSummary({
  * Réservé aux administrateurs (refus 403 de l'API -> état dédié).
  */
 export default function ConnecteurDetailPage() {
+  const { t, locale } = useT();
   const router = useRouter();
   const params = useParams<{ connectorId: string }>();
   const id = Number(params.connectorId);
@@ -154,7 +161,7 @@ export default function ConnecteurDetailPage() {
   );
   const connectorLabel = connector?.label;
   const watch = useSyncWatch(watchedIds, {
-    labelOf: () => connectorLabel ?? 'ce connecteur',
+    labelOf: () => connectorLabel ?? t('ce connecteur'),
     onFinished: reload,
   });
   const { busy, test, sync, toggle } = useConnectorActions(reload, watch);
@@ -173,14 +180,14 @@ export default function ConnecteurDetailPage() {
   const Back = icons.arrowLeft;
 
   const crumbs = [
-    { label: 'Connecteurs', href: '/connecteurs' },
-    { label: connector?.label ?? 'Détail' },
+    { label: t('Connecteurs'), href: '/connecteurs' },
+    { label: connector?.label ?? t('Détail') },
   ];
 
   if (forbidden) {
     return (
       <div>
-        <PageHeader title="Connecteur" breadcrumb={crumbs} />
+        <PageHeader title={t('Connecteur')} breadcrumb={crumbs} />
         <ForbiddenState />
       </div>
     );
@@ -189,14 +196,17 @@ export default function ConnecteurDetailPage() {
   if (notFound) {
     return (
       <div>
-        <PageHeader title="Connecteur" breadcrumb={crumbs} />
+        <PageHeader title={t('Connecteur')} breadcrumb={crumbs} />
         <Card>
           <EmptyState
             icon="search"
-            title="Ce connecteur est introuvable."
+            title={t('Ce connecteur est introuvable.')}
             action={
-              <LinkButton icon={<Back size={iconDefaults.size} />} href="/connecteurs">
-                Retour aux connecteurs
+              <LinkButton
+                icon={<Back size={iconDefaults.size} className="rtl:-scale-x-100" />}
+                href="/connecteurs"
+              >
+                {t('Retour aux connecteurs')}
               </LinkButton>
             }
           />
@@ -208,9 +218,9 @@ export default function ConnecteurDetailPage() {
   if (!connector && loadFailed) {
     return (
       <div>
-        <PageHeader title="Connecteur" breadcrumb={crumbs} />
+        <PageHeader title={t('Connecteur')} breadcrumb={crumbs} />
         <Card>
-          <LoadFailure title="Le connecteur n’a pas pu être chargé" onRetry={load} />
+          <LoadFailure title={t('Le connecteur n’a pas pu être chargé')} onRetry={load} />
         </Card>
       </div>
     );
@@ -219,7 +229,7 @@ export default function ConnecteurDetailPage() {
   if (!connector) {
     return (
       <div aria-busy={loading}>
-        <PageHeader title="Connecteur" breadcrumb={crumbs} />
+        <PageHeader title={t('Connecteur')} breadcrumb={crumbs} />
         <DetailSkeleton />
       </div>
     );
@@ -233,7 +243,7 @@ export default function ConnecteurDetailPage() {
   const syncing = !isWa && watch.isSyncing(cid);
   const interrupted = !isWa && watch.isInterrupted(cid);
   // Clés de configuration brutes -> libellé du descripteur du type (celui du formulaire), sinon la clé.
-  const config = (isWa ? [] : displayConfig(connector.config)).map((c) => ({
+  const config = (isWa ? [] : displayConfigText(connector.config, t)).map((c) => ({
     ...c,
     label: typeInfo?.configFields?.find((f) => f.name === c.key)?.label ?? c.key,
   }));
@@ -260,9 +270,9 @@ export default function ConnecteurDetailPage() {
         )}
         {interrupted && (
           <span role="status" data-testid="sync-watch-interrupted">
-            <StateMark tone="warning">{SYNC_WATCH_INTERRUPTED_TEXT}</StateMark>{' '}
+            <StateMark tone="warning">{t(SYNC_WATCH_INTERRUPTED_TEXT)}</StateMark>{' '}
             <Button type="link" onClick={() => watch.resume(cid)}>
-              Réessayer
+              {t('Réessayer')}
             </Button>
           </span>
         )}
@@ -276,10 +286,10 @@ export default function ConnecteurDetailPage() {
             if (r) setTestResult(r);
           }}
         >
-          Tester
+          {t('Tester')}
         </Button>
         <Button loading={busy === `toggle:${cid}`} onClick={() => toggle(connector)}>
-          {connector.isActive ? 'Désactiver' : 'Activer'}
+          {connector.isActive ? t('Désactiver') : t('Activer')}
         </Button>
         {/* Une seule action primaire : « Synchroniser » est le geste métier ; sans lui
             (WhatsApp), « Modifier » reste l'action principale de l'écran. */}
@@ -288,7 +298,7 @@ export default function ConnecteurDetailPage() {
           icon={<Edit size={iconDefaults.size} />}
           onClick={() => setEditing(true)}
         >
-          Modifier
+          {t('Modifier')}
         </Button>
         {!isWa && (
           <Button
@@ -298,7 +308,7 @@ export default function ConnecteurDetailPage() {
             disabled={!connector.isActive}
             onClick={() => void sync(connector)}
           >
-            Synchroniser maintenant
+            {t('Synchroniser maintenant')}
           </Button>
         )}
       </div>
@@ -312,7 +322,7 @@ export default function ConnecteurDetailPage() {
           showIcon
           closable
           onClose={() => setTestResult(null)}
-          message={testResult.ok ? 'Test de connexion réussi' : 'Test de connexion échoué'}
+          message={testResult.ok ? t('Test de connexion réussi') : t('Test de connexion échoué')}
           description={testResult.message}
         />
       )}
@@ -325,22 +335,22 @@ export default function ConnecteurDetailPage() {
           items={[
             {
               key: 'type',
-              label: 'Type de source',
+              label: t('Type de source'),
               children: typeInfo?.label ?? connector.connectorType,
             },
-            { key: 'mode', label: 'Mode', children: GED_SOURCE_MODE_LABELS[connector.mode] },
+            { key: 'mode', label: t('Mode'), children: modeLabel(connector.mode, t) },
             {
               key: 'status',
-              label: 'Statut',
+              label: t('Statut'),
               children: <ConnectorStatusTag status={connector.status} />,
             },
             {
               key: 'active',
-              label: 'Actif',
+              label: t('Actif'),
               children: connector.isActive ? (
-                <StateMark tone="success">Oui</StateMark>
+                <StateMark tone="success">{t('Oui')}</StateMark>
               ) : (
-                <StateMark tone="neutral">Non</StateMark>
+                <StateMark tone="neutral">{t('Non')}</StateMark>
               ),
             },
             ...(isWa
@@ -348,37 +358,39 @@ export default function ConnecteurDetailPage() {
               : [
                   {
                     key: 'interval',
-                    label: 'Synchronisation',
+                    label: t('Synchronisation'),
                     children: connector.syncIntervalMinutes
-                      ? `Toutes les ${connector.syncIntervalMinutes} minutes`
-                      : 'Manuelle',
+                      ? t('Toutes les {minutes} minutes', { minutes: connector.syncIntervalMinutes })
+                      : t('Manuelle'),
                   },
                 ]),
             {
               key: 'dossier',
-              label: 'Dossier de destination',
+              label: t('Dossier de destination'),
               // Aucun libellé de dossier n'est fourni par l'API du connecteur : numéro précédé du mot.
-              children: connector.targetDossierId ? `Dossier n° ${connector.targetDossierId}` : dash,
+              children: connector.targetDossierId
+                ? t('Dossier n° {id}', { id: connector.targetDossierId })
+                : dash,
             },
             ...(isWa
               ? []
               : [
                   {
                     key: 'last',
-                    label: 'Dernière passe',
-                    children: nowrap(formatDateTime(connector.lastSyncAt) || dash),
+                    label: t('Dernière passe'),
+                    children: nowrap(formatDateTime(connector.lastSyncAt, locale) || dash),
                   },
                   {
                     key: 'ok',
-                    label: 'Dernière réussite',
-                    children: nowrap(formatDateTime(connector.lastSuccessAt) || dash),
+                    label: t('Dernière réussite'),
+                    children: nowrap(formatDateTime(connector.lastSuccessAt, locale) || dash),
                   },
                 ]),
             ...(typeInfo?.oauth
               ? [
                   {
                     key: 'oauth',
-                    label: 'Autorisation',
+                    label: t('Autorisation'),
                     span: 'filled' as const,
                     children: <OAuthSummary connector={connector} typeInfo={typeInfo} />,
                   },
@@ -386,13 +398,13 @@ export default function ConnecteurDetailPage() {
               : []),
             {
               key: 'creds',
-              label: 'Identifiants',
-              children: nowrap(connector.hasCredentials ? 'Enregistrés' : 'Aucun'),
+              label: t('Identifiants'),
+              children: nowrap(connector.hasCredentials ? t('Enregistrés') : t('Aucun')),
             },
             {
               key: 'credsExp',
-              label: 'Expiration des identifiants',
-              children: nowrap(formatDateTime(connector.credentialsExpiresAt) || dash),
+              label: t('Expiration des identifiants'),
+              children: nowrap(formatDateTime(connector.credentialsExpiresAt, locale) || dash),
             },
             ...config.map((c) => ({
               key: `cfg-${c.key}`,
@@ -404,20 +416,20 @@ export default function ConnecteurDetailPage() {
               : [
                   {
                     key: 'rights',
-                    label: 'Droits d’origine',
+                    label: t('Droits d’origine'),
                     span: 'filled' as const,
                     children: <RightsSummary config={connector.config} groups={groups} />,
                   },
                 ]),
             {
               key: 'created',
-              label: 'Créé le',
-              children: nowrap(formatDateTime(connector.createdAt)),
+              label: t('Créé le'),
+              children: nowrap(formatDateTime(connector.createdAt, locale)),
             },
             {
               key: 'updated',
-              label: 'Modifié le',
-              children: nowrap(formatDateTime(connector.updatedAt)),
+              label: t('Modifié le'),
+              children: nowrap(formatDateTime(connector.updatedAt, locale)),
             },
           ]}
         />
@@ -426,7 +438,7 @@ export default function ConnecteurDetailPage() {
             style={{ marginTop: spacing.lg }}
             type="error"
             showIcon
-            message="Dernière erreur"
+            message={t('Dernière erreur')}
             description={connector.lastError}
           />
         )}
@@ -444,7 +456,7 @@ export default function ConnecteurDetailPage() {
             items={[
               {
                 key: 'items',
-                label: 'Messages reçus',
+                label: t('Messages reçus'),
                 children: (
                   <ConnectorItemsTab connectorId={cid} refreshKey={refreshKey} variant="messages" />
                 ),
@@ -459,12 +471,12 @@ export default function ConnecteurDetailPage() {
             items={[
               {
                 key: 'runs',
-                label: 'Synchronisations',
+                label: t('Synchronisations'),
                 children: <ConnectorRunsTab connectorId={cid} refreshKey={refreshKey} />,
               },
               {
                 key: 'items',
-                label: 'Éléments et provenance',
+                label: t('Éléments et provenance'),
                 children: <ConnectorItemsTab connectorId={cid} refreshKey={refreshKey} />,
               },
             ]}
