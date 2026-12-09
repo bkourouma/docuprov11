@@ -141,7 +141,7 @@ export default {
   'Tout retirer': { en: 'Remove all', es: 'Quitar todo', ar: 'إزالة الكل' },
   'Traitement du lot en cours': { en: 'Batch processing in progress', es: 'Procesamiento del lote en curso', ar: 'معالجة الدفعة قيد التنفيذ' },
   'Traitement en cours…': { en: 'Processing…', es: 'Procesando…', ar: 'جارٍ المعالجة…' },
-  'Traitement terminé — documents prêts à être indexés.': { en: { one: 'Processing complete — document ready to be indexed.', other: 'Processing complete — documents ready to be indexed.' }, es: { one: 'Procesamiento terminado — documento listo para indexar.', other: 'Procesamiento terminado — documentos listos para indexar.' }, ar: { one: 'اكتملت المعالجة — الوثيقة جاهزة للفهرسة.', two: 'اكتملت المعالجة — الوثيقتان جاهزتان للفهرسة.', other: 'اكتملت المعالجة — الوثائق جاهزة للفهرسة.' } },
+  'Traitement terminé — documents prêts à être indexés.': { en: { one: 'Processing complete — document ready to be indexed.', other: 'Processing complete — documents ready to be indexed.' }, es: { one: 'Procesamiento terminado — documento listo para indexar.', other: 'Procesamiento terminado — documentos listos para indexar.' }, ar: { zero: 'اكتملت المعالجة — لا توجد وثائق جاهزة للفهرسة.', one: 'اكتملت المعالجة — الوثيقة جاهزة للفهرسة.', two: 'اكتملت المعالجة — الوثيقتان جاهزتان للفهرسة.', few: 'اكتملت المعالجة — الوثائق جاهزة للفهرسة.', many: 'اكتملت المعالجة — الوثائق جاهزة للفهرسة.', other: 'اكتملت المعالجة — الوثائق جاهزة للفهرسة.' } },
   'Types de document…': { en: 'Document types…', es: 'Tipos de documento…', ar: 'أنواع الوثائق…' },
   'Validé': { en: 'Validated', es: 'Validado', ar: 'معتمد' },
   'Voir tout ({total})': { en: 'View all ({total})', es: 'Ver todo ({total})', ar: 'عرض الكل ({total})' },

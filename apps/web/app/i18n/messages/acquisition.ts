@@ -311,7 +311,7 @@ export default {
   '{done}/{total} validés': {
     en: { one: '{done}/{total} validated', other: '{done}/{total} validated' },
     es: { one: '{done}/{total} validado', other: '{done}/{total} validados' },
-    ar: { one: '{done}/{total} معتمد', other: '{done}/{total} معتمد' },
+    ar: { zero: '{done}/{total} معتمد', one: '{done}/{total} معتمد', two: '{done}/{total} معتمد', few: '{done}/{total} معتمد', many: '{done}/{total} معتمد', other: '{done}/{total} معتمد' },
   },
   '• modifications non enregistrées': {
     en: '• unsaved changes',

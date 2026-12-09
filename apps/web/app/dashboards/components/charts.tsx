@@ -253,6 +253,7 @@ export function TypeDonut({
       legend={
         etroit
           ? false
+          // Position physique : ChartFigure force dir="ltr", la légende reste donc à droite aussi en RTL.
           : { color: { position: 'right', maxRows: 6, itemLabelFontFamily: theme.fontFamily, itemLabelFill: theme.label } }
       }
       label={false}
