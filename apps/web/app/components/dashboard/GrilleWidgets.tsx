@@ -9,6 +9,7 @@ import {
   type ResponsiveLayouts,
 } from 'react-grid-layout';
 import { icons, iconDefaults } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../EmptyState';
 import { fontSize, radii, space } from '../../theme/tokens';
 import { HauteurImposee } from './HauteurImposee';
@@ -160,6 +161,7 @@ export function GrilleWidgets<Ctx>({
   /** L'identifiant est-il rendu par CETTE version du frontend ? */
   connu: (id: string) => boolean;
 }) {
+  const { t } = useT();
   // La v2 exige une largeur explicite : ce hook mesure le conteneur et la fournit.
   const { width, mounted, containerRef } = useContainerWidth();
 
@@ -254,7 +256,7 @@ export function GrilleWidgets<Ctx>({
   const mode = modeGrille(compact, edition);
 
   if (widgets.length === 0) {
-    return <EmptyState icon="analytics" title="Aucun widget affiché" action={videAction} />;
+    return <EmptyState icon="analytics" title={t('Aucun widget affiché')} action={videAction} />;
   }
 
   if (mode === 'compact') {
@@ -396,6 +398,7 @@ function CadreWidget<Ctx>({
   rendre: (id: string, ctx: Ctx) => ReactNode;
   connu: (id: string) => boolean;
 }) {
+  const { t } = useT();
   const Deplacer = icons.expand;
   const Fermer = icons.close;
   const Haut = icons.arrowUp;
@@ -422,7 +425,7 @@ function CadreWidget<Ctx>({
         }}
       >
         {edition ? (
-          <Tooltip title="Glisser pour déplacer">
+          <Tooltip title={t('Glisser pour déplacer')}>
             <span
               style={{
                 display: 'flex',
@@ -457,20 +460,20 @@ function CadreWidget<Ctx>({
           <span className={CLASSE_SANS_GLISSER} style={{ display: 'flex', alignItems: 'center', gap: space.xs }}>
             {onDeplacer && (
               <>
-                <Tooltip title="Monter">
+                <Tooltip title={t('Monter')}>
                   <Button
                     type="text"
-                    aria-label={`Monter ${widget.titre}`}
+                    aria-label={t('Monter {titre}', { titre: widget.titre })}
                     data-deplacer={`${widget.id}:monter`}
                     disabled={rang <= 0}
                     onClick={() => onDeplacer(widget.id, 'monter')}
                     icon={<Haut {...iconDefaults} size={14} />}
                   />
                 </Tooltip>
-                <Tooltip title="Descendre">
+                <Tooltip title={t('Descendre')}>
                   <Button
                     type="text"
-                    aria-label={`Descendre ${widget.titre}`}
+                    aria-label={t('Descendre {titre}', { titre: widget.titre })}
                     data-deplacer={`${widget.id}:descendre`}
                     disabled={rang >= total - 1}
                     onClick={() => onDeplacer(widget.id, 'descendre')}
@@ -479,10 +482,10 @@ function CadreWidget<Ctx>({
                 </Tooltip>
               </>
             )}
-            <Tooltip title="Retirer du tableau de bord">
+            <Tooltip title={t('Retirer du tableau de bord')}>
               <Button
                 type="text"
-                aria-label={`Retirer ${widget.titre}`}
+                aria-label={t('Retirer {titre}', { titre: widget.titre })}
                 onClick={() => onRetirer(widget.id)}
                 icon={<Fermer {...iconDefaults} size={14} />}
               />
@@ -505,7 +508,7 @@ function CadreWidget<Ctx>({
           rendre(widget.id, ctx)
         ) : (
           // Backend plus récent que le frontend déployé : on le dit au lieu de rendre un trou.
-          <EmptyState compact icon="alert" title="Widget non reconnu" />
+          <EmptyState compact icon="alert" title={t('Widget non reconnu')} />
         )}
       </div>
     </div>

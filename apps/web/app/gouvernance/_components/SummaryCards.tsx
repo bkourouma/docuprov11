@@ -1,16 +1,16 @@
 'use client';
 
 import {
-  GOVERNANCE_KIND_LABELS,
   GOVERNANCE_KINDS,
   type GovernanceDashboard,
   type GovernanceKind,
 } from '@archivage/types';
 import { LoadFailure } from '../../components/LoadFailure';
 import { StatTile } from '../../components/StatTile';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
-import { count } from '../gouvernance-text';
+import { kindLabel } from './labels';
 
 /**
  * Synthèse : une tuile par nature (cliquable = filtre de la liste) et une tuile d'information
@@ -35,12 +35,13 @@ export function SummaryCards({
   activeKind: GovernanceKind | undefined;
   onToggleKind: (kind: GovernanceKind) => void;
 }) {
+  const { t, tn, format } = useT();
   const Check = icons.check;
 
   if (!dashboard && failed) {
     return (
       <div className="gov-cards-failure">
-        <LoadFailure compact title="La synthèse n’a pas pu être chargée." onRetry={onRetry} />
+        <LoadFailure compact title={t('La synthèse n’a pas pu être chargée.')} onRetry={onRetry} />
       </div>
     );
   }
@@ -49,9 +50,9 @@ export function SummaryCards({
     return (
       <div className="gov-cards" aria-busy="true">
         {GOVERNANCE_KINDS.map((k) => (
-          <StatTile key={k} tone="ink" label={GOVERNANCE_KIND_LABELS[k]} value={null} loading />
+          <StatTile key={k} tone="ink" label={kindLabel(k, t)} value={null} loading />
         ))}
-        <StatTile tone="ink" icon="archive" label="Groupes de doublons ouverts" value={null} loading />
+        <StatTile tone="ink" icon="archive" label={t('Groupes de doublons ouverts')} value={null} loading />
       </div>
     );
   }
@@ -59,33 +60,41 @@ export function SummaryCards({
   return (
     <>
       {failed && <LoadFailure variant="inline" onRetry={onRetry} />}
-      <div className="gov-cards" role="group" aria-label="Synthèse des propositions">
+      <div className="gov-cards" role="group" aria-label={t('Synthèse des propositions')}>
         {GOVERNANCE_KINDS.map((kind) => {
           const c = dashboard.byKind[kind];
           const active = activeKind === kind;
-          const label = GOVERNANCE_KIND_LABELS[kind];
+          const label = kindLabel(kind, t);
+          const validated = tn(c.validee, '{count} validée', '{count} validées');
+          const rejected = tn(c.rejetee, '{count} rejetée', '{count} rejetées');
           return (
             <button
               key={kind}
               type="button"
               className="gov-card"
               aria-pressed={active}
-              aria-label={`${label} : ${c.proposee} en attente, ${count(c.validee, 'validée')}, ${count(c.rejetee, 'rejetée')}. ${
-                active ? 'Filtre actif, activer pour le retirer.' : 'Activer pour filtrer la liste.'
-              }`}
+              aria-label={t('{label} : {pending} en attente, {validated}, {rejected}. {state}', {
+                label,
+                pending: format.number(c.proposee),
+                validated,
+                rejected,
+                state: active
+                  ? t('Filtre actif, activer pour le retirer.')
+                  : t('Activer pour filtrer la liste.'),
+              })}
               onClick={() => onToggleKind(kind)}
             >
               <StatTile
                 tone="ink"
                 label={label}
                 value={c.proposee}
-                suffix="en attente"
+                suffix={t('en attente')}
                 hint={
                   <>
-                    {count(c.validee, 'validée')} · {count(c.rejetee, 'rejetée')}
+                    {validated} · {rejected}
                     {active && (
                       <span className="gov-card-active">
-                        <Check size={fontSize.base} aria-hidden="true" /> Filtre actif
+                        <Check size={fontSize.base} aria-hidden="true" /> {t('Filtre actif')}
                       </span>
                     )}
                   </>
@@ -97,15 +106,15 @@ export function SummaryCards({
         <div
           className="gov-card-static"
           role="group"
-          aria-label={`Groupes de doublons ouverts : ${dashboard.openDuplicateGroups}`}
+          aria-label={t('Groupes de doublons ouverts : {count}', { count: format.number(dashboard.openDuplicateGroups) })}
         >
           <StatTile
             tone="ink"
             icon="archive"
-            label="Groupes de doublons ouverts"
+            label={t('Groupes de doublons ouverts')}
             value={dashboard.openDuplicateGroups}
-            suffix={dashboard.openDuplicateGroups > 1 ? 'groupes' : 'groupe'}
-            hint="Un original et ses copies proposées"
+            suffix={tn(dashboard.openDuplicateGroups, 'groupe', 'groupes')}
+            hint={t('Un original et ses copies proposées')}
           />
         </div>
       </div>

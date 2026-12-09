@@ -2,6 +2,9 @@
 // Logique pure et sans dépendance : testable seule. Règle : on ne rappelle `router.back()` que si
 // la page précédente est sûrement dans l'application ; sinon on va à la route de repli.
 
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+
 export interface BackContext {
   /** `window.history.length`. */
   historyLength: number;
@@ -66,14 +69,19 @@ export function goBackOr(router: { back(): void; push(href: string): void }, fal
  * Libellé du bouton de retour de la fiche de document. « Retour à la recherche » tant que le
  * retour mène à la recherche ou à la route de repli ; « Retour » quand l'API Navigation montre
  * que la page précédente est un autre écran de l'application (espace, gouvernance…).
+ * `t` : traducteur facultatif (défaut : français), à passer depuis `useT()`.
  */
-export function backButtonLabel(ctx: BackContext | null, searchPath = '/search'): string {
-  const DEFAULT = 'Retour à la recherche';
+export function backButtonLabel(
+  ctx: BackContext | null,
+  searchPath = '/search',
+  t: TFunction = getTranslator('fr').t,
+): string {
+  const DEFAULT = t('Retour à la recherche');
   if (!ctx || ctx.previousUrl == null) return DEFAULT;
   if (!sameOrigin(ctx.previousUrl, ctx.origin)) return DEFAULT;
   try {
     const p = new URL(ctx.previousUrl).pathname;
-    return p === searchPath || p.startsWith(`${searchPath}/`) ? DEFAULT : 'Retour';
+    return p === searchPath || p.startsWith(`${searchPath}/`) ? DEFAULT : t('Retour');
   } catch {
     return DEFAULT;
   }

@@ -7,6 +7,7 @@ import {
   type GedSpaceAccess,
   type GedSpaceKind,
 } from '../../lib/espaces';
+import { useT } from '../../i18n/LocaleProvider';
 
 /**
  * Marques d'un espace. Le type et le droit d'accès sont des natures, sans valeur d'état :
@@ -14,20 +15,23 @@ import {
  * couleur seule).
  */
 export function SpaceKindTag({ kind }: { kind: GedSpaceKind }) {
-  return <span>{GED_SPACE_KIND_LABELS[kind]}</span>;
+  const { t } = useT();
+  return <span>{t(GED_SPACE_KIND_LABELS[kind])}</span>;
 }
 
 export function PublicationTag({ slug }: { slug: string | null }) {
+  const { t } = useT();
   return slug ? (
-    <StateMark tone="success">Publié</StateMark>
+    <StateMark tone="success">{t('Publié')}</StateMark>
   ) : (
-    <StateMark tone="neutral">Non publié</StateMark>
+    <StateMark tone="neutral">{t('Non publié')}</StateMark>
   );
 }
 
 /** Droit de l'acteur : « Propriétaire », « Lecture »… ou « Lecture publique » (accès par slug). */
 export function AccessTag({ access }: { access: GedSpaceAccess | null }) {
-  if (access === null) return <span>Lecture publique</span>;
-  if (access === 'owner') return <span>Propriétaire</span>;
-  return <span>{GED_SPACE_PERMISSION_LABELS[access]}</span>;
+  const { t } = useT();
+  if (access === null) return <span>{t('Lecture publique')}</span>;
+  if (access === 'owner') return <span>{t('Propriétaire')}</span>;
+  return <span>{t(GED_SPACE_PERMISSION_LABELS[access])}</span>;
 }

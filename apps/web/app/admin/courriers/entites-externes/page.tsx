@@ -19,12 +19,14 @@ import {
   type ExternalEntityTypeRow,
 } from '../../../lib/courriers';
 import { ApiError } from '../../../lib/api';
+import { useT } from '../../../i18n/LocaleProvider';
 
 /** Validation d'adresse alignée sur `z.string().email()` côté API — refus avant l'aller-retour. */
 const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
 export default function ExternalEntitiesPage() {
   const notify = useNotify();
+  const { t, tn } = useT();
   const { confirm } = useConfirm();
   const typeFieldId = useId();
   const [rows, setRows] = useState<ExternalEntityRow[]>([]);
@@ -66,7 +68,7 @@ export default function ExternalEntitiesPage() {
   }, [load]);
 
   const typeOptions = useMemo(
-    () => types.map((t) => ({ value: t.externalEntityTypeId, label: t.label })),
+    () => types.map((ty) => ({ value: ty.externalEntityTypeId, label: ty.label })),
     [types],
   );
 
@@ -111,10 +113,10 @@ export default function ExternalEntitiesPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      notify.success('Entité externe créée');
+      notify.success(t('Entité externe créée'));
       close();
     } catch (e) {
-      notify.error(e, 'Création impossible');
+      notify.error(e, t('Création impossible'));
     } finally {
       setBusy(false);
     }
@@ -124,9 +126,9 @@ export default function ExternalEntitiesPage() {
     try {
       await externalEntitiesApi.update(id, body);
       await load();
-      notify.success('Modifié');
+      notify.success(t('Modifié'));
     } catch (e) {
-      notify.error(e, 'Modification impossible');
+      notify.error(e, t('Modification impossible'));
       await load();
     }
   };
@@ -135,20 +137,21 @@ export default function ExternalEntitiesPage() {
   // d'échec la modale reste ouverte et le dit (voir useConfirm).
   const remove = (r: ExternalEntityRow) =>
     confirm({
-      title: 'Désactiver ce correspondant ?',
-      content:
+      title: t('Désactiver ce correspondant ?'),
+      content: t(
         'Il ne sera plus proposé comme expéditeur ni comme destinataire ; les courriers existants le conservent.',
+      ),
       kind: 'deactivate',
       onOk: async () => {
         await externalEntitiesApi.remove(r.externalEntityId);
         await load();
-        notify.success('Entité externe désactivée');
+        notify.success(t('Entité externe désactivée'));
       },
     });
 
   const columns: TableColumnsType<ExternalEntityRow> = [
     {
-      title: 'Nom',
+      title: t('Nom'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -160,7 +163,7 @@ export default function ExternalEntitiesPage() {
       ),
     },
     {
-      title: 'Type',
+      title: t('Type'),
       key: 'type',
       width: 200,
       render: (_, r) => (
@@ -173,7 +176,7 @@ export default function ExternalEntitiesPage() {
       ),
     },
     {
-      title: 'E-mail',
+      title: t('E-mail'),
       dataIndex: 'email',
       key: 'email',
       width: 220,
@@ -186,7 +189,7 @@ export default function ExternalEntitiesPage() {
       ),
     },
     {
-      title: 'Téléphone',
+      title: t('Téléphone'),
       dataIndex: 'telephone',
       key: 'telephone',
       width: 150,
@@ -209,7 +212,7 @@ export default function ExternalEntitiesPage() {
         <Button
           type="text"
           danger
-          aria-label={`Désactiver ${r.label}`}
+          aria-label={t('Désactiver {label}', { label: r.label })}
           style={{ height: 40, minWidth: 40 }}
           icon={<icons.delete size={16} />}
           onClick={() => remove(r)}
@@ -230,9 +233,9 @@ export default function ExternalEntitiesPage() {
         accessDenied={forbidden}
         onRetry={load}
         icon="users"
-        title="Entités externes"
-        tableTitle="Entités externes"
-        formTitle="Nouvelle entité externe"
+        title={t('Entités externes')}
+        tableTitle={t('Entités externes')}
+        formTitle={t('Nouvelle entité externe')}
         tableSpan={16}
         table={
           firstLoad && loading ? (
@@ -247,8 +250,8 @@ export default function ExternalEntitiesPage() {
                 allowClear
                 style={{ maxWidth: 420 }}
                 prefix={<icons.search size={15} />}
-                placeholder="Filtrer par nom…"
-                aria-label="Filtrer les correspondants par nom"
+                placeholder={t('Filtrer par nom…')}
+                aria-label={t('Filtrer les correspondants par nom')}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -270,7 +273,7 @@ export default function ExternalEntitiesPage() {
                           <EmptyState
                             compact
                             icon="users"
-                            title="Aucun correspondant ne porte ce nom"
+                            title={t('Aucun correspondant ne porte ce nom')}
                           />
                         ),
                       }
@@ -280,7 +283,7 @@ export default function ExternalEntitiesPage() {
                   pageSize: 20,
                   showSizeChanger: true,
                   pageSizeOptions: ['20', '50', '100'],
-                  showTotal: (t) => `${t} ${t > 1 ? 'correspondants' : 'correspondant'}`,
+                  showTotal: (total) => tn(total, '{count} correspondant', '{count} correspondants'),
                 }}
               />
             </Space>
@@ -288,18 +291,18 @@ export default function ExternalEntitiesPage() {
         }
         renderForm={(close) => (
           <NewItemForm>
-            <NewItemField label="Nom" required>
+            <NewItemField label={t('Nom')} required>
               <Input
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="Ex. Ministère des Finances"
+                placeholder={t('Ex. Ministère des Finances')}
               />
             </NewItemField>
             {/* Champ étiqueté « à la main » : `NewItemField` pose son `htmlFor` sur l'enfant
                 direct, ici le conteneur Space.Compact — un <div> n'est pas étiquetable, le
                 libellé doit viser le Select lui-même. */}
             <div>
-              <FieldLabel htmlFor={typeFieldId}>Type</FieldLabel>
+              <FieldLabel htmlFor={typeFieldId}>{t('Type')}</FieldLabel>
               <Space.Compact style={{ width: '100%' }}>
                 <Select
                   id={typeFieldId}
@@ -312,18 +315,18 @@ export default function ExternalEntitiesPage() {
                   onChange={(v) => setTypeId((v as number) ?? null)}
                   options={typeOptions}
                 />
-                <Tooltip title="Créer un type d'entité externe">
+                <Tooltip title={t("Créer un type d'entité externe")}>
                   {/* Aucune taille epinglee : dans un Space.Compact, un bouton d'une hauteur
                       differente de celle du champ auquel il est colle casse le groupe. */}
                   <Button
                     icon={<icons.add size={16} />}
-                    aria-label="Créer un type d'entité externe"
+                    aria-label={t("Créer un type d'entité externe")}
                     onClick={() => setNewTypeOpen(true)}
                   />
                 </Tooltip>
               </Space.Compact>
             </div>
-            <NewItemField label="E-mail" error={emailInvalid ? 'Adresse e-mail invalide' : undefined}>
+            <NewItemField label={t('E-mail')} error={emailInvalid ? t('Adresse e-mail invalide') : undefined}>
               <Input
                 type="email"
                 value={email}
@@ -332,7 +335,7 @@ export default function ExternalEntitiesPage() {
                 status={emailInvalid ? 'error' : undefined}
               />
             </NewItemField>
-            <NewItemField label="Téléphone">
+            <NewItemField label={t('Téléphone')}>
               <Input value={tel} onChange={(e) => setTel(e.target.value)} placeholder="+221 …" />
             </NewItemField>
             <Button
@@ -342,7 +345,7 @@ export default function ExternalEntitiesPage() {
               disabled={!label.trim() || emailInvalid}
               onClick={() => void create(close)}
             >
-              Ajouter
+              {t('Ajouter')}
             </Button>
           </NewItemForm>
         )}

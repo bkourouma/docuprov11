@@ -7,6 +7,7 @@ import { PdfViewer } from '../viewer/PdfViewer';
 import { errorMessage } from '../../lib/api';
 import { downloadFicheImputation, ficheImputationPdfUrl } from '../../lib/courriers';
 import { space } from '../../theme/tokens';
+import { useT } from '../../i18n/LocaleProvider';
 
 /**
  * Fiche d'Imputation (§09) : aperçu PDF + Imprimer + Télécharger (DOCX).
@@ -21,6 +22,7 @@ export function FicheImputationModal({
   onClose: () => void;
 }) {
   const { message } = App.useApp();
+  const { t } = useT();
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,7 @@ export function FicheImputationModal({
         created = u;
         setUrl(u);
       } catch (e) {
-        if (!cancelled) message.error(errorMessage(e, 'Fiche indisponible.'));
+        if (!cancelled) message.error(errorMessage(e, t('Fiche indisponible.'), t));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -51,7 +53,7 @@ export function FicheImputationModal({
       cancelled = true;
       if (created) URL.revokeObjectURL(created);
     };
-  }, [mailId, message]);
+  }, [mailId, message, t]);
 
   // Impression : on imprime le blob déjà chargé plutôt que de régénérer un second PDF.
   // (La visionneuse expose le même bouton dans sa barre d'outils ; celui-ci reste en pied
@@ -74,13 +76,13 @@ export function FicheImputationModal({
     setBusy(true);
     try {
       await downloadFicheImputation(mailId);
-      message.success('Fiche téléchargée (DOCX).');
+      message.success(t('Fiche téléchargée (DOCX).'));
     } catch (e) {
-      message.error(errorMessage(e, 'Téléchargement impossible.'));
+      message.error(errorMessage(e, t('Téléchargement impossible.'), t));
     } finally {
       setBusy(false);
     }
-  }, [mailId, message]);
+  }, [mailId, message, t]);
 
   return (
     <Modal
@@ -93,21 +95,21 @@ export function FicheImputationModal({
       width={{ xs: '100%', md: '70%' }}
       style={{ top: space.xl }}
       destroyOnHidden
-      title="Fiche d'imputation"
+      title={t("Fiche d'imputation")}
       footer={
         // Actions sur le document à gauche, sortie à droite : le pied reste lisible même quand
         // les libellés s'allongent.
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: space.sm }}>
           <Space size="small">
             <Button onClick={print} disabled={!url}>
-              Imprimer
+              {t('Imprimer')}
             </Button>
             <Button loading={busy} onClick={() => void download()}>
-              Télécharger (DOCX)
+              {t('Télécharger (DOCX)')}
             </Button>
           </Space>
           <Button type="primary" onClick={onClose}>
-            Fermer
+            {t('Fermer')}
           </Button>
         </div>
       }
@@ -117,7 +119,7 @@ export function FicheImputationModal({
           src={url}
           loading={loading}
           fileName={`fiche-imputation-${mailId ?? ''}.pdf`}
-          empty={<EmptyState compact icon="document" title="Aperçu indisponible" />}
+          empty={<EmptyState compact icon="document" title={t('Aperçu indisponible')} />}
         />
       </div>
     </Modal>

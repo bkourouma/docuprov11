@@ -143,6 +143,34 @@ body {
   font-variant-numeric: lining-nums;
 }
 
+/*
+ * Socle RTL / arabe (lot 0 i18n). `app/layout.tsx` pose `<html lang="ar" dir="rtl">` quand le
+ * cookie `docupro-locale` vaut `ar`. Archivo n'a pas de glyphes arabes : la pile ci-dessous met
+ * en tête des polices SYSTÈME arabes (pas de `next/font/google` pour l'arabe : un téléchargement
+ * de plus casserait le build hors ligne). Le latin et les chiffres restent en Archivo.
+ * Le reste du CSS utilise des propriétés logiques (lot 7) ; les règles `!important` restent
+ * physiques en LTR avec un pendant `[dir='rtl']` (lightningcss casse `!important` sur les logiques).
+ */
+html[lang='ar'] body,
+html[lang='ar'] .da-display {
+  font-family:
+    var(--font-sans),
+    'Segoe UI',
+    Tahoma,
+    'Noto Sans Arabic',
+    'Noto Naskh Arabic',
+    'Geeza Pro',
+    'Arabic Typesetting',
+    system-ui,
+    sans-serif;
+}
+
+/* Un interlettrage non nul coupe les liaisons des lettres arabes : on le neutralise. */
+html[lang='ar'] body,
+html[lang='ar'] body * {
+  letter-spacing: normal;
+}
+
 /* Display : Archivo en largeur étroite et en gras — la voix des titres d'écran. */
 .da-display {
   font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
@@ -283,7 +311,7 @@ body {
 .da-rail-count {
   position: absolute;
   top: 3px;
-  right: 4px;
+  inset-inline-end: 4px;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -311,7 +339,7 @@ body {
   display: flex;
   flex-direction: column;
   background: var(--da-panel-bg);
-  border-right: 1px solid var(--da-chrome-edge);
+  border-inline-end: 1px solid var(--da-chrome-edge);
 }
 .da-panel-brand {
   flex: none;
@@ -521,6 +549,7 @@ a:not([href]) {
      fenêtre. `!important` : AntD pose la position en style EN LIGNE (`inset: 54px 72px auto
      auto`), seule une déclaration importante peut la reprendre. Poser `left` ET `right` avec
      `width: auto` fait dériver la largeur de la fenêtre, pas de la cloche. */
+  /* RTL: exception — gouttières symétriques (12px des deux côtés), `!important` : voir l'en-tête. */
   .da-notif-dropdown {
     left: 12px !important;
     right: 12px !important;
@@ -674,6 +703,9 @@ a:not([href]) {
   background: transparent !important;
   border-right: 0 !important;
 }
+[dir='rtl'] .da-panel .ant-menu {
+  border-left: 0 !important;
+}
 /* Titres de groupe (Traiter, Suivre, Expédier…) : capitales étroites, comme les
    en-têtes de colonne du registre. */
 .da-panel .ant-menu-item-group-title {
@@ -714,6 +746,10 @@ a:not([href]) {
   padding-left: 8px !important;
   flex-shrink: 0 !important;
 }
+[dir='rtl'] .da-panel .ant-menu-item-extra {
+  padding-left: 0 !important;
+  padding-right: 8px !important;
+}
 .da-count {
   font-size: 12.5px;
   font-weight: 600;
@@ -748,13 +784,24 @@ a:not([href]) {
 .ant-table-wrapper .ant-table-tbody > tr > td.da-marge,
 .ant-table-wrapper .ant-table-summary > tr > td.da-marge {
   --da-margin-fill: var(--da-margin-bg);
-  text-align: right;
+  text-align: end;
   padding-right: 18px !important; /* AntD pose le padding des cellules. */
   background: var(--da-margin-fill);
   box-shadow:
     inset -1px 0 0 var(--da-margin-rule),
     inset -3px 0 0 var(--da-margin-fill),
     inset -4px 0 0 var(--da-margin-rule);
+}
+/* RTL : la marge passe à gauche (bord de fin), le filet et le padding suivent. */
+[dir='rtl'] .ant-table-wrapper .ant-table-thead > tr > th.da-marge,
+[dir='rtl'] .ant-table-wrapper .ant-table-tbody > tr > td.da-marge,
+[dir='rtl'] .ant-table-wrapper .ant-table-summary > tr > td.da-marge {
+  padding-right: 16px !important;
+  padding-left: 18px !important;
+  box-shadow:
+    inset 1px 0 0 var(--da-margin-rule),
+    inset 3px 0 0 var(--da-margin-fill),
+    inset 4px 0 0 var(--da-margin-rule);
 }
 .ant-table-wrapper .ant-table-tbody > tr > td.da-marge {
   font-weight: 700;
@@ -1058,8 +1105,7 @@ a:not([href]) {
   padding-top: 16px;
 }
 .da-ref-card > .ant-card-body > .ant-space > .ant-space-item:not(:has(> .ant-table-wrapper)) {
-  padding-left: 24px;
-  padding-right: 24px;
+  padding-inline: 24px;
 }
 .da-ref-card .ant-table-pagination.ant-pagination {
   padding: 0 16px;
@@ -1085,6 +1131,35 @@ a:not([href]) {
 .da-ref-card .ant-table-thead > tr > th.ant-table-selection-column,
 .da-ref-card .ant-table-tbody > tr > td.ant-table-selection-column {
   padding-right: 0 !important;
+}
+/* RTL : pendant des 3 règles ci-dessus (gouttière à droite = début, côté intérieur à gauche).
+   16px = remplissage horizontal AntD (8px en size small/middle). */
+.da-ref-card .ant-table,
+.da-flush-card .ant-table { --da-cell-pad: 16px; }
+.da-ref-card .ant-table-small,
+.da-ref-card .ant-table-middle,
+.da-flush-card .ant-table-small,
+.da-flush-card .ant-table-middle { --da-cell-pad: 8px; }
+[dir='rtl'] .da-flush-card .ant-table-thead > tr > th:first-child,
+[dir='rtl'] .da-flush-card .ant-table-tbody > tr > td:first-child,
+[dir='rtl'] .da-ref-card .ant-table-thead > tr > th:first-child,
+[dir='rtl'] .da-ref-card .ant-table-tbody > tr > td:first-child {
+  padding-left: var(--da-cell-pad, 16px) !important;
+  padding-right: 24px !important;
+}
+[dir='rtl'] .da-flush-card .ant-table-thead > tr > th:last-child,
+[dir='rtl'] .da-flush-card .ant-table-tbody > tr > td:last-child,
+[dir='rtl'] .da-ref-card .ant-table-thead > tr > th:last-child,
+[dir='rtl'] .da-ref-card .ant-table-tbody > tr > td:last-child {
+  padding-left: 24px !important;
+  padding-right: var(--da-cell-pad, 16px) !important;
+}
+[dir='rtl'] .da-flush-card .ant-table-thead > tr > th.ant-table-selection-column,
+[dir='rtl'] .da-flush-card .ant-table-tbody > tr > td.ant-table-selection-column,
+[dir='rtl'] .da-ref-card .ant-table-thead > tr > th.ant-table-selection-column,
+[dir='rtl'] .da-ref-card .ant-table-tbody > tr > td.ant-table-selection-column {
+  padding-left: 0 !important;
+  padding-right: 24px !important;
 }
 
 /* Tuiles de synthèse (StatTile, StatusTile) : du papier bordé d'un filet. Une tuile qui mène
@@ -1130,8 +1205,7 @@ a:not([href]) {
   padding-top: 16px;
 }
 .da-flush-card > .ant-card-body > .ant-space > .ant-space-item:not(:has(> .ant-table-wrapper)) {
-  padding-left: 24px;
-  padding-right: 24px;
+  padding-inline: 24px;
 }
 .da-flush-card .ant-table-pagination.ant-pagination {
   padding: 0 16px;
@@ -1145,6 +1219,8 @@ a:not([href]) {
   padding-right: 24px !important;
 }
 
+/* RTL: exception — `fixed: 'left'|'right'` d'AntD/rc-table est physique et non miroité ; les filets
+   ::after ci-dessous restent donc physiques (cohérents avec la colonne figée, quel que soit `dir`). */
 /* Colonnes figées et défilement horizontal des tableaux de carte : pas d'ombre (contrat Registre),
    un filet de 1 px en bordure secondaire, visible seulement tant que du contenu passe dessous. */
 .da-flush-card .ant-table-wrapper .ant-table-cell-fix-right-first::after,
@@ -1252,7 +1328,7 @@ a:not([href]) {
 .da-skip-link {
   position: fixed;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   z-index: 3000;
   padding: 10px 16px;
   border: 1px solid var(--ant-color-border, #d9e2ea);

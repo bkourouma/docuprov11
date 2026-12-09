@@ -9,7 +9,9 @@ import { resolveBreadcrumb } from './nav';
 import { useDocumentScreenTitle } from './usePageTitle';
 import { LogoIcon } from './BrandMark';
 import { NotificationsBell } from './NotificationsBell';
+import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
 import { UserMenu, type ShellUser } from './UserMenu';
+import { useT } from '../i18n/LocaleProvider';
 
 /**
  * Barre supérieure « Registre » : posée sur le fond de page, un filet pour seule limite.
@@ -41,12 +43,13 @@ export function TopBar({
   onOpenAssistant?: () => void;
 }) {
   const pathname = usePathname();
+  const { t } = useT();
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.lg;
 
   // Routes que le menu ne connaît pas : la barre dit le titre de la page (posé par `PageHeader`
   // via `usePageTitle`) plutôt que « DocuPro » seul.
-  const resolved = resolveBreadcrumb(pathname);
+  const resolved = resolveBreadcrumb(pathname, t);
   const screenTitle = useDocumentScreenTitle();
   const crumbs = resolved.length > 0 ? resolved : [screenTitle ?? 'DocuPro'];
   const Search = icons['search'];
@@ -72,10 +75,10 @@ export function TopBar({
         type="text"
         aria-label={
           isMobile
-            ? 'Ouvrir le menu'
+            ? t('Ouvrir le menu')
             : collapsed
-              ? 'Déplier le panneau des écrans'
-              : 'Replier le panneau des écrans'
+              ? t('Déplier le panneau des écrans')
+              : t('Replier le panneau des écrans')
         }
         icon={<Toggle size={20} strokeWidth={1.75} />}
         onClick={isMobile ? onOpenMenu : onToggleSider}
@@ -93,7 +96,7 @@ export function TopBar({
       */}
       <div style={{ minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
         {!isMobile && (
-          <nav aria-label="Fil d’Ariane">
+          <nav aria-label={t('Fil d’Ariane')}>
             {/* `<ol>` sémantique ; `.da-crumbs` (flex, gap) s'applique à la liste, d'où le reset
                 de la puce, de la marge et du retrait. */}
             <ol className="da-crumbs" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -129,7 +132,7 @@ export function TopBar({
       {isMobile ? (
         <button
           onClick={onOpenPalette}
-          aria-label="Recherche globale"
+          aria-label={t('Recherche globale')}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -150,13 +153,15 @@ export function TopBar({
       ) : (
         <button
           onClick={onOpenPalette}
-          aria-label="Aller à un écran (Ctrl+K)"
+          aria-label={t('Aller à un écran (Ctrl+K)')}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 10,
             height: 34,
-            padding: '0 8px 0 12px',
+            paddingBlock: 0,
+            paddingInlineStart: 12,
+            paddingInlineEnd: 8,
             minWidth: 300,
             flex: 'none',
             // Déclencheur dessiné à la main : il imite un champ, il en suit donc la bordure de
@@ -170,7 +175,7 @@ export function TopBar({
           }}
         >
           <Search size={16} strokeWidth={1.75} />
-          <span style={{ flex: 1, textAlign: 'left', fontSize: 13 }}>Aller à un écran</span>
+          <span style={{ flex: 1, textAlign: 'start', fontSize: 13 }}>{t('Aller à un écran')}</span>
           <kbd
             style={{
               fontFamily: 'inherit',
@@ -191,12 +196,14 @@ export function TopBar({
       {onOpenAssistant && (
         <Button
           type="text"
-          aria-label="Ouvrir l’assistant (Alt+Maj+A)"
-          title="Assistant (Alt+Maj+A)"
+          aria-label={t('Ouvrir l’assistant (Alt+Maj+A)')}
+          title={t('Assistant (Alt+Maj+A)')}
           icon={<icons.sparkle size={20} strokeWidth={1.75} />}
           onClick={onOpenAssistant}
         />
       )}
+
+      <LanguageSwitcher />
 
       <NotificationsBell />
 

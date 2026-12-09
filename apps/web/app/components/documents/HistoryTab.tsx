@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Pagination, Timeline, Typography } from 'antd';
-import dayjs from 'dayjs';
 import { documentsApi, type DocumentHistoryRow } from '../../lib/archives';
+import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
 import { TabSkeleton } from './shared';
@@ -23,6 +23,7 @@ const { Text } = Typography;
  * par source). Découper la page ici évite un aller-retour par page pour un volume déjà en mémoire.
  */
 export function HistoryTab({ documentId }: { documentId: number }) {
+  const { t, tn, format } = useT();
   const [rows, setRows] = useState<DocumentHistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   // Échec de lecture mémorisé : il ne doit jamais se lire « Aucun événement ».
@@ -60,11 +61,11 @@ export function HistoryTab({ documentId }: { documentId: number }) {
   }
 
   if (failed) {
-    return <LoadFailure compact title="L’historique n’a pas pu être chargé" onRetry={() => load()} />;
+    return <LoadFailure compact title={t('L’historique n’a pas pu être chargé')} onRetry={() => load()} />;
   }
 
   if (rows.length === 0) {
-    return <EmptyState compact icon="pending" title="Aucun événement" />;
+    return <EmptyState compact icon="pending" title={t('Aucun événement')} />;
   }
 
   const visible = rows.slice((page - 1) * pageSize, page * pageSize);
@@ -88,14 +89,14 @@ export function HistoryTab({ documentId }: { documentId: number }) {
                 </Text>
                 {/* Nature de l'événement, pas un état : texte simple (ni étiquette ni pastille). */}
                 <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                  {r.kind === 'change' ? 'Modification' : 'Consultation'}
+                  {r.kind === 'change' ? t('Modification') : t('Consultation')}
                 </Text>
               </div>
               <div
                 style={{ display: 'flex', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}
               >
                 <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                  {dayjs(r.at).format('DD/MM/YYYY HH:mm')}
+                  {format.dateTime(r.at)}
                 </Text>
                 {/* L'auteur porte son icône : c'est l'information que l'on cherche en premier
                     dans un journal, elle ne doit pas se lire comme la fin de la date. Les
@@ -107,7 +108,7 @@ export function HistoryTab({ documentId }: { documentId: number }) {
                     strokeWidth={1.75}
                     style={{ verticalAlign: '-2px', marginInlineEnd: 4 }}
                   />
-                  {r.actor ?? 'Auteur non journalisé'}
+                  {r.actor ?? t('Auteur non journalisé')}
                 </Text>
               </div>
               {r.details && (
@@ -136,7 +137,7 @@ export function HistoryTab({ documentId }: { documentId: number }) {
         // Un historique qui tient sur une page n'a pas besoin qu'on le dise : sur les documents
         // peu mouvementés (la majorité), la barre ne serait que du bruit sous la chronologie.
         hideOnSinglePage
-        showTotal={(t) => `${t} ${t > 1 ? 'événements' : 'événement'}`}
+        showTotal={(total) => tn(total, '{count} événement', '{count} événements')}
       />
     </>
   );

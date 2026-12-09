@@ -1,6 +1,7 @@
 'use client';
 
 import { useParams } from 'next/navigation';
+import { useT } from '../../../i18n/LocaleProvider';
 import { MailDetailPage } from '../../../components/mail/MailDetailPage';
 
 /**
@@ -10,6 +11,7 @@ import { MailDetailPage } from '../../../components/mail/MailDetailPage';
  * contrôle. Une imputation peut être supprimée, mais seulement par son auteur.
  */
 export default function ControleMailPage() {
+  const { t } = useT();
   const params = useParams<{ mailId: string }>();
   const id = Number(params.mailId);
   const mailId = Number.isFinite(id) ? id : null;
@@ -18,7 +20,7 @@ export default function ControleMailPage() {
     <MailDetailPage
       mailId={mailId}
       listHref="/courriers/controle"
-      listLabel="Courriers arrivés"
+      listLabel={t('Courriers arrivés')}
       allowArchive={false}
       canDeleteOwnImputations
     />

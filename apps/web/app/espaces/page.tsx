@@ -24,6 +24,7 @@ import {
   type GedSpaceKind,
   type GedSpaceSummary,
 } from '../lib/espaces';
+import { useT } from '../i18n/LocaleProvider';
 
 /** Largeurs de champs, dérivées de l'échelle d'espacement plutôt que de littéraux. */
 const SHORT_FIELD = spacing.xxxl * 4;
@@ -40,6 +41,7 @@ const dash = <Typography.Text type="secondary">—</Typography.Text>;
  * locaux : la liste d'un acteur reste courte.
  */
 export default function EspacesPage() {
+  const { t, dir } = useT();
   const router = useRouter();
   const [rows, setRows] = useState<GedSpaceSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,13 +79,13 @@ export default function EspacesPage() {
   }, []);
   useEffect(() => {
     if (!filtersReady.current) return;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       const query = spaceFiltersQuery({ q, kind });
       if (query !== window.location.search) {
         router.replace(`${window.location.pathname}${query}`, { scroll: false });
       }
     }, 250);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [q, kind, router]);
 
   const filtered = useMemo(() => {
@@ -103,7 +105,7 @@ export default function EspacesPage() {
 
   const columns: TableColumnsType<GedSpaceSummary> = [
     {
-      title: 'Espace',
+      title: t('Espace'),
       dataIndex: 'label',
       render: (v: string, r) => (
         <Space direction="vertical" size={0}>
@@ -118,34 +120,34 @@ export default function EspacesPage() {
         </Space>
       ),
     },
-    { title: 'Type', dataIndex: 'kind', render: (k: GedSpaceKind) => <SpaceKindTag kind={k} /> },
+    { title: t('Type'), dataIndex: 'kind', render: (k: GedSpaceKind) => <SpaceKindTag kind={k} /> },
     // Sous 576 px, seules « Espace » et « Type » restent (elles identifient et qualifient la ligne) : le
     // reste est dans la fiche, et rien ne dépasse à droite sans indice.
-    { title: 'Propriétaire', dataIndex: 'ownerName', responsive: ['sm'], render: (v: string | null) => v ?? dash },
+    { title: t('Propriétaire'), dataIndex: 'ownerName', responsive: ['sm'], render: (v: string | null) => v ?? dash },
     {
-      title: 'Documents',
+      title: t('Documents'),
       dataIndex: 'documentCount',
       responsive: ['sm'],
-      align: 'right',
+      align: dir === 'rtl' ? 'left' : 'right',
       render: (v: number | null) => <DocumentCount value={v} />,
     },
-    { title: 'Membres', dataIndex: 'memberCount', align: 'right', responsive: ['sm'] },
+    { title: t('Membres'), dataIndex: 'memberCount', align: dir === 'rtl' ? 'left' : 'right', responsive: ['sm'] },
     {
-      title: 'Publication',
+      title: t('Publication'),
       dataIndex: 'publicationSlug',
       responsive: ['sm'],
       render: (s: string | null) => <PublicationTag slug={s} />,
     },
-    { title: 'Mon droit', dataIndex: 'myAccess', responsive: ['sm'], render: (a) => <AccessTag access={a} /> },
+    { title: t('Mon droit'), dataIndex: 'myAccess', responsive: ['sm'], render: (a) => <AccessTag access={a} /> },
   ];
 
   return (
     <div>
       <PageHeader
-        title="Espaces"
+        title={t('Espaces')}
         actions={
           <Button type="primary" icon={<Add size={iconDefaults.size} />} onClick={() => setCreating(true)}>
-            Nouvel espace
+            {t('Nouvel espace')}
           </Button>
         }
       />
@@ -155,21 +157,21 @@ export default function EspacesPage() {
           <TableSkeleton rows={5} columns={7} />
         ) : loadFailed && rows.length === 0 ? (
           isForbiddenError(loadError) ? (
-            <AccessDenied title="Vous n’avez pas accès à la liste des espaces." />
+            <AccessDenied title={t('Vous n’avez pas accès à la liste des espaces.')} />
           ) : (
-            <LoadFailure title="Les espaces n’ont pas pu être chargés" onRetry={load} />
+            <LoadFailure title={t('Les espaces n’ont pas pu être chargés')} onRetry={load} />
           )
         ) : rows.length === 0 ? (
           <EmptyState
             icon="dossier"
-            title="Aucun espace"
+            title={t('Aucun espace')}
             action={
               <Space direction="vertical" size={spacing.sm}>
                 <Typography.Text type="secondary">
-                  Un espace regroupe des documents pour les partager.
+                  {t('Un espace regroupe des documents pour les partager.')}
                 </Typography.Text>
                 <Button icon={<Add size={iconDefaults.size} />} onClick={() => setCreating(true)}>
-                  Nouvel espace
+                  {t('Nouvel espace')}
                 </Button>
               </Space>
             }
@@ -180,22 +182,22 @@ export default function EspacesPage() {
             <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap' }}>
               <Input.Search
                 allowClear
-                placeholder="Rechercher un espace"
-                aria-label="Rechercher un espace"
+                placeholder={t('Rechercher un espace')}
+                aria-label={t('Rechercher un espace')}
                 style={{ flex: `1 1 ${MID_FIELD}px`, maxWidth: `min(${LONG_FIELD}px, 100%)` }}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
               <Select<GedSpaceKind>
                 allowClear
-                placeholder="Tous les types"
-                aria-label="Filtrer par type"
+                placeholder={t('Tous les types')}
+                aria-label={t('Filtrer par type')}
                 style={{ flex: `0 1 ${MID_FIELD}px`, minWidth: SHORT_FIELD }}
                 value={kind}
                 onChange={(v) => setKind(v)}
                 options={[...EDITABLE_KINDS, 3 as const].map((k) => ({
                   value: k,
-                  label: GED_SPACE_KIND_LABELS[k],
+                  label: t(GED_SPACE_KIND_LABELS[k]),
                 }))}
               />
             </div>
@@ -208,7 +210,7 @@ export default function EspacesPage() {
               pagination={{ pageSize: 20, hideOnSinglePage: true }}
               locale={{
                 emptyText: (
-                  <EmptyState compact icon="search" title="Aucun espace ne correspond à ce filtre." />
+                  <EmptyState compact icon="search" title={t('Aucun espace ne correspond à ce filtre.')} />
                 ),
               }}
             />

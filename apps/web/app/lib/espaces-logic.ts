@@ -1,6 +1,11 @@
 // Logique pure des écrans d'espaces GED : adresse de publication (slug), filtres de la liste
 // conservés dans l'URL, décision du retour arrière. Sans React ni réseau : testée à part.
 
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+
+const frT: TFunction = getTranslator('fr').t;
+
 /** Mêmes bornes et même motif que le serveur (`space-slug.ts` de l'API). */
 export const SLUG_MIN = 3;
 export const SLUG_MAX = 120;
@@ -18,18 +23,22 @@ export function isValidSlug(slug: string): boolean {
 /**
  * Valide l'adresse saisie dans la modale de publication. Le champ est facultatif : vide (ou
  * espaces seuls) = pas d'erreur, le serveur dérive l'adresse du libellé. Rend le message à
- * écrire sous le champ, ou `null` si la saisie convient.
+ * écrire sous le champ, ou `null` si la saisie convient. `t` : traducteur facultatif (défaut :
+ * français), à passer depuis `useT()`.
  */
-export function validateSlug(raw: string): string | null {
+export function validateSlug(raw: string, t: TFunction = frT): string | null {
   const slug = raw.trim();
   if (slug === '') return null;
-  if (slug.length < SLUG_MIN) return `L’adresse doit compter au moins ${SLUG_MIN} caractères.`;
-  if (slug.length > SLUG_MAX) return `L’adresse ne peut pas dépasser ${SLUG_MAX} caractères.`;
+  if (slug.length < SLUG_MIN) return t('L’adresse doit compter au moins {min} caractères.', { min: SLUG_MIN });
+  if (slug.length > SLUG_MAX) return t('L’adresse ne peut pas dépasser {max} caractères.', { max: SLUG_MAX });
   if (!SLUG_PATTERN.test(slug)) {
-    return 'Utilisez des minuscules, des chiffres et des tirets entre les mots (ex. rapport-annuel-2026).';
+    return t('Utilisez des minuscules, des chiffres et des tirets entre les mots (ex. rapport-annuel-2026).');
   }
   return null;
 }
+
+/** `SLUG_COLLISION_MESSAGE` dans la langue du traducteur `t` (défaut : français). */
+export const slugCollisionMessage = (t: TFunction = frT): string => t(SLUG_COLLISION_MESSAGE);
 
 /** Filtres de la liste des espaces : recherche libre et type (0 à 3). */
 export interface SpaceFilters {

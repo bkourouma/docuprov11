@@ -10,6 +10,11 @@ import {
   type WfInboxItemDto,
   type WfTaskDto,
 } from '@archivage/types';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
+
+/** Traducteur par défaut des fonctions de logique : le français (les textes sources). */
+const frT: TFunction = createTranslator('fr').t;
 
 // ---------------------------------------------------------------------------
 // Acteurs
@@ -19,20 +24,30 @@ import {
 export const SELF_LABEL = 'Vous';
 
 /** « Utilisateur n° 12 », ou « Vous » quand le numéro est celui de la personne connectée (`selfUserGroupId`). */
-export function userLabel(userGroupId: number, selfUserGroupId?: number | null): string {
-  return typeof selfUserGroupId === 'number' && userGroupId === selfUserGroupId ? SELF_LABEL : `Utilisateur n° ${userGroupId}`;
+export function userLabel(userGroupId: number, selfUserGroupId?: number | null, t: TFunction = frT): string {
+  return typeof selfUserGroupId === 'number' && userGroupId === selfUserGroupId
+    ? t(SELF_LABEL)
+    : t('Utilisateur n° {id}', { id: userGroupId });
 }
 
-/** Le libellé dans le fil d'une phrase (« Validé par vous ») : « Vous » seul prend une minuscule, le reste est inchangé. */
-export function inSentence(label: string): string {
-  return label === SELF_LABEL ? SELF_LABEL.toLowerCase() : label;
+/**
+ * Le libellé dans le fil d'une phrase (« Validé par vous ») : « Vous » seul prend sa forme de phrase
+ * (minuscule en français), le reste est inchangé.
+ */
+export function inSentence(label: string, t: TFunction = frT): string {
+  return label === t(SELF_LABEL) ? t('vous') : label;
 }
 
 /** QUI : « Système », « Utilisateur n° 12 », « Vous », « Agent ». Un type d'acteur inconnu reste lisible. */
-export function actorLabel(kind: number, userGroupId: number | null | undefined, selfUserGroupId?: number | null): string {
-  if (kind === 1) return typeof userGroupId === 'number' ? userLabel(userGroupId, selfUserGroupId) : 'Utilisateur';
-  if (kind === 0 || kind === 2) return WF_ACTOR_KIND_LABELS[kind];
-  return 'Acteur inconnu';
+export function actorLabel(
+  kind: number,
+  userGroupId: number | null | undefined,
+  selfUserGroupId?: number | null,
+  t: TFunction = frT,
+): string {
+  if (kind === 1) return typeof userGroupId === 'number' ? userLabel(userGroupId, selfUserGroupId, t) : t('Utilisateur');
+  if (kind === 0 || kind === 2) return t(WF_ACTOR_KIND_LABELS[kind]);
+  return t('Acteur inconnu');
 }
 
 // ---------------------------------------------------------------------------
@@ -109,36 +124,42 @@ export interface EventDescription {
 }
 
 /** Repli lisible pour un type inconnu : « Événement « instance started » », sans rien interpréter. */
-function fallbackWhat(eventType: string): string {
+function fallbackWhat(eventType: string, t: TFunction): string {
   const safe = eventType.slice(0, WF_EVENT_TYPE_MAX_LENGTH).replace(/[._]+/g, ' ').trim();
-  return safe ? `a enregistré l’événement « ${safe} »` : 'a enregistré un événement';
+  return safe ? t('a enregistré l’événement « {type} »', { type: safe }) : t('a enregistré un événement');
 }
 
 /** QUI + QUOI + teinte + famille d'un événement du journal. */
 export function describeEvent(
   event: Pick<WfEventLogDto, 'eventType' | 'actorKind' | 'actorUserGroupId'>,
   selfUserGroupId?: number | null,
+  t: TFunction = frT,
 ): EventDescription {
   const known = EVENT_SPECS[event.eventType];
   // Un événement d'agent reste visuellement « agent » même pour un type inconnu.
   const fallbackTone: EventTone = event.actorKind === 2 ? 'agent' : 'info';
   return {
-    who: actorLabel(event.actorKind, event.actorUserGroupId, selfUserGroupId),
-    what: known ? known.what : fallbackWhat(event.eventType),
+    who: actorLabel(event.actorKind, event.actorUserGroupId, selfUserGroupId, t),
+    what: known ? t(known.what) : fallbackWhat(event.eventType, t),
     tone: known ? known.tone : fallbackTone,
     family: known ? known.family : 'autre',
   };
 }
 
-export const EVENT_FAMILIES: ReadonlyArray<{ key: 'all' | EventFamilyKey; label: string }> = [
-  { key: 'all', label: 'Tout' },
-  { key: 'instance', label: 'Instance' },
-  { key: 'tasks', label: 'Tâches' },
-  { key: 'validations', label: 'Validations' },
-  { key: 'agents', label: 'Agents' },
-  { key: 'timers', label: 'Minuteries' },
-  { key: 'budget', label: 'Budget' },
-];
+export function eventFamilies(t: TFunction = frT): ReadonlyArray<{ key: 'all' | EventFamilyKey; label: string }> {
+  return [
+    { key: 'all', label: t('Tout') },
+    { key: 'instance', label: t('Instance') },
+    { key: 'tasks', label: t('Tâches') },
+    { key: 'validations', label: t('Validations') },
+    { key: 'agents', label: t('Agents') },
+    { key: 'timers', label: t('Minuteries') },
+    { key: 'budget', label: t('Budget') },
+  ];
+}
+
+/** Version française (clés et libellés sources) : conservée pour les imports existants. */
+export const EVENT_FAMILIES = eventFamilies();
 
 export type EventFamilyFilter = (typeof EVENT_FAMILIES)[number]['key'];
 
@@ -187,25 +208,25 @@ const OP_LABELS: Record<string, string> = {
   exists: 'existe',
 };
 
-function primitiveText(value: unknown): string | null {
+function primitiveText(value: unknown, t: TFunction = frT): string | null {
   if (typeof value === 'string') {
     const t = value.trim();
     return t === '' ? null : t.slice(0, DECISION_TEXT_MAX);
   }
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'boolean') return value ? 'oui' : 'non';
+  if (typeof value === 'boolean') return value ? t('oui') : t('non');
   return null;
 }
 
-function conditionText(value: unknown): string | null {
-  const direct = primitiveText(value);
+function conditionText(value: unknown, t: TFunction): string | null {
+  const direct = primitiveText(value, t);
   if (direct) return direct;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const rec = value as Record<string, unknown>;
-  const field = primitiveText(rec.field);
+  const field = primitiveText(rec.field, t);
   if (!field) return null;
-  const op = typeof rec.op === 'string' ? (OP_LABELS[rec.op] ?? rec.op.slice(0, 20)) : null;
-  const val = primitiveText(rec.value);
+  const op = typeof rec.op === 'string' ? (OP_LABELS[rec.op] ? t(OP_LABELS[rec.op]!) : rec.op.slice(0, 20)) : null;
+  const val = primitiveText(rec.value, t);
   return [field, op, val].filter(Boolean).join(' ');
 }
 
@@ -213,27 +234,27 @@ function conditionText(value: unknown): string | null {
  * Lignes lisibles d'un champ `decision`. Seules les clés connues sont lues ; aucune autre n'est affichée
  * (jamais de JSON brut). Robuste à tout type de valeur : renvoie [] si rien d'exploitable.
  */
-export function readDecisionSummary(decision: unknown): string[] {
+export function readDecisionSummary(decision: unknown, t: TFunction = frT): string[] {
   if (typeof decision !== 'object' || decision === null || Array.isArray(decision)) return [];
   const d = decision as Record<string, unknown>;
   const lines: string[] = [];
-  const chosen = primitiveText(d.chosen);
-  if (chosen) lines.push(`Étape choisie : ${chosen}`);
-  const edge = primitiveText(d.edgeLabel);
-  if (edge) lines.push(`Branche suivie : ${edge}`);
-  const cond = conditionText(d.matchedCondition);
-  if (cond) lines.push(`Condition satisfaite : ${cond}`);
-  const source = primitiveText(d.source);
-  if (source) lines.push(`Source : ${source}`);
+  const chosen = primitiveText(d.chosen, t);
+  if (chosen) lines.push(t('Étape choisie : {value}', { value: chosen }));
+  const edge = primitiveText(d.edgeLabel, t);
+  if (edge) lines.push(t('Branche suivie : {value}', { value: edge }));
+  const cond = conditionText(d.matchedCondition, t);
+  if (cond) lines.push(t('Condition satisfaite : {value}', { value: cond }));
+  const source = primitiveText(d.source, t);
+  if (source) lines.push(t('Source : {value}', { value: source }));
   // Refus d'un outil par l'agent (`agent.tool_called`) : toujours visible, jamais le contenu des arguments.
-  const deniedTool = primitiveText(d.deniedTool);
-  if (deniedTool) lines.push(`Outil refusé : ${deniedTool}`);
-  const denied = primitiveText(d.denied);
-  if (denied) lines.push(`Motif du refus : ${denied}`);
-  if (d.suspicion_injection === true) lines.push('Suspicion d’injection de consigne signalée');
+  const deniedTool = primitiveText(d.deniedTool, t);
+  if (deniedTool) lines.push(t('Outil refusé : {value}', { value: deniedTool }));
+  const denied = primitiveText(d.denied, t);
+  if (denied) lines.push(t('Motif du refus : {value}', { value: denied }));
+  if (d.suspicion_injection === true) lines.push(t('Suspicion d’injection de consigne signalée'));
   if (d.escalation !== undefined && d.escalation !== null && d.escalation !== false) {
-    const esc = primitiveText(d.escalation);
-    lines.push(esc && esc !== 'oui' ? `Escalade : ${esc}` : 'Escalade déclenchée');
+    const esc = primitiveText(d.escalation, t);
+    lines.push(esc && esc !== t('oui') ? t('Escalade : {value}', { value: esc }) : t('Escalade déclenchée'));
   }
   return lines;
 }
@@ -249,11 +270,11 @@ export interface TaskAssignee {
 }
 
 /** Bénéficiaire d'une tâche : « Utilisateur n° 3 », « Groupe n° 2 », « Rôle n° 5 » (pas d'annuaire ici). */
-export function assigneeLabel(task: TaskAssignee, selfUserGroupId?: number | null): string {
-  if (typeof task.assigneeUserGroupId === 'number') return userLabel(task.assigneeUserGroupId, selfUserGroupId);
-  if (typeof task.assigneeGroupId === 'number') return `Groupe n° ${task.assigneeGroupId}`;
-  if (typeof task.assigneeRoleId === 'number') return `Rôle n° ${task.assigneeRoleId}`;
-  return 'Non assignée';
+export function assigneeLabel(task: TaskAssignee, selfUserGroupId?: number | null, t: TFunction = frT): string {
+  if (typeof task.assigneeUserGroupId === 'number') return userLabel(task.assigneeUserGroupId, selfUserGroupId, t);
+  if (typeof task.assigneeGroupId === 'number') return t('Groupe n° {id}', { id: task.assigneeGroupId });
+  if (typeof task.assigneeRoleId === 'number') return t('Rôle n° {id}', { id: task.assigneeRoleId });
+  return t('Non assignée');
 }
 
 export interface DerivedStep {
@@ -308,10 +329,10 @@ function utf8Length(text: string): number {
 }
 
 /** Données de lancement : texte vide = aucune donnée ; sinon un OBJET JSON d'au plus 256 Kio (UTF-8). */
-export function parseLaunchContext(text: string): ParsedContext {
+export function parseLaunchContext(text: string, t: TFunction = frT): ParsedContext {
   if (text.trim() === '') return { ok: true, value: undefined };
   if (utf8Length(text) > LAUNCH_CONTEXT_MAX_BYTES) {
-    return { ok: false, error: 'Les données de lancement dépassent 256 Kio. Réduisez leur taille.' };
+    return { ok: false, error: t('Les données de lancement dépassent 256 Kio. Réduisez leur taille.') };
   }
   let parsed: unknown;
   try {
@@ -319,11 +340,11 @@ export function parseLaunchContext(text: string): ParsedContext {
   } catch {
     return {
       ok: false,
-      error: 'Syntaxe JSON invalide : vérifiez les guillemets, les virgules et les accolades.',
+      error: t('Syntaxe JSON invalide : vérifiez les guillemets, les virgules et les accolades.'),
     };
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, error: 'Les données de lancement doivent être un objet JSON, par exemple {"clé": "valeur"}.' };
+    return { ok: false, error: t('Les données de lancement doivent être un objet JSON, par exemple {"clé": "valeur"}.') };
   }
   return { ok: true, value: parsed as Record<string, unknown> };
 }
@@ -356,28 +377,28 @@ export interface LaunchValidation {
 }
 
 /** Valide le formulaire de lancement (messages en français) et construit le corps de la requête. */
-export function validateLaunchForm(input: LaunchFormInput): LaunchValidation {
+export function validateLaunchForm(input: LaunchFormInput, t: TFunction = frT): LaunchValidation {
   const errors: LaunchFormErrors = {};
 
-  const ctx = parseLaunchContext(input.contextText);
+  const ctx = parseLaunchContext(input.contextText, t);
   if (!ctx.ok) errors.context = ctx.error;
 
   const type = (input.subjectType ?? '').trim();
   const id = (input.subjectId ?? '').trim();
   if ((type === '') !== (id === '')) {
-    errors.subject = 'Renseignez le type ET l’identifiant de l’objet lié, ou laissez les deux vides.';
+    errors.subject = t('Renseignez le type ET l’identifiant de l’objet lié, ou laissez les deux vides.');
   } else if (type !== '') {
     if (type.length > WF_SUBJECT_TYPE_MAX_LENGTH || !WF_KEY_PATTERN.test(type)) {
-      errors.subject = 'Le type d’objet lié est invalide (minuscules, chiffres, « _ » et « . », 50 caractères au plus).';
+      errors.subject = t('Le type d’objet lié est invalide (minuscules, chiffres, « _ » et « . », 50 caractères au plus).');
     } else if (!SUBJECT_ID_PATTERN.test(id)) {
-      errors.subject = 'L’identifiant de l’objet lié doit être un nombre entier positif.';
+      errors.subject = t('L’identifiant de l’objet lié doit être un nombre entier positif.');
     }
   }
 
   const key = input.idempotencyKey.trim();
-  if (key === '') errors.idempotencyKey = 'La clé d’idempotence est obligatoire (1 à 200 caractères).';
+  if (key === '') errors.idempotencyKey = t('La clé d’idempotence est obligatoire (1 à 200 caractères).');
   else if (key.length > IDEMPOTENCY_KEY_MAX) {
-    errors.idempotencyKey = `La clé d’idempotence est trop longue (${key.length} caractères, 200 au plus).`;
+    errors.idempotencyKey = t('La clé d’idempotence est trop longue ({count} caractères, 200 au plus).', { count: key.length });
   }
 
   if (Object.keys(errors).length > 0 || !ctx.ok) return { valid: false, errors };
@@ -404,10 +425,10 @@ export const SUBJECT_TYPE_LABELS: Record<string, string> = {
 };
 
 /** Texte d'objet lié pour l'en-tête du détail : « Document n° 12 » (texte brut, jamais interprété). */
-export function subjectText(subjectType: string | null, subjectId: string | null): string | null {
+export function subjectText(subjectType: string | null, subjectId: string | null, t: TFunction = frT): string | null {
   if (!subjectType && !subjectId) return null;
-  const label = subjectType ? (SUBJECT_TYPE_LABELS[subjectType] ?? subjectType) : 'Objet';
-  return subjectId ? `${label} n° ${subjectId}` : label;
+  const label = subjectType ? (SUBJECT_TYPE_LABELS[subjectType] ? t(SUBJECT_TYPE_LABELS[subjectType]!) : subjectType) : t('Objet');
+  return subjectId ? t('{label} n° {id}', { label, id: subjectId }) : label;
 }
 
 // ---------------------------------------------------------------------------
@@ -415,6 +436,6 @@ export function subjectText(subjectType: string | null, subjectId: string | null
 // ---------------------------------------------------------------------------
 
 /** Nom d'un workflow à partir de son identifiant, avec repli « Workflow n° X » si l'annuaire est indisponible. */
-export function definitionName(names: ReadonlyMap<number, string>, definitionId: number): string {
-  return names.get(definitionId) ?? `Workflow n° ${definitionId}`;
+export function definitionName(names: ReadonlyMap<number, string>, definitionId: number, t: TFunction = frT): string {
+  return names.get(definitionId) ?? t('Workflow n° {id}', { id: definitionId });
 }

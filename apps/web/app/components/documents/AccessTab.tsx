@@ -12,7 +12,7 @@ import {
   Typography,
 } from 'antd';
 import type { TableColumnsType } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
+import type { Dayjs } from 'dayjs';
 import {
   documentsApi,
   lookups,
@@ -27,6 +27,7 @@ import { EmptyState } from '../EmptyState';
 import { FieldLabel, FormField } from '../FieldLabel';
 import { LoadFailure } from '../LoadFailure';
 import { StateTag } from './shared';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
@@ -43,8 +44,6 @@ const { Text } = Typography;
  */
 const ROW_ACTION_SIZE = 40;
 const ROW_ACTION_BLEED = -7;
-
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 
 interface LevelRow {
   permissionLevelId: number;
@@ -78,6 +77,8 @@ export function AccessTab({
   scope: 'user' | 'group';
 }) {
   const notify = useNotify();
+  const { t, dir, format } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
   const isGroup = scope === 'group';
 
   const [rows, setRows] = useState<DocumentPermissionRow[]>([]);
@@ -142,19 +143,19 @@ export function AccessTab({
   const targetError =
     submitted && targetId == null
       ? isGroup
-        ? 'Choisissez un profil.'
-        : 'Choisissez un utilisateur.'
+        ? t('Choisissez un profil.')
+        : t('Choisissez un utilisateur.')
       : undefined;
-  const levelError = submitted && levelId == null ? 'Choisissez un niveau.' : undefined;
+  const levelError = submitted && levelId == null ? t('Choisissez un niveau.') : undefined;
   const endError =
     startDate && endDate && endDate.isBefore(startDate, 'day')
-      ? 'La date de fin précède la date de début.'
+      ? t('La date de fin précède la date de début.')
       : undefined;
   // Raison affichée sur le bouton quand il est inactif (liste de choix absente).
   const blockedReason = choicesLoading
-    ? 'Chargement des choix en cours.'
+    ? t('Chargement des choix en cours.')
     : choicesFailed
-      ? 'Les choix n’ont pas pu être chargés.'
+      ? t('Les choix n’ont pas pu être chargés.')
       : null;
 
   const grant = async () => {
@@ -168,7 +169,7 @@ export function AccessTab({
         ...(startDate ? { startDate: startDate.format('YYYY-MM-DD') } : {}),
         ...(endDate ? { endDate: endDate.format('YYYY-MM-DD') } : {}),
       });
-      notify.success('Droit accordé.');
+      notify.success(t('Droit accordé.'));
       setSubmitted(false);
       setTargetId(null);
       setLevelId(null);
@@ -176,7 +177,7 @@ export function AccessTab({
       setEndDate(null);
       await load();
     } catch (e) {
-      notify.error(e, 'Le droit n’a pas pu être accordé.');
+      notify.error(e, t('Le droit n’a pas pu être accordé.'));
     } finally {
       setBusy(false);
     }
@@ -185,10 +186,10 @@ export function AccessTab({
   const revoke = async (permissionId: number) => {
     try {
       await documentsApi.revokePermission(documentId, permissionId);
-      notify.success('Droit retiré.');
+      notify.success(t('Droit retiré.'));
       await load();
     } catch (e) {
-      notify.error(e, 'Le droit n’a pas pu être retiré.');
+      notify.error(e, t('Le droit n’a pas pu être retiré.'));
     }
   };
 
@@ -196,33 +197,33 @@ export function AccessTab({
     {
       // Nom sur UNE ligne : « Admin Système » se coupait en deux dans une colonne étroite. Le
       // débordement éventuel part dans le défilement horizontal de la table (`scroll.x`).
-      title: isGroup ? 'Profil' : 'Utilisateur',
+      title: isGroup ? t('Profil') : t('Utilisateur'),
       key: 'label',
       render: (_, r) => <span style={{ whiteSpace: 'nowrap' }}>{r.label}</span>,
     },
     {
-      title: 'Niveau',
+      title: t('Niveau'),
       key: 'level',
       width: 190,
       render: (_, r) => <StateTag tone="brand">{r.permissionLevelName}</StateTag>,
     },
     {
-      title: 'Accordé le',
+      title: t('Accordé le'),
       key: 'grantedAt',
       width: 140,
-      render: (_, r) => dayjs(r.grantedAt).format('DD/MM/YYYY'),
+      render: (_, r) => format.date(r.grantedAt),
     },
     {
-      title: 'Période',
+      title: t('Période'),
       key: 'period',
       width: 210,
       render: (_, r) =>
         r.startDate || r.endDate ? (
           <span style={{ whiteSpace: 'nowrap' }}>
-            {fmt(r.startDate)} → {fmt(r.endDate)}
+            {fmt(r.startDate)} {dir === 'rtl' ? '←' : '→'} {fmt(r.endDate)}
           </span>
         ) : (
-          <Text type="secondary">Sans limite</Text>
+          <Text type="secondary">{t('Sans limite')}</Text>
         ),
     },
     ...(canManage
@@ -234,21 +235,22 @@ export function AccessTab({
             align: 'center' as const,
             render: (_: unknown, r: DocumentPermissionRow) => (
               <Popconfirm
-                title="Retirer ce droit ?"
+                title={t('Retirer ce droit ?')}
                 description={
                   isGroup
-                    ? 'Le profil perdra l’accès nominatif à ce document.'
-                    : 'L’utilisateur perdra l’accès nominatif à ce document.'
+                    ? t('Le profil perdra l’accès nominatif à ce document.')
+                    : t('L’utilisateur perdra l’accès nominatif à ce document.')
                 }
-                okText="Retirer"
+                okText={t('Retirer')}
                 okButtonProps={{ danger: true }}
-                cancelText="Annuler"
+                cancelText={t('Annuler')}
                 onConfirm={() => void revoke(r.documentPermissionId)}
               >
-                <Tooltip title="Retirer ce droit">
+                <Tooltip title={t('Retirer ce droit')}>
                   <Button
                     type="text"
                     danger
+                    aria-label={t('Retirer ce droit')}
                     icon={<icons.delete size={16} />}
                     style={{
                       width: ROW_ACTION_SIZE,
@@ -273,15 +275,15 @@ export function AccessTab({
               compact
               title={
                 isGroup
-                  ? 'Les profils et les niveaux n’ont pas pu être chargés'
-                  : 'Les utilisateurs et les niveaux n’ont pas pu être chargés'
+                  ? t('Les profils et les niveaux n’ont pas pu être chargés')
+                  : t('Les utilisateurs et les niveaux n’ont pas pu être chargés')
               }
               onRetry={loadChoices}
             />
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: space.sm, width: '100%' }}>
             <FormField
-              label={isGroup ? 'Profil' : 'Utilisateur'}
+              label={isGroup ? t('Profil') : t('Utilisateur')}
               required
               error={targetError}
               style={{ flex: '1 1 260px', minWidth: 260 }}
@@ -301,10 +303,10 @@ export function AccessTab({
                 allowClear
                 filterOption={filterByLabel}
                 loading={choicesLoading}
-                placeholder={isGroup ? 'Choisir un profil' : 'Choisir un utilisateur'}
+                placeholder={isGroup ? t('Choisir un profil') : t('Choisir un utilisateur')}
               />
             </FormField>
-            <FormField label="Niveau" required error={levelError} style={{ minWidth: 200 }}>
+            <FormField label={t('Niveau')} required error={levelError} style={{ minWidth: 200 }}>
               <Select
                 style={{ width: '100%' }}
                 value={levelId ?? undefined}
@@ -312,23 +314,23 @@ export function AccessTab({
                 options={levels.map((l) => ({ value: l.permissionLevelId, label: l.name }))}
                 allowClear
                 loading={choicesLoading}
-                placeholder="Choisir un niveau"
+                placeholder={t('Choisir un niveau')}
               />
             </FormField>
-            <FormField label="Date de début" optional>
+            <FormField label={t('Date de début')} optional>
               <DatePicker
                 value={startDate}
                 onChange={setStartDate}
                 format="DD/MM/YYYY"
-                placeholder="JJ/MM/AAAA"
+                placeholder={t('JJ/MM/AAAA')}
               />
             </FormField>
-            <FormField label="Date de fin" optional error={endError}>
+            <FormField label={t('Date de fin')} optional error={endError}>
               <DatePicker
                 value={endDate}
                 onChange={setEndDate}
                 format="DD/MM/YYYY"
-                placeholder="JJ/MM/AAAA"
+                placeholder={t('JJ/MM/AAAA')}
               />
             </FormField>
             <div>
@@ -347,7 +349,7 @@ export function AccessTab({
                     disabled={blockedReason != null}
                     onClick={() => void grant()}
                   >
-                    Accorder
+                    {t('Accorder')}
                   </Button>
                 </span>
               </Tooltip>
@@ -357,9 +359,9 @@ export function AccessTab({
       )}
 
       {failed ? (
-        <LoadFailure compact title="Les droits n’ont pas pu être chargés" onRetry={load} />
+        <LoadFailure compact title={t('Les droits n’ont pas pu être chargés')} onRetry={load} />
       ) : !loading && rows.length === 0 ? (
-        <EmptyState compact icon={isGroup ? 'roles' : 'users'} title="Aucun droit explicite" />
+        <EmptyState compact icon={isGroup ? 'roles' : 'users'} title={t('Aucun droit explicite')} />
       ) : (
         <Table<DocumentPermissionRow>
           rowKey="documentPermissionId"
@@ -372,7 +374,7 @@ export function AccessTab({
         />
       )}
       <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-        Les droits par TYPE de document se gèrent dans l’administration, pas ici.
+        {t('Les droits par TYPE de document se gèrent dans l’administration, pas ici.')}
       </Text>
     </Space>
   );

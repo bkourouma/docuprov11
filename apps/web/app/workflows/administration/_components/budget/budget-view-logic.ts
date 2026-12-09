@@ -1,5 +1,9 @@
 // Docu-Flow — écran « Plafonds et arrêt d'urgence » : logique PURE complémentaire (sans React, sans réseau).
 import { isWfBudgetPeriodKind } from '@archivage/types';
+import type { Locale } from '../../../../i18n/config';
+import { formatNumber } from '../../../../i18n/format';
+import { createTranslator } from '../../../../i18n/translate';
+import type { TFunction } from '../../../../i18n/types';
 import {
   formatAmount,
   parseCapInput,
@@ -7,6 +11,9 @@ import {
   parseThresholdInput,
   type BudgetForm,
 } from '../../../_lib/budget-logic';
+
+/** Traducteur par défaut des fonctions de logique : le français (les textes sources). */
+const frT: TFunction = createTranslator('fr').t;
 
 interface RowLike {
   definitionId: number | null;
@@ -24,9 +31,9 @@ export function progressPercent(ratio: number | null): number {
 }
 
 /** Texte « 72 % du plafond » (la valeur réelle est affichée même au-delà de 100 %). */
-export function progressText(ratio: number | null): string {
-  if (ratio === null || !Number.isFinite(ratio)) return 'Aucun plafond défini';
-  return `${Math.round(Math.max(0, ratio) * 100)} % du plafond`;
+export function progressText(ratio: number | null, t: TFunction = frT, locale: Locale = 'fr'): string {
+  if (ratio === null || !Number.isFinite(ratio)) return t('Aucun plafond défini');
+  return t('{n} % du plafond', { n: formatNumber(locale, Math.round(Math.max(0, ratio) * 100)) });
 }
 
 /** Seuil d'alerte (fraction décimale en chaîne) en pourcentage lisible (« 80 »). */
@@ -38,10 +45,14 @@ export function thresholdToPercentText(value: string | number | null | undefined
 }
 
 /** Nom d'un workflow, avec repli « Workflow n° X ». Le nom vient de l'API : texte brut. */
-export function workflowDisplayName(definitionId: number | null, names: ReadonlyMap<number, string>): string {
-  if (definitionId === null) return 'Plafond global';
+export function workflowDisplayName(
+  definitionId: number | null,
+  names: ReadonlyMap<number, string>,
+  t: TFunction = frT,
+): string {
+  if (definitionId === null) return t('Plafond global');
   const name = names.get(definitionId);
-  return name && name.trim() !== '' ? name : `Workflow n° ${definitionId}`;
+  return name && name.trim() !== '' ? name : t('Workflow n° {id}', { id: definitionId });
 }
 
 /** Valeurs initiales du formulaire à partir d'une ligne de budget (plafond vide = pas de plafond). */
@@ -63,15 +74,15 @@ export interface FieldErrors {
 }
 
 /** Erreurs de saisie par champ (mêmes règles que `buildBudgetUpdate`). */
-export function fieldErrors(form: BudgetForm): FieldErrors {
+export function fieldErrors(form: BudgetForm, t: TFunction = frT, locale: Locale = 'fr'): FieldErrors {
   const out: FieldErrors = {};
-  const cap = parseCapInput(form.capRaw);
+  const cap = parseCapInput(form.capRaw, t, locale);
   if (!cap.ok) out.cap = cap.error;
-  const thr = parseThresholdInput(form.thresholdRaw);
+  const thr = parseThresholdInput(form.thresholdRaw, t);
   if (!thr.ok) out.threshold = thr.error;
-  const cur = parseCurrency(form.currencyRaw);
+  const cur = parseCurrency(form.currencyRaw, t);
   if (!cur.ok) out.currency = cur.error;
-  if (!isWfBudgetPeriodKind(form.periodKind)) out.period = 'Choisissez une période : mensuel, journalier ou cumulé.';
+  if (!isWfBudgetPeriodKind(form.periodKind)) out.period = t('Choisissez une période : mensuel, journalier ou cumulé.');
   return out;
 }
 
@@ -82,10 +93,16 @@ export function capBlocksImmediately(cap: number | null, consumedAmount: string 
   return Number.isFinite(used) && cap <= Math.max(0, used);
 }
 
-export function capBlockWarning(cap: number, consumedAmount: string, currency: string): string {
-  return (
-    `Le nouveau plafond (${formatAmount(cap, currency)}) est inférieur ou égal à la consommation actuelle ` +
-    `(${formatAmount(consumedAmount, currency)}) : les agents concernés seront bloqués immédiatement et leurs tâches reviendront à une personne.`
+export function capBlockWarning(
+  cap: number,
+  consumedAmount: string,
+  currency: string,
+  t: TFunction = frT,
+  locale: Locale = 'fr',
+): string {
+  return t(
+    'Le nouveau plafond ({cap}) est inférieur ou égal à la consommation actuelle ({used}) : les agents concernés seront bloqués immédiatement et leurs tâches reviendront à une personne.',
+    { cap: formatAmount(cap, currency, locale), used: formatAmount(consumedAmount, currency, locale) },
   );
 }
 
@@ -93,17 +110,18 @@ export function capBlockWarning(cap: number, consumedAmount: string, currency: s
 export function workflowsWithoutBudget(
   definitions: ReadonlyArray<{ wfDefinitionId: number; name: string }>,
   rows: ReadonlyArray<{ definitionId: number | null }>,
+  locale: Locale = 'fr',
 ): Array<{ value: number; label: string }> {
   const taken = new Set(rows.map((r) => r.definitionId));
   return definitions
     .filter((d) => !taken.has(d.wfDefinitionId))
     .map((d) => ({ value: d.wfDefinitionId, label: d.name }))
-    .sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+    .sort((a, b) => a.label.localeCompare(b.label, locale));
 }
 
 /** Auteur d'un arrêt d'urgence (identifiant utilisateur seulement : l'API n'expose pas le nom). */
-export function stopAuthorText(by: number | null | undefined): string {
-  return typeof by === 'number' ? `utilisateur n° ${by}` : 'auteur inconnu';
+export function stopAuthorText(by: number | null | undefined, t: TFunction = frT): string {
+  return typeof by === 'number' ? t('utilisateur n° {id}', { id: by }) : t('auteur inconnu');
 }
 
 /** Aide affichée là où « jetons » apparaît la première fois (le mot reste tel quel : c’est le terme du produit). */
@@ -125,10 +143,10 @@ export function workflowPickerState(status: DefinitionsStatus, optionCount: numb
 }
 
 /** Texte d’attente du sélecteur selon son état. */
-export function workflowPickerPlaceholder(state: WorkflowPickerState): string {
-  if (state === 'loading') return 'Chargement des workflows…';
-  if (state === 'empty') return 'Aucun workflow disponible';
-  return 'Choisir un workflow';
+export function workflowPickerPlaceholder(state: WorkflowPickerState, t: TFunction = frT): string {
+  if (state === 'loading') return t('Chargement des workflows…');
+  if (state === 'empty') return t('Aucun workflow disponible');
+  return t('Choisir un workflow');
 }
 
 /** Échec de lecture du statut ou des budgets : bandeau au-dessus de données déjà affichées, sinon état plein écran. */

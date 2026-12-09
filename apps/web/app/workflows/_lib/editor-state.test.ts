@@ -264,3 +264,10 @@ test('saveBlockers : un graphe incomplet mais bien formÃ© reste enregistrable (Ã
   g = updateStep(g, g.steps[1]?.key ?? '', { name: 'Valider' });
   assert.deepEqual(saveBlockers(g, false), []);
 });
+
+test('publishBlockedReason (traduction en)', async () => {
+  const { createTranslator } = await import('../../i18n/translate');
+  const en = createTranslator('en').t;
+  const s = setName(initEditor({ graph: base(), name: 'N' }), 'N2');
+  assert.match(publishBlockedReason(s, ctxDraft, en) ?? '', /Save the draft/);
+});

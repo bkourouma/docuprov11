@@ -3,17 +3,21 @@
 import { createElement, useCallback, useMemo, type ReactNode } from 'react';
 import { Alert, App } from 'antd';
 import { errorMessage } from '../lib/api';
+import { useT } from '../i18n/LocaleProvider';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 import { ERROR_MESSAGE_DURATION_S } from './notify-config';
 
 /**
  * Helpers de feedback cohérents (au-dessus du contexte AntD `App`).
- * Vocabulaire FR uniforme : Confirmer / Annuler.
+ * Vocabulaire uniforme (Confirmer / Annuler, dans la langue courante).
  *
  * Pour un écran neuf, préférer `useNotify()` (messages) et `useConfirm()` (confirmations) ;
  * `useFeedback()` reste disponible tel quel pour les écrans existants.
  */
 export function useFeedback() {
   const { message, modal } = App.useApp();
+  const { t } = useT();
 
   /** Boîte de confirmation pour une action importante/destructrice. */
   const confirm = (opts: {
@@ -26,8 +30,8 @@ export function useFeedback() {
     modal.confirm({
       title: opts.title,
       content: opts.content,
-      okText: opts.okText ?? 'Confirmer',
-      cancelText: 'Annuler',
+      okText: opts.okText ? t(opts.okText) : t('Confirmer'),
+      cancelText: t('Annuler'),
       okButtonProps: opts.danger ? { danger: true } : undefined,
       onOk: opts.onOk,
     });
@@ -41,7 +45,7 @@ export function useFeedback() {
 
 /** Messages éphémères de l'interface. */
 export interface Notify {
-  /** Montre une erreur en français : `e` est n'importe quelle erreur capturée (voir `errorMessage`). */
+  /** Montre une erreur lisible : `e` est n'importe quelle erreur capturée (voir `errorMessage`). */
   error(e: unknown, fallback?: string): void;
   /** Confirme qu'une action a abouti. */
   success(text: ReactNode): void;
@@ -53,24 +57,25 @@ export interface Notify {
 
 /**
  * Messages éphémères avec erreurs toujours lisibles : `notify.error(e)` passe par `errorMessage`
- * (jamais « HTTP 400 », jamais d'anglais ni de route). Le retour est stable entre les rendus.
+ * (jamais « HTTP 400 » ni de route). Le retour est stable entre les rendus.
  *
  * @example const notify = useNotify(); … catch (e) { notify.error(e, 'Enregistrement impossible.') }
  */
 export function useNotify(): Notify {
   const { message } = App.useApp();
+  const { t } = useT();
   return useMemo<Notify>(
     () => ({
       error: (e, fallback) =>
         void message.error({
-          content: errorMessage(e, fallback),
+          content: errorMessage(e, fallback ? t(fallback) : undefined, t),
           duration: ERROR_MESSAGE_DURATION_S,
         }),
       success: (text) => void message.success(text),
       warning: (text) => void message.warning(text),
       info: (text) => void message.info(text),
     }),
-    [message],
+    [message, t],
   );
 }
 
@@ -81,14 +86,26 @@ export function useNotify(): Notify {
 /** Nature de l'action confirmée : fixe le libellé du bouton. */
 export type ConfirmKind = 'delete' | 'deactivate' | 'confirm';
 
-/** Libellé du bouton de validation selon la nature de l'action. */
+/** Libellé du bouton de validation selon la nature de l'action (en français : pour la langue courante, `confirmLabel(kind, t)`). */
 export const CONFIRM_LABELS: Record<ConfirmKind, string> = {
   delete: 'Supprimer',
   deactivate: 'Désactiver',
   confirm: 'Confirmer',
 };
 
-/** Libellé du bouton de renoncement, partout. */
+/** Libellé du bouton de validation dans la langue courante : `confirmLabel('delete', t)`. */
+export function confirmLabel(kind: ConfirmKind, t: TFunction = getTranslator('fr').t): string {
+  switch (kind) {
+    case 'delete':
+      return t('Supprimer');
+    case 'deactivate':
+      return t('Désactiver');
+    default:
+      return t('Confirmer');
+  }
+}
+
+/** Libellé du bouton de renoncement, partout (en français : pour la langue courante, `t(CANCEL_LABEL)`). */
 export const CANCEL_LABEL = 'Annuler';
 
 /** Options d'une confirmation (voir `useConfirm`). */
@@ -107,7 +124,7 @@ export interface ConfirmOptions {
   cancelText?: string;
   /**
    * Action à exécuter à la validation. Asynchrone : le bouton tourne pendant l'attente ; en cas
-   * d'échec la modale RESTE OUVERTE et dit l'erreur (en français), pour réessayer ou annuler.
+   * d'échec la modale RESTE OUVERTE et dit l'erreur, pour réessayer ou annuler.
    */
   onOk: () => void | Promise<void>;
 }
@@ -129,6 +146,7 @@ interface ConfirmState {
  */
 export function useConfirm() {
   const { modal } = App.useApp();
+  const { t } = useT();
 
   const confirm = useCallback(
     (opts: ConfirmOptions): void => {
@@ -159,8 +177,8 @@ export function useConfirm() {
       let pending = false;
       const instance = modal.confirm({
         title: opts.title,
-        okText: opts.okText ?? CONFIRM_LABELS[kind],
-        cancelText: opts.cancelText ?? CANCEL_LABEL,
+        okText: opts.okText ? t(opts.okText) : confirmLabel(kind, t),
+        cancelText: t(opts.cancelText ?? CANCEL_LABEL),
         ...view({}),
         // Un paramètre déclaré : AntD ne ferme alors pas la modale de lui-même (voir ActionButton) ;
         // on la ferme ici, seulement quand l'action a abouti.
@@ -174,13 +192,13 @@ export function useConfirm() {
               () => instance.destroy(),
               (e: unknown) => {
                 pending = false;
-                instance.update(view({ error: errorMessage(e) }));
+                instance.update(view({ error: errorMessage(e, undefined, t) }));
               },
             );
         },
       });
     },
-    [modal],
+    [modal, t],
   );
 
   const ask = useCallback(
@@ -190,15 +208,15 @@ export function useConfirm() {
         modal.confirm({
           title: opts.title,
           content: opts.content,
-          okText: opts.okText ?? CONFIRM_LABELS[kind],
-          cancelText: opts.cancelText ?? CANCEL_LABEL,
+          okText: opts.okText ? t(opts.okText) : confirmLabel(kind, t),
+          cancelText: t(opts.cancelText ?? CANCEL_LABEL),
           okButtonProps: { danger: opts.danger ?? kind === 'delete' },
           onOk: () => resolve(true),
           onCancel: () => resolve(false),
         });
       });
     },
-    [modal],
+    [modal, t],
   );
 
   return useMemo(() => ({ confirm, ask }), [confirm, ask]);

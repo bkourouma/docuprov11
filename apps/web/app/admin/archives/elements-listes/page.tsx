@@ -9,14 +9,16 @@ import { EditableSelect, EditableText } from '../../../components/editable';
 import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
 import {
-  bulkMessage,
   metaDataListItemsApi,
   metaDatasApi,
   MetaDataType,
   type MetaDataListItemRow,
   type MetaDataRow,
 } from '../../../lib/archives';
+import { errorMessage } from '../../../lib/api';
 import { isForbidden } from '../../../components/archives/forbidden';
+import { useT } from '../../../i18n/LocaleProvider';
+import { bulkResultMessage } from '../bulk-message';
 
 /**
  * §9 — Valeurs possibles des métadonnées de type « Liste ».
@@ -37,6 +39,7 @@ const EFFET_PLUSIEURS =
 
 function MetaDataListItemsScreen() {
   const { message } = App.useApp();
+  const { t, tn } = useT();
   const params = useSearchParams();
   const initialMetaDataId = Number(params.get('metaDataId')) || null;
 
@@ -64,11 +67,11 @@ function MetaDataListItemsScreen() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      message.error(errorMessage(e, t('Erreur de chargement'), t));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, t]);
 
   useEffect(() => {
     void load();
@@ -100,10 +103,12 @@ function MetaDataListItemsScreen() {
       const result = await metaDataListItemsApi.create(formMetaDataId, [value]);
       setLabels('');
       await load();
-      message.success(bulkMessage(result, 'valeur créée', 'valeurs créées'));
+      message.success(
+        bulkResultMessage(t, tn, result, '{count} valeur créée', '{count} valeurs créées'),
+      );
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      message.error(errorMessage(e, t('Création impossible'), t));
     } finally {
       setBusy(false);
     }
@@ -113,9 +118,9 @@ function MetaDataListItemsScreen() {
     try {
       await metaDataListItemsApi.update(id, body);
       await load();
-      message.success('Modifié');
+      message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      message.error(errorMessage(e, t('Modification impossible'), t));
       await load();
     }
   };
@@ -125,15 +130,15 @@ function MetaDataListItemsScreen() {
       await metaDataListItemsApi.remove(ids);
       setSelected((s) => s.filter((id) => !ids.includes(id)));
       await load();
-      message.success(ids.length > 1 ? `${ids.length} valeurs désactivées` : 'Valeur désactivée');
+      message.success(tn(ids.length, 'Valeur désactivée', '{count} valeurs désactivées'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      message.error(errorMessage(e, t('Désactivation impossible'), t));
     }
   };
 
   const columns: TableColumnsType<MetaDataListItemRow> = [
     {
-      title: 'Valeur',
+      title: t('Valeur'),
       key: 'label',
       render: (_, r) => (
         <EditableText
@@ -144,7 +149,7 @@ function MetaDataListItemsScreen() {
       ),
     },
     {
-      title: 'Métadonnée',
+      title: t('Métadonnée'),
       key: 'metaData',
       width: 240,
       render: (_, r) => (
@@ -165,18 +170,18 @@ function MetaDataListItemsScreen() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Désactiver cette valeur ?"
-          description={EFFET_UNE}
-          okText="Désactiver"
+          title={t('Désactiver cette valeur ?')}
+          description={t(EFFET_UNE)}
+          okText={t('Désactiver')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void remove([r.metaDataListItemId])}
         >
           <Button
             type="text"
             size="small"
             className="da-ref-remove"
-            aria-label="Désactiver cette valeur"
+            aria-label={t('Désactiver cette valeur')}
             icon={<icons.disable size={16} />}
           />
         </Popconfirm>
@@ -191,24 +196,26 @@ function MetaDataListItemsScreen() {
       loading={loading && items.length === 0}
       onRetry={load}
       icon="menu"
-      title="Éléments des listes"
-      tableTitle="Valeurs de liste"
-      formTitle="Nouvelle valeur"
+      title={t('Éléments des listes')}
+      tableTitle={t('Valeurs de liste')}
+      formTitle={t('Nouvelle valeur')}
       table={
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {listMetaDatas.length === 0 && (
             <Alert
               type="info"
               showIcon
-              message="Aucune métadonnée de type « Liste de valeurs »"
-              description="Créez d'abord une métadonnée de ce type dans « Gestion des métadonnées » : une valeur de liste doit appartenir à une liste."
+              message={t('Aucune métadonnée de type « Liste de valeurs »')}
+              description={t(
+                "Créez d'abord une métadonnée de ce type dans « Gestion des métadonnées » : une valeur de liste doit appartenir à une liste.",
+              )}
             />
           )}
           {/* Toolbar alignée sur la ligne de base des champs, avec un emplacement RÉSERVÉ à droite :
               la barre de lot n'apparaissait qu'une fois une ligne cochée et repoussait la table. */}
           <div style={{ display: 'flex', alignItems: 'flex-end', gap: space.lg, flexWrap: 'wrap' }}>
             <div style={{ minWidth: 240 }}>
-              <NewItemField label="Filtrer par métadonnée">
+              <NewItemField label={t('Filtrer par métadonnée')}>
                 <Select
                   style={{ width: '100%' }}
                   value={filterId ?? undefined}
@@ -217,27 +224,27 @@ function MetaDataListItemsScreen() {
                   allowClear
                   showSearch
                   optionFilterProp="label"
-                  placeholder="Toutes"
+                  placeholder={t('Toutes')}
                 />
               </NewItemField>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 36 }}>
               {selected.length > 0 ? (
                 <Popconfirm
-                  title={`Désactiver ces ${selected.length} valeurs ?`}
-                  description={EFFET_PLUSIEURS}
-                  okText="Désactiver"
+                  title={t('Désactiver ces {count} valeurs ?', { count: selected.length })}
+                  description={t(EFFET_PLUSIEURS)}
+                  okText={t('Désactiver')}
                   okButtonProps={{ danger: true }}
-                  cancelText="Annuler"
+                  cancelText={t('Annuler')}
                   onConfirm={() => void remove(selected)}
                 >
                   <Button danger size="small" icon={<icons.disable size={14} />}>
-                    Désactiver la sélection ({selected.length})
+                    {t('Désactiver la sélection ({count})', { count: selected.length })}
                   </Button>
                 </Popconfirm>
               ) : (
                 <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                  Cochez des lignes pour les désactiver en lot.
+                  {t('Cochez des lignes pour les désactiver en lot.')}
                 </Typography.Text>
               )}
             </div>
@@ -252,13 +259,17 @@ function MetaDataListItemsScreen() {
               selectedRowKeys: selected,
               onChange: (keys) => setSelected(keys as number[]),
             }}
-            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `${t} valeur(s)` }}
+            pagination={{
+              pageSize: 10,
+              showSizeChanger: true,
+              showTotal: (total) => tn(total, '{count} valeur', '{count} valeurs'),
+            }}
           />
         </Space>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label="Métadonnée (type Liste)" required>
+          <NewItemField label={t('Métadonnée (type Liste)')} required>
             <Select
               style={{ width: '100%' }}
               value={formMetaDataId ?? undefined}
@@ -266,15 +277,15 @@ function MetaDataListItemsScreen() {
               options={options}
               showSearch
               optionFilterProp="label"
-              placeholder="Sélectionner une métadonnée"
+              placeholder={t('Sélectionner une métadonnée')}
             />
           </NewItemField>
-          <NewItemField label="Valeur" required>
+          <NewItemField label={t('Valeur')} required>
             <Input
               value={labels}
               onChange={(e) => setLabels(e.target.value)}
               onPressEnter={() => labels.trim() && formMetaDataId != null && void create(close)}
-              placeholder="Ex. En cours"
+              placeholder={t('Ex. En cours')}
             />
           </NewItemField>
           <Button
@@ -284,7 +295,7 @@ function MetaDataListItemsScreen() {
             disabled={!labels.trim() || formMetaDataId == null}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

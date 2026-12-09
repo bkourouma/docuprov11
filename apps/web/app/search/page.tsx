@@ -36,6 +36,7 @@ import { TableSkeleton } from '../components/skeletons';
 import { useNotify } from '../components/feedback';
 import { icons } from '../theme/icons';
 import { chip, fade } from '../theme/motion';
+import { useT } from '../i18n/LocaleProvider';
 import {
   type Criteria,
   type Sort,
@@ -122,6 +123,7 @@ export default function SearchPage() {
 }
 
 function SearchContent() {
+  const { t, tn, format } = useT();
   const notify = useNotify();
   const router = useRouter();
   const pathname = usePathname();
@@ -177,13 +179,13 @@ function SearchContent() {
         failed = true;
         return [] as T[];
       });
-    const [t, d, p, ft] = await Promise.all([
+    const [tp, d, p, ft] = await Promise.all([
       safe<TypeRow>('/referentials/document-types'),
       safe<DossierRow>('/referentials/dossiers'),
       safe<PlanRow>('/referentials/plans'),
       safe<FileTypeRow>('/referentials/file-types'),
     ]);
-    setTypes(t);
+    setTypes(tp);
     setDossiers(d);
     setPlans(p);
     setFileTypes(ft);
@@ -195,7 +197,7 @@ function SearchContent() {
   }, [loadRefs]);
 
   const typeOptions = useMemo(
-    () => types.map((t) => ({ value: t.documentTypeId, label: t.label })),
+    () => types.map((x) => ({ value: x.documentTypeId, label: x.label })),
     [types],
   );
   const dossierTree = useMemo(
@@ -222,7 +224,7 @@ function SearchContent() {
     [fileTypes],
   );
 
-  const typeLabel = useMemo(() => new Map(types.map((t) => [t.documentTypeId, t.label])), [types]);
+  const typeLabel = useMemo(() => new Map(types.map((x) => [x.documentTypeId, x.label])), [types]);
   const dossierLabel = useMemo(
     () => new Map(dossiers.map((d) => [d.dossierId, d.label])),
     [dossiers],
@@ -309,43 +311,46 @@ function SearchContent() {
     setPage(1);
   };
 
-  const fmt = (iso?: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '…');
+  // Date métier « AAAA-MM-JJ » : lue en heure locale (dayjs), pas en UTC, pour ne pas décaler le jour.
+  const fmt = (iso?: string) => (iso ? format.date(dayjs(iso).toDate()) : '…');
 
   const chips: { key: string; text: string; onClose: () => void }[] = [];
   if (applied.fullText)
     chips.push({
       key: 'q',
-      text: `Texte : « ${applied.fullText} »`,
+      text: t('Texte : « {text} »', { text: applied.fullText }),
       onClose: () => clearFilter('fullText'),
     });
   if (applied.documentTypeId)
     chips.push({
       key: 'type',
-      text: `Type : ${typeLabel.get(applied.documentTypeId) ?? applied.documentTypeId}`,
+      text: t('Type : {value}', { value: typeLabel.get(applied.documentTypeId) ?? applied.documentTypeId }),
       onClose: () => clearFilter('documentTypeId'),
     });
   if (applied.dossierId)
     chips.push({
       key: 'dossier',
-      text: `Dossier : ${dossierLabel.get(applied.dossierId) ?? applied.dossierId}`,
+      text: t('Dossier : {value}', { value: dossierLabel.get(applied.dossierId) ?? applied.dossierId }),
       onClose: () => clearFilter('dossierId'),
     });
   if (applied.planId)
     chips.push({
       key: 'plan',
-      text: `Plan : ${planLabel.get(applied.planId) ?? applied.planId}`,
+      text: t('Plan : {value}', { value: planLabel.get(applied.planId) ?? applied.planId }),
       onClose: () => clearFilter('planId'),
     });
   if (applied.fileTypeId)
     chips.push({
       key: 'ftype',
-      text: `Type de fichier : ${fileTypeLabel.get(applied.fileTypeId) ?? applied.fileTypeId}`,
+      text: t('Type de fichier : {value}', {
+        value: fileTypeLabel.get(applied.fileTypeId) ?? applied.fileTypeId,
+      }),
       onClose: () => clearFilter('fileTypeId'),
     });
   if (applied.documentDateFrom || applied.documentDateTo)
     chips.push({
       key: 'date',
-      text: `Date : ${fmt(applied.documentDateFrom)} → ${fmt(applied.documentDateTo)}`,
+      text: t('Date : {from} → {to}', { from: fmt(applied.documentDateFrom), to: fmt(applied.documentDateTo) }),
       onClose: () => clearFilter('date'),
     });
 
@@ -376,19 +381,19 @@ function SearchContent() {
           },
           `documents.${format}`,
         );
-        notify.success(`Export ${formatLabel} prêt : ${name}`);
+        notify.success(t('Export {format} prêt : {name}', { format: formatLabel, name }));
       } catch (e) {
-        notify.error(e, 'Export impossible.');
+        notify.error(e, t('Export impossible.'));
       } finally {
         setExporting(null);
       }
     },
-    [applied, sort, exporting, notify],
+    [applied, sort, exporting, notify, t],
   );
 
   const columns: TableColumnsType<Row> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       sorter: true,
@@ -415,7 +420,7 @@ function SearchContent() {
       ),
     },
     {
-      title: 'Type de document',
+      title: t('Type de document'),
       dataIndex: 'documentType',
       key: 'documentType',
       sorter: true,
@@ -425,16 +430,16 @@ function SearchContent() {
       render: (v) => v || '—',
     },
     {
-      title: 'Enregistré le',
+      title: t('Enregistré le'),
       dataIndex: 'createdAt',
       key: 'createdAt',
       sorter: true,
       sortOrder: sortOrderFor(sort, 'createdAt'),
       width: 160,
-      render: (v: string) => dayjs(v).format('DD/MM/YYYY HH:mm'),
+      render: (v: string) => format.dateTime(v),
     },
     {
-      title: 'Dossier',
+      title: t('Dossier'),
       dataIndex: 'dossier',
       key: 'dossier',
       sorter: true,
@@ -444,7 +449,7 @@ function SearchContent() {
       render: (v) => v || '—',
     },
     {
-      title: 'Plan de classement',
+      title: t('Plan de classement'),
       dataIndex: 'plan',
       key: 'plan',
       sorter: true,
@@ -479,7 +484,7 @@ function SearchContent() {
 
   return (
     <div>
-      <PageHeader title="Recherche" />
+      <PageHeader title={t('Recherche')} />
 
       <Card style={{ marginBottom: 16 }}>
         <Row gutter={[12, 12]} align="middle">
@@ -493,8 +498,8 @@ function SearchContent() {
                   style={{ color: 'var(--ant-color-text-tertiary)' }}
                 />
               }
-              aria-label="Rechercher dans les documents"
-              placeholder="Rechercher dans le libellé, la référence et le texte OCR…"
+              aria-label={t('Rechercher dans les documents')}
+              placeholder={t('Rechercher dans le libellé, la référence et le texte OCR…')}
               value={qDraft}
               onChange={(e) => setQDraft(e.target.value)}
               onPressEnter={apply}
@@ -508,10 +513,10 @@ function SearchContent() {
                 loading={loading}
                 onClick={apply}
               >
-                Rechercher
+                {t('Rechercher')}
               </Button>
               <Button icon={<icons.reset size={16} />} disabled={!canReset} onClick={resetAll}>
-                Réinitialiser
+                {t('Réinitialiser')}
               </Button>
             </Space>
           </Col>
@@ -522,7 +527,7 @@ function SearchContent() {
           <div style={{ marginTop: 12 }}>
             <LoadFailure
               compact
-              title="Certaines listes de choix n’ont pas pu être chargées"
+              title={t('Certaines listes de choix n’ont pas pu être chargées')}
               onRetry={loadRefs}
             />
           </div>
@@ -542,7 +547,7 @@ function SearchContent() {
               label: (
                 <Space>
                   <icons.filter size={16} strokeWidth={1.75} />
-                  Filtres avancés
+                  {t('Filtres avancés')}
                   {advancedAppliedCount > 0 && (
                     <Badge count={advancedAppliedCount} color="var(--ant-color-primary)" />
                   )}
@@ -552,7 +557,7 @@ function SearchContent() {
                 <>
                 <Row gutter={[16, 16]}>
                   <Col xs={24} md={12} lg={8}>
-                    <FormField label="Type de document">
+                    <FormField label={t('Type de document')}>
                       <Select
                         style={{ width: '100%' }}
                         value={typeDraft ?? undefined}
@@ -561,12 +566,12 @@ function SearchContent() {
                         allowClear
                         showSearch
                         optionFilterProp="label"
-                        placeholder="Tous les types"
+                        placeholder={t('Tous les types')}
                       />
                     </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <FormField label="Dossier">
+                    <FormField label={t('Dossier')}>
                       <TreeSelect
                         style={{ width: '100%' }}
                         value={dossierDraft ?? undefined}
@@ -576,12 +581,12 @@ function SearchContent() {
                         allowClear
                         showSearch
                         treeNodeFilterProp="title"
-                        placeholder="Tous les dossiers"
+                        placeholder={t('Tous les dossiers')}
                       />
                     </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <FormField label="Plan de classement">
+                    <FormField label={t('Plan de classement')}>
                       <TreeSelect
                         style={{ width: '100%' }}
                         value={planDraft ?? undefined}
@@ -591,12 +596,12 @@ function SearchContent() {
                         allowClear
                         showSearch
                         treeNodeFilterProp="title"
-                        placeholder="Tous les plans"
+                        placeholder={t('Tous les plans')}
                       />
                     </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <FormField label="Type de fichier">
+                    <FormField label={t('Type de fichier')}>
                       <Select
                         style={{ width: '100%' }}
                         value={fileTypeDraft ?? undefined}
@@ -605,12 +610,12 @@ function SearchContent() {
                         allowClear
                         showSearch
                         optionFilterProp="label"
-                        placeholder="Tous les types de fichier"
+                        placeholder={t('Tous les types de fichier')}
                       />
                     </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <FormField label="Date du document">
+                    <FormField label={t('Date du document')}>
                       <RangePicker
                         style={{ width: '100%' }}
                         value={dateDraft}
@@ -619,7 +624,7 @@ function SearchContent() {
                         }
                         format="DD/MM/YYYY"
                         allowEmpty={[true, true]}
-                        placeholder={['Du', 'Au']}
+                        placeholder={[t('Du'), t('Au')]}
                       />
                     </FormField>
                   </Col>
@@ -633,7 +638,7 @@ function SearchContent() {
         {chips.length > 0 && (
           <div style={{ marginTop: 12 }}>
             <Space size={[8, 8]} wrap>
-              <Text type="secondary">Filtres actifs :</Text>
+              <Text type="secondary">{t('Filtres actifs :')}</Text>
               <AnimatePresence initial={false}>
                 {chips.map((c) => (
                   <motion.span
@@ -659,7 +664,7 @@ function SearchContent() {
                 ))}
               </AnimatePresence>
               <Button type="link" onClick={resetAll}>
-                Tout effacer
+                {t('Tout effacer')}
               </Button>
             </Space>
           </div>
@@ -671,11 +676,11 @@ function SearchContent() {
         styles={{ body: { padding: 0 } }}
         title={
           loading && firstLoad ? (
-            'Recherche…'
+            t('Recherche…')
           ) : loadFailed && total === 0 ? (
-            'Recherche'
+            t('Recherche')
           ) : (
-            <CountBadge value={total} label={`résultat${total > 1 ? 's' : ''}`} />
+            <CountBadge value={format.number(total)} label={tn(total, 'résultat', 'résultats')} />
           )
         }
         extra={
@@ -695,7 +700,7 @@ function SearchContent() {
               disabled={total === 0}
               icon={<icons.download size={15} />}
             >
-              Exporter <icons.chevronDown size={13} strokeWidth={2} />
+              {t('Exporter')} <icons.chevronDown size={13} strokeWidth={2} />
             </Button>
           </Dropdown>
         }
@@ -705,12 +710,12 @@ function SearchContent() {
         ) : denied && !loading ? (
           <AccessDenied compact />
         ) : loadFailed && total === 0 && !loading ? (
-          <LoadFailure title="La recherche n’a pas pu aboutir" onRetry={load} />
+          <LoadFailure title={t('La recherche n’a pas pu aboutir')} onRetry={load} />
         ) : total === 0 && !loading ? (
           <EmptyState
             icon="search"
-            title="Aucun document ne correspond à ces critères"
-            action={canReset ? <Button onClick={resetAll}>Tout effacer</Button> : undefined}
+            title={t('Aucun document ne correspond à ces critères')}
+            action={canReset ? <Button onClick={resetAll}>{t('Tout effacer')}</Button> : undefined}
           />
         ) : (
           <motion.div
@@ -741,7 +746,7 @@ function SearchContent() {
                 total,
                 showSizeChanger: true,
                 pageSizeOptions: PAGE_SIZE_OPTIONS,
-                showTotal: (t) => `${t} document${t > 1 ? 's' : ''}`,
+                showTotal: (n) => tn(n, '{count} document', '{count} documents'),
               }}
               onChange={onChange}
             />

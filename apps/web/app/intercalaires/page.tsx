@@ -9,6 +9,7 @@ import { EmptyState } from '../components/EmptyState';
 import { LoadFailure } from '../components/LoadFailure';
 import { TableSkeleton } from '../components/skeletons';
 import { useNotify } from '../components/feedback';
+import { useT } from '../i18n/LocaleProvider';
 import { icons, type IconName } from '../theme/icons';
 import { fade } from '../theme/motion';
 import { fontSize, radii } from '../theme/tokens';
@@ -77,6 +78,7 @@ function QrMock({ size = 96 }: { size?: number }) {
 
 /** Aperçu d'une feuille d'intercalaire A4 (vignette). */
 function SheetPreview({ label, isBlank }: { label: string; isBlank: boolean }) {
+  const { t } = useT();
   return (
     <div
       style={{
@@ -101,10 +103,10 @@ function SheetPreview({ label, isBlank }: { label: string; isBlank: boolean }) {
           className="da-mono"
           style={{ fontSize: 11, color: 'var(--ant-color-text-tertiary)', letterSpacing: '0.08em' }}
         >
-          INTERCALAIRE
+          {t('INTERCALAIRE')}
         </div>
         <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4, color: SHEET_INK }}>
-          {isBlank ? 'Séparateur vierge' : label || 'Libellé de l’élément'}
+          {isBlank ? t('Séparateur vierge') : label || t('Libellé de l’élément')}
         </div>
       </div>
     </div>
@@ -112,6 +114,7 @@ function SheetPreview({ label, isBlank }: { label: string; isBlank: boolean }) {
 }
 
 export default function IntercalairesPage() {
+  const { t, tn } = useT();
   const notify = useNotify();
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoriesFailed, setCategoriesFailed] = useState(false);
@@ -197,26 +200,26 @@ export default function IntercalairesPage() {
         },
         'intercalaires.pdf',
       );
-      notify.success(`Intercalaires générés : ${name}`);
+      notify.success(t('Intercalaires générés : {name}', { name }));
     } catch (e) {
-      notify.error(e, 'Génération impossible.');
+      notify.error(e, t('Génération impossible.'));
     } finally {
       setBusy(false);
     }
-  }, [busy, category, selected, notify]);
+  }, [busy, category, selected, notify, t]);
 
   return (
     <div>
-      <PageHeader title="Génération d’intercalaires" />
+      <PageHeader title={t('Génération d’intercalaires')} />
 
       <Row gutter={[16, 16]} align="top">
         {/* Sélecteur de catégorie */}
         <Col xs={24} md={8} lg={6}>
-          <Card title="Catégorie" styles={{ body: { padding: 8 } }}>
+          <Card title={t('Catégorie')} styles={{ body: { padding: 8 } }}>
             {categoriesFailed && categories.length === 0 ? (
               <LoadFailure
                 compact
-                title="Les catégories n’ont pas pu être chargées"
+                title={t('Les catégories n’ont pas pu être chargées')}
                 onRetry={loadCategories}
               />
             ) : (
@@ -258,7 +261,7 @@ export default function IntercalairesPage() {
         {/* Liste des éléments */}
         <Col xs={24} md={16} lg={12}>
           <Card
-            title={current?.label ?? 'Éléments'}
+            title={current?.label ?? t('Éléments')}
             extra={
               !isBlank &&
               filtered.length > 0 && (
@@ -269,7 +272,7 @@ export default function IntercalairesPage() {
                     showZero={false}
                   />
                   <Button onClick={toggleAll}>
-                    {toggleResultsLabel(query.trim() !== '', allFilteredSelected)}
+                    {toggleResultsLabel(query.trim() !== '', allFilteredSelected, t)}
                   </Button>
                 </Space>
               )
@@ -280,20 +283,23 @@ export default function IntercalairesPage() {
                 type="info"
                 showIcon
                 icon={<icons.qr size={20} />}
-                message="Séparateur vierge"
-                description="Une feuille unique à QR code sera générée. Aucune sélection nécessaire."
+                message={t('Séparateur vierge')}
+                description={t('Une feuille unique à QR code sera générée. Aucune sélection nécessaire.')}
               />
             ) : loading ? (
               <TableSkeleton rows={6} columns={1} />
             ) : loadFailed && items.length === 0 ? (
-              <LoadFailure title="Les éléments n’ont pas pu être chargés" onRetry={() => loadItems(category)} />
+              <LoadFailure
+                title={t('Les éléments n’ont pas pu être chargés')}
+                onRetry={() => loadItems(category)}
+              />
             ) : items.length === 0 ? (
-              <EmptyState icon="folderTree" title="Aucun élément" />
+              <EmptyState icon="folderTree" title={t('Aucun élément')} />
             ) : (
               <>
                 <Input
                   allowClear
-                  placeholder="Filtrer les éléments…"
+                  placeholder={t('Filtrer les éléments…')}
                   prefix={
                     <icons.search
                       size={16}
@@ -319,7 +325,7 @@ export default function IntercalairesPage() {
                   }}
                 >
                   {filtered.length === 0 ? (
-                    <EmptyState compact icon="search" title="Aucun résultat" />
+                    <EmptyState compact icon="search" title={t('Aucun résultat')} />
                   ) : (
                     filtered.map((it) => (
                       <label
@@ -329,7 +335,7 @@ export default function IntercalairesPage() {
                           alignItems: 'center',
                           gap: 8,
                           padding: '6px 8px',
-                          paddingLeft: 8 + it.depth * 20,
+                          paddingInlineStart: 8 + it.depth * 20,
                           borderRadius: radii.base,
                           cursor: 'pointer',
                         }}
@@ -369,16 +375,14 @@ export default function IntercalairesPage() {
             >
               <Text type="secondary">
                 {isBlank
-                  ? 'Séparateur vierge — 1 feuille'
-                  : selected.length > 1
-                    ? `${selected.length} éléments sélectionnés`
-                    : `${selected.length} élément sélectionné`}
+                  ? t('Séparateur vierge — 1 feuille')
+                  : tn(selected.length, '{count} élément sélectionné', '{count} éléments sélectionnés')}
               </Text>
               <Space wrap>
                 {/* Vide TOUTE la sélection, y compris les éléments que le filtre masque (le bouton
                     de la carte, lui, ne touche qu'aux éléments filtrés). */}
                 {!isBlank && selected.length > 0 && (
-                  <Button onClick={() => setSelected([])}>Tout désélectionner</Button>
+                  <Button onClick={() => setSelected([])}>{t('Tout désélectionner')}</Button>
                 )}
                 <Button
                   type="primary"
@@ -387,7 +391,7 @@ export default function IntercalairesPage() {
                   loading={busy}
                   onClick={generate}
                 >
-                  Générer le PDF
+                  {t('Générer le PDF')}
                 </Button>
               </Space>
             </div>
@@ -396,19 +400,17 @@ export default function IntercalairesPage() {
 
         {/* Aperçu */}
         <Col xs={24} lg={6}>
-          <Card title="Aperçu de la feuille">
+          <Card title={t('Aperçu de la feuille')}>
             <SheetPreview label={previewLabel} isBlank={isBlank} />
             <Paragraph
               type="secondary"
               style={{ fontSize: fontSize.xs, textAlign: 'center', marginTop: 12, marginBottom: 0 }}
             >
               {isBlank
-                ? 'Une feuille unique sera générée.'
+                ? t('Une feuille unique sera générée.')
                 : selected.length > 0
-                  ? selected.length === 1
-                    ? '1 feuille sera générée.'
-                    : `${selected.length} feuilles seront générées.`
-                  : 'Sélectionnez des éléments pour générer leurs feuilles.'}
+                  ? tn(selected.length, '{count} feuille sera générée.', '{count} feuilles seront générées.')
+                  : t('Sélectionnez des éléments pour générer leurs feuilles.')}
             </Paragraph>
           </Card>
         </Col>

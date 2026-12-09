@@ -270,3 +270,13 @@ test('inSentence : « vous » en minuscule dans une phrase, les autres libellés
   assert.equal(inSentence(userLabel(12, 13)), 'Utilisateur n° 12');
   assert.equal(inSentence('Agent'), 'Agent');
 });
+
+import * as instEn from './instances-logic';
+import { createTranslator as createTranslatorEn } from '../../i18n/translate';
+
+test('en : acteurs et phrases traduits', () => {
+  const en = createTranslatorEn('en').t;
+  assert.equal(instEn.inSentence('You', en), 'you');
+  assert.equal(instEn.userLabel(12, null, en), 'User #12');
+  assert.equal(instEn.subjectText('document', '5', en), 'Document #5');
+});

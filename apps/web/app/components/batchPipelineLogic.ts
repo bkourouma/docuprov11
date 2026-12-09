@@ -1,4 +1,9 @@
 import type { PipelinePhase } from './BatchPipeline';
+import { getTranslator, type Translator } from '../i18n/translate';
+
+/** Traducteur facultatif des phrases ci-dessous : sans lui, le français (comportement historique). */
+type Tr = Pick<Translator, 't' | 'tn'>;
+const FR: Tr = getTranslator('fr');
 
 /** « 1 fichier » / « 3 fichiers » (0 et 1 au singulier, comme en français). */
 export function plural(n: number, singular: string, pluralForm?: string): string {
@@ -30,35 +35,43 @@ export function pipelineMessage(
   processed: number,
   total: number | undefined,
   documentCount: number,
+  { t, tn }: Tr = FR,
 ): string {
-  if (phase === 'failed') return 'Le traitement du lot a échoué.';
+  if (phase === 'failed') return t('Le traitement du lot a échoué.');
   if (phase === 'ready') {
-    return documentCount > 1
-      ? 'Traitement terminé — documents prêts à être indexés.'
-      : 'Traitement terminé — document prêt à être indexé.';
+    return tn(
+      documentCount,
+      'Traitement terminé — document prêt à être indexé.',
+      'Traitement terminé — documents prêts à être indexés.',
+    );
   }
   if (phase === 'uploading') {
-    return `Téléversement${total ? ` de ${plural(total, 'fichier')}` : ''}…`;
+    return total
+      ? tn(total, 'Téléversement de {count} fichier…', 'Téléversement de {count} fichiers…')
+      : t('Téléversement…');
   }
   return processed === 0
-    ? 'Lot en file d’attente — le traitement démarre (les gros lots peuvent prendre plusieurs minutes)…'
-    : 'Traitement en cours…';
+    ? t('Lot en file d’attente — le traitement démarre (les gros lots peuvent prendre plusieurs minutes)…')
+    : t('Traitement en cours…');
 }
 
-/** Ligne de compte : « 2 / 5 fichiers traités · 1 document produit ». */
+/** Ligne de compte : « 2 / 5 fichiers traités · 1 document produit » (le « 2 » est rendu à part). */
 export function pipelineCounts(
   phase: PipelinePhase,
   processed: number,
   total: number | undefined,
   documentCount: number,
+  { tn }: Tr = FR,
 ): string {
   const n = total ?? processed;
-  const files = n > 1 ? 'fichiers' : 'fichier';
-  const verb = phase === 'uploading' ? 'envoyé' : 'traité';
-  const base = `${total ? ` / ${total}` : ''} ${files} ${verb}${n > 1 ? 's' : ''}`;
+  const files =
+    phase === 'uploading'
+      ? tn(n, 'fichier envoyé', 'fichiers envoyés')
+      : tn(n, 'fichier traité', 'fichiers traités');
+  const base = `${total ? ` / ${total}` : ''} ${files}`;
   const docs =
     documentCount > 0
-      ? ` · ${documentCount} document${documentCount > 1 ? 's' : ''} produit${documentCount > 1 ? 's' : ''}`
+      ? ` · ${tn(documentCount, '{count} document produit', '{count} documents produits')}`
       : '';
   return `${base}${docs}`;
 }

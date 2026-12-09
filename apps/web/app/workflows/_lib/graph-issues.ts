@@ -2,7 +2,13 @@
 // Logique pure : aucun React. Les codes viennent du validateur partagé (@archivage/types) et du serveur.
 import { validateWorkflowGraph, wfEscalationConfigSchema, type WfGraph } from '@archivage/types';
 import type { WfDefinitionIssue, WfDefinitionIssueCode } from '../../lib/workflows-api';
+import { DEFAULT_LOCALE } from '../../i18n/config';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction, TnFunction } from '../../i18n/types';
 import { evaluationHref, toolGrantsHref } from './guardrails-links';
+
+const FR_T: TFunction = createTranslator(DEFAULT_LOCALE).t;
+const FR_TN: TnFunction = createTranslator(DEFAULT_LOCALE).tn;
 
 /**
  * Les 21 codes : les 14 du graphe + l'escalade invalide + l'exécuteur d'agent manquant + l'affectation à compléter (W5)
@@ -52,6 +58,8 @@ export interface IssueAction {
 export interface ExplainOptions {
   /** Identifiant du workflow : permet de fournir les liens vers « Outils autorisés » et l'évaluation. */
   definitionId?: number;
+  /** Traducteur (français par défaut). Les messages d'origine du serveur ne sont pas traduits. */
+  t?: TFunction;
 }
 
 // ---------------------------------------------------------------------------
@@ -69,8 +77,8 @@ function stepName(graph: WfGraph | undefined, key: string | undefined): string |
 }
 
 /** « Valider » si le nom est connu, sinon la clé. */
-function stepRef(graph: WfGraph | undefined, key: string | undefined): string {
-  if (key === undefined) return 'cette étape';
+function stepRef(graph: WfGraph | undefined, key: string | undefined, t: TFunction): string {
+  if (key === undefined) return t('cette étape');
   return `« ${stepName(graph, key) ?? key} »`;
 }
 
@@ -121,35 +129,39 @@ const FIELD_EXPECTATIONS: Record<string, string> = {
 };
 
 /** Traduit un message de validation anglais en fin de phrase (« est obligatoire »). */
-function translateRule(raw: string, field: string | undefined): string {
+function translateRule(raw: string, field: string | undefined, t: TFunction): string {
   const expectation = field !== undefined ? FIELD_EXPECTATIONS[field] : undefined;
   const text = raw.trim();
-  if (/^required$/i.test(text) || /received undefined/i.test(text)) return 'est obligatoire';
-  if (expectation !== undefined && /number|integer|greater|less|invalid/i.test(text)) return expectation;
+  if (/^required$/i.test(text) || /received undefined/i.test(text)) return t('est obligatoire');
+  if (expectation !== undefined && /number|integer|greater|less|invalid/i.test(text)) return t(expectation);
   let m = /at least (\d+) character/i.exec(text);
-  if (m) return m[1] === '1' ? 'ne peut pas être vide' : `doit contenir au moins ${m[1]} caractères`;
+  if (m) return m[1] === '1' ? t('ne peut pas être vide') : t('doit contenir au moins {n} caractères', { n: m[1] as string });
   m = /at most (\d+) character/i.exec(text);
-  if (m) return `ne peut pas dépasser ${m[1]} caractères`;
+  if (m) return t('ne peut pas dépasser {n} caractères', { n: m[1] as string });
   m = /at least (\d+) element/i.exec(text);
-  if (m) return `doit contenir au moins ${m[1]} élément${m[1] === '1' ? '' : 's'}`;
+  if (m) {
+    return m[1] === '1'
+      ? t('doit contenir au moins {n} élément', { n: m[1] })
+      : t('doit contenir au moins {n} éléments', { n: m[1] as string });
+  }
   m = /at most (\d+) element/i.exec(text);
-  if (m) return `ne peut pas contenir plus de ${m[1]} éléments`;
-  if (/expected integer|must be an integer/i.test(text)) return 'doit être un nombre entier';
-  if (/expected number/i.test(text)) return 'doit être un nombre';
-  if (/expected string/i.test(text)) return 'doit être un texte';
-  if (/expected boolean/i.test(text)) return 'doit être « oui » ou « non »';
-  if (/expected array/i.test(text)) return 'doit être une liste';
-  if (/expected object/i.test(text)) return 'est mal renseigné';
-  if (/greater than 0|positive/i.test(text)) return 'doit être strictement positif';
+  if (m) return t('ne peut pas contenir plus de {n} éléments', { n: m[1] as string });
+  if (/expected integer|must be an integer/i.test(text)) return t('doit être un nombre entier');
+  if (/expected number/i.test(text)) return t('doit être un nombre');
+  if (/expected string/i.test(text)) return t('doit être un texte');
+  if (/expected boolean/i.test(text)) return t('doit être « oui » ou « non »');
+  if (/expected array/i.test(text)) return t('doit être une liste');
+  if (/expected object/i.test(text)) return t('est mal renseigné');
+  if (/greater than 0|positive/i.test(text)) return t('doit être strictement positif');
   m = /less than or equal to (\d+)/i.exec(text);
-  if (m) return `ne peut pas dépasser ${m[1]}`;
+  if (m) return t('ne peut pas dépasser {n}', { n: m[1] as string });
   m = /greater than or equal to (\d+)/i.exec(text);
-  if (m) return `doit être au moins égal à ${m[1]}`;
-  if (/invalid enum value|invalid literal|invalid option/i.test(text)) return 'a une valeur non reconnue';
-  if (/unrecognized key/i.test(text)) return 'contient un élément inconnu';
+  if (m) return t('doit être au moins égal à {n}', { n: m[1] as string });
+  if (/invalid enum value|invalid literal|invalid option/i.test(text)) return t('a une valeur non reconnue');
+  if (/unrecognized key/i.test(text)) return t('contient un élément inconnu');
   // Message déjà rédigé en français par le validateur (« clé d'étape invalide… », « l'identifiant est obligatoire… »).
-  if (/[àâçéèêëîïôûùüÿœ]|^(l'|la |le |les |clé )/i.test(text)) return `est invalide (${text})`;
-  return 'est invalide';
+  if (/[àâçéèêëîïôûùüÿœ]|^(l'|la |le |les |clé )/i.test(text)) return t('est invalide ({text})', { text });
+  return t('est invalide');
 }
 
 function parseSchemaPath(issue: WfDefinitionIssue): (string | number)[] {
@@ -165,43 +177,46 @@ function parseSchemaMessage(message: string): string {
   return i >= 0 ? message.slice(i + 3) : message;
 }
 
-function explainSchema(issue: WfDefinitionIssue, graph: WfGraph | undefined): string {
+function explainSchema(issue: WfDefinitionIssue, graph: WfGraph | undefined, t: TFunction): string {
   const path = parseSchemaPath(issue);
   const raw = parseSchemaMessage(issue.message);
 
-  if (path.length === 0) return 'Le contenu du workflow est incomplet ou mal formé.';
+  if (path.length === 0) return t('Le contenu du workflow est incomplet ou mal formé.');
   const [head, second, third, fourth, ...rest] = path;
 
-  if (head === 'start') return `L'étape de départ ${translateRule(raw, 'start')}.`;
-  if (head === 'schemaVersion') return `La version du format ${translateRule(raw, 'schemaVersion')}.`;
+  if (head === 'start') return t("L'étape de départ {rule}.", { rule: translateRule(raw, 'start', t) });
+  if (head === 'schemaVersion') return t('La version du format {rule}.', { rule: translateRule(raw, 'schemaVersion', t) });
   if (head === 'steps' && second === undefined) {
-    return `La liste des étapes ${/at most/i.test(raw) ? 'ne peut pas dépasser 200 étapes' : 'doit contenir au moins une étape'}.`;
+    return /at most/i.test(raw)
+      ? t('La liste des étapes ne peut pas dépasser 200 étapes.')
+      : t('La liste des étapes doit contenir au moins une étape.');
   }
   if (head !== 'steps' || typeof second !== 'number') {
-    return `Une information du workflow ${translateRule(raw, undefined)}.`;
+    return t('Une information du workflow {rule}.', { rule: translateRule(raw, undefined, t) });
   }
 
   const step = graph?.steps[second];
-  const where = step ? `L'étape « ${step.name} »` : `L'étape n° ${second + 1}`;
-  if (third === undefined) return `${where} est mal renseignée.`;
+  const where = step ? t("L'étape « {name} »", { name: step.name }) : t("L'étape n° {n}", { n: second + 1 });
+  if (third === undefined) return t('{where} est mal renseignée.', { where });
 
   // Transition : steps.i.next.j.<champ>
   if (third === 'next' && typeof fourth === 'number') {
     const edgeField = rest[0];
-    const edgePrefix = `${where}, transition n° ${fourth + 1}`;
-    if (edgeField === undefined) return `${edgePrefix} : elle est mal renseignée.`;
+    const edgePrefix = t('{where}, transition n° {n}', { where, n: fourth + 1 });
+    if (edgeField === undefined) return t('{prefix} : elle est mal renseignée.', { prefix: edgePrefix });
     const fieldKey = typeof edgeField === 'string' ? edgeField : undefined;
-    const label = (fieldKey && FIELD_LABELS[fieldKey]) ?? 'une information';
-    return `${edgePrefix} : ${label} ${translateRule(raw, fieldKey)}.`;
+    const label = t((fieldKey && FIELD_LABELS[fieldKey]) ?? 'une information');
+    return t('{prefix} : {field} {rule}.', { prefix: edgePrefix, field: label, rule: translateRule(raw, fieldKey, t) });
   }
 
   const field = typeof third === 'string' ? third : undefined;
   // Sous-champ (agent.objective, assignee.id…) : on nomme le plus précis.
   const sub = typeof fourth === 'string' ? fourth : undefined;
   const key = sub ?? field;
-  const label = (key && FIELD_LABELS[key]) ?? 'une information';
-  const context = sub && field === 'agent' ? " (configuration de l'agent)" : sub && field === 'assignee' ? " (affectation)" : '';
-  return `${where} : ${label}${context} ${translateRule(raw, key)}.`;
+  const label = t((key && FIELD_LABELS[key]) ?? 'une information');
+  const context =
+    sub && field === 'agent' ? ` ${t("(configuration de l'agent)")}` : sub && field === 'assignee' ? ` ${t('(affectation)')}` : '';
+  return t('{where} : {field}{context} {rule}.', { where, field: label, context, rule: translateRule(raw, key, t) });
 }
 
 // ---------------------------------------------------------------------------
@@ -212,13 +227,17 @@ function explainSchema(issue: WfDefinitionIssue, graph: WfGraph | undefined): st
  * Explication d'un code, sans étape ni message : titre, ce que cela signifie et pourquoi c'est bloquant, comment corriger.
  * Fonction pure pour les écrans qui n'ont que le code (aide, légende).
  */
-export function explainDefinitionIssue(code: WfDefinitionIssueCode): { code: WfDefinitionIssueCode; title: string; explain: string; fix: string } {
-  const { title, explain, fix } = explainIssue({ code, message: '' });
+export function explainDefinitionIssue(
+  code: WfDefinitionIssueCode,
+  t: TFunction = FR_T,
+): { code: WfDefinitionIssueCode; title: string; explain: string; fix: string } {
+  const { title, explain, fix } = explainIssue({ code, message: '' }, undefined, { t });
   return { code, title, explain, fix };
 }
 
 export function explainIssue(issue: WfDefinitionIssue, graph?: WfGraph, opts?: ExplainOptions): IssueExplanation {
-  const ref = stepRef(graph, issue.stepKey);
+  const t = opts?.t ?? FR_T;
+  const ref = stepRef(graph, issue.stepKey, t);
   const base = { code: issue.code, stepKey: issue.stepKey, detail: issue.message || undefined };
   const make = (title: string, explain: string, fix: string, action?: IssueAction | null): IssueExplanation =>
     withoutUndefined({ ...base, title, explain, fix, action: action ?? undefined });
@@ -229,148 +248,149 @@ export function explainIssue(issue: WfDefinitionIssue, graph?: WfGraph, opts?: E
   switch (issue.code) {
     case 'SCHEMA_INVALID':
       return make(
-        'Information manquante ou incorrecte',
-        explainSchema(issue, graph),
-        'Corrigez le champ indiqué dans le panneau de l’étape concernée, puis relancez la vérification.',
+        t('Information manquante ou incorrecte'),
+        explainSchema(issue, graph, t),
+        t('Corrigez le champ indiqué dans le panneau de l’étape concernée, puis relancez la vérification.'),
       );
     case 'DUPLICATE_STEP_KEY':
       return make(
-        'Deux étapes portent le même identifiant',
-        `L'étape ${ref} partage son identifiant interne avec une autre étape : le moteur ne saurait pas les distinguer.`,
-        "Ouvrez l'étape et donnez-lui un identifiant unique (par exemple en ajoutant un numéro à la fin).",
+        t('Deux étapes portent le même identifiant'),
+        t("L'étape {ref} partage son identifiant interne avec une autre étape : le moteur ne saurait pas les distinguer.", { ref }),
+        t("Ouvrez l'étape et donnez-lui un identifiant unique (par exemple en ajoutant un numéro à la fin)."),
       );
     case 'START_NOT_FOUND':
       return make(
-        "L'étape de départ est introuvable",
-        "Le workflow doit commencer par une étape, mais celle qui est désignée comme départ n'existe plus (elle a sans doute été supprimée ou renommée).",
-        'Choisissez une étape existante et utilisez « Définir comme étape de départ ».',
+        t("L'étape de départ est introuvable"),
+        t("Le workflow doit commencer par une étape, mais celle qui est désignée comme départ n'existe plus (elle a sans doute été supprimée ou renommée)."),
+        t('Choisissez une étape existante et utilisez « Définir comme étape de départ ».'),
       );
     case 'EDGE_TARGET_NOT_FOUND': {
       const target = quoted(issue.message)[1];
+      const targetRef = target ? `« ${stepName(graph, target) ?? target} »` : t('une étape');
       return make(
-        'Une transition mène nulle part',
-        `Une transition de l'étape ${ref} pointe vers ${target ? `« ${stepName(graph, target) ?? target} »` : 'une étape'} qui n'existe pas.`,
-        'Supprimez cette transition ou redirigez-la vers une étape existante.',
+        t('Une transition mène nulle part'),
+        t("Une transition de l'étape {ref} pointe vers {target} qui n'existe pas.", { ref, target: targetRef }),
+        t('Supprimez cette transition ou redirigez-la vers une étape existante.'),
       );
     }
     case 'SELF_LOOP':
       return make(
-        'Une étape renvoie vers elle-même',
-        `L'étape ${ref} est suivie directement par elle-même : elle ne se terminerait jamais.`,
-        "Supprimez cette transition. Pour un retour en arrière, passez par une autre étape (par exemple une correction).",
+        t('Une étape renvoie vers elle-même'),
+        t("L'étape {ref} est suivie directement par elle-même : elle ne se terminerait jamais.", { ref }),
+        t('Supprimez cette transition. Pour un retour en arrière, passez par une autre étape (par exemple une correction).'),
       );
     case 'UNREACHABLE_STEP':
       return make(
-        'Étape jamais utilisée',
-        `Aucun chemin ne mène à l'étape ${ref} depuis l'étape de départ : elle ne sera jamais exécutée.`,
-        "Reliez-la à une étape qui précède, ou supprimez-la si elle est inutile.",
+        t('Étape jamais utilisée'),
+        t("Aucun chemin ne mène à l'étape {ref} depuis l'étape de départ : elle ne sera jamais exécutée.", { ref }),
+        t('Reliez-la à une étape qui précède, ou supprimez-la si elle est inutile.'),
       );
     case 'NO_TERMINAL_STEP':
       return make(
-        'Aucune étape finale',
-        'Le workflow ne peut jamais se terminer : chaque étape a une suite. Il faut au moins une étape sans « étape suivante » pour clore le dossier.',
-        "Retirez les transitions sortantes de la dernière étape du parcours, ou ajoutez une étape de clôture.",
+        t('Aucune étape finale'),
+        t('Le workflow ne peut jamais se terminer : chaque étape a une suite. Il faut au moins une étape sans « étape suivante » pour clore le dossier.'),
+        t('Retirez les transitions sortantes de la dernière étape du parcours, ou ajoutez une étape de clôture.'),
       );
     case 'STEP_CANNOT_REACH_TERMINAL':
       return make(
-        'Une boucle sans issue',
-        `À partir de l'étape ${ref}, le workflow tourne en rond et n'atteint jamais une étape finale.`,
-        "Ajoutez depuis cette boucle une transition vers une étape qui termine le workflow (avec une condition de sortie).",
+        t('Une boucle sans issue'),
+        t("À partir de l'étape {ref}, le workflow tourne en rond et n'atteint jamais une étape finale.", { ref }),
+        t('Ajoutez depuis cette boucle une transition vers une étape qui termine le workflow (avec une condition de sortie).'),
       );
     case 'AMBIGUOUS_BRANCHING':
       return make(
-        'Plusieurs chemins par défaut',
-        `L'étape ${ref} a plusieurs transitions sans condition : le moteur ne sait pas laquelle prendre.`,
-        'Gardez une seule transition « de repli » (sans condition) et donnez une condition à chacune des autres.',
+        t('Plusieurs chemins par défaut'),
+        t("L'étape {ref} a plusieurs transitions sans condition : le moteur ne sait pas laquelle prendre.", { ref }),
+        t('Gardez une seule transition « de repli » (sans condition) et donnez une condition à chacune des autres.'),
       );
     case 'AGENT_SPEC_MISSING':
       return make(
-        "L'agent n'est pas configuré",
-        `L'étape ${ref} est de type « Agent » mais on n'a pas indiqué ce que l'agent doit faire.`,
-        "Ouvrez l'étape et renseignez l'objectif de l'agent, ses outils et son niveau d'autonomie, ou changez le type de l'étape.",
+        t("L'agent n'est pas configuré"),
+        t("L'étape {ref} est de type « Agent » mais on n'a pas indiqué ce que l'agent doit faire.", { ref }),
+        t("Ouvrez l'étape et renseignez l'objectif de l'agent, ses outils et son niveau d'autonomie, ou changez le type de l'étape."),
       );
     case 'AGENT_SPEC_ON_NON_AGENT':
       return make(
-        "Réglages d'agent sur une étape qui n'en est pas une",
-        `L'étape ${ref} n'est pas de type « Agent » mais contient des réglages d'agent.`,
-        "Repassez l'étape au type « Agent », ou retirez la configuration d'agent.",
+        t("Réglages d'agent sur une étape qui n'en est pas une"),
+        t("L'étape {ref} n'est pas de type « Agent » mais contient des réglages d'agent.", { ref }),
+        t("Repassez l'étape au type « Agent », ou retirez la configuration d'agent."),
       );
     case 'DUPLICATE_EDGE_TARGET':
       return make(
-        'Transition en double',
-        `L'étape ${ref} a deux transitions vers la même étape.`,
-        'Supprimez la transition en trop, ou fusionnez leurs conditions en une seule.',
+        t('Transition en double'),
+        t("L'étape {ref} a deux transitions vers la même étape.", { ref }),
+        t('Supprimez la transition en trop, ou fusionnez leurs conditions en une seule.'),
       );
     case 'AUTONOMY_REQUIRES_LOW_RISK':
       return make(
-        'Autonomie non autorisée',
-        `L'agent de l'étape ${ref} est réglé sur « autonome », ce qui n'est permis que pour un workflow marqué « à faible risque ».`,
-        "Choisissez un niveau moins autonome (« suggère » ou « agit avec validation »), ou demandez à un administrateur de marquer ce workflow à faible risque.",
+        t('Autonomie non autorisée'),
+        t("L'agent de l'étape {ref} est réglé sur « autonome », ce qui n'est permis que pour un workflow marqué « à faible risque ».", { ref }),
+        t('Choisissez un niveau moins autonome (« suggère » ou « agit avec validation »), ou demandez à un administrateur de marquer ce workflow à faible risque.'),
       );
     case 'DECISION_NEEDS_BRANCHES':
       return make(
-        'Décision sans choix',
-        `L'étape de décision ${ref} doit mener à au moins deux suites différentes, sinon il n'y a rien à décider.`,
-        'Ajoutez une seconde transition (avec une condition ou un repli), ou changez le type de l’étape.',
+        t('Décision sans choix'),
+        t("L'étape de décision {ref} doit mener à au moins deux suites différentes, sinon il n'y a rien à décider.", { ref }),
+        t('Ajoutez une seconde transition (avec une condition ou un repli), ou changez le type de l’étape.'),
       );
     case 'ESCALATION_INVALID':
       return make(
-        'Escalade mal réglée',
-        `L'escalade de l'étape ${ref} est incomplète : ${escalationHint(issue.message)}`,
-        "Ouvrez l'étape, section « Escalade », et renseignez un délai (en heures), un destinataire et, si besoin, le nombre de relances.",
+        t('Escalade mal réglée'),
+        t("L'escalade de l'étape {ref} est incomplète : {hint}", { ref, hint: escalationHint(issue.message, t) }),
+        t("Ouvrez l'étape, section « Escalade », et renseignez un délai (en heures), un destinataire et, si besoin, le nombre de relances."),
       );
     case 'EXECUTOR_MISSING':
       return make(
-        "Agent indisponible sur le serveur",
-        `L'étape ${ref} utilise un agent, mais le serveur n'a pas de moteur d'exécution d'agent disponible pour l'instant.`,
-        "Contactez l'administrateur, ou remplacez cette étape par une étape humaine (validation, formulaire…).",
+        t('Agent indisponible sur le serveur'),
+        t("L'étape {ref} utilise un agent, mais le serveur n'a pas de moteur d'exécution d'agent disponible pour l'instant.", { ref }),
+        t("Contactez l'administrateur, ou remplacez cette étape par une étape humaine (validation, formulaire…)."),
       );
     case 'AUTHORING_TO_COMPLETE':
       return make(
-        'Affectation à compléter',
-        `L'étape ${ref} a été proposée par l'IA sans responsable : « Affectation à compléter ». Le workflow ne peut pas être publié tant que personne n'est désigné.`,
-        "Ouvrez l'étape, section « Affectation », et choisissez un utilisateur, un groupe, un rôle, le lanceur ou le propriétaire de l'objet.",
+        t('Affectation à compléter'),
+        t("L'étape {ref} a été proposée par l'IA sans responsable : « Affectation à compléter ». Le workflow ne peut pas être publié tant que personne n'est désigné.", { ref }),
+        t("Ouvrez l'étape, section « Affectation », et choisissez un utilisateur, un groupe, un rôle, le lanceur ou le propriétaire de l'objet."),
       );
     case 'AGENT_CONFIG_INVALID':
       return make(
-        "Réglages de l'agent invalides",
-        `Les réglages de l'agent de l'étape ${ref} contiennent une valeur impossible : objectif vide, seuil de confiance hors de l'intervalle de 0 à 1, nombre d'actions ou délai hors des limites, ou coût négatif. Un agent mal réglé se comporterait de façon imprévisible : la publication est donc bloquée.`,
-        "Ouvrez l'étape, section « Agent », et corrigez les valeurs signalées. Le détail ci-dessous précise celles qui posent problème.",
+        t("Réglages de l'agent invalides"),
+        t("Les réglages de l'agent de l'étape {ref} contiennent une valeur impossible : objectif vide, seuil de confiance hors de l'intervalle de 0 à 1, nombre d'actions ou délai hors des limites, ou coût négatif. Un agent mal réglé se comporterait de façon imprévisible : la publication est donc bloquée.", { ref }),
+        t("Ouvrez l'étape, section « Agent », et corrigez les valeurs signalées. Le détail ci-dessous précise celles qui posent problème."),
       );
     case 'AGENT_TOOL_UNKNOWN':
       return make(
-        'Outil inconnu ou désactivé',
-        `L'agent de l'étape ${ref} utilise un outil qui n'existe pas dans le catalogue ou qu'un administrateur a désactivé. L'agent ne pourrait pas s'en servir au moment de l'exécution : la publication est donc bloquée.`,
-        "Retirez cet outil de l'étape ou remplacez-le par un outil du catalogue. S'il a été désactivé volontairement, demandez à un administrateur de le réactiver.",
+        t('Outil inconnu ou désactivé'),
+        t("L'agent de l'étape {ref} utilise un outil qui n'existe pas dans le catalogue ou qu'un administrateur a désactivé. L'agent ne pourrait pas s'en servir au moment de l'exécution : la publication est donc bloquée.", { ref }),
+        t("Retirez cet outil de l'étape ou remplacez-le par un outil du catalogue. S'il a été désactivé volontairement, demandez à un administrateur de le réactiver."),
       );
     case 'AGENT_TOOL_NOT_GRANTED':
       return make(
-        'Outil non autorisé pour ce workflow',
-        `L'agent de l'étape ${ref} utilise un outil qui n'est pas autorisé pour CE workflow. Chaque workflow ne peut employer que les outils qu'un administrateur lui a explicitement accordés : c'est une règle de sécurité (liste d'outils autorisés par workflow), et non une erreur dans les étapes ou les transitions.`,
-        "Demandez à un administrateur d'autoriser cet outil pour ce workflow dans l'écran « Outils autorisés », ou retirez l'outil de l'étape.",
-        toolGrantsLink === null ? null : { label: 'Ouvrir « Outils autorisés »', href: toolGrantsLink },
+        t('Outil non autorisé pour ce workflow'),
+        t("L'agent de l'étape {ref} utilise un outil qui n'est pas autorisé pour CE workflow. Chaque workflow ne peut employer que les outils qu'un administrateur lui a explicitement accordés : c'est une règle de sécurité (liste d'outils autorisés par workflow), et non une erreur dans les étapes ou les transitions.", { ref }),
+        t("Demandez à un administrateur d'autoriser cet outil pour ce workflow dans l'écran « Outils autorisés », ou retirez l'outil de l'étape."),
+        toolGrantsLink === null ? null : { label: t('Ouvrir « Outils autorisés »'), href: toolGrantsLink },
       );
     case 'AGENT_AUTONOMY_NOT_ELIGIBLE':
       return make(
-        'Niveau autonome non éligible',
-        `L'agent de l'étape ${ref} est réglé sur « autonome », mais ce niveau n'est accordé qu'à un workflow marqué « à faible risque » et dont l'agent a réussi son évaluation avec les réglages actuels. Ici, au moins une de ces conditions n'est pas remplie (évaluation absente, échouée, ou réglages modifiés depuis). La publication est bloquée pour éviter qu'un agent agisse seul sans avoir été contrôlé.`,
-        "Lancez ou relancez l'évaluation de l'agent jusqu'à sa réussite, et vérifiez qu'un administrateur a marqué le workflow « à faible risque ». À défaut, choisissez un niveau moins autonome (« suggère » ou « agit avec validation »).",
-        evaluationLink === null ? null : { label: "Ouvrir l'évaluation", href: evaluationLink },
+        t('Niveau autonome non éligible'),
+        t("L'agent de l'étape {ref} est réglé sur « autonome », mais ce niveau n'est accordé qu'à un workflow marqué « à faible risque » et dont l'agent a réussi son évaluation avec les réglages actuels. Ici, au moins une de ces conditions n'est pas remplie (évaluation absente, échouée, ou réglages modifiés depuis). La publication est bloquée pour éviter qu'un agent agisse seul sans avoir été contrôlé.", { ref }),
+        t("Lancez ou relancez l'évaluation de l'agent jusqu'à sa réussite, et vérifiez qu'un administrateur a marqué le workflow « à faible risque ». À défaut, choisissez un niveau moins autonome (« suggère » ou « agit avec validation »)."),
+        evaluationLink === null ? null : { label: t("Ouvrir l'évaluation"), href: evaluationLink },
       );
     default:
       return make(
-        'Problème de validation',
-        'Le workflow contient une erreur que cet écran ne sait pas expliquer.',
-        'Relisez les étapes concernées. Si le problème persiste, contactez un administrateur en lui transmettant le détail ci-dessous.',
+        t('Problème de validation'),
+        t('Le workflow contient une erreur que cet écran ne sait pas expliquer.'),
+        t('Relisez les étapes concernées. Si le problème persiste, contactez un administrateur en lui transmettant le détail ci-dessous.'),
       );
   }
 }
 
 /** Partie utile du message d'escalade (déjà en français) sans le préfixe « Escalade de l'étape … invalide : ». */
-function escalationHint(message: string): string {
+function escalationHint(message: string, t: TFunction): string {
   const i = message.indexOf(' : ');
   const hint = i >= 0 ? message.slice(i + 3).trim() : '';
-  return hint === '' ? "délai et destinataire à vérifier." : hint;
+  return hint === '' ? t('délai et destinataire à vérifier.') : hint;
 }
 
 function withoutUndefined<T extends object>(value: T): T {
@@ -397,8 +417,9 @@ const ESCALATION_FIELD_HINTS: Record<string, string> = {
  */
 export function validateLive(
   graph: unknown,
-  opts: { isLowRisk: boolean },
+  opts: { isLowRisk: boolean; t?: TFunction },
 ): { ok: boolean; issues: WfDefinitionIssue[] } {
+  const t = opts.t ?? FR_T;
   const result = validateWorkflowGraph(graph, { isLowRisk: opts.isLowRisk });
   const issues: WfDefinitionIssue[] = result.issues.map((i) => ({ ...i }));
 
@@ -417,14 +438,19 @@ export function validateLive(
       for (const zodIssue of parsed.error.issues) {
         const field = zodIssue.path[0];
         hints.add(
-          (typeof field === 'string' ? ESCALATION_FIELD_HINTS[field] : undefined) ??
-            'il faut un délai et un destinataire',
+          t(
+            (typeof field === 'string' ? ESCALATION_FIELD_HINTS[field] : undefined) ??
+              'il faut un délai et un destinataire',
+          ),
         );
       }
       issues.push(
         withoutUndefined({
           code: 'ESCALATION_INVALID' as const,
-          message: `Escalade de l'étape « ${stepKey ?? `n° ${index + 1}`} » invalide : ${[...hints].join(' ; ')}.`,
+          message: t("Escalade de l'étape « {step} » invalide : {hints}.", {
+            step: stepKey ?? t('n° {n}', { n: index + 1 }),
+            hints: [...hints].join(t(' ; ')),
+          }),
           stepKey,
           path: ['steps', index, 'config', 'escalation'],
         }),
@@ -457,13 +483,13 @@ export function groupIssuesByStep(issues: WfDefinitionIssue[]): {
 }
 
 /** « Aucun problème », « 1 problème », « 3 problèmes sur 2 étapes ». */
-export function summarizeIssues(issues: WfDefinitionIssue[]): string {
+export function summarizeIssues(issues: WfDefinitionIssue[], t: TFunction = FR_T, tn: TnFunction = FR_TN): string {
   const n = issues.length;
-  if (n === 0) return 'Aucun problème';
-  if (n === 1) return '1 problème';
+  if (n === 0) return t('Aucun problème');
+  if (n === 1) return tn(1, '{count} problème', '{count} problèmes');
   const steps = new Set(issues.map((i) => i.stepKey).filter((k): k is string => k !== undefined)).size;
-  const base = `${n} problèmes`;
-  return steps === 0 ? base : `${base} sur ${steps} étape${steps > 1 ? 's' : ''}`;
+  if (steps === 0) return tn(n, '{count} problème', '{count} problèmes');
+  return tn(steps, '{n} problèmes sur {count} étape', '{n} problèmes sur {count} étapes', { n });
 }
 
 /** Codes qui peuvent légitimement apparaître plusieurs fois pour une même étape (une par arête, une par champ). */

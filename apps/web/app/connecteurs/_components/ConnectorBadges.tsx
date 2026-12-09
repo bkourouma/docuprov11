@@ -4,10 +4,9 @@ import type { ReactNode } from 'react';
 import { StateMark, type MarkTone } from '../../components/StateMark';
 import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
+import { useT } from '../../i18n/LocaleProvider';
+import { connectorStatusLabel, itemStateLabel, runStatusLabel } from './connector-text';
 import {
-  GED_SOURCE_CONNECTOR_STATUS_LABELS,
-  GED_SOURCE_ITEM_STATE_LABELS,
-  GED_SYNC_RUN_STATUS_LABELS,
   GedSourceConnectorStatus,
   GedSourceItemState,
   GedSyncRunStatus,
@@ -35,10 +34,11 @@ const STATUS_MARK: Record<GedSourceConnectorStatus, Mark> = {
 };
 
 export function ConnectorStatusTag({ status }: { status: GedSourceConnectorStatus }) {
+  const { t } = useT();
   const m = STATUS_MARK[status];
   return (
     <StateMark tone={m.tone} icon={m.icon ? glyph(m.icon) : undefined}>
-      {GED_SOURCE_CONNECTOR_STATUS_LABELS[status]}
+      {connectorStatusLabel(status, t)}
     </StateMark>
   );
 }
@@ -51,6 +51,7 @@ const RUN_MARK: Record<GedSyncRunStatus, Mark> = {
 };
 
 export function RunStatusTag({ status }: { status: GedSyncRunStatus }) {
+  const { t } = useT();
   const m = RUN_MARK[status];
   return (
     <StateMark
@@ -58,7 +59,7 @@ export function RunStatusTag({ status }: { status: GedSyncRunStatus }) {
       spinning={status === GedSyncRunStatus.EnCours}
       icon={m.icon ? glyph(m.icon) : undefined}
     >
-      {GED_SYNC_RUN_STATUS_LABELS[status]}
+      {runStatusLabel(status, t)}
     </StateMark>
   );
 }
@@ -68,13 +69,14 @@ export function RunStatusTag({ status }: { status: GedSyncRunStatus }) {
  * que la passe « En cours », avec une infobulle qui dit ce qui se passe.
  */
 export function SyncInProgressMark() {
+  const { t } = useT();
   return (
     <StateMark
       tone="brand"
       spinning
-      title="Une synchronisation est en cours. L’état se met à jour tout seul."
+      title={t('Une synchronisation est en cours. L’état se met à jour tout seul.')}
     >
-      Synchronisation en cours
+      {t('Synchronisation en cours')}
     </StateMark>
   );
 }
@@ -91,10 +93,11 @@ const ITEM_MARK: Record<GedSourceItemState, Mark> = {
 
 /** « Supprimé à la source » et « En erreur » portent un glyphe : ce sont les états à ne pas manquer. */
 export function ItemStateTag({ state }: { state: GedSourceItemState }) {
+  const { t } = useT();
   const m = ITEM_MARK[state];
   return (
     <StateMark tone={m.tone} icon={m.icon ? glyph(m.icon) : undefined}>
-      {GED_SOURCE_ITEM_STATE_LABELS[state]}
+      {itemStateLabel(state, t)}
     </StateMark>
   );
 }

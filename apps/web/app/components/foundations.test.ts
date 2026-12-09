@@ -131,3 +131,19 @@ test('RefLayout loading : squelette, jamais « Ce référentiel est vide »', ()
   assert.match(loaded, /class="[^"]*da-ref-card[^"]*"/);
   assert.doesNotMatch(loaded, /da-flush-card/);
 });
+
+test('libellés partagés traduits : statut, confirmation, saisie (en, es)', async () => {
+  const { createTranslator } = await import('../i18n/translate');
+  const { docStatusLabel } = await import('./StatusBadge');
+  const { confirmLabel } = await import('./feedback');
+  const { keepEditingLabel } = await import('./abandon-labels');
+  const en = createTranslator('en').t;
+  const es = createTranslator('es').t;
+  assert.equal(docStatusLabel('validated'), 'Validé');
+  assert.equal(docStatusLabel('failed', en), 'Failed');
+  assert.equal(docStatusLabel('pending', es), 'Por indexar');
+  assert.equal(confirmLabel('delete'), 'Supprimer');
+  assert.equal(confirmLabel('delete', en), 'Delete');
+  assert.equal(confirmLabel('deactivate', es), 'Desactivar');
+  assert.equal(keepEditingLabel(en), 'Keep editing');
+});

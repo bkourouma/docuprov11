@@ -5,9 +5,10 @@ import { Alert, Button, Modal, Popconfirm } from 'antd';
 import { GED_GOVERNANCE_ANALYZE_MAX_DOCUMENTS, type GovernanceAnalyzeResponse } from '@archivage/types';
 import { DocumentPicker } from '../../components/documents/DocumentPicker';
 import { FormField } from '../../components/FieldLabel';
+import { useT } from '../../i18n/LocaleProvider';
 import { space } from '../../theme/tokens';
 import { GovernanceApiError, errorMessage, governanceApi } from '../gouvernance-api';
-import { analyzeResultText, count, tooManyDocumentsMessage } from '../gouvernance-text';
+import { analyzeResultText, tooManyDocumentsMessage } from '../gouvernance-text';
 
 const FIELD_ID = 'gov-doc-ids';
 
@@ -23,6 +24,7 @@ export function AnalyzeModal({
   /** Appelé après une demande acceptée (la liste sera actualisée par la page). */
   onQueued: () => void;
 }) {
+  const { t, tn } = useT();
   const [ids, setIds] = useState<number[]>([]);
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -41,9 +43,9 @@ export function AnalyzeModal({
   // Le plafond se dit dès qu'il est dépassé ; l'absence de choix, seulement après un envoi.
   const fieldError =
     ids.length > GED_GOVERNANCE_ANALYZE_MAX_DOCUMENTS
-      ? tooManyDocumentsMessage()
+      ? tooManyDocumentsMessage(t)
       : submitted && ids.length === 0
-        ? 'Choisissez au moins un document.'
+        ? t('Choisissez au moins un document.')
         : null;
 
   const run = async (body: Parameters<typeof governanceApi.analyze>[0]) => {
@@ -55,7 +57,7 @@ export function AnalyzeModal({
       setResult(r);
       onQueued();
     } catch (e) {
-      setFailure(errorMessage(e instanceof GovernanceApiError ? e : new GovernanceApiError('generic'), 'analyze'));
+      setFailure(errorMessage(e instanceof GovernanceApiError ? e : new GovernanceApiError('generic'), 'analyze', t));
     } finally {
       setBusy(false);
     }
@@ -71,7 +73,7 @@ export function AnalyzeModal({
   return (
     <Modal
       open={open}
-      title="Analyser un document"
+      title={t('Analyser un document')}
       onCancel={onClose}
       destroyOnHidden
       // Le focus initial va au champ, pas à la fenêtre elle-même.
@@ -80,33 +82,38 @@ export function AnalyzeModal({
       }}
       footer={[
         <Button key="close" onClick={onClose}>
-          Fermer
+          {t('Fermer')}
         </Button>,
         isAdmin && (
           <Popconfirm
             key="all"
-            title="Analyser tout le fonds ?"
-            description="Tous les documents archivés seront mis en file d’analyse. Cela peut prendre du temps."
-            okText="Lancer l’analyse"
-            cancelText="Annuler"
+            title={t('Analyser tout le fonds ?')}
+            description={t('Tous les documents archivés seront mis en file d’analyse. Cela peut prendre du temps.')}
+            okText={t('Lancer l’analyse')}
+            cancelText={t('Annuler')}
             onConfirm={() => void run({ all: true })}
           >
-            <Button disabled={busy}>Analyser tout le fonds</Button>
+            <Button disabled={busy}>{t('Analyser tout le fonds')}</Button>
           </Popconfirm>
         ),
         <Button key="go" type="primary" loading={busy} onClick={submit}>
-          Lancer l’analyse
+          {t('Lancer l’analyse')}
         </Button>,
       ]}
     >
       <FormField
-        label="Documents à analyser"
+        label={t('Documents à analyser')}
         required
         error={fieldError}
         help={
           ids.length > 0
-            ? `${count(ids.length, 'document choisi', 'documents choisis')} (${GED_GOVERNANCE_ANALYZE_MAX_DOCUMENTS} au plus).`
-            : `Cherchez un document par son titre, ou tapez son numéro, puis choisissez-en un ou plusieurs (${GED_GOVERNANCE_ANALYZE_MAX_DOCUMENTS} au plus).`
+            ? t('{selected} ({max} au plus).', {
+                selected: tn(ids.length, '{count} document choisi', '{count} documents choisis'),
+                max: GED_GOVERNANCE_ANALYZE_MAX_DOCUMENTS,
+              })
+            : t('Cherchez un document par son titre, ou tapez son numéro, puis choisissez-en un ou plusieurs ({max} au plus).', {
+                max: GED_GOVERNANCE_ANALYZE_MAX_DOCUMENTS,
+              })
         }
       >
         <DocumentPicker
@@ -128,10 +135,10 @@ export function AnalyzeModal({
           <Alert
             type="success"
             showIcon
-            message={analyzeResultText(result)}
+            message={analyzeResultText(result, { t, tn })}
             description={
               <>
-                L’analyse s’exécute en arrière-plan : les propositions apparaîtront dans la liste dans quelques instants.
+                {t('L’analyse s’exécute en arrière-plan : les propositions apparaîtront dans la liste dans quelques instants.')}
                 {result.message && <div style={{ marginTop: space.xs }}>{result.message}</div>}
               </>
             }

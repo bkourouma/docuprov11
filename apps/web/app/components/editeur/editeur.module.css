@@ -204,12 +204,14 @@
 
 .paper :global(.ProseMirror ul),
 .paper :global(.ProseMirror ol) {
+  /* RTL: exception contenu Tiptap/ProseMirror (listes de l'éditeur), physique conservé. */
   padding-left: 1.6em;
   margin: 0 0 0.7em;
 }
 
 .paper :global(.ProseMirror blockquote) {
   margin: 0 0 0.8em;
+  /* RTL: exception contenu Tiptap/ProseMirror (citation de l'éditeur), physique conservé. */
   padding: 2px 0 2px 14px;
   border-left: 3px solid var(--ant-color-primary-border);
   color: var(--ant-color-text-secondary);
@@ -265,6 +267,7 @@
 }
 .paper :global(.ProseMirror th) {
   background: var(--ant-color-fill-quaternary);
+  /* RTL: exception contenu Tiptap/ProseMirror (cellules d'en-tête de l'éditeur), physique conservé. */
   text-align: left;
   font-weight: 700;
 }
@@ -301,6 +304,7 @@
 
 /* Curseurs distants (CollaborationCaret, rendu personnalisé : texte sur surface neutre, la
    couleur de la personne ne porte jamais de texte). */
+/* RTL: exception contenu Tiptap/ProseMirror (curseur distant ancré au texte), physique conservé. */
 .caret {
   position: relative;
   margin-left: -1px;
@@ -309,6 +313,7 @@
   word-break: normal;
   pointer-events: none;
 }
+/* RTL: exception contenu Tiptap/ProseMirror (étiquette du curseur distant), physique conservé. */
 .caretLabel {
   position: absolute;
   top: -1.7em;
@@ -372,13 +377,13 @@
   width: 100%;
   margin: 0 0 6px;
   padding: 2px 8px;
-  text-align: left;
+  text-align: start;
   font: inherit;
   font-size: var(--ant-font-size-sm);
   color: var(--ant-color-text-secondary);
   background: transparent;
   border: 0;
-  border-left: 3px solid var(--ant-color-warning-border);
+  border-inline-start: 3px solid var(--ant-color-warning-border);
   cursor: pointer;
 }
 .commentAnchor:focus-visible {
@@ -399,9 +404,10 @@
 
 .replies {
   margin: 8px 0 0;
-  padding: 0 0 0 10px;
+  padding: 0;
+  padding-inline-start: 10px;
   list-style: none;
-  border-left: 2px solid var(--ant-color-border-secondary);
+  border-inline-start: 2px solid var(--ant-color-border-secondary);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -425,8 +431,7 @@
 
 .suggestBox {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   top: 100%;
   z-index: 10;
   margin-top: 4px;

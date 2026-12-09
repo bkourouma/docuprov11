@@ -414,3 +414,12 @@ test('aller-retour : les graphes construits par l’éditeur passent le validate
   });
   assert.equal(validateWorkflowGraph(filled).ok, true);
 });
+
+test('libellés de transition et de condition (traduction en)', async () => {
+  const { createTranslator } = await import('../../i18n/translate');
+  const en = createTranslator('en').t;
+  assert.equal(edgeLabel({ to: 'x' }, true, en), 'Fallback');
+  assert.equal(edgeLabel({ to: 'x', condition: { field: 'a', op: 'eq', value: 1 } }, false, en), 'If a = 1');
+  assert.equal(describeCondition({ field: 'a', op: 'exists' }, en), 'a exists');
+  assert.equal(emptyGraph(en).steps[0]?.name, 'Data entry');
+});

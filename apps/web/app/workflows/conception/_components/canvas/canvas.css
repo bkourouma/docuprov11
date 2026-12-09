@@ -73,9 +73,10 @@
   border-radius: var(--ant-border-radius-sm, 4px); white-space: nowrap;
 }
 .wfc-badge--issue { color: var(--ant-color-error); background: var(--ant-color-error-bg); }
-.wfc-badge--ai { margin-left: 6px; color: var(--ant-color-primary); background: var(--ant-color-primary-bg); }
+.wfc-badge--ai { margin-inline-start: 6px; color: var(--ant-color-primary); background: var(--ant-color-primary-bg); }
 /* Poignées >= 14 px pour le tactile. */
 .wfc-canvas .react-flow__handle.wfc-handle { width: 14px; height: 14px; border-width: 2px; }
+/* RTL: exception React Flow (poignées placées par Position.Left/Right, gérées par la lib). */
 .wfc-canvas .react-flow__handle.wfc-handle.react-flow__handle-left { left: -7px; }
 .wfc-canvas .react-flow__handle.wfc-handle.react-flow__handle-right { right: -7px; }
 
@@ -85,7 +86,7 @@
 .wfc-palette-note { margin: 0; font-size: 12px; color: var(--ant-color-text-secondary); }
 .wfc-palette-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .wfc-palette-btn {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 10px; text-align: left;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 10px; text-align: start;
   font: inherit; color: var(--ant-color-text); background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border); border-radius: var(--ant-border-radius); cursor: grab;
 }
@@ -110,7 +111,7 @@
 }
 .wfc-outline-step--selected { border-color: var(--ant-color-primary); background: var(--ant-color-primary-bg); }
 .wfc-outline-select {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: 100%; min-height: 44px; padding: 6px 8px; text-align: left;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: 100%; min-height: 44px; padding: 6px 8px; text-align: start;
   font: inherit; color: var(--ant-color-text); background: transparent; border: 0; border-radius: var(--ant-border-radius); cursor: pointer;
 }
 .wfc-outline-icon { display: inline-flex; flex: none; color: var(--ant-color-primary); }
@@ -118,11 +119,11 @@
 .wfc-outline-type { font-size: 12px; color: var(--ant-color-text-secondary); }
 .wfc-outline-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .wfc-outline-badges { display: flex; flex-wrap: wrap; gap: 4px; }
-.wfc-outline-edges { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 12px; list-style: none; }
+.wfc-outline-edges { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; padding-inline-start: 12px; list-style: none; }
 .wfc-outline-edge { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; border-radius: var(--ant-border-radius); }
 .wfc-outline-edge--selected { background: var(--ant-color-fill-tertiary); }
 .wfc-outline-edge-select {
-  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; flex: 1; min-width: 0; min-height: 44px; padding: 4px 8px; text-align: left;
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; flex: 1; min-width: 0; min-height: 44px; padding: 4px 8px; text-align: start;
   font: inherit; color: var(--ant-color-text); background: transparent; border: 0; border-radius: var(--ant-border-radius); cursor: pointer;
 }
 .wfc-outline-edge-target { font-weight: 600; overflow-wrap: anywhere; }

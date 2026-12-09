@@ -7,6 +7,8 @@ import { Providers } from './components/Providers';
 import { AuthShell } from './components/AuthShell';
 import './globals.css';
 import { CLIENT_BRAND } from './theme/client-brand';
+import { dirOf } from './i18n/config';
+import { getLocale, getT } from './i18n/server';
 
 // Archivo — famille unique du design « Registre », en fonte VARIABLE : graisse et largeur.
 // L'axe de largeur (`wdth`) est ce qui fait la voix du registre : étroite pour les titres
@@ -20,13 +22,17 @@ const archivo = Archivo({
   axes: ['wdth'],
 });
 
-export const metadata: Metadata = {
-  // Onglet co-brandé quand l'instance est dédiée à une organisation : c'est le
-  // premier repère visible en vidéoprojection, avant même le contenu de la page.
-  title: CLIENT_BRAND ? `DocuPro — ${CLIENT_BRAND.shortName}` : 'DocuPro',
-  description:
-    'Gestion électronique de documents et archivage : numérisation par intercalaires QR, courriers, workflows et recherche.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getT();
+  return {
+    // Onglet co-brandé quand l'instance est dédiée à une organisation : c'est le
+    // premier repère visible en vidéoprojection, avant même le contenu de la page.
+    title: CLIENT_BRAND ? `DocuPro — ${CLIENT_BRAND.shortName}` : 'DocuPro',
+    description: t(
+      'Gestion électronique de documents et archivage : numérisation par intercalaires QR, courriers, workflows et recherche.',
+    ),
+  };
+}
 
 /**
  * Fenêtre d'affichage. Sans cet export, la balise `viewport` injectée par défaut suffit à
@@ -42,9 +48,16 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Langue choisie : cookie `docupro-locale` (repli fr). L'arabe s'écrit de droite à gauche.
+  const locale = await getLocale();
   return (
-    <html lang="fr" data-theme="light" className={`${archivo.variable} ${GeistMono.variable}`}>
+    <html
+      lang={locale}
+      dir={dirOf(locale)}
+      data-theme="light"
+      className={`${archivo.variable} ${GeistMono.variable}`}
+    >
       <body>
         {/*
           Filet de sécurité (surtout en dev) : automatise le rechargement forcé que
@@ -66,7 +79,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           }}
         />
         <AntdRegistry>
-          <Providers>
+          <Providers locale={locale}>
             <AuthShell>{children}</AuthShell>
           </Providers>
         </AntdRegistry>

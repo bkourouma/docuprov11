@@ -26,6 +26,7 @@ import {
   splitActions,
 } from './page-header-logic';
 import { usePageTitle } from './usePageTitle';
+import { useT } from '../i18n/LocaleProvider';
 
 export interface Crumb {
   label: string;
@@ -78,6 +79,7 @@ export function PageHeader({
    */
   collapseActions?: boolean;
 }) {
+  const { t, dir } = useT();
   const screens = Grid.useBreakpoint();
   const stacked = !screens.sm;
   const pathname = usePathname();
@@ -167,7 +169,7 @@ export function PageHeader({
   }, [collapse]);
 
   // Fil d'Ariane de page identique à celui de la barre (visible dès 992 px) : redondant.
-  const barCrumbs = screens.lg === true ? resolveBreadcrumb(pathname) : [];
+  const barCrumbs = screens.lg === true ? resolveBreadcrumb(pathname, t) : [];
   const repeatsBar =
     !!breadcrumb &&
     barCrumbs.length === breadcrumb.length &&
@@ -244,7 +246,7 @@ export function PageHeader({
             {collapse && (
               <Dropdown
                 trigger={['click']}
-                placement="bottomLeft"
+                placement={dir === 'rtl' ? 'bottomRight' : 'bottomLeft'}
                 open={moreOpen}
                 onOpenChange={setMoreOpen}
                 // Le popover porte les actions telles quelles (boutons arbitraires) : on ignore
@@ -280,8 +282,8 @@ export function PageHeader({
                   </div>
                 )}
               >
-                <Button aria-label="Plus d’actions" icon={<icons.chevronDown size={16} />}>
-                  Plus
+                <Button aria-label={t('Plus d’actions')} icon={<icons.chevronDown size={16} />}>
+                  {t('Plus')}
                 </Button>
               </Dropdown>
             )}
