@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AllExceptionsFilter } from '../../common/all-exceptions.filter';
+import { I18nModule } from '../../i18n/i18n.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthModule } from './auth.module';
 import { AuthService, type LoginResult } from './auth.service';
@@ -42,6 +43,7 @@ async function boot(env: Record<string, string | number> = {}): Promise<Booted> 
         load: [() => ({ JWT_SECRET: 's'.repeat(32), ...env })],
       }),
       FakePrismaModule,
+      I18nModule,
       AuthModule,
     ],
   })
@@ -95,6 +97,18 @@ describe('POST /auth/login — limiteur de débit (AuthModule réel)', () => {
       expect(blocked.headers['retry-after']).toBe('900');
       // Le service n'a jamais vu l'essai refusé : ni recherche du compte, ni comparaison.
       expect(login).toHaveBeenCalledTimes(3);
+    });
+
+    it('429 traduit selon Accept-Language ; français inchangé sans en-tête', async () => {
+      for (let i = 0; i < 3; i++) await attempt('alice');
+      const en = await attempt('alice', { 'Accept-Language': 'en' });
+      expect(en.status).toBe(429);
+      expect(en.body).toEqual({ code: 429, message: 'Too many sign-in attempts. Please try again later.' });
+      expect(en.headers['retry-after']).toBe('900');
+      const es = await attempt('alice', { 'Accept-Language': 'es-ES,es;q=0.9' });
+      expect(es.body.message).toBe('Demasiados intentos de inicio de sesión. Inténtelo de nuevo más tarde.');
+      const fr = await attempt('alice');
+      expect(fr.body).toEqual({ code: 429, message: LOGIN_THROTTLED_MESSAGE });
     });
 
     it('n’annonce rien d’autre que Retry-After', async () => {
