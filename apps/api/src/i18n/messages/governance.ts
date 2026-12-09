@@ -2,11 +2,6 @@ import type { Messages } from '../types';
 
 /** Zone « governance » : textes produits par l'API. Voir ../README.md (clé = texte français exact). */
 export default {
-  'Réservé aux administrateurs': {
-    en: 'Reserved for administrators',
-    es: 'Reservado a los administradores',
-    ar: 'مخصص للمسؤولين',
-  },
   'Proposition introuvable.': {
     en: 'Proposal not found.',
     es: 'Propuesta no encontrada.',

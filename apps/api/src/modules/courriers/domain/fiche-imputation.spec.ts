@@ -192,3 +192,54 @@ describe('buildHistoriqueGrid (§09 IV)', () => {
     expect(grid).not.toContain('null');
   });
 });
+
+describe('buildFiche / buildHistoriqueGrid — langue', () => {
+  const row = {
+    date: new Date(2026, 6, 16, 9, 5),
+    userName: 'Agent BO',
+    actionName: 'Validation',
+    details: 'ok',
+  };
+
+  it('français : défaut et `fr` explicite donnent exactement la même fiche', () => {
+    const input = { ...base, imputations: [imputation, copie], historique: [row] };
+    expect(buildFiche(input, 'fr')).toEqual(buildFiche(input));
+    expect(buildHistoriqueGrid([row], 'fr')).toBe(buildHistoriqueGrid([row]));
+    expect(buildHistoriqueGrid([row])).toBe(
+      'Date/Heure\t\tUtilisateur\t\tAction\t\tDétails\n16/07/2026 09:05\t\tAgent BO\t\tValidation\t\tok',
+    );
+  });
+
+  it.each([
+    ['en', 'Date/Time\t\tUser\t\tAction\t\tDetails', 'No history available'],
+    ['es', 'Fecha/Hora\t\tUsuario\t\tAcción\t\tDetalles', 'No hay historial disponible'],
+    ['ar', 'التاريخ والوقت\t\tالمستخدم\t\tالإجراء\t\tالتفاصيل', 'لا يتوفر أي سجل'],
+  ] as const)('%s : en-tête et repli « aucun historique » traduits, dates numériques latines', (loc, header, empty) => {
+    expect(buildHistoriqueGrid([], loc)).toBe(empty);
+    const grid = buildHistoriqueGrid([row], loc);
+    expect(grid).toBe(`${header}\n16/07/2026 09:05\t\tAgent BO\t\tValidation\t\tok`);
+    const { replacements: r } = buildFiche({ ...base, historique: [row] }, loc);
+    expect(r['%grid_historique%']).toBe(grid);
+    expect(r['%date_now%']).toBe('16/07/2026');
+    expect(r['%date_arrivee%']).toBe('16/07/2026');
+  });
+
+  it('« En Copie » reste une donnée de référentiel : la discrimination ne dépend pas de la langue', () => {
+    for (const loc of ['fr', 'en', 'es', 'ar'] as const) {
+      const { template, replacements: r } = buildFiche(
+        { ...base, imputations: [imputation, copie] },
+        loc,
+      );
+      expect(template).toBe('FICHE_IMPUTATION.docx');
+      expect(r['%copies%']).toBe('- Paul Copie');
+      expect(r['%imputations%']).toBe('Jean Agent');
+    }
+  });
+
+  it('les valeurs (noms, objet, instructions) ne sont jamais traduites', () => {
+    const { replacements: r } = buildFiche({ ...base, imputations: [imputation] }, 'ar');
+    expect(r['%objet%']).toBe('Demande de subvention 2026');
+    expect(r['%correspondant%']).toBe('Ministère des Finances');
+    expect(r['%instructions%']).toBe('Pour Suivi');
+  });
+});

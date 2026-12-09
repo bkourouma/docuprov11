@@ -120,11 +120,6 @@ export default {
     es: 'Grupo(s) de permisos inexistente(s): {liste}',
     ar: 'مجموعات الصلاحيات غير موجودة: {liste}',
   },
-  'Dossier cible introuvable': {
-    en: 'Target folder not found',
-    es: 'Carpeta de destino no encontrada',
-    ar: 'المجلد الهدف غير موجود',
-  },
 
   // --- Autorisation OAuth ---
   'Clé de chiffrement des connecteurs absente (GED_CONNECTOR_KEY) : autorisation OAuth impossible': {

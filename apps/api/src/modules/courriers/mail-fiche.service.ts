@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAIL_ACTION_LABELS, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS } from '@archivage/types';
 import { fichePdfDoc, fillDocxTemplate, renderFichePdf } from '@archivage/exports';
-import { t } from '../../i18n';
+import { currentLocale, tFor, type Locale } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildFiche, type FicheInputs } from './domain';
 
@@ -72,6 +72,13 @@ const stamp = (d: Date): string =>
   ].join('');
 
 /**
+ * Nom du fichier de la fiche : `FICHE_IMPUTATION_{id}_{horodatage}.{ext}` en français (inchangé) ;
+ * dans les autres langues seul le préfixe est traduit (ASCII en/es, arabe en ar).
+ */
+const ficheFileName = (locale: Locale, mailId: number, now: Date, ext: 'docx' | 'pdf'): string =>
+  `${tFor(locale, 'FICHE_IMPUTATION_')}${mailId}_${stamp(now)}.${ext}`;
+
+/**
  * Assemblage des données de la fiche (§09). Lecture pure : la génération de la fiche ne mute
  * jamais le courrier (« opération de lecture/rendu, sans mutation »).
  */
@@ -87,7 +94,7 @@ export class MailFicheService {
    * emplacements sont testés (nest-cli copie les .docx dans `dist/assets/templates`). Sans cela le
    * rendu marcherait en dev et tomberait en 404 une fois déployé. `TEMPLATES_PATH` force le dossier.
    */
-  private async resolveTemplate(fileName: string): Promise<Buffer> {
+  private async resolveTemplate(fileName: string, locale: Locale): Promise<Buffer> {
     const override = this.config?.get<string>('TEMPLATES_PATH');
     const candidates = override
       ? [join(override, fileName)]
@@ -99,7 +106,9 @@ export class MailFicheService {
       const buf = await readFile(path).catch(() => null);
       if (buf) return buf;
     }
-    throw new NotFoundException(t('Modèle de document non trouvé : {fileName}', { fileName }));
+    throw new NotFoundException(
+      tFor(locale, 'Modèle de document non trouvé : {fileName}', { fileName }),
+    );
   }
 
   /** Nom du 1er fichier joint SANS extension — alimente %description% (cf. règle 1 du domaine). */
@@ -124,7 +133,7 @@ export class MailFicheService {
   }
 
   /** Historique (§09 IV) : le `mail_action_log` V6 remplace les CustomAuditLogs du source. */
-  private async historique(mailId: number) {
+  private async historique(mailId: number, locale: Locale) {
     const rows = await this.prisma.mailActionLog.findMany({
       where: { mailId },
       orderBy: { mailActionLogId: 'asc' },
@@ -135,20 +144,31 @@ export class MailFicheService {
         userGroup: { select: { user: { select: { fullName: true, username: true } } } },
       },
     });
-    return rows.map((r) => ({
-      date: r.createdAt,
-      userName: r.userGroup ? actorName(r.userGroup) : null,
-      actionName: MAIL_ACTION_LABELS[r.actionCode] ?? `Action ${r.actionCode}`,
-      details: r.details,
-    }));
+    return rows.map((r) => {
+      const label = MAIL_ACTION_LABELS[r.actionCode];
+      return {
+        date: r.createdAt,
+        userName: r.userGroup ? actorName(r.userGroup) : null,
+        // Libellé d'action (constante française de @archivage/types) traduit ; code inconnu : `Action {code}`.
+        actionName:
+          label !== undefined
+            ? tFor(locale, label)
+            : tFor(locale, 'Action {code}', { code: r.actionCode }),
+        details: r.details,
+      };
+    });
   }
 
   /** Assemble tout ce dont le gabarit a besoin (§09). */
-  async getFicheInputs(mailId: number, now: Date): Promise<FicheInputs> {
+  async getFicheInputs(
+    mailId: number,
+    now: Date,
+    locale: Locale = currentLocale(),
+  ): Promise<FicheInputs> {
     const data = await this.getFicheData(mailId);
     const [attachedFileName, historique, roles, types] = await Promise.all([
       this.attachedFileName(mailId),
-      this.historique(mailId),
+      this.historique(mailId, locale),
       this.prisma.role.findMany({ select: { name: true }, orderBy: { name: 'asc' } }),
       this.prisma.mailInputationType.findMany({
         where: { isActive: true },
@@ -181,24 +201,35 @@ export class MailFicheService {
 
   /**
    * Fiche au format DOCX : remplit le gabarit du Sénat, donc **fidèle au modèle d'origine**
-   * (polices, tableaux, en-tête). Le nom de fichier reprend celui du source.
+   * (polices, tableaux, en-tête). Le nom de fichier reprend celui du source. `locale` : langue de
+   * la fiche (défaut : celle de la requête) — en français, sortie inchangée.
    */
-  async renderDocx(mailId: number, now: Date): Promise<{ buffer: Buffer; filename: string }> {
-    const inputs = await this.getFicheInputs(mailId, now);
-    const { template, replacements } = buildFiche(inputs);
-    const buffer = await fillDocxTemplate(await this.resolveTemplate(template), replacements);
-    return { buffer, filename: `FICHE_IMPUTATION_${mailId}_${stamp(now)}.docx` };
+  async renderDocx(
+    mailId: number,
+    now: Date,
+    locale: Locale = currentLocale(),
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const inputs = await this.getFicheInputs(mailId, now, locale);
+    const { template, replacements } = buildFiche(inputs, locale);
+    const buffer = await fillDocxTemplate(await this.resolveTemplate(template, locale), replacements, {
+      locale,
+    });
+    return { buffer, filename: ficheFileName(locale, mailId, now, 'docx') };
   }
 
   /**
    * Fiche au format PDF (aperçu / impression de la modale §09). Re-rendu depuis les MÊMES
    * substitutions que le DOCX — le source, lui, convertit le DOCX (écart assumé, cf. fiche-pdf).
    */
-  async renderPdf(mailId: number, now: Date): Promise<{ buffer: Buffer; filename: string }> {
-    const inputs = await this.getFicheInputs(mailId, now);
-    const { template, replacements } = buildFiche(inputs);
-    const buffer = await renderFichePdf(fichePdfDoc(template, replacements));
-    return { buffer, filename: `FICHE_IMPUTATION_${mailId}_${stamp(now)}.pdf` };
+  async renderPdf(
+    mailId: number,
+    now: Date,
+    locale: Locale = currentLocale(),
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const inputs = await this.getFicheInputs(mailId, now, locale);
+    const { template, replacements } = buildFiche(inputs, locale);
+    const buffer = await renderFichePdf(fichePdfDoc(template, replacements, locale), locale);
+    return { buffer, filename: ficheFileName(locale, mailId, now, 'pdf') };
   }
 
   async getFicheData(mailId: number): Promise<FicheImputationData> {

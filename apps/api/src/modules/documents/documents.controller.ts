@@ -14,8 +14,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { exportRows } from '@archivage/exports';
-import { t } from '../../i18n';
+import { contentDisposition, exportRows } from '@archivage/exports';
+import { currentLocale, t } from '../../i18n';
 import { DiskFileStore } from '@archivage/storage';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -40,7 +40,7 @@ import {
 } from './documents.dto';
 import { exportSchema, searchSchema, type ExportDto, type SearchDto } from '../search/search.dto';
 
-/** En-têtes de l'export, dans la langue de la requête (évalués à l'appel, jamais au chargement du module). */
+/** En-têtes évalués à chaque export : la langue est celle de l'appelant. */
 const exportColumns = () => [
   { key: 'label', header: t('Libellé') },
   { key: 'documentType', header: t('Type de document') },
@@ -80,11 +80,12 @@ export class DocumentsController {
     const { buffer, contentType, filename } = await exportRows(body.format, {
       title: t('Documents'),
       columns: exportColumns(),
+      locale: currentLocale(),
       rows: rows as unknown as Array<Record<string, unknown>>,
     });
     return new StreamableFile(buffer, {
       type: contentType,
-      disposition: `attachment; filename="${filename}"`,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 

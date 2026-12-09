@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { exportRows, type ExportFormat } from '@archivage/exports';
+import { currentLocale, t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
-import { t } from '../../i18n';
 import { HierarchyService } from '../../common/hierarchy.service';
 import type {
   CreateConfidentialiteDto,
@@ -66,8 +66,9 @@ export class ReferentialsService {
       title: t('Types de document'),
       columns: [{ key: 'label', header: t('Libellé') }],
       rows: types.map((ty) => ({ label: ty.label })),
+      locale: currentLocale(),
     });
-    return { ...res, filename: `types-document.${format}` };
+    return { ...res, filename: `${t('types-document')}.${format}` };
   }
 
   // ---- File types (unique extension) ---------------------------------------
@@ -248,8 +249,9 @@ export class ReferentialsService {
         { key: 'parent', header: t('Parent') },
       ],
       rows,
+      locale: currentLocale(),
     });
-    return { ...res, filename: `plan-classement.${format}` };
+    return { ...res, filename: `${t('plan-classement')}.${format}` };
   }
 
   async createLocation(input: CreateTreeNodeDto) {
@@ -293,8 +295,9 @@ export class ReferentialsService {
         { key: 'parent', header: t('Parent') },
       ],
       rows,
+      locale: currentLocale(),
     });
-    return { ...res, filename: `geolocalisation.${format}` };
+    return { ...res, filename: `${t('geolocalisation')}.${format}` };
   }
 
   /** Export the active dossier categories (flat list). */
@@ -417,8 +420,9 @@ export class ReferentialsService {
         { key: 'parent', header: t('Élément parent') },
       ],
       rows,
+      locale: currentLocale(),
     });
-    return { ...res, filename: `dossiers.${format}` };
+    return { ...res, filename: `${t('dossiers')}.${format}` };
   }
 
   // ---- Permission grants ----------------------------------------------------
