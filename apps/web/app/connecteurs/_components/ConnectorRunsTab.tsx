@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
@@ -18,10 +19,16 @@ import { RunStatusTag } from './ConnectorBadges';
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
 const ERROR_PREVIEW = 80;
 
-const count = (title: string, key: keyof GedSourceSyncRunView) => ({
+const count = (
+  title: string,
+  key: keyof GedSourceSyncRunView,
+  align: 'left' | 'right',
+  fmt: (n: number) => string,
+) => ({
   title,
   dataIndex: key,
-  align: 'right' as const,
+  align,
+  render: (v: unknown) => (typeof v === 'number' ? fmt(v) : (v as string | null)),
 });
 
 /** Historique des passes de synchronisation (les plus récentes d'abord). */
@@ -32,6 +39,7 @@ export function ConnectorRunsTab({
   connectorId: number;
   refreshKey: number;
 }) {
+  const { t, dir, locale, format } = useT();
   const [rows, setRows] = useState<GedSourceSyncRunView[]>([]);
   const [loading, setLoading] = useState(true);
   // Échec de lecture mémorisé : il ne doit jamais se lire comme « Aucune synchronisation ».
@@ -53,22 +61,24 @@ export function ConnectorRunsTab({
     void load();
   }, [load, refreshKey]);
 
+  const numAlign = dir === 'rtl' ? 'left' : 'right';
+  const fmt = (n: number) => format.number(n);
   const columns: TableColumnsType<GedSourceSyncRunView> = [
-    { title: 'Début', dataIndex: 'startedAt', render: (v: string) => formatDateTime(v) },
+    { title: t('Début'), dataIndex: 'startedAt', render: (v: string) => formatDateTime(v, locale) },
     {
-      title: 'Fin',
+      title: t('Fin'),
       dataIndex: 'finishedAt',
-      render: (v: string | null) => (v ? formatDateTime(v) : dash),
+      render: (v: string | null) => (v ? formatDateTime(v, locale) : dash),
     },
-    { title: 'Statut', dataIndex: 'status', render: (s) => <RunStatusTag status={s} /> },
-    count('Vus', 'itemsSeen'),
-    count('Créés', 'itemsCreated'),
-    count('Mis à jour', 'itemsUpdated'),
-    count('Supprimés', 'itemsDeleted'),
-    count('Doublons', 'itemsDuplicate'),
-    count('Erreurs', 'itemsFailed'),
+    { title: t('Statut'), dataIndex: 'status', render: (s) => <RunStatusTag status={s} /> },
+    count(t('Vus'), 'itemsSeen', numAlign, fmt),
+    count(t('Créés'), 'itemsCreated', numAlign, fmt),
+    count(t('Mis à jour'), 'itemsUpdated', numAlign, fmt),
+    count(t('Supprimés'), 'itemsDeleted', numAlign, fmt),
+    count(t('Doublons'), 'itemsDuplicate', numAlign, fmt),
+    count(t('Erreurs'), 'itemsFailed', numAlign, fmt),
     {
-      title: 'Message',
+      title: t('Message'),
       dataIndex: 'errorMessage',
       render: (v: string | null) =>
         v ? (
@@ -93,7 +103,7 @@ export function ConnectorRunsTab({
     return (
       <LoadFailure
         compact
-        title="Les synchronisations n’ont pas pu être chargées"
+        title={t('Les synchronisations n’ont pas pu être chargées')}
         onRetry={load}
       />
     );
@@ -114,7 +124,7 @@ export function ConnectorRunsTab({
         scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 10, hideOnSinglePage: true }}
         locale={{
-          emptyText: <EmptyState compact icon="refresh" title="Aucune synchronisation" />,
+          emptyText: <EmptyState compact icon="refresh" title={t('Aucune synchronisation')} />,
         }}
       />
     </>

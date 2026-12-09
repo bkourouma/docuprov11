@@ -7,6 +7,11 @@ import type {
 } from '@archivage/types';
 import { API_BASE, authHeaders } from '../lib/api';
 import { handleSessionExpired, readSessionToken } from '../lib/session';
+import { createTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+
+/** Traducteur par défaut : le texte français tel quel (appelants sans i18n et tests). */
+const frT: TFunction = createTranslator('fr').t;
 
 export type { GedAskResponse, GedSemanticSearchResponse };
 
@@ -65,20 +70,20 @@ export const semanticApi = {
     post<GedAskResponse>('/semantic-search/ask', { question }, signal),
 };
 
-/** Message d'erreur affichable, sans détail technique. */
-export function errorMessage(e: SemanticApiError): string {
+/** Message d'erreur affichable, sans détail technique. Littéraux français = clés du dictionnaire. */
+export function errorMessage(e: SemanticApiError, t: TFunction = frT): string {
   switch (e.kind) {
     case 'forbidden':
-      return 'Vous n’avez pas accès à la recherche IA.';
+      return t('Vous n’avez pas accès à la recherche IA.');
     case 'rate_limited':
       return e.retryAfterSeconds
-        ? `Trop de demandes en peu de temps. Réessayez dans ${e.retryAfterSeconds} s.`
-        : 'Trop de demandes en peu de temps. Réessayez dans quelques instants.';
+        ? t('Trop de demandes en peu de temps. Réessayez dans {seconds} s.', { seconds: e.retryAfterSeconds })
+        : t('Trop de demandes en peu de temps. Réessayez dans quelques instants.');
     case 'unavailable':
-      return 'Le service d’IA est momentanément indisponible.';
+      return t('Le service d’IA est momentanément indisponible.');
     case 'invalid':
-      return 'Votre question n’a pas pu être traitée. Reformulez-la et réessayez.';
+      return t('Votre question n’a pas pu être traitée. Reformulez-la et réessayez.');
     default:
-      return 'Une erreur est survenue. Réessayez dans un instant.';
+      return t('Une erreur est survenue. Réessayez dans un instant.');
   }
 }

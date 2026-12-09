@@ -5,6 +5,9 @@ import Link from 'next/link';
 import { Typography } from 'antd';
 import type { GovernanceDocumentSummary } from '@archivage/types';
 import { StateMark } from '../../components/StateMark';
+import type { Locale } from '../../i18n/config';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 import { space } from '../../theme/tokens';
 import { formatBytes, formatDate, formatDateTime } from './labels';
 
@@ -18,60 +21,66 @@ interface Field {
 
 const none = '—';
 
-const FIELDS: Field[] = [
-  {
-    key: 'label',
-    label: 'Libellé',
-    value: (d) => d.label,
-    render: (d) => <Link href={`/documents/${d.documentId}`}>{d.label}</Link>,
-  },
-  { key: 'cote', label: 'Cote', value: (d) => d.cote ?? none },
-  { key: 'type', label: 'Type de document', value: (d) => d.documentTypeLabel ?? none },
-  { key: 'date', label: 'Date du document', value: (d) => formatDate(d.documentDate) },
-  { key: 'conf', label: 'Confidentialité', value: (d) => d.confidentialiteLabel ?? none },
-  { key: 'created', label: 'Créé le', value: (d) => formatDateTime(d.createdAt) },
-  { key: 'files', label: 'Nombre de fichiers', value: (d) => String(d.fileCount) },
-  { key: 'pages', label: 'Pages', value: (d) => (d.pageCount == null ? none : String(d.pageCount)) },
-  { key: 'size', label: 'Taille', value: (d) => formatBytes(d.byteLength) },
-  {
-    key: 'overview',
-    label: 'Extrait de la synthèse',
-    value: (d) => d.overviewExcerpt ?? none,
-    render: (d) =>
-      d.overviewExcerpt ? (
-        <span style={{ whiteSpace: 'pre-wrap' }}>{d.overviewExcerpt}</span>
-      ) : (
-        <Typography.Text type="secondary">{none}</Typography.Text>
-      ),
-  },
-];
+/** Champs comparés : libellés et formats dépendent de la langue. */
+function buildFields(t: TFunction, locale: Locale): Field[] {
+  return [
+    {
+      key: 'label',
+      label: t('Libellé'),
+      value: (d) => d.label,
+      render: (d) => <Link href={`/documents/${d.documentId}`}>{d.label}</Link>,
+    },
+    { key: 'cote', label: t('Cote'), value: (d) => d.cote ?? none },
+    { key: 'type', label: t('Type de document'), value: (d) => d.documentTypeLabel ?? none },
+    { key: 'date', label: t('Date du document'), value: (d) => formatDate(d.documentDate, locale) },
+    { key: 'conf', label: t('Confidentialité'), value: (d) => d.confidentialiteLabel ?? none },
+    { key: 'created', label: t('Créé le'), value: (d) => formatDateTime(d.createdAt, locale) },
+    { key: 'files', label: t('Nombre de fichiers'), value: (d) => String(d.fileCount) },
+    { key: 'pages', label: t('Pages'), value: (d) => (d.pageCount == null ? none : String(d.pageCount)) },
+    { key: 'size', label: t('Taille'), value: (d) => formatBytes(d.byteLength, locale) },
+    {
+      key: 'overview',
+      label: t('Extrait de la synthèse'),
+      value: (d) => d.overviewExcerpt ?? none,
+      render: (d) =>
+        d.overviewExcerpt ? (
+          <span style={{ whiteSpace: 'pre-wrap' }}>{d.overviewExcerpt}</span>
+        ) : (
+          <Typography.Text type="secondary">{none}</Typography.Text>
+        ),
+    },
+  ];
+}
 
 function Column({
   title,
   doc,
   other,
+  fields,
 }: {
   title: string;
   doc: GovernanceDocumentSummary;
   other: GovernanceDocumentSummary;
+  fields: Field[];
 }) {
+  const { t } = useT();
   return (
     <section className="gov-compare-col" aria-label={title}>
       <h4>
         {title}
         {doc.isFrozen && (
           <StateMark tone="neutral" style={{ marginInlineStart: space.sm }}>
-            Document figé
+            {t('Document figé')}
           </StateMark>
         )}
       </h4>
-      {FIELDS.map((f) => {
+      {fields.map((f) => {
         const differs = f.value(doc) !== f.value(other);
         return (
           <div key={f.key} className={`gov-field${differs ? ' gov-field-diff' : ''}`}>
             <span className="gov-field-name">
               {f.label}
-              {differs && <StateMark tone="warning">différent</StateMark>}
+              {differs && <StateMark tone="warning">{t('différent')}</StateMark>}
             </span>
             <div>{f.render ? f.render(doc) : f.value(doc)}</div>
           </div>
@@ -93,10 +102,12 @@ export function DuplicateComparison({
   original: GovernanceDocumentSummary;
   duplicate: GovernanceDocumentSummary;
 }) {
+  const { t, locale } = useT();
+  const fields = buildFields(t, locale);
   return (
     <div className="gov-compare">
-      <Column title="Original" doc={original} other={duplicate} />
-      <Column title="Doublon proposé" doc={duplicate} other={original} />
+      <Column title={t('Original')} doc={original} other={duplicate} fields={fields} />
+      <Column title={t('Doublon proposé')} doc={duplicate} other={original} fields={fields} />
     </div>
   );
 }

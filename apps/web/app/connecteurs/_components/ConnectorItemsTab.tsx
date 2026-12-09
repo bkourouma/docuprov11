@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button, Input, Select, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../../components/EmptyState';
 import { useNotify } from '../../components/feedback';
 import { LoadFailure } from '../../components/LoadFailure';
@@ -19,6 +20,7 @@ import {
   type GedSourceItemView,
 } from '../../lib/connecteurs';
 import { ItemStateTag } from './ConnectorBadges';
+import { itemStateLabel } from './connector-text';
 import { buildItemsSearch, parseItemsUrl } from './items-query';
 
 const PAGE_SIZE = 25;
@@ -28,9 +30,7 @@ const HASH_PREVIEW = 12;
 const FIELD = spacing.xxxl * 5;
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
 
-const STATE_OPTIONS = (
-  Object.keys(GED_SOURCE_ITEM_STATE_LABELS).map(Number) as GedSourceItemState[]
-).map((s) => ({ value: s, label: GED_SOURCE_ITEM_STATE_LABELS[s] }));
+const STATE_CODES = Object.keys(GED_SOURCE_ITEM_STATE_LABELS).map(Number) as GedSourceItemState[];
 
 /** Lien cliquable seulement pour http(s) : toute autre origine (file:, chemin…) reste du texte. */
 function OriginText({ item }: { item: GedSourceItemView }) {
@@ -52,12 +52,13 @@ function OriginText({ item }: { item: GedSourceItemView }) {
 
 /** Détail repliable d'une ligne : droits d'origine (ACL de la source) et message d'erreur. */
 function ItemExpanded({ item }: { item: GedSourceItemView }) {
+  const { t } = useT();
   const acl = item.originAcl;
   return (
     <Space direction="vertical" size={spacing.sm} style={{ width: '100%' }}>
-      <Typography.Text strong>Droits d’origine</Typography.Text>
+      <Typography.Text strong>{t('Droits d’origine')}</Typography.Text>
       {acl === null || acl === undefined ? (
-        <Typography.Text type="secondary">Aucun droit d’origine enregistré.</Typography.Text>
+        <Typography.Text type="secondary">{t('Aucun droit d’origine enregistré.')}</Typography.Text>
       ) : (
         <Typography.Paragraph>
           <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
@@ -66,7 +67,9 @@ function ItemExpanded({ item }: { item: GedSourceItemView }) {
         </Typography.Paragraph>
       )}
       {item.errorMessage && (
-        <Typography.Text type="danger">Erreur : {item.errorMessage}</Typography.Text>
+        <Typography.Text type="danger">
+          {t('Erreur : {message}', { message: item.errorMessage })}
+        </Typography.Text>
       )}
     </Space>
   );
@@ -86,6 +89,7 @@ export function ConnectorItemsTab({
    */
   variant?: 'default' | 'messages';
 }) {
+  const { t, locale } = useT();
   const messages = variant === 'messages';
   const notify = useNotify();
   const router = useRouter();
@@ -141,42 +145,45 @@ export function ConnectorItemsTab({
     try {
       const original = await connecteursApi.item(connectorId, itemId);
       if (original.documentId) router.push(`/documents/${original.documentId}`);
-      else notify.info(`Original : « ${original.name} » (aucun document associé).`);
+      else notify.info(t('Original : « {name} » (aucun document associé).', { name: original.name }));
     } catch (e) {
-      notify.error(e, 'Chargement de l’original impossible');
+      notify.error(e, t('Chargement de l’original impossible'));
     } finally {
       setOpening(null);
     }
   };
 
+  const stateOptions = STATE_CODES.map((s) => ({ value: s, label: itemStateLabel(s, t) }));
+  const openDocument = t('Ouvrir le document');
+
   const columns: TableColumnsType<GedSourceItemView> = [
     {
-      title: 'Nom',
+      title: t('Nom'),
       dataIndex: 'name',
       render: (v: string) => <Typography.Text strong>{truncate(v, 60)}</Typography.Text>,
     },
-    { title: 'Origine', key: 'origin', render: (_, r) => <OriginText item={r} /> },
-    { title: 'Auteur', dataIndex: 'originAuthor', render: (v: string | null) => v ?? dash },
+    { title: t('Origine'), key: 'origin', render: (_, r) => <OriginText item={r} /> },
+    { title: t('Auteur'), dataIndex: 'originAuthor', render: (v: string | null) => v ?? dash },
     {
-      title: 'Dates d’origine',
+      title: t('Dates d’origine'),
       key: 'dates',
       render: (_, r) => (
         <Space direction="vertical" size={0}>
           <Typography.Text type="secondary">
-            Créé : {formatDateTime(r.originCreatedAt) || '—'}
+            {t('Créé : {date}', { date: formatDateTime(r.originCreatedAt, locale) || '—' })}
           </Typography.Text>
           <Typography.Text type="secondary">
-            Modifié : {formatDateTime(r.originModifiedAt) || '—'}
+            {t('Modifié : {date}', { date: formatDateTime(r.originModifiedAt, locale) || '—' })}
           </Typography.Text>
         </Space>
       ),
     },
     {
-      title: 'Empreinte',
+      title: t('Empreinte'),
       dataIndex: 'contentHash',
       render: (h: string | null) =>
         h ? (
-          <Typography.Text code copyable={{ text: h, tooltips: ['Copier l’empreinte', 'Copiée'] }}>
+          <Typography.Text code copyable={{ text: h, tooltips: [t('Copier l’empreinte'), t('Copiée')] }}>
             {truncate(h, HASH_PREVIEW)}
           </Typography.Text>
         ) : (
@@ -184,7 +191,7 @@ export function ConnectorItemsTab({
         ),
     },
     {
-      title: 'État',
+      title: t('État'),
       dataIndex: 'state',
       render: (s: GedSourceItemState, r) => (
         <Space direction="vertical" size={spacing.xs}>
@@ -196,47 +203,47 @@ export function ConnectorItemsTab({
               loading={opening === r.duplicateOfId}
               onClick={() => void openOriginal(r.duplicateOfId as number)}
             >
-              Voir l’original (n° {r.duplicateOfId})
+              {t('Voir l’original (n° {id})', { id: r.duplicateOfId })}
             </Button>
           )}
         </Space>
       ),
     },
     {
-      title: 'Document',
+      title: t('Document'),
       dataIndex: 'documentId',
       render: (id: number | null) =>
-        id ? <Link href={`/documents/${id}`}>Ouvrir le document</Link> : dash,
+        id ? <Link href={`/documents/${id}`}>{openDocument}</Link> : dash,
     },
   ];
 
   const messageColumns: TableColumnsType<GedSourceItemView> = [
     {
-      title: 'Nom',
+      title: t('Nom'),
       dataIndex: 'name',
       render: (v: string) => <Typography.Text strong>{truncate(v, 60)}</Typography.Text>,
     },
     {
-      title: 'Reçu le',
+      title: t('Reçu le'),
       dataIndex: 'firstSeenAt',
-      render: (v: string) => formatDateTime(v) || '—',
+      render: (v: string) => formatDateTime(v, locale) || '—',
     },
     {
-      title: 'État',
+      title: t('État'),
       dataIndex: 'state',
       render: (s: GedSourceItemState) => <ItemStateTag state={s} />,
     },
     {
-      title: 'Motif d’erreur',
+      title: t('Motif d’erreur'),
       dataIndex: 'errorMessage',
       render: (v: string | null) =>
         v ? <Typography.Text type="danger">{truncate(v, 120)}</Typography.Text> : dash,
     },
     {
-      title: 'Document',
+      title: t('Document'),
       dataIndex: 'documentId',
       render: (id: number | null) =>
-        id ? <Link href={`/documents/${id}`}>Ouvrir le document</Link> : dash,
+        id ? <Link href={`/documents/${id}`}>{openDocument}</Link> : dash,
     },
   ];
 
@@ -256,8 +263,10 @@ export function ConnectorItemsTab({
       <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap', padding: gutter }}>
         <Input.Search
           allowClear
-          placeholder={messages ? 'Rechercher un nom' : 'Rechercher un nom ou un chemin'}
-          aria-label={messages ? 'Rechercher parmi les messages' : 'Rechercher parmi les éléments'}
+          placeholder={messages ? t('Rechercher un nom') : t('Rechercher un nom ou un chemin')}
+          aria-label={
+            messages ? t('Rechercher parmi les messages') : t('Rechercher parmi les éléments')
+          }
           style={{ flex: `1 1 ${FIELD}px`, maxWidth: FIELD * 2 }}
           value={draft}
           onChange={(e) => {
@@ -274,15 +283,15 @@ export function ConnectorItemsTab({
         />
         <Select<GedSourceItemState>
           allowClear
-          placeholder="Tous les états"
-          aria-label="Filtrer par état"
+          placeholder={t('Tous les états')}
+          aria-label={t('Filtrer par état')}
           style={{ flex: `0 1 ${FIELD}px`, minWidth: FIELD }}
           value={state}
           onChange={(v) => {
             setPage(1);
             setState(v);
           }}
-          options={STATE_OPTIONS}
+          options={stateOptions}
         />
       </div>
       {failed ? (
@@ -290,8 +299,8 @@ export function ConnectorItemsTab({
           compact
           title={
             messages
-              ? 'Les messages n’ont pas pu être chargés'
-              : 'Les éléments n’ont pas pu être chargés'
+              ? t('Les messages n’ont pas pu être chargés')
+              : t('Les éléments n’ont pas pu être chargés')
           }
           onRetry={load}
         />
@@ -316,17 +325,21 @@ export function ConnectorItemsTab({
           locale={{
             emptyText:
               q || state !== undefined ? (
-                <EmptyState compact icon="search" title="Aucun élément ne correspond à ce filtre." />
+                <EmptyState
+                  compact
+                  icon="search"
+                  title={t('Aucun élément ne correspond à ce filtre.')}
+                />
               ) : (
                 <EmptyState
                   compact
                   icon="search"
-                  title={messages ? 'Aucun message' : 'Aucun élément'}
+                  title={messages ? t('Aucun message') : t('Aucun élément')}
                   action={
                     <Typography.Text type="secondary">
                       {messages
-                        ? 'Les documents envoyés par WhatsApp apparaîtront ici.'
-                        : 'Ils apparaîtront après la première synchronisation.'}
+                        ? t('Les documents envoyés par WhatsApp apparaîtront ici.')
+                        : t('Ils apparaîtront après la première synchronisation.')}
                     </Typography.Text>
                   }
                 />

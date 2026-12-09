@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNotify } from '../../components/feedback';
+import { useT } from '../../i18n/LocaleProvider';
 import { connecteursApi } from '../../lib/connecteurs';
 import {
   SYNC_POLL_INTERVAL_MS,
@@ -49,6 +50,7 @@ export function useSyncWatch(
     onFinished: (ids: number[]) => void | Promise<void>;
   },
 ): SyncWatch {
+  const { t } = useT();
   const notify = useNotify();
   const [states, setStates] = useState<Record<number, WatchState>>({});
   const statesRef = useRef(states);
@@ -103,14 +105,14 @@ export function useSyncWatch(
       }
       commit(next);
       for (const f of finished) {
-        const o = syncOutcome(f.run.status, labelRef.current(f.id));
+        const o = syncOutcome(f.run.status, labelRef.current(f.id), t);
         if (o.kind === 'success') notify.success(o.text);
         else if (o.kind === 'warning') notify.warning(o.text);
         else notify.error(null, o.text);
       }
       if (finished.length > 0) await finishedRef.current(finished.map((f) => f.id));
     },
-    [read, commit, notify],
+    [read, commit, notify, t],
   );
 
   const runningIds = useCallback(

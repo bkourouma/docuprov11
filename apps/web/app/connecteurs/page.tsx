@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Button, Card, Dropdown, Space, Table, Tooltip, Typography } from 'antd';
 import type { MenuProps, TableColumnsType } from 'antd';
 import { GED_WHATSAPP_CONNECTOR_TYPE } from './_components/whatsapp-config';
+import { useT } from '../i18n/LocaleProvider';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { LoadFailure } from '../components/LoadFailure';
@@ -14,7 +15,6 @@ import { TableSkeleton } from '../components/skeletons';
 import { icons, iconDefaults } from '../theme/icons';
 import { space as spacing } from '../theme/tokens';
 import {
-  GED_SOURCE_MODE_LABELS,
   connecteursApi,
   formatDateTime,
   isForbiddenError,
@@ -30,6 +30,7 @@ import { OAuthStatusTag, useOAuthAuthorize } from './_components/OAuthAuthorizat
 import { useConnectorActions } from './_components/useConnectorActions';
 import { useSyncWatch } from './_components/useSyncWatch';
 import { SYNC_WATCH_INTERRUPTED_TEXT } from './_components/sync-watch';
+import { modeLabel } from './_components/connector-text';
 
 const ERROR_PREVIEW = 60;
 /** Hauteur d'une action de ligne (44 px au pointeur grossier, règle globale des boutons). */
@@ -61,6 +62,7 @@ function ConnectorRowActions({
   onEdit: () => void;
   onOpen: () => void;
 }) {
+  const { t } = useT();
   const Sync = icons.refresh;
   const Check = icons.check;
   const Edit = icons.edit;
@@ -76,7 +78,7 @@ function ConnectorRowActions({
     items.push({
       key: 'oauth',
       label: oauth.label,
-      icon: <Go size={iconDefaults.size} />,
+      icon: <Go size={iconDefaults.size} className="rtl:-scale-x-100" />,
       style: itemStyle,
       onClick: () => void oauth.run(),
     });
@@ -84,24 +86,24 @@ function ConnectorRowActions({
   if (canSync) {
     items.push({
       key: 'test',
-      label: 'Tester',
+      label: t('Tester'),
       icon: <Check size={iconDefaults.size} />,
       style: itemStyle,
       onClick: onTest,
     });
   }
   items.push(
-    { key: 'toggle', label: r.isActive ? 'Désactiver' : 'Activer', style: itemStyle, onClick: onToggle },
+    { key: 'toggle', label: r.isActive ? t('Désactiver') : t('Activer'), style: itemStyle, onClick: onToggle },
     {
       key: 'edit',
-      label: 'Modifier',
+      label: t('Modifier'),
       icon: <Edit size={iconDefaults.size} />,
       style: itemStyle,
       onClick: onEdit,
     },
     {
       key: 'detail',
-      label: 'Détail',
+      label: t('Détail'),
       icon: <View size={iconDefaults.size} />,
       style: itemStyle,
       onClick: onOpen,
@@ -117,30 +119,30 @@ function ConnectorRowActions({
           icon={<Sync size={iconDefaults.size} />}
           loading={busy === `sync:${id}` || syncing}
           style={{ minHeight: ROW_ACTION_HEIGHT }}
-          aria-label={`Synchroniser maintenant — ${r.label}`}
+          aria-label={t('Synchroniser maintenant — {label}', { label: r.label })}
           onClick={onSync}
         >
-          Synchroniser maintenant
+          {t('Synchroniser maintenant')}
         </Button>
       ) : (
         <Button
           icon={<Check size={iconDefaults.size} />}
           loading={busy === `test:${id}`}
           style={{ minHeight: ROW_ACTION_HEIGHT }}
-          aria-label={`Tester — ${r.label}`}
+          aria-label={t('Tester — {label}', { label: r.label })}
           onClick={onTest}
         >
-          Tester
+          {t('Tester')}
         </Button>
       )}
       <Dropdown menu={{ items }} trigger={['click']} placement="bottomRight">
         <Button
           loading={menuBusy}
           style={{ minHeight: ROW_ACTION_HEIGHT }}
-          aria-label={`Plus d’actions pour ${r.label}`}
+          aria-label={t('Plus d’actions pour {label}', { label: r.label })}
           aria-haspopup="menu"
         >
-          Plus
+          {t('Plus')}
         </Button>
       </Dropdown>
     </Space>
@@ -154,6 +156,7 @@ function ConnectorRowActions({
  * réservé aux administrateurs ». Les identifiants ne sont jamais affichés ici.
  */
 export default function ConnecteursPage() {
+  const { t, locale } = useT();
   const router = useRouter();
   const [rows, setRows] = useState<GedConnectorView[]>([]);
   const [types, setTypes] = useState<GedConnectorTypeInfo[]>([]);
@@ -192,8 +195,8 @@ export default function ConnecteursPage() {
     [rows],
   );
   const labelOf = useCallback(
-    (id: number) => rows.find((c) => c.gedSourceConnectorId === id)?.label ?? 'ce connecteur',
-    [rows],
+    (id: number) => rows.find((c) => c.gedSourceConnectorId === id)?.label ?? t('ce connecteur'),
+    [rows, t],
   );
   const watch = useSyncWatch(watchedIds, { labelOf, onFinished: load });
   const { busy, test, sync, toggle } = useConnectorActions(load, watch);
@@ -209,22 +212,22 @@ export default function ConnecteursPage() {
 
   const columns: TableColumnsType<GedConnectorView> = [
     {
-      title: 'Connecteur',
+      title: t('Connecteur'),
       dataIndex: 'label',
       render: (v: string, r) => <Link href={`/connecteurs/${r.gedSourceConnectorId}`}>{v}</Link>,
     },
     {
-      title: 'Type',
+      title: t('Type'),
       dataIndex: 'connectorType',
       render: (t: string) => typeLabel.get(t) ?? t,
     },
     {
-      title: 'Mode',
+      title: t('Mode'),
       dataIndex: 'mode',
-      render: (m: keyof typeof GED_SOURCE_MODE_LABELS) => GED_SOURCE_MODE_LABELS[m],
+      render: (m: GedConnectorView['mode']) => modeLabel(m, t),
     },
     {
-      title: 'Statut',
+      title: t('Statut'),
       dataIndex: 'status',
       render: (s, r) => (
         <Space direction="vertical" size={spacing.xs}>
@@ -232,13 +235,13 @@ export default function ConnecteursPage() {
           {watch.isSyncing(r.gedSourceConnectorId) && <SyncInProgressMark />}
           {watch.isInterrupted(r.gedSourceConnectorId) && (
             <span role="status" data-testid="sync-watch-interrupted">
-              <StateMark tone="warning">{SYNC_WATCH_INTERRUPTED_TEXT}</StateMark>{' '}
+              <StateMark tone="warning">{t(SYNC_WATCH_INTERRUPTED_TEXT)}</StateMark>{' '}
               <Button
                 type="link"
                 style={{ padding: 0 }}
                 onClick={() => watch.resume(r.gedSourceConnectorId)}
               >
-                Réessayer
+                {t('Réessayer')}
               </Button>
             </span>
           )}
@@ -246,7 +249,7 @@ export default function ConnecteursPage() {
       ),
     },
     {
-      title: 'Autorisation',
+      title: t('Autorisation'),
       key: 'oauth',
       render: (_, r) => {
         const s = oauthStatus(r, typeInfo.get(r.connectorType));
@@ -254,22 +257,22 @@ export default function ConnecteursPage() {
       },
     },
     {
-      title: 'Actif',
+      title: t('Actif'),
       dataIndex: 'isActive',
       render: (a: boolean) =>
         a ? (
-          <StateMark tone="success">Oui</StateMark>
+          <StateMark tone="success">{t('Oui')}</StateMark>
         ) : (
-          <StateMark tone="neutral">Non</StateMark>
+          <StateMark tone="neutral">{t('Non')}</StateMark>
         ),
     },
     {
-      title: 'Dernière synchro réussie',
+      title: t('Dernière synchro réussie'),
       dataIndex: 'lastSuccessAt',
-      render: (v: string | null) => (v ? formatDateTime(v) : dash),
+      render: (v: string | null) => (v ? formatDateTime(v, locale) : dash),
     },
     {
-      title: 'Dernière erreur',
+      title: t('Dernière erreur'),
       dataIndex: 'lastError',
       render: (v: string | null) =>
         v ? (
@@ -281,7 +284,7 @@ export default function ConnecteursPage() {
         ),
     },
     {
-      title: 'Actions',
+      title: t('Actions'),
       key: 'actions',
       // Toujours visible : les autres colonnes défilent dessous (filet, pas d'ombre : globals.css).
       fixed: 'right',
@@ -307,13 +310,13 @@ export default function ConnecteursPage() {
       icon={<Add size={iconDefaults.size} />}
       onClick={() => openForm()}
     >
-      Nouveau connecteur
+      {t('Nouveau connecteur')}
     </Button>
   );
 
   return (
     <div>
-      <PageHeader title="Connecteurs" actions={forbidden ? undefined : newButton(true)} />
+      <PageHeader title={t('Connecteurs')} actions={forbidden ? undefined : newButton(true)} />
 
       {forbidden ? (
         <ForbiddenState />
@@ -322,16 +325,17 @@ export default function ConnecteursPage() {
           {loading && rows.length === 0 ? (
             <TableSkeleton rows={4} columns={9} />
           ) : loadFailed && rows.length === 0 ? (
-            <LoadFailure title="Les connecteurs n’ont pas pu être chargés" onRetry={load} />
+            <LoadFailure title={t('Les connecteurs n’ont pas pu être chargés')} onRetry={load} />
           ) : rows.length === 0 ? (
             <EmptyState
               icon="download"
-              title="Aucun connecteur"
+              title={t('Aucun connecteur')}
               action={
                 <Space direction="vertical" size={spacing.md} align="center">
                   <Typography.Text type="secondary">
-                    Branchez une source (dossier partagé, messagerie…) pour importer ou indexer ses
-                    documents dans DocuPro.
+                    {t(
+                      'Branchez une source (dossier partagé, messagerie…) pour importer ou indexer ses documents dans DocuPro.',
+                    )}
                   </Typography.Text>
                   {newButton(false)}
                 </Space>

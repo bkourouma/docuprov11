@@ -1,6 +1,11 @@
 // Logique pure du suivi d'une synchronisation de connecteur (aucun import React ni réseau) :
 // décider si une relecture est nécessaire, détecter la fin d'une passe, dire le résultat.
 import { GedSyncRunStatus } from '../../lib/connecteurs';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
+
+/** Traducteur par défaut : le français (les tests existants restent verts). */
+const FR: TFunction = createTranslator('fr').t;
 
 /** Relecture périodique tant qu'une passe est en cours (10 à 15 s : on prend le milieu). */
 export const SYNC_POLL_INTERVAL_MS = 12_000;
@@ -135,7 +140,7 @@ export function resumeWatch(prev: WatchState | undefined): WatchState {
   return { ...before, failures: 0, interrupted: false, running: true };
 }
 
-/** Texte d'écran quand le suivi est interrompu. */
+/** Texte d'écran quand le suivi est interrompu (clé française : à passer par `t()` à l'affichage). */
 export const SYNC_WATCH_INTERRUPTED_TEXT = 'Le suivi de la synchronisation est interrompu.';
 
 export type OutcomeKind = 'success' | 'warning' | 'error';
@@ -144,15 +149,16 @@ export type OutcomeKind = 'success' | 'warning' | 'error';
 export function syncOutcome(
   status: GedSyncRunStatus,
   label: string,
+  t: TFunction = FR,
 ): { kind: OutcomeKind; text: string } {
   if (status === GedSyncRunStatus.Reussie) {
-    return { kind: 'success', text: `Synchronisation de « ${label} » terminée.` };
+    return { kind: 'success', text: t('Synchronisation de « {label} » terminée.', { label }) };
   }
   if (status === GedSyncRunStatus.Partielle) {
     return {
       kind: 'warning',
-      text: `Synchronisation de « ${label} » terminée avec des erreurs.`,
+      text: t('Synchronisation de « {label} » terminée avec des erreurs.', { label }),
     };
   }
-  return { kind: 'error', text: `Synchronisation de « ${label} » échouée.` };
+  return { kind: 'error', text: t('Synchronisation de « {label} » échouée.', { label }) };
 }
