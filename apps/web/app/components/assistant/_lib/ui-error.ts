@@ -1,5 +1,6 @@
 // Erreur « prête à afficher » : traduit une erreur du client API en une forme que les composants affichent
-// sans rien connaître du HTTP. Le message est TOUJOURS en français et jamais un détail technique brut.
+// sans rien connaître du HTTP. Le message est dans la langue du traducteur passé (français par défaut) et n'est
+// jamais un détail technique brut.
 import {
   AssistantApiError,
   assistantErrorMessage,
@@ -7,6 +8,11 @@ import {
   isAssistantUnavailable,
   isRateLimited,
 } from '../../../lib/assistant-api';
+import { errorMessage } from '../../../lib/api';
+import { createTranslator, type Translator } from '../../../i18n/translate';
+
+/** Traducteur par défaut : le français (clés = texte français). */
+const FR = createTranslator('fr');
 
 export type UiErrorKind =
   | 'rate_limited' // 429 : plafond ou limite de débit (avec délai éventuel)
@@ -34,16 +40,18 @@ export function isAbortError(e: unknown): boolean {
   );
 }
 
-export function toUiError(e: unknown): UiError {
+export function toUiError(e: unknown, tr: Translator = FR): UiError {
+  const { t } = tr;
   if (!(e instanceof AssistantApiError)) {
     return {
       kind: 'generic',
-      message: 'Une erreur est survenue. Réessayez dans un instant.',
+      message: errorMessage(e, t('Une erreur est survenue. Réessayez dans un instant.'), t),
       retryAfterSeconds: null,
       retryable: true,
     };
   }
-  const message = assistantErrorMessage(e);
+  // Le client API traduit ses phrases ; le message serveur éventuel est repris tel quel.
+  const message = assistantErrorMessage(e, t);
   const retryAfterSeconds = e.retryAfterSeconds;
   if (isRateLimited(e)) return { kind: 'rate_limited', message, retryAfterSeconds, retryable: true };
   if (isAssistantUnavailable(e)) return { kind: 'unavailable', message, retryAfterSeconds, retryable: false };

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Button, Dropdown, Segmented } from 'antd';
 import type { MenuProps } from 'antd';
 import { icons, iconDefaults } from '../../../../theme/icons';
+import { useT } from '../../../../i18n/LocaleProvider';
 import type { EditorViewMode } from '../../../_lib/editor-state';
 
 export type ToolbarBusy = 'save' | 'verify' | 'publish' | 'archive' | 'draft' | null;
@@ -40,6 +41,7 @@ const ico = (name: keyof typeof icons): ReactNode => {
 
 /** Barre d'outils : boutons texte + icône ; les actions secondaires vivent dans le menu « Plus ». */
 export function EditorToolbar(p: EditorToolbarProps) {
+  const { t, dir } = useT();
   const working = p.busy !== null;
   const saveDisabled = p.readOnly || !p.dirty || working;
   const verifyDisabled = p.readOnly || !p.isDraftVersion || working;
@@ -49,31 +51,31 @@ export function EditorToolbar(p: EditorToolbarProps) {
   const moreItems: NonNullable<MenuProps['items']> = [];
   if (p.compact) {
     moreItems.push(
-      { key: 'verify', icon: ico('validated'), label: 'Vérifier', disabled: verifyDisabled },
-      { key: 'publish', icon: ico('send'), label: 'Publier…', disabled: publishDisabled },
+      { key: 'verify', icon: ico('validated'), label: t('Vérifier'), disabled: verifyDisabled },
+      { key: 'publish', icon: ico('send'), label: t('Publier…'), disabled: publishDisabled },
       { type: 'divider' },
     );
   }
   if (p.compact && p.toolGrantsLink) {
     moreItems.push({
       key: 'grants',
-      label: <Link href={p.toolGrantsLink}>Outils autorisés</Link>,
+      label: <Link href={p.toolGrantsLink}>{t('Outils autorisés')}</Link>,
     });
   }
   moreItems.push(
     {
       key: 'draft',
       icon: ico('edit'),
-      label: 'Créer un brouillon à partir de cette version',
+      label: t('Créer un brouillon à partir de cette version'),
       // Pertinent seulement pour une version figée ; un workflow archivé n'accepte plus de brouillon.
       disabled: p.isDraftVersion || p.definitionArchived || working,
     },
-    { key: 'layout', icon: ico('refresh'), label: 'Réorganiser automatiquement', disabled: p.readOnly || working },
+    { key: 'layout', icon: ico('refresh'), label: t('Réorganiser automatiquement'), disabled: p.readOnly || working },
     { type: 'divider' },
     {
       key: 'archive',
       icon: ico('archive'),
-      label: 'Archiver le workflow',
+      label: t('Archiver le workflow'),
       danger: true,
       disabled: p.definitionArchived || working,
     },
@@ -88,7 +90,7 @@ export function EditorToolbar(p: EditorToolbarProps) {
   };
 
   return (
-    <div className="wfe-toolbar" role="toolbar" aria-label="Actions de l’éditeur">
+    <div className="wfe-toolbar" role="toolbar" aria-label={t('Actions de l’éditeur')}>
       <div className="wfe-toolbar-group">
         <Button
           type="primary"
@@ -97,7 +99,7 @@ export function EditorToolbar(p: EditorToolbarProps) {
           disabled={saveDisabled}
           onClick={p.onSave}
         >
-          Enregistrer le brouillon
+          {t('Enregistrer le brouillon')}
         </Button>
         {!p.compact && (
           <>
@@ -107,7 +109,7 @@ export function EditorToolbar(p: EditorToolbarProps) {
               disabled={verifyDisabled}
               onClick={p.onVerify}
             >
-              Vérifier
+              {t('Vérifier')}
             </Button>
             <Button
               icon={ico('send')}
@@ -116,35 +118,35 @@ export function EditorToolbar(p: EditorToolbarProps) {
               onClick={p.onPublish}
               aria-describedby={p.publishBlockedReason ? 'wfe-publish-reason' : undefined}
             >
-              Publier
+              {t('Publier')}
             </Button>
           </>
         )}
         {!p.compact && p.toolGrantsLink ? (
           <Link href={p.toolGrantsLink} className="wfe-link-btn">
-            Outils autorisés
+            {t('Outils autorisés')}
           </Link>
         ) : null}
-        <Dropdown menu={{ items: moreItems, onClick: onMore }} trigger={['click']} placement="bottomLeft">
+        <Dropdown menu={{ items: moreItems, onClick: onMore }} trigger={['click']} placement={dir === 'rtl' ? 'bottomRight' : 'bottomLeft'}>
           <Button icon={ico('menu')} aria-haspopup="menu">
-            Plus
+            {t('Plus')}
           </Button>
         </Dropdown>
       </div>
 
       <Segmented<EditorViewMode>
-        aria-label="Mode d’affichage"
+        aria-label={t('Mode d’affichage')}
         value={p.view}
         onChange={p.onView}
         options={[
-          { value: 'graph', label: 'Vue graphique' },
-          { value: 'list', label: 'Vue liste' },
+          { value: 'graph', label: t('Vue graphique') },
+          { value: 'list', label: t('Vue liste') },
         ]}
       />
 
       {p.publishBlockedReason && !p.readOnly && (
         <p id="wfe-publish-reason" className="wfe-hint wfe-toolbar-reason">
-          Publication impossible : {p.publishBlockedReason}
+          {t('Publication impossible : {reason}', { reason: p.publishBlockedReason })}
         </p>
       )}
     </div>

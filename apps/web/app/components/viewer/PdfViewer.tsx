@@ -13,7 +13,9 @@ import {
 import { Button, Input, InputNumber, Select, Space, Spin, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import { errorMessage } from '../../lib/api';
 import { EmptyState } from '../EmptyState';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
 import { loadPdfJs, PDFJS_ASSETS } from './pdfjs';
@@ -83,6 +85,7 @@ export function PdfViewer({
   className,
   style,
 }: PdfViewerProps) {
+  const { t, format } = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<InputRef>(null);
@@ -161,7 +164,7 @@ export function PdfViewer({
         if (!cancelled) {
           setDoc(null);
           setDocError(
-            (e as Error)?.message || "Ce fichier n'a pas pu être ouvert comme document PDF.",
+            errorMessage(e, t("Ce fichier n'a pas pu être ouvert comme document PDF."), t),
           );
         }
       } finally {
@@ -361,13 +364,17 @@ export function PdfViewer({
 
   const current = matches[matchPos];
 
-  const statusLabel = searchStatusLabel({
-    query,
-    indexState,
-    hasText: indexHasText(pageItems),
-    total: matches.length,
-    position: matchPos,
-  });
+  const statusLabel = searchStatusLabel(
+    {
+      query,
+      indexState,
+      hasText: indexHasText(pageItems),
+      total: matches.length,
+      position: matchPos,
+    },
+    t,
+    format.number,
+  );
 
   // Amener la page de l'occurrence courante à l'écran (le surlignage précis est ensuite
   // recentré par la page elle-même, une fois rendue).
@@ -401,7 +408,7 @@ export function PdfViewer({
     // On imprime le binaire d'origine via une iframe cachée : le moteur d'impression du
     // navigateur produit un meilleur résultat que nos canvas rastérisés.
     const frame = document.createElement('iframe');
-    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    frame.style.cssText = 'position:fixed;inset-inline-end:0;bottom:0;width:0;height:0;border:0';
     frame.src = src;
     frame.onload = () => {
       frame.contentWindow?.focus();
@@ -463,7 +470,7 @@ export function PdfViewer({
     return (
       <div className={`da-pdf ${className ?? ''}`} style={{ height, ...style }}>
         <div className="da-pdf__empty">
-          {empty ?? <EmptyState compact icon="document" title="Aucun aperçu" />}
+          {empty ?? <EmptyState compact icon="document" title={t('Aucun aperçu')} />}
         </div>
       </div>
     );
@@ -481,16 +488,16 @@ export function PdfViewer({
       // de focus vient de la règle globale `:focus-visible` (globals.css), jamais au clic souris.
       tabIndex={0}
       role="group"
-      aria-label="Visionneuse de document"
+      aria-label={t('Visionneuse de document')}
       aria-keyshortcuts="ArrowLeft ArrowRight PageUp PageDown Home End Control+F"
       onKeyDown={onKeyDown}
     >
       <div className="da-pdf__toolbar">
-        <Tooltip title="Vignettes">
+        <Tooltip title={t('Vignettes')}>
           <Button
             size="small"
             type={thumbs ? 'primary' : 'text'}
-            aria-label="Vignettes"
+            aria-label={t('Vignettes')}
             aria-pressed={thumbs}
             icon={<icons.thumbnails size={16} />}
             onClick={() => setThumbs((v) => !v)}
@@ -505,13 +512,13 @@ export function PdfViewer({
         */}
         <Space.Compact size="small">
           <Button
-            aria-label="Page précédente"
+            aria-label={t('Page précédente')}
             icon={<icons.chevronUp size={16} />}
             disabled={pageNum <= 1}
             onClick={() => goToPage(pageNum - 1)}
           />
           <Button
-            aria-label="Page suivante"
+            aria-label={t('Page suivante')}
             icon={<icons.chevronDown size={16} />}
             disabled={pageNum >= total}
             onClick={() => goToPage(pageNum + 1)}
@@ -524,26 +531,28 @@ export function PdfViewer({
             max={Math.max(total, 1)}
             value={pageDraft ?? pageNum}
             controls={false}
-            aria-label="Numéro de page"
+            aria-label={t('Numéro de page')}
             style={{ width: 56 }}
             onChange={(v) => editPageDraft(typeof v === 'number' ? v : null)}
             onPressEnter={commitPageDraft}
             onBlur={commitPageDraft}
           />
-          <Typography.Text type="secondary">/ {total || '—'}</Typography.Text>
+          <Typography.Text type="secondary">
+            {t('/ {total}', { total: total ? format.number(total) : '—' })}
+          </Typography.Text>
         </Space>
 
         <Space.Compact size="small">
-          <Tooltip title="Zoom arrière (Ctrl -)">
+          <Tooltip title={t('Zoom arrière (Ctrl -)')}>
             <Button
-              aria-label="Zoom arrière"
+              aria-label={t('Zoom arrière')}
               icon={<icons.zoomOut size={16} />}
               onClick={() => zoomStep(-1)}
             />
           </Tooltip>
-          <Tooltip title="Zoom avant (Ctrl +)">
+          <Tooltip title={t('Zoom avant (Ctrl +)')}>
             <Button
-              aria-label="Zoom avant"
+              aria-label={t('Zoom avant')}
               icon={<icons.zoomIn size={16} />}
               onClick={() => zoomStep(1)}
             />
@@ -551,7 +560,7 @@ export function PdfViewer({
         </Space.Compact>
         <Select
           size="small"
-          aria-label="Niveau de zoom"
+          aria-label={t('Niveau de zoom')}
           style={{ width: 116 }}
           value={fit ?? 'custom'}
           onChange={(v) => {
@@ -559,24 +568,29 @@ export function PdfViewer({
             else zoomTo(Number(v));
           }}
           options={[
-            { value: 'width', label: 'Pleine largeur' },
-            { value: 'page', label: 'Page entière' },
-            ...(fit === null ? [{ value: 'custom', label: `${Math.round(scale * 100)} %` }] : []),
-            ...ZOOM_STEPS.map((z) => ({ value: String(z), label: `${Math.round(z * 100)} %` })),
+            { value: 'width', label: t('Pleine largeur') },
+            { value: 'page', label: t('Page entière') },
+            ...(fit === null
+              ? [{ value: 'custom', label: format.percent(Math.round(scale * 100) / 100) }]
+              : []),
+            ...ZOOM_STEPS.map((z) => ({
+              value: String(z),
+              label: format.percent(Math.round(z * 100) / 100),
+            })),
           ]}
         />
 
         <Space.Compact size="small">
-          <Tooltip title="Pivoter à gauche">
+          <Tooltip title={t('Pivoter à gauche')}>
             <Button
-              aria-label="Pivoter à gauche"
+              aria-label={t('Pivoter à gauche')}
               icon={<icons.rotateLeft size={16} />}
               onClick={() => setRotation((r) => (r + 270) % 360)}
             />
           </Tooltip>
-          <Tooltip title="Pivoter à droite">
+          <Tooltip title={t('Pivoter à droite')}>
             <Button
-              aria-label="Pivoter à droite"
+              aria-label={t('Pivoter à droite')}
               icon={<icons.rotateRight size={16} />}
               onClick={() => setRotation((r) => (r + 90) % 360)}
             />
@@ -597,8 +611,8 @@ export function PdfViewer({
             size="small"
             type="search"
             allowClear
-            placeholder="Rechercher…"
-            aria-label="Rechercher dans le document"
+            placeholder={t('Rechercher…')}
+            aria-label={t('Rechercher dans le document')}
             prefix={<icons.search size={14} />}
             style={{ width: 140, minWidth: 0 }}
             value={query}
@@ -624,13 +638,13 @@ export function PdfViewer({
               </Typography.Text>
               <Space.Compact size="small">
                 <Button
-                  aria-label="Occurrence précédente"
+                  aria-label={t('Occurrence précédente')}
                   icon={<icons.chevronUp size={16} />}
                   disabled={matches.length === 0}
                   onClick={() => stepMatch(-1)}
                 />
                 <Button
-                  aria-label="Occurrence suivante"
+                  aria-label={t('Occurrence suivante')}
                   icon={<icons.chevronDown size={16} />}
                   disabled={matches.length === 0}
                   onClick={() => stepMatch(1)}
@@ -639,29 +653,29 @@ export function PdfViewer({
             </>
           )}
 
-          <Tooltip title="Imprimer">
+          <Tooltip title={t('Imprimer')}>
             <Button
               size="small"
               type="text"
-              aria-label="Imprimer"
+              aria-label={t('Imprimer')}
               icon={<icons.print size={16} />}
               onClick={print}
             />
           </Tooltip>
-          <Tooltip title="Télécharger">
+          <Tooltip title={t('Télécharger')}>
             <Button
               size="small"
               type="text"
-              aria-label="Télécharger"
+              aria-label={t('Télécharger')}
               icon={<icons.download size={16} />}
               onClick={download}
             />
           </Tooltip>
-          <Tooltip title={fullscreen ? 'Quitter le plein écran' : 'Plein écran'}>
+          <Tooltip title={fullscreen ? t('Quitter le plein écran') : t('Plein écran')}>
             <Button
               size="small"
               type="text"
-              aria-label={fullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+              aria-label={fullscreen ? t('Quitter le plein écran') : t('Plein écran')}
               icon={
                 fullscreen ? <icons.fullscreenExit size={16} /> : <icons.fullscreen size={16} />
               }
@@ -694,15 +708,15 @@ export function PdfViewer({
                 <EmptyState
                   compact
                   icon="alert"
-                  title="Le document n’a pas pu être ouvert"
+                  title={t('Le document n’a pas pu être ouvert')}
                   action={
                     <Space size={8} wrap style={{ justifyContent: 'center' }}>
                       <Button size="small" type="primary" onClick={retryOpen}>
-                        Réessayer
+                        {t('Réessayer')}
                       </Button>
                       {src && (
                         <Button size="small" onClick={download}>
-                          Télécharger le fichier
+                          {t('Télécharger le fichier')}
                         </Button>
                       )}
                     </Space>
@@ -922,6 +936,8 @@ function PdfPageView({
     <div
       ref={hostRef}
       className="da-pdf__page"
+      // La page rendue (canvas + couche texte de pdf.js) n'est jamais inversée en RTL.
+      dir="ltr"
       data-page={pageNumber}
       style={size ? { width: size.w, height: size.h } : undefined}
     >
@@ -945,6 +961,7 @@ function PdfThumb({
   active: boolean;
   onSelect: (n: number) => void;
 }) {
+  const { t } = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -975,7 +992,7 @@ function PdfThumb({
       type="button"
       className="da-pdf__thumb"
       data-active={active}
-      aria-label={`Page ${pageNumber} sur ${total}`}
+      aria-label={t('Page {page} sur {total}', { page: pageNumber, total })}
       aria-current={active ? 'page' : undefined}
       onClick={() => onSelect(pageNumber)}
     >

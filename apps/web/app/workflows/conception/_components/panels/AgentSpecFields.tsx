@@ -1,7 +1,8 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Alert, Collapse, Input, InputNumber, Radio, Select, Slider } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { StateMark } from '../../../../components/StateMark';
 import {
   WF_KEY_PATTERN,
@@ -9,7 +10,7 @@ import {
   type WfAgentStepSpec,
 } from '@archivage/types';
 import type { WfToolCatalogEntry } from '../../../../lib/workflows-api';
-import { AUTONOMY_OPTIONS, autonomyAvailability } from '../../../_lib/autonomy';
+import { getAutonomyOptions, autonomyAvailability } from '../../../_lib/autonomy';
 import { AgentGuardrailLinks, EligibilityNote } from './AgentGuardrailLinks';
 import { AutonomyBanner } from './AutonomyBanner';
 import type { StepGuardrails } from './editor-guardrails';
@@ -47,9 +48,11 @@ export function AgentSpecFields({
   stepKey,
   guardrails,
 }: AgentSpecFieldsProps) {
+  const { t, format } = useT();
   const uid = useId();
+  const autonomyOptions = useMemo(() => getAutonomyOptions(t), [t]);
   const [toolError, setToolError] = useState<string | null>(null);
-  const availability = autonomyAvailability({ isLowRisk, hasPassedEval });
+  const availability = autonomyAvailability({ isLowRisk, hasPassedEval }, t);
   const reasonId = `${uid}-autonomy-reason`;
   // En lecture seule, l'état d'évaluation n'est pas chargé : on n'affirme rien sur une version figée.
   const staleAutonomous = spec.autonomy === 'autonome' && !availability.allowed && !readOnly;
@@ -62,23 +65,23 @@ export function AgentSpecFields({
     onChange(next);
   };
 
-  const catalogKeys = new Set((tools ?? []).map((t) => t.toolKey));
-  const toolOptions: ToolOption[] = (tools ?? []).map((t) => ({
-    value: t.toolKey,
-    label: t.label,
-    disabled: !t.isEnabled && !spec.tools.includes(t.toolKey),
-    tool: t,
+  const catalogKeys = new Set((tools ?? []).map((c) => c.toolKey));
+  const toolOptions: ToolOption[] = (tools ?? []).map((c) => ({
+    value: c.toolKey,
+    label: c.label,
+    disabled: !c.isEnabled && !spec.tools.includes(c.toolKey),
+    tool: c,
   }));
   // Clés déjà présentes dans le graphe mais absentes du catalogue : on les garde visibles.
   for (const key of spec.tools) {
-    if (tools && !catalogKeys.has(key)) toolOptions.push({ value: key, label: `${key} (hors catalogue)`, disabled: false });
+    if (tools && !catalogKeys.has(key)) toolOptions.push({ value: key, label: t('{key} (hors catalogue)', { key }), disabled: false });
   }
 
   return (
     <fieldset className="wfp-section" aria-disabled={readOnly || undefined} disabled={readOnly}>
-      <legend className="wfp-legend">Agent</legend>
+      <legend className="wfp-legend">{t('Agent')}</legend>
 
-      <PanelField label="Objectif de l’agent">
+      <PanelField label={t('Objectif de l’agent')}>
         {({ controlId, describedBy }) => (
           <Input.TextArea
             id={controlId}
@@ -89,7 +92,7 @@ export function AgentSpecFields({
             value={spec.objective}
             disabled={readOnly}
             status={spec.objective.trim() === '' ? 'error' : undefined}
-            placeholder="Décrivez ce que l’agent doit accomplir."
+            placeholder={t('Décrivez ce que l’agent doit accomplir.')}
             onChange={(e) => onChange({ ...spec, objective: e.target.value })}
           />
         )}
@@ -97,8 +100,8 @@ export function AgentSpecFields({
 
       {tools === null ? (
         <PanelField
-          label="Outils autorisés"
-          hint="Le catalogue d’outils n’est pas encore disponible : saisissez les clés d’outil."
+          label={t('Outils autorisés')}
+          hint={t('Le catalogue d’outils n’est pas encore disponible : saisissez les clés d’outil.')}
           error={toolError}
         >
           {({ controlId, describedBy }) => (
@@ -111,7 +114,7 @@ export function AgentSpecFields({
               open={false}
               value={spec.tools}
               disabled={readOnly}
-              placeholder="Clé d’outil puis Entrée"
+              placeholder={t('Clé d’outil puis Entrée')}
               onChange={(values: string[]) => {
                 const clean: string[] = [];
                 let error: string | null = null;
@@ -119,9 +122,9 @@ export function AgentSpecFields({
                   const v = raw.trim();
                   if (v === '') continue;
                   if (v.length > 100 || !WF_KEY_PATTERN.test(v)) {
-                    error = `« ${v} » n’est pas une clé d’outil valide (minuscules, chiffres, _ et ., 100 caractères au plus).`;
+                    error = t('« {v} » n’est pas une clé d’outil valide (minuscules, chiffres, _ et ., 100 caractères au plus).', { v });
                   } else if (clean.includes(v)) {
-                    error = `« ${v} » est déjà dans la liste.`;
+                    error = t('« {v} » est déjà dans la liste.', { v });
                   } else clean.push(v);
                 }
                 setToolError(error);
@@ -131,7 +134,7 @@ export function AgentSpecFields({
           )}
         </PanelField>
       ) : (
-        <PanelField label="Outils autorisés" hint="Les outils grisés sont désactivés par l’administration.">
+        <PanelField label={t('Outils autorisés')} hint={t('Les outils grisés sont désactivés par l’administration.')}>
           {({ controlId, describedBy }) => (
             <Select
               id={controlId}
@@ -142,7 +145,7 @@ export function AgentSpecFields({
               value={spec.tools}
               disabled={readOnly}
               options={toolOptions}
-              placeholder="Choisir des outils"
+              placeholder={t('Choisir des outils')}
               optionRender={(option) => {
                 const tool = (option.data as { tool?: WfToolCatalogEntry }).tool;
                 if (!tool) return <span>{option.label}</span>;
@@ -151,8 +154,8 @@ export function AgentSpecFields({
                     <span>
                       {tool.label} <span className="wfp-hint">({tool.toolKey})</span>
                     </span>
-                    <span className="wfp-hint">{WF_TOOL_SIDE_EFFECT_LABELS[tool.sideEffect] ?? 'Effet inconnu'}</span>
-                    {tool.isEnabled ? null : <StateMark tone="neutral">Désactivé</StateMark>}
+                    <span className="wfp-hint">{t(WF_TOOL_SIDE_EFFECT_LABELS[tool.sideEffect] ?? 'Effet inconnu')}</span>
+                    {tool.isEnabled ? null : <StateMark tone="neutral">{t('Désactivé')}</StateMark>}
                   </div>
                 );
               }}
@@ -163,8 +166,8 @@ export function AgentSpecFields({
       )}
 
       <PanelField
-        label="Seuil de confiance"
-        hint="En dessous de ce seuil, une validation humaine est toujours demandée."
+        label={t('Seuil de confiance')}
+        hint={t('En dessous de ce seuil, une validation humaine est toujours demandée.')}
       >
         {({ controlId, describedBy }) => (
           <div className="wfp-inline">
@@ -175,8 +178,8 @@ export function AgentSpecFields({
               step={0.05}
               value={spec.confidenceThreshold}
               disabled={readOnly}
-              tooltip={{ formatter: (v) => `${toPercent(v ?? 0)} %` }}
-              aria-label="Seuil de confiance (curseur)"
+              tooltip={{ formatter: (v) => format.percent(v ?? 0) }}
+              aria-label={t('Seuil de confiance (curseur)')}
               onChange={(v) => onChange({ ...spec, confidenceThreshold: v })}
             />
             <InputNumber
@@ -200,7 +203,7 @@ export function AgentSpecFields({
 
       <div className="wfp-field" role="radiogroup" aria-labelledby={`${uid}-autonomy`}>
         <span id={`${uid}-autonomy`} className="wfp-label">
-          Niveau d’autonomie
+          {t('Niveau d’autonomie')}
         </span>
         <Radio.Group
           value={spec.autonomy}
@@ -208,7 +211,7 @@ export function AgentSpecFields({
           className="wfp-radios"
           onChange={(e) => onChange({ ...spec, autonomy: e.target.value as WfAgentStepSpec['autonomy'] })}
         >
-          {AUTONOMY_OPTIONS.map((o) => {
+          {autonomyOptions.map((o) => {
             const locked = o.key === 'autonome' && !availability.allowed;
             return (
               <div key={o.key} className="wfp-radio">
@@ -239,7 +242,9 @@ export function AgentSpecFields({
           <Alert
             type="warning"
             showIcon
-            message="Cette étape est réglée sur « Autonome » alors que ce n’est plus permis : la publication sera refusée tant qu’un autre niveau n’est pas choisi."
+            message={t(
+              'Cette étape est réglée sur « Autonome » alors que ce n’est plus permis : la publication sera refusée tant qu’un autre niveau n’est pas choisi.',
+            )}
           />
         ) : null}
       </div>
@@ -253,10 +258,10 @@ export function AgentSpecFields({
         items={[
           {
             key: 'advanced',
-            label: 'Réglages avancés',
+            label: t('Réglages avancés'),
             children: (
               <div className="wfp-stack">
-                <PanelField label="Modèle" hint="Laissez vide pour utiliser le modèle par défaut.">
+                <PanelField label={t('Modèle')} hint={t('Laissez vide pour utiliser le modèle par défaut.')}>
                   {({ controlId, describedBy }) => (
                     <Input
                       id={controlId}
@@ -268,7 +273,7 @@ export function AgentSpecFields({
                     />
                   )}
                 </PanelField>
-                <PanelField label="Nombre maximal d’étapes de l’agent" hint="Entre 1 et 50.">
+                <PanelField label={t('Nombre maximal d’étapes de l’agent')} hint={t('Entre 1 et 50.')}>
                   {({ controlId, describedBy }) => (
                     <InputNumber
                       id={controlId}
@@ -285,7 +290,10 @@ export function AgentSpecFields({
                     />
                   )}
                 </PanelField>
-                <PanelField label="Coût maximal par exécution" hint="Zéro ou plus ; vide = aucune limite propre à l’étape.">
+                <PanelField
+                  label={t('Coût maximal par exécution')}
+                  hint={t('Zéro ou plus ; vide = aucune limite propre à l’étape.')}
+                >
                   {({ controlId, describedBy }) => (
                     <InputNumber
                       id={controlId}

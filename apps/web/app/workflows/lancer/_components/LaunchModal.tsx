@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Collapse, Input, Modal, Select } from 'antd';
 import { useRouter } from 'next/navigation';
 import { WF_SUBJECT_TYPES, type WfDefinitionDto } from '@archivage/types';
+import { useT } from '../../../i18n/LocaleProvider';
+import { createTranslator } from '../../../i18n/translate';
+import type { TFunction } from '../../../i18n/types';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../../lib/workflows-api';
 import { newIdempotencyKey } from '../../_lib/format';
 import {
@@ -14,29 +17,34 @@ import {
   type LaunchFormErrors,
 } from '../../_lib/instances-logic';
 
+const frT: TFunction = createTranslator('fr').t;
+
 /** Message d'erreur d'un lancement refusé (clé réutilisée, workflow non publié, objet lié refusé…). */
-export function launchErrorMessage(e: unknown): string {
+export function launchErrorMessage(e: unknown, t: TFunction = frT): string {
   if (e instanceof WorkflowApiError) {
     if (e.code === 'IDEMPOTENCY_CONFLICT') {
-      return 'Cette clé d’idempotence est déjà utilisée par un autre lanceur. Cliquez sur « Régénérer » pour en obtenir une nouvelle.';
+      return t('Cette clé d’idempotence est déjà utilisée par un autre lanceur. Cliquez sur « Régénérer » pour en obtenir une nouvelle.');
     }
-    if (e.code === 'DEFINITION_NOT_PUBLISHED') return 'Ce workflow n’est plus publié : il ne peut pas être lancé.';
+    if (e.code === 'DEFINITION_NOT_PUBLISHED') return t('Ce workflow n’est plus publié : il ne peut pas être lancé.');
     if (e.status === 403 && (!e.message || /^HTTP \d+$/.test(e.message))) {
-      return 'Accès refusé : vous ne pouvez pas lancer ce workflow ou utiliser cet objet lié.';
+      return t('Accès refusé : vous ne pouvez pas lancer ce workflow ou utiliser cet objet lié.');
     }
   }
-  return workflowErrorMessage(e);
+  return workflowErrorMessage(e, t);
 }
-
-const SUBJECT_OPTIONS = WF_SUBJECT_TYPES.map((t) => ({ value: t, label: SUBJECT_TYPE_LABELS[t] ?? t }));
 
 /**
  * Lancement manuel d'un workflow. La clé d'idempotence est générée à chaque ouverture (modifiable) : rejouer la
  * même clé ne crée pas de doublon. Les erreurs du serveur restent dans la modale, sans perdre la saisie.
  */
 export function LaunchModal({ definition, onClose }: { definition: WfDefinitionDto | null; onClose: () => void }) {
+  const { t } = useT();
   const { message } = App.useApp();
   const router = useRouter();
+  const subjectOptions = useMemo(
+    () => WF_SUBJECT_TYPES.map((type) => ({ value: type, label: SUBJECT_TYPE_LABELS[type] ? t(SUBJECT_TYPE_LABELS[type]!) : type })),
+    [t],
+  );
 
   const [contextText, setContextText] = useState('');
   const [subjectType, setSubjectType] = useState<string | undefined>();
@@ -66,7 +74,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
 
   async function submit() {
     if (!definition || inFlight.current) return;
-    const v = validateLaunchForm({ contextText, subjectType, subjectId, idempotencyKey });
+    const v = validateLaunchForm({ contextText, subjectType, subjectId, idempotencyKey }, t);
     setErrors(v.errors);
     setServerError(null);
     if (v.errors.context || v.errors.idempotencyKey) setAdvancedOpen(true);
@@ -82,12 +90,12 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
         subjectId: v.payload.subjectId,
         idempotencyKey: v.payload.idempotencyKey,
       });
-      if (created) message.success('Workflow lancé.');
-      else message.info('Une instance existe déjà pour cette clé : la voici.');
+      if (created) message.success(t('Workflow lancé.'));
+      else message.info(t('Une instance existe déjà pour cette clé : la voici.'));
       router.push(`/workflows/instances/${encodeURIComponent(instance.wfInstanceId)}`);
       // On garde `busy` jusqu'à la navigation : pas de second lancement possible entre-temps.
     } catch (e) {
-      setServerError(launchErrorMessage(e));
+      setServerError(launchErrorMessage(e, t));
       if (e instanceof WorkflowApiError && e.code === 'IDEMPOTENCY_CONFLICT') setAdvancedOpen(true);
       inFlight.current = false;
       setBusy(false);
@@ -97,7 +105,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
   return (
     <Modal
       open={open}
-      title={definition ? `Lancer « ${definition.name} »` : 'Lancer un workflow'}
+      title={definition ? t('Lancer « {name} »', { name: definition.name }) : t('Lancer un workflow')}
       onCancel={() => {
         if (!busy) onClose();
       }}
@@ -106,10 +114,10 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
       width={620}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={busy}>
-          Fermer
+          {t('Fermer')}
         </Button>,
         <Button key="ok" type="primary" onClick={() => void submit()} loading={busy}>
-          Lancer
+          {t('Lancer')}
         </Button>,
       ]}
     >
@@ -117,24 +125,24 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
         <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <legend className="wf-field" style={{ padding: 0 }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ant-color-text-secondary)' }}>
-              Objet lié (facultatif : le type et l’identifiant vont ensemble)
+              {t('Objet lié (facultatif : le type et l’identifiant vont ensemble)')}
             </span>
           </legend>
           <div className="wfi-subject-row">
             <Select
-              aria-label="Type d’objet lié"
+              aria-label={t('Type d’objet lié')}
               allowClear
-              placeholder="Type"
+              placeholder={t('Type')}
               value={subjectType}
-              options={SUBJECT_OPTIONS}
+              options={subjectOptions}
               onChange={(v: string | undefined) => setSubjectType(v)}
               disabled={busy}
               status={errors.subject ? 'error' : undefined}
             />
             <Input
-              aria-label="Identifiant de l’objet lié"
+              aria-label={t('Identifiant de l’objet lié')}
               inputMode="numeric"
-              placeholder="Identifiant (nombre)"
+              placeholder={t('Identifiant (nombre)')}
               value={subjectId}
               onChange={(e) => setSubjectId(e.target.value)}
               disabled={busy}
@@ -157,12 +165,12 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
           items={[
             {
               key: 'advanced',
-              label: 'Options avancées',
+              label: t('Options avancées'),
               forceRender: true,
               children: (
                 <div className="wfi-form">
                   <div className="wf-field" style={{ minWidth: 0 }}>
-                    <label htmlFor="wfi-context">Données de lancement (JSON, facultatif)</label>
+                    <label htmlFor="wfi-context">{t('Données de lancement (JSON, facultatif)')}</label>
                     <div className="wfi-mono">
                       <Input.TextArea
                         id="wfi-context"
@@ -178,7 +186,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
                       />
                     </div>
                     <p id="wfi-context-hint" className="wfi-hint">
-                      Un objet JSON de 256 Kio au plus, par exemple {'{"priorite": "haute"}'}. Laissez vide s’il n’y a rien à transmettre.
+                      {t('Un objet JSON de 256 Kio au plus, par exemple {"priorite": "haute"}. Laissez vide s’il n’y a rien à transmettre.')}
                     </p>
                     {errors.context && (
                       <p id="wfi-context-err" className="wfi-error" role="alert">
@@ -188,7 +196,7 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
                   </div>
 
                   <div className="wf-field" style={{ minWidth: 0 }}>
-                    <label htmlFor="wfi-key">Clé d’idempotence</label>
+                    <label htmlFor="wfi-key">{t('Clé d’idempotence')}</label>
                     <div className="wfi-key-row">
                       <Input
                         id="wfi-key"
@@ -201,12 +209,13 @@ export function LaunchModal({ definition, onClose }: { definition: WfDefinitionD
                         disabled={busy}
                       />
                       <Button onClick={() => setIdempotencyKey(newIdempotencyKey())} disabled={busy}>
-                        Régénérer
+                        {t('Régénérer')}
                       </Button>
                     </div>
                     <p id="wfi-key-hint" className="wfi-hint">
-                      Rejouer la même clé ne crée pas de doublon : si une instance existe déjà pour cette clé, elle vous est
-                      simplement montrée. 1 à 200 caractères.
+                      {t(
+                        'Rejouer la même clé ne crée pas de doublon : si une instance existe déjà pour cette clé, elle vous est simplement montrée. 1 à 200 caractères.',
+                      )}
                     </p>
                     {errors.idempotencyKey && (
                       <p id="wfi-key-err" className="wfi-error" role="alert">

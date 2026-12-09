@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Input, Popconfirm, Select, Switch } from 'antd';
 import { WF_CONDITION_OPS, type WfEdge } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { formatConditionValue, parseConditionValue } from '../../../_lib/step-config';
 import { PanelField } from './PanelField';
 
@@ -28,6 +29,7 @@ export interface EdgePropertiesPanelProps {
   onRemove(): void;
 }
 
+/** Libellés des opérateurs (français) ; traduits à l'affichage par `t()`. */
 const OP_LABELS: Record<ConditionOp, string> = {
   eq: 'est égal à',
   neq: 'est différent de',
@@ -68,6 +70,7 @@ export function EdgePropertiesPanel({
   onMove,
   onRemove,
 }: EdgePropertiesPanelProps) {
+  const { t } = useT();
   const condition = edge.condition;
   // Le texte de la valeur reste local : « a, » ne doit pas être reformaté en « a » pendant la frappe.
   const [valueText, setValueText] = useState(formatConditionValue(condition?.value));
@@ -85,14 +88,24 @@ export function EdgePropertiesPanel({
   return (
     <section className="wfp-panel" aria-labelledby="wfp-edge-title" aria-disabled={readOnly || undefined}>
       <h3 id="wfp-edge-title" className="wfp-title">
-        Propriétés de la transition
+        {t('Propriétés de la transition')}
       </h3>
       <p className="wfp-sentence">
-        De <strong>{fromName}</strong> vers <strong>{toName}</strong>
+        {t('De {from} vers {to}', { from: '\uE000', to: '\uE001' })
+          .split(/([\uE000\uE001])/)
+          .map((part, i) =>
+            part === '\uE000' ? (
+              <strong key={i}>{fromName}</strong>
+            ) : part === '\uE001' ? (
+              <strong key={i}>{toName}</strong>
+            ) : (
+              part
+            ),
+          )}
       </p>
-      {readOnly ? <div className="wfp-hint">Cette version n’est plus modifiable : lecture seule.</div> : null}
+      {readOnly ? <div className="wfp-hint">{t('Cette version n’est plus modifiable : lecture seule.')}</div> : null}
 
-      <PanelField label="Libellé de la transition">
+      <PanelField label={t('Libellé de la transition')}>
         {({ controlId, describedBy }) => (
           <Input
             id={controlId}
@@ -100,7 +113,7 @@ export function EdgePropertiesPanel({
             maxLength={200}
             value={edge.label ?? ''}
             disabled={readOnly}
-            placeholder="Ex. Accepté"
+            placeholder={t('Ex. Accepté')}
             onChange={(e) => onChange({ label: e.target.value === '' ? undefined : e.target.value })}
           />
         )}
@@ -118,15 +131,15 @@ export function EdgePropertiesPanel({
             } else onChange({ condition: null });
           }}
         />
-        <label htmlFor="wfp-edge-conditional">Conditionnelle</label>
+        <label htmlFor="wfp-edge-conditional">{t('Conditionnelle')}</label>
       </div>
 
       {condition ? (
         <div className="wfp-stack">
           <PanelField
-            label="Champ du contexte"
-            hint="Chemin pointé dans le contexte du workflow."
-            error={condition.field.trim() === '' ? 'Le champ est obligatoire.' : null}
+            label={t('Champ du contexte')}
+            hint={t('Chemin pointé dans le contexte du workflow.')}
+            error={condition.field.trim() === '' ? t('Le champ est obligatoire.') : null}
           >
             {({ controlId, describedBy }) => (
               <>
@@ -139,7 +152,7 @@ export function EdgePropertiesPanel({
                   onChange={(e) => onChange({ condition: buildCondition(e.target.value, condition.op, valueText) })}
                 />
                 <div className="wfp-examples">
-                  <span className="wfp-hint">Exemples :</span>
+                  <span className="wfp-hint">{t('Exemples :')}</span>
                   {FIELD_EXAMPLES.map((ex) => (
                     <Button
                       key={ex}
@@ -156,7 +169,7 @@ export function EdgePropertiesPanel({
             )}
           </PanelField>
 
-          <PanelField label="Opérateur">
+          <PanelField label={t('Opérateur')}>
             {({ controlId, describedBy }) => (
               <Select
                 id={controlId}
@@ -164,7 +177,7 @@ export function EdgePropertiesPanel({
                 style={{ width: '100%' }}
                 value={condition.op}
                 disabled={readOnly}
-                options={WF_CONDITION_OPS.map((op) => ({ value: op, label: OP_LABELS[op] }))}
+                options={WF_CONDITION_OPS.map((op) => ({ value: op, label: t(OP_LABELS[op]) }))}
                 onChange={(op: ConditionOp) => onChange({ condition: buildCondition(condition.field, op, valueText) })}
               />
             )}
@@ -172,11 +185,11 @@ export function EdgePropertiesPanel({
 
           {condition.op !== 'exists' ? (
             <PanelField
-              label="Valeur"
+              label={t('Valeur')}
               hint={
                 condition.op === 'in'
-                  ? 'Liste séparée par des virgules, par exemple : urgent, normal.'
-                  : 'true, false, un nombre ou du texte. Des guillemets forcent le texte ("true").'
+                  ? t('Liste séparée par des virgules, par exemple : urgent, normal.')
+                  : t('true, false, un nombre ou du texte. Des guillemets forcent le texte ("true").')
               }
             >
               {({ controlId, describedBy }) => (
@@ -204,44 +217,44 @@ export function EdgePropertiesPanel({
           aria-describedby="wfp-edge-default-help"
           onChange={(on) => onChange({ isDefault: on ? true : undefined })}
         />
-        <label htmlFor="wfp-edge-default">Repli (si aucune condition ne correspond)</label>
+        <label htmlFor="wfp-edge-default">{t('Repli (si aucune condition ne correspond)')}</label>
       </div>
       <div id="wfp-edge-default-help" className="wfp-hint">
         {condition === undefined
-          ? 'Une transition sans condition sert toujours de repli.'
-          : 'Suivie seulement si aucune autre condition de l’étape n’est vraie.'}
+          ? t('Une transition sans condition sert toujours de repli.')
+          : t('Suivie seulement si aucune autre condition de l’étape n’est vraie.')}
       </div>
       {fallbackConflict ? (
-        <Alert type="warning" showIcon message="Une seule transition de repli est permise par étape" />
+        <Alert type="warning" showIcon message={t('Une seule transition de repli est permise par étape')} />
       ) : null}
 
       <div className="wfp-field">
         <span className="wfp-label">
-          Ordre d’évaluation : {position} sur {count}
+          {t('Ordre d’évaluation : {position} sur {count}', { position, count })}
         </span>
         <div className="wfp-inline">
           <Button disabled={readOnly || position <= 1} onClick={() => onMove(-1)}>
-            Monter
+            {t('Monter')}
           </Button>
           <Button disabled={readOnly || position >= count} onClick={() => onMove(1)}>
-            Descendre
+            {t('Descendre')}
           </Button>
         </div>
         <div className="wfp-hint">
-          Les conditions sont évaluées dans l’ordre ; la première vraie est suivie, sinon le repli.
+          {t('Les conditions sont évaluées dans l’ordre ; la première vraie est suivie, sinon le repli.')}
         </div>
       </div>
 
       <Popconfirm
-        title="Supprimer cette transition ?"
-        okText="Supprimer"
-        cancelText="Annuler"
+        title={t('Supprimer cette transition ?')}
+        okText={t('Supprimer')}
+        cancelText={t('Annuler')}
         okButtonProps={{ danger: true }}
         disabled={readOnly}
         onConfirm={onRemove}
       >
         <Button danger disabled={readOnly}>
-          Supprimer la transition
+          {t('Supprimer la transition')}
         </Button>
       </Popconfirm>
     </section>

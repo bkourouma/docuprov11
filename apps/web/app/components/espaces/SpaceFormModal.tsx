@@ -12,6 +12,7 @@ import {
   type GedSpaceKind,
   type GedSpaceSummary,
 } from '../../lib/espaces';
+import { useT } from '../../i18n/LocaleProvider';
 
 interface Values {
   label: string;
@@ -39,6 +40,7 @@ export function SpaceFormModal({
   onSaved: (saved: GedSpaceSummary) => void;
 }) {
   const notify = useNotify();
+  const { t } = useT();
   const [form] = Form.useForm<Values>();
   const [saving, setSaving] = useState(false);
   const kind = Form.useWatch('kind', form) as GedSpaceKind | undefined;
@@ -65,11 +67,13 @@ export function SpaceFormModal({
         ? await espacesApi.update(space.gedSpaceId, body)
         : await espacesApi.create(body as GedSpaceInput);
       notify.success(
-        space ? `Espace « ${saved.label} » modifié` : `Espace « ${saved.label} » créé`,
+        space
+          ? t('Espace « {label} » modifié', { label: saved.label })
+          : t('Espace « {label} » créé', { label: saved.label }),
       );
       onSaved(saved);
     } catch (e) {
-      notify.error(e, 'Enregistrement impossible.');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setSaving(false);
     }
@@ -78,9 +82,9 @@ export function SpaceFormModal({
   return (
     <Modal
       open={open}
-      title={space ? "Modifier l'espace" : 'Nouvel espace'}
-      okText={space ? 'Enregistrer' : "Créer l'espace"}
-      cancelText="Annuler"
+      title={space ? t("Modifier l'espace") : t('Nouvel espace')}
+      okText={space ? t('Enregistrer') : t("Créer l'espace")}
+      cancelText={t('Annuler')}
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => form.submit()}
@@ -90,21 +94,21 @@ export function SpaceFormModal({
       <Form form={form} layout="vertical" onFinish={submit} requiredMark="optional">
         <Form.Item
           name="label"
-          label="Libellé"
-          rules={[{ required: true, whitespace: true, message: 'Saisissez un libellé' }]}
+          label={t('Libellé')}
+          rules={[{ required: true, whitespace: true, message: t('Saisissez un libellé') }]}
         >
           <Input maxLength={200} autoFocus />
         </Form.Item>
-        <Form.Item name="description" label="Description">
+        <Form.Item name="description" label={t('Description')}>
           <Input.TextArea rows={3} maxLength={1000} />
         </Form.Item>
         {!typeLocked && (
-          <Form.Item name="kind" label="Type d'espace">
+          <Form.Item name="kind" label={t("Type d'espace")}>
             <Radio.Group>
               <Space direction="vertical">
                 {EDITABLE_KINDS.map((k) => (
                   <Radio key={k} value={k}>
-                    {GED_SPACE_KIND_LABELS[k]}
+                    {t(GED_SPACE_KIND_LABELS[k])}
                   </Radio>
                 ))}
               </Space>
@@ -113,7 +117,9 @@ export function SpaceFormModal({
         )}
         {!typeLocked && kind !== undefined && (
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            {KIND_HELP[kind]} La publication se fait ensuite depuis le détail de l&apos;espace.
+            {t("{help} La publication se fait ensuite depuis le détail de l'espace.", {
+              help: t(KIND_HELP[kind]!),
+            })}
           </Typography.Paragraph>
         )}
       </Form>

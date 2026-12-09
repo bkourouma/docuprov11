@@ -10,12 +10,10 @@ import { EmptyState } from '../../components/EmptyState';
 import { LinkButton } from '../../components/LinkButton';
 import { useNotify } from '../../components/feedback';
 import { ListBody } from '../../components/archives/ListBody';
-import { count } from '../../components/archives/wording';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { complianceApi, type ComplianceResult, type ComplianceRow } from '../../lib/archives';
 import { isForbidden } from '../../components/archives/forbidden';
-
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 
 /**
  * Docu-Archives §2 — Documents épurés.
@@ -26,7 +24,9 @@ const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '�
  * ce qu'il reste à faire de chaque document.
  */
 export default function DocumentsEpuresPage() {
+  const { t, tn, format } = useT();
   const notify = useNotify();
+  const fmt = (iso: string | null) => (iso ? format.date(dayjs(iso).toDate()) || '—' : '—');
   const [data, setData] = useState<ComplianceResult>({
     total: 0,
     page: 1,
@@ -58,11 +58,11 @@ export default function DocumentsEpuresPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      notify.error(e, 'Chargement de la liste impossible.');
+      notify.error(e, t('Chargement de la liste impossible.'));
     } finally {
       setLoading(false);
     }
-  }, [query, notify]);
+  }, [query, notify, t]);
 
   useEffect(() => {
     void load();
@@ -91,7 +91,7 @@ export default function DocumentsEpuresPage() {
 
   const columns: TableColumnsType<ComplianceRow> = [
     {
-      title: 'Document',
+      title: t('Document'),
       key: 'label',
       sorter: true,
       defaultSortOrder: 'ascend',
@@ -101,30 +101,30 @@ export default function DocumentsEpuresPage() {
       render: (_, r) => r.label,
     },
     {
-      title: 'Type',
+      title: t('Type'),
       key: 'documentType',
       width: 120,
       sorter: true,
       render: (_, r) => r.documentTypeName ?? dash,
     },
-    { title: 'Dossier', key: 'dossier', width: 130, render: (_, r) => r.dossierName ?? dash },
+    { title: t('Dossier'), key: 'dossier', width: 130, render: (_, r) => r.dossierName ?? dash },
     {
       // Terme métier gardé en entier : l'en-tête passe sur deux lignes (retour à la ligne permis).
-      title: 'Date du document',
+      title: t('Date du document'),
       key: 'documentDate',
       width: 112,
       sorter: true,
       render: (_, r) => fmt(r.documentDate),
     },
     {
-      title: 'Échéance DUA',
+      title: t('Échéance DUA'),
       key: 'usefulnessLifespan',
       width: 140,
       render: (_, r) => fmt(r.usefulnessLifespan),
     },
-    { title: 'Sort final', key: 'finalFate', width: 130, render: (_, r) => r.finalFateName ?? dash },
+    { title: t('Sort final'), key: 'finalFate', width: 130, render: (_, r) => r.finalFateName ?? dash },
     {
-      title: 'Mode de destruction',
+      title: t('Mode de destruction'),
       key: 'destructionMode',
       width: 130,
       render: (_, r) => r.destructionModeName ?? dash,
@@ -139,10 +139,10 @@ export default function DocumentsEpuresPage() {
   return (
     <div>
       <PageHeader
-        title="Documents épurés"
+        title={t('Documents épurés')}
         actions={
           <Button icon={<icons.refresh size={16} />} onClick={() => void load()}>
-            Actualiser
+            {t('Actualiser')}
           </Button>
         }
       />
@@ -150,10 +150,10 @@ export default function DocumentsEpuresPage() {
       <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Input.Search
-            aria-label="Rechercher un document épuré"
+            aria-label={t('Rechercher un document épuré')}
             allowClear
             style={{ maxWidth: 420 }}
-            placeholder="Rechercher un document, un n° de pièce, un type…"
+            placeholder={t('Rechercher un document, un n° de pièce, un type…')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onSearch={(v) => setQuery((q) => ({ ...q, search: v.trim() || undefined, page: 1 }))}
@@ -180,10 +180,10 @@ export default function DocumentsEpuresPage() {
                   <EmptyState
                     compact
                     icon="delete"
-                    title="Aucun document épuré à ce jour"
+                    title={t('Aucun document épuré à ce jour')}
                     action={
-                      <LinkButton icon={<icons.arrowRight size={16} />} href="/archives/dua-expirees">
-                        Voir les DUA expirés
+                      <LinkButton icon={<icons.arrowRight size={16} className="rtl:-scale-x-100" />} href="/archives/dua-expirees">
+                        {t('Voir les DUA expirés')}
                       </LinkButton>
                     }
                   />
@@ -195,7 +195,7 @@ export default function DocumentsEpuresPage() {
                 total: data.total,
                 showSizeChanger: true,
                 pageSizeOptions: ['10', '25', '50', '100'],
-                showTotal: (t) => count(t, 'document', 'documents'),
+                showTotal: (total) => tn(total, '{count} document', '{count} documents'),
               }}
             />
           </ListBody>

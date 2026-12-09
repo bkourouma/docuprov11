@@ -2,12 +2,13 @@
 
 import { useId, useState } from 'react';
 import { Button, Popconfirm, Select } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import type { WfGraph, WfTaskTypeKey } from '@archivage/types';
 import type { WfDefinitionIssue } from '../../../../lib/workflows-api';
 import { listStepOutline, stepAriaLabel, type OutlineEntry } from '../../../_lib/graph-model';
 import { stepTypeLabel } from '../../../_lib/labels';
 import { groupIssuesByStep } from '../../../_lib/graph-issues';
-import { PALETTE_ITEMS, issueCountLabel } from './canvas-logic';
+import { issueCountLabel, paletteItems } from './canvas-logic';
 import { StepTypeIcon } from './step-visuals';
 import type { EditorSelection } from './types';
 
@@ -24,10 +25,6 @@ export interface StepOutlineProps {
   onRemoveEdge(from: string, to: string): void;
 }
 
-const TYPE_OPTIONS = PALETTE_ITEMS.map(({ type, description }) => ({
-  value: type,
-  label: `${stepTypeLabel(type)} — ${description}`,
-}));
 
 interface OutlineStepProps {
   entry: OutlineEntry;
@@ -56,15 +53,20 @@ function OutlineStep({
   onRemoveStep,
   onRemoveEdge,
 }: OutlineStepProps) {
+  const { t, tn } = useT();
   const uid = useId();
+  const typeOptions = paletteItems(t).map(({ type, description }) => ({
+    value: type,
+    label: t('{type} — {description}', { type: stepTypeLabel(type, t), description }),
+  }));
   const [adding, setAdding] = useState(false);
   const [target, setTarget] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
   const step = graph.steps.find((s) => s.key === entry.key);
   const selected = selection?.kind === 'step' && selection.key === entry.key;
-  const label = step ? stepAriaLabel(graph, step) : entry.name;
-  const accessibleName = issueCount > 0 ? `${label} ${issueCountLabel(issueCount)}.` : label;
+  const label = step ? stepAriaLabel(graph, step, t) : entry.name;
+  const accessibleName = issueCount > 0 ? `${label} ${issueCountLabel(issueCount, tn)}.` : label;
 
   // Cibles possibles d'une nouvelle transition : toutes les autres étapes pas déjà reliées dans ce sens.
   const linked = new Set(entry.next.map((n) => n.to));
@@ -74,7 +76,7 @@ function OutlineStep({
 
   const submitEdge = () => {
     if (target === undefined) {
-      setError('Choisissez l’étape vers laquelle relier.');
+      setError(t('Choisissez l’étape vers laquelle relier.'));
       return;
     }
     const message = onAddEdge(entry.key, target);
@@ -101,14 +103,14 @@ function OutlineStep({
           <span className="wfc-outline-name">{entry.name}</span>
         </span>
         <span className="wfc-outline-badges">
-          {entry.isStart && <span className="wfc-badge">Départ</span>}
-          {entry.isTerminal && <span className="wfc-badge">Fin</span>}
-          {issueCount > 0 && <span className="wfc-badge wfc-badge--issue">{issueCountLabel(issueCount)}</span>}
+          {entry.isStart && <span className="wfc-badge">{t('Début')}</span>}
+          {entry.isTerminal && <span className="wfc-badge">{t('Fin')}</span>}
+          {issueCount > 0 && <span className="wfc-badge wfc-badge--issue">{issueCountLabel(issueCount, tn)}</span>}
         </span>
       </button>
 
       {entry.next.length > 0 && (
-        <ul className="wfc-outline-edges" aria-label={`Transitions sortantes de « ${entry.name} »`}>
+        <ul className="wfc-outline-edges" aria-label={t('Transitions sortantes de « {name} »', { name: entry.name })}>
           {entry.next.map((n) => {
             const edgeSelected =
               selection?.kind === 'edge' && selection.from === entry.key && selection.to === n.to;
@@ -120,7 +122,7 @@ function OutlineStep({
                   aria-current={edgeSelected ? 'true' : undefined}
                   onClick={() => onSelect({ kind: 'edge', from: entry.key, to: n.to })}
                 >
-                  <span aria-hidden="true">→ </span>
+                  <span aria-hidden="true" className="inline-block rtl:-scale-x-100">→ </span>
                   <span className="wfc-outline-edge-target">{n.toName}</span>
                   {n.label !== '' && <span className="wfc-outline-edge-label">{n.label}</span>}
                 </button>
@@ -130,10 +132,10 @@ function OutlineStep({
                     type="text"
                     danger
                     className="wfc-touch"
-                    aria-label={`Supprimer la transition vers ${n.toName}`}
+                    aria-label={t('Supprimer la transition vers {name}', { name: n.toName })}
                     onClick={() => onRemoveEdge(entry.key, n.to)}
                   >
-                    Supprimer
+                    {t('Supprimer')}
                   </Button>
                 )}
               </li>
@@ -147,12 +149,12 @@ function OutlineStep({
           {targetOptions.length > 0 && (
             <div className="wfc-outline-field">
               <span id={`${uid}-edge-label`} className="wfc-outline-field-label">
-                Ajouter une transition
+                {t('Ajouter une transition')}
               </span>
               <div className="wfc-outline-inline">
                 <Select
                   className="wfc-outline-select-input"
-                  placeholder="Étape suivante"
+                  placeholder={t('Étape suivante')}
                   aria-labelledby={`${uid}-edge-label`}
                   aria-describedby={error ? errorId : undefined}
                   status={error ? 'error' : undefined}
@@ -164,7 +166,7 @@ function OutlineStep({
                   }}
                 />
                 <Button className="wfc-touch" onClick={submitEdge}>
-                  Relier
+                  {t('Relier')}
                 </Button>
               </div>
               {error && (
@@ -182,28 +184,28 @@ function OutlineStep({
                   className="wfc-outline-select-input"
                   autoFocus
                   defaultOpen
-                  placeholder="Type de l’étape"
-                  aria-label={`Type de l’étape à ajouter après « ${entry.name} »`}
-                  options={TYPE_OPTIONS}
+                  placeholder={t('Type de l’étape')}
+                  aria-label={t('Type de l’étape à ajouter après « {name} »', { name: entry.name })}
+                  options={typeOptions}
                   onChange={(type: WfTaskTypeKey) => {
                     setAdding(false);
                     onAddStep(type, entry.key);
                   }}
                 />
                 <Button className="wfc-touch" type="text" onClick={() => setAdding(false)}>
-                  Annuler
+                  {t('Annuler')}
                 </Button>
               </>
             ) : (
               <Button className="wfc-touch" onClick={() => setAdding(true)}>
-                Ajouter une étape après celle-ci
+                {t('Ajouter une étape après celle-ci')}
               </Button>
             )}
             <Popconfirm
-              title="Supprimer cette étape ?"
-              description="Ses transitions seront aussi supprimées."
-              okText="Supprimer"
-              cancelText="Annuler"
+              title={t('Supprimer cette étape ?')}
+              description={t('Ses transitions seront aussi supprimées.')}
+              okText={t('Supprimer')}
+              cancelText={t('Annuler')}
               okButtonProps={{ danger: true }}
               disabled={isLast}
               onConfirm={() => onRemoveStep(entry.key)}
@@ -212,10 +214,10 @@ function OutlineStep({
                 className="wfc-touch"
                 danger
                 disabled={isLast}
-                aria-label={`Supprimer l’étape « ${entry.name} »`}
-                title={isLast ? 'Un workflow doit garder au moins une étape.' : undefined}
+                aria-label={t('Supprimer l’étape « {name} »', { name: entry.name })}
+                title={isLast ? t('Un workflow doit garder au moins une étape.') : undefined}
               >
-                Supprimer l’étape
+                {t('Supprimer l’étape')}
               </Button>
             </Popconfirm>
           </div>
@@ -240,7 +242,8 @@ export function StepOutline({
   onRemoveStep,
   onRemoveEdge,
 }: StepOutlineProps) {
-  const entries = listStepOutline(graph);
+  const { t } = useT();
+  const entries = listStepOutline(graph, t);
   const { byStep } = groupIssuesByStep(issues);
   const [newType, setNewType] = useState<WfTaskTypeKey | undefined>(undefined);
   const lastOnly = graph.steps.length <= 1;
@@ -248,7 +251,7 @@ export function StepOutline({
   return (
     <section className="wfc-outline" aria-labelledby="wfc-outline-title">
       <h2 id="wfc-outline-title" className="wfc-outline-title">
-        Étapes du workflow
+        {t('Étapes du workflow')}
       </h2>
       <ol className="wfc-outline-list">
         {entries.map((entry) => (
@@ -271,14 +274,17 @@ export function StepOutline({
       {!readOnly && (
         <div className="wfc-outline-add">
           <span id="wfc-outline-add-label" className="wfc-outline-field-label">
-            Ajouter une étape
+            {t('Ajouter une étape')}
           </span>
           <div className="wfc-outline-inline">
             <Select
               className="wfc-outline-select-input"
-              placeholder="Type de l’étape"
+              placeholder={t('Type de l’étape')}
               aria-labelledby="wfc-outline-add-label"
-              options={TYPE_OPTIONS}
+              options={paletteItems(t).map(({ type, description }) => ({
+                value: type,
+                label: t('{type} — {description}', { type: stepTypeLabel(type, t), description }),
+              }))}
               value={newType}
               onChange={(type: WfTaskTypeKey) => {
                 // Ajout immédiat puis remise à zéro : le sélecteur sert de menu d'actions.

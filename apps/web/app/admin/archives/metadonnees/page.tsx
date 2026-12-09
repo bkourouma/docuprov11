@@ -15,6 +15,7 @@ import {
   METADATA_TYPE_OPTIONS,
   type MetaDataRow,
 } from '../../../lib/archives';
+import { errorMessage } from '../../../lib/api';
 import { isForbidden } from '../../../components/archives/forbidden';
 import { useT } from '../../../i18n/LocaleProvider';
 import { bulkResultMessage } from '../bulk-message';
@@ -64,7 +65,7 @@ export default function MetaDatasPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : t('Erreur de chargement'));
+      message.error(errorMessage(e, t('Erreur de chargement'), t));
     } finally {
       setLoading(false);
     }
@@ -87,7 +88,7 @@ export default function MetaDatasPage() {
       );
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t('Création impossible'));
+      message.error(errorMessage(e, t('Création impossible'), t));
     } finally {
       setBusy(false);
     }
@@ -99,7 +100,7 @@ export default function MetaDatasPage() {
       await load();
       message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t('Modification impossible'));
+      message.error(errorMessage(e, t('Modification impossible'), t));
       await load();
     }
   };
@@ -111,7 +112,7 @@ export default function MetaDatasPage() {
       await load();
       message.success(tn(ids.length, 'Métadonnée désactivée', '{count} métadonnées désactivées'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t('Désactivation impossible'));
+      message.error(errorMessage(e, t('Désactivation impossible'), t));
     }
   };
 

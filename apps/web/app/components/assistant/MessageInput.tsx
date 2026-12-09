@@ -6,6 +6,7 @@ import { useId, type KeyboardEvent, type Ref } from 'react';
 import { Button, Input } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { ASST_MESSAGE_MAX_CHARS } from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
 import { composerState, shouldSendOnKey } from './_lib/composer-logic';
 
 export interface MessageInputProps {
@@ -31,6 +32,7 @@ export function MessageInput({
   autoFocus,
   inputRef,
 }: MessageInputProps) {
+  const { t } = useT();
   const uid = useId();
   const inputId = `asst-input-${uid}`;
   const helpId = `asst-input-help-${uid}`;
@@ -71,7 +73,7 @@ export function MessageInput({
       }}
     >
       <label htmlFor={inputId} className="asst-sr-only">
-        Votre message à l’assistant
+        {t('Votre message à l’assistant')}
       </label>
       {blocked && blockedMessage && (
         <p id={blockedId} className="asst-composer-blocked">
@@ -99,7 +101,7 @@ export function MessageInput({
       />
       <div className="asst-composer-meta">
         <p id={helpId} className="asst-composer-help">
-          Entrée pour envoyer, Maj+Entrée pour un saut de ligne
+          {t('Entrée pour envoyer, Maj+Entrée pour un saut de ligne')}
         </p>
         {showCounter && (
           <p id={counterId} className={`asst-composer-counter${st.tooLong ? ' asst-composer-counter--over' : ''}`}>
@@ -109,17 +111,17 @@ export function MessageInput({
       </div>
       {st.tooLong && (
         <p id={errorId} className="asst-composer-error" role="alert">
-          Message trop long
+          {t('Message trop long')}
         </p>
       )}
       <div className="asst-composer-buttons">
         {sending && (
           <Button className="asst-btn" htmlType="button" onClick={() => onCancel()}>
-            Arrêter l’attente
+            {t('Arrêter l’attente')}
           </Button>
         )}
         <Button type="primary" className="asst-btn" htmlType="submit" disabled={!canSend}>
-          Envoyer
+          {t('Envoyer')}
         </Button>
       </div>
     </form>

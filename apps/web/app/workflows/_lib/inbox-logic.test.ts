@@ -479,3 +479,12 @@ test('describeSources : chaînes, objets, valeurs étranges', () => {
   // un lien reste du texte : aucun traitement particulier, mais jamais de balise
   assert.deepEqual(describeSources([{ label: 'https://exemple.test', url: 'https://x' }]), ['https://exemple.test']);
 });
+
+import * as inboxEn from './inbox-logic';
+import { createTranslator as createTranslatorEn } from '../../i18n/translate';
+
+test('en : countSummary et options de filtre traduits', () => {
+  const en = createTranslatorEn('en').t;
+  assert.equal(inboxEn.countSummary([], new Date(), en).text, 'No items');
+  assert.equal(inboxEn.sortOptions(en)[0]?.label, 'Due date (overdue first)');
+});

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { InputNumber } from 'antd';
 import { HOURS_MAX, HOURS_MIN, isValidHours } from '../../../_lib/step-config';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { PanelField } from './PanelField';
 
 export interface HoursInputProps {
@@ -23,6 +24,7 @@ export interface HoursInputProps {
  * est hors bornes : rien d'invalide n'est jamais émis vers le graphe.
  */
 export function HoursInput({ label, value, disabled, hint, invalidMessage, onCommit, warning }: HoursInputProps) {
+  const { t } = useT();
   const [draft, setDraft] = useState<number | null>(value ?? null);
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function HoursInput({ label, value, disabled, hint, invalidMessage, onCom
 
   const invalid = draft !== null && !isValidHours(draft);
   const error = invalid
-    ? (invalidMessage ?? `Indiquez un nombre entier d’heures entre ${HOURS_MIN} et ${HOURS_MAX}.`)
+    ? (invalidMessage ?? t('Indiquez un nombre entier d’heures entre {min} et {max}.', { min: HOURS_MIN, max: HOURS_MAX }))
     : null;
 
   return (
@@ -50,8 +52,8 @@ export function HoursInput({ label, value, disabled, hint, invalidMessage, onCom
             step={1}
             value={draft}
             disabled={disabled}
-            suffix="h"
-            placeholder="Aucune"
+            suffix={t('h')}
+            placeholder={t('Aucune')}
             onChange={(v) => {
               const next = typeof v === 'number' ? v : null;
               setDraft(next);

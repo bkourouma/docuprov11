@@ -3,6 +3,8 @@
  * et phase affichée par le suivi de progression.
  */
 import type { PipelinePhase } from '../components/BatchPipeline';
+import { createTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 
 /** Un tour toutes les 2 s, 900 tours : environ 30 minutes pour les très gros lots. */
 export const POLL_DELAY_MS = 2000;
@@ -15,7 +17,11 @@ export const POLL_MAX_CONSECUTIVE_ERRORS = 3;
  */
 export const RELAUNCH_GRACE_TURNS = 10;
 
-/** Textes de repli d'un échec d'envoi ou de création, quand le serveur n'a pas donné de cause. */
+/**
+ * Textes de repli d'un échec d'envoi ou de création, quand le serveur n'a pas donné de cause.
+ * Ils servent aussi de CLÉS STABLES (comparées par valeur dans `failureCause`) : ils restent en
+ * français, et l'affichage les traduit via `failureText`.
+ */
 export const SEND_FAILED = 'L’envoi des fichiers a échoué.';
 export const CREATE_FAILED = 'La création du lot a échoué.';
 
@@ -26,6 +32,14 @@ export const CREATE_FAILED = 'La création du lot a échoué.';
 export function failureCause(error: string | null): string {
   if (!error || error === SEND_FAILED || error === CREATE_FAILED) return '';
   return `${error} `;
+}
+
+/**
+ * Texte d'erreur à afficher : les textes de repli (constantes ci-dessus) sont traduits, la cause
+ * donnée par le serveur est montrée telle quelle.
+ */
+export function failureText(error: string, t: TFunction = createTranslator('fr').t): string {
+  return error === SEND_FAILED || error === CREATE_FAILED ? t(error) : error;
 }
 
 /** 0 = en cours, 1 = prêt, 2 = échec. */

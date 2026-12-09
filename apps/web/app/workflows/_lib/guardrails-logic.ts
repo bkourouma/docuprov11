@@ -7,6 +7,13 @@ import {
   isWfToolSideEffect,
   type WfAutonomyKey,
 } from '@archivage/types';
+import { DEFAULT_LOCALE, type Locale } from '../../i18n/config';
+import { formatNumber } from '../../i18n/format';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction, TnFunction } from '../../i18n/types';
+
+const FR_T: TFunction = createTranslator('fr').t;
+const FR_TN: TnFunction = createTranslator('fr').tn;
 
 // ---------------------------------------------------------------------------
 // Bandeau pédagogique du niveau d'autonomie
@@ -20,35 +27,38 @@ export interface AutonomyBannerInfo {
   text: string;
 }
 
-const BANNERS: Record<WfAutonomyKey, AutonomyBannerInfo> = {
-  suggere: {
-    tone: 'warning',
-    title: 'Rien n’est appliqué',
-    text:
-      'Niveau « suggère » : rien n’est appliqué. L’agent propose, la personne qui valide lit la proposition, ' +
-      'mais aucun effet (imputation, relance, brouillon…) n’est exécuté. ' +
-      'Passez à « agit avec validation » pour que la validation applique l’effet.',
-  },
-  agit_avec_validation: {
-    tone: 'info',
-    title: 'L’agent prépare, une personne applique',
-    text:
-      'Niveau « agit avec validation » : l’agent prépare l’effet (imputation, relance, brouillon…) et la ' +
-      'validation humaine l’applique. Rien n’est exécuté sans accord d’une personne.',
-  },
-  autonome: {
-    tone: 'success',
-    title: 'Autonomie réservée au faible risque',
-    text:
-      'Niveau « autonome » : réservé aux workflows à faible risque dont l’évaluation a réussi. ' +
-      'Aucun effet irréversible n’est appliqué sans validation humaine.',
-  },
-};
+function bannerFor(level: WfAutonomyKey, t: TFunction): AutonomyBannerInfo {
+  switch (level) {
+    case 'agit_avec_validation':
+      return {
+        tone: 'info',
+        title: t('L’agent prépare, une personne applique'),
+        text: t(
+          'Niveau « agit avec validation » : l’agent prépare l’effet (imputation, relance, brouillon…) et la validation humaine l’applique. Rien n’est exécuté sans accord d’une personne.',
+        ),
+      };
+    case 'autonome':
+      return {
+        tone: 'success',
+        title: t('Autonomie réservée au faible risque'),
+        text: t(
+          'Niveau « autonome » : réservé aux workflows à faible risque dont l’évaluation a réussi. Aucun effet irréversible n’est appliqué sans validation humaine.',
+        ),
+      };
+    default:
+      return {
+        tone: 'warning',
+        title: t('Rien n’est appliqué'),
+        text: t(
+          'Niveau « suggère » : rien n’est appliqué. L’agent propose, la personne qui valide lit la proposition, mais aucun effet (imputation, relance, brouillon…) n’est exécuté. Passez à « agit avec validation » pour que la validation applique l’effet.',
+        ),
+      };
+  }
+}
 
 /** Bandeau du niveau d'autonomie ; une clé inconnue retombe sur le niveau le plus prudent (« suggère »). */
-export function autonomyBanner(level: WfAutonomyKey): AutonomyBannerInfo {
-  const found = Object.prototype.hasOwnProperty.call(BANNERS, level) ? BANNERS[level] : BANNERS.suggere;
-  return { ...found };
+export function autonomyBanner(level: WfAutonomyKey, t: TFunction = FR_T): AutonomyBannerInfo {
+  return bannerFor(level, t);
 }
 
 // ---------------------------------------------------------------------------
@@ -56,8 +66,8 @@ export function autonomyBanner(level: WfAutonomyKey): AutonomyBannerInfo {
 // ---------------------------------------------------------------------------
 
 /** Libellé de l'effet de bord (0 lecture, 1 écriture réversible, 2 externe ou irréversible). */
-export function sideEffectLabel(sideEffect: number): string {
-  return isWfToolSideEffect(sideEffect) ? WF_TOOL_SIDE_EFFECT_LABELS[sideEffect] : 'Effet inconnu';
+export function sideEffectLabel(sideEffect: number, t: TFunction = FR_T): string {
+  return isWfToolSideEffect(sideEffect) ? t(WF_TOOL_SIDE_EFFECT_LABELS[sideEffect]) : t('Effet inconnu');
 }
 
 export interface ToolRiskInput {
@@ -66,16 +76,16 @@ export interface ToolRiskInput {
 }
 
 /** Note courte sur le risque d'un outil. Un effet inconnu est traité comme irréversible. */
-export function toolRiskNote(entry: ToolRiskInput): string {
+export function toolRiskNote(entry: ToolRiskInput, t: TFunction = FR_T): string {
   switch (entry.sideEffect) {
     case WfToolSideEffect.Read:
-      return 'lecture seule';
+      return t('lecture seule');
     case WfToolSideEffect.ReversibleWrite:
-      return entry.requiresValidation ? 'prépare une écriture, une personne valide' : 'écriture réversible';
+      return entry.requiresValidation ? t('prépare une écriture, une personne valide') : t('écriture réversible');
     case WfToolSideEffect.ExternalIrreversible:
-      return 'irréversible, validation obligatoire';
+      return t('irréversible, validation obligatoire');
     default:
-      return 'effet inconnu, traité comme irréversible, validation obligatoire';
+      return t('effet inconnu, traité comme irréversible, validation obligatoire');
   }
 }
 
@@ -167,16 +177,16 @@ export interface MaxCallsResult {
 }
 
 /** Plafond d'appels par instance : vide = illimité ; sinon entier de 1 à 2 147 483 647. */
-export function validateMaxCalls(raw: string): MaxCallsResult {
+export function validateMaxCalls(raw: string, t: TFunction = FR_T, locale: Locale = DEFAULT_LOCALE): MaxCallsResult {
   const s = (raw ?? '').trim();
   if (s === '') return { ok: true, value: null };
   if (!/^\d+$/.test(s)) {
-    return { ok: false, value: null, error: 'Saisissez un nombre entier positif, ou laissez vide pour ne pas limiter.' };
+    return { ok: false, value: null, error: t('Saisissez un nombre entier positif, ou laissez vide pour ne pas limiter.') };
   }
   const n = Number(s);
-  if (n < 1) return { ok: false, value: null, error: 'La limite doit être au moins 1 (laissez vide pour ne pas limiter).' };
+  if (n < 1) return { ok: false, value: null, error: t('La limite doit être au moins 1 (laissez vide pour ne pas limiter).') };
   if (n > MAX_CALLS_LIMIT) {
-    return { ok: false, value: null, error: `La limite ne peut pas dépasser ${MAX_CALLS_LIMIT.toLocaleString('fr-FR')}.` };
+    return { ok: false, value: null, error: t('La limite ne peut pas dépasser {max}.', { max: formatNumber(locale, MAX_CALLS_LIMIT) }) };
   }
   return { ok: true, value: n };
 }
@@ -221,15 +231,22 @@ export function diffGrants(before: readonly ToolGrantInput[], after: readonly To
   return { added, removed, changedLimit };
 }
 
-/** Phrase française décrivant le changement. */
-export function describeGrantsDiff(diff: GrantsDiff): string {
+/** Phrase décrivant le changement, dans la langue du traducteur `t`. */
+export function describeGrantsDiff(diff: GrantsDiff, t: TFunction = FR_T, tn: TnFunction = FR_TN): string {
   const parts: string[] = [];
-  if (diff.added.length > 0) parts.push(`${diff.added.length === 1 ? 'Outil ajouté' : 'Outils ajoutés'} : ${diff.added.join(', ')}.`);
-  if (diff.removed.length > 0) parts.push(`${diff.removed.length === 1 ? 'Outil retiré' : 'Outils retirés'} : ${diff.removed.join(', ')}.`);
-  if (diff.changedLimit.length > 0) {
-    parts.push(`${diff.changedLimit.length === 1 ? 'Limite modifiée pour' : 'Limites modifiées pour'} : ${diff.changedLimit.join(', ')}.`);
+  if (diff.added.length > 0) {
+    const list = diff.added.join(', ');
+    parts.push(tn(diff.added.length, 'Outil ajouté : {list}.', 'Outils ajoutés : {list}.', { list }));
   }
-  return parts.length === 0 ? 'Aucun changement.' : parts.join(' ');
+  if (diff.removed.length > 0) {
+    const list = diff.removed.join(', ');
+    parts.push(tn(diff.removed.length, 'Outil retiré : {list}.', 'Outils retirés : {list}.', { list }));
+  }
+  if (diff.changedLimit.length > 0) {
+    const list = diff.changedLimit.join(', ');
+    parts.push(tn(diff.changedLimit.length, 'Limite modifiée pour : {list}.', 'Limites modifiées pour : {list}.', { list }));
+  }
+  return parts.length === 0 ? t('Aucun changement.') : parts.join(' ');
 }
 
 // ---------------------------------------------------------------------------
@@ -282,12 +299,8 @@ export function missingGrants(graph: GraphLike | null | undefined, grantedKeys: 
 }
 
 /** Explication courte de la liste blanche d'outils. */
-export function grantsExplanation(): string {
-  return (
-    'Chaque workflow dispose d’une liste blanche d’outils : sans autorisation, un outil n’est pas utilisable ' +
-    'par les agents de ce workflow. ' +
-    'Si une étape agent utilise un outil non autorisé, la publication est refusée avec le code ' +
-    'AGENT_TOOL_NOT_GRANTED : autorisez l’outil ou retirez-le de l’étape. ' +
-    'Un outil retiré de la liste après la publication devient indisponible à l’exécution.'
+export function grantsExplanation(t: TFunction = FR_T): string {
+  return t(
+    'Chaque workflow dispose d’une liste blanche d’outils : sans autorisation, un outil n’est pas utilisable par les agents de ce workflow. Si une étape agent utilise un outil non autorisé, la publication est refusée avec le code AGENT_TOOL_NOT_GRANTED : autorisez l’outil ou retirez-le de l’étape. Un outil retiré de la liste après la publication devient indisponible à l’exécution.',
   );
 }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Input, Popconfirm, Table, TreeSelect } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { apiJson } from '../../lib/api';
+import { apiJson, errorMessage } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText, type TreeOption } from '../../components/editable';
 import { useT } from '../../i18n/LocaleProvider';
@@ -86,7 +86,7 @@ export default function DossiersPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : t('Erreur de chargement'));
+      message.error(errorMessage(e, t('Erreur de chargement'), t));
     } finally {
       setLoading(false);
     }
@@ -123,7 +123,7 @@ export default function DossiersPage() {
       message.success(t('Dossier créé'));
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t('Création impossible'));
+      message.error(errorMessage(e, t('Création impossible'), t));
     } finally {
       setBusy(false);
     }
@@ -138,7 +138,7 @@ export default function DossiersPage() {
       await load();
       message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t('Modification impossible'));
+      message.error(errorMessage(e, t('Modification impossible'), t));
       await load();
     }
   };
@@ -149,7 +149,7 @@ export default function DossiersPage() {
       await load();
       message.success(t('Dossier désactivé'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t('Désactivation impossible'));
+      message.error(errorMessage(e, t('Désactivation impossible'), t));
     }
   };
 

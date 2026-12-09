@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { lookups } from '../../lib/archives';
+import { useT } from '../../i18n/LocaleProvider';
 
 export interface GroupOptions {
   /** Liste chargée (false : échec ou chargement en cours -> saisie numérique de repli). */
@@ -20,6 +21,7 @@ export interface GroupOptions {
  * tout utilisateur authentifié et employé par les écrans de prêt et de courriers. Aucun endpoint à créer.
  */
 export function useDocuproGroups(enabled = true): GroupOptions {
+  const { t } = useT();
   const [rows, setRows] = useState<{ userGroupId: number; label: string }[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -57,9 +59,9 @@ export function useDocuproGroups(enabled = true): GroupOptions {
       failed,
       reload,
       options,
-      labelOf: (id: number) => names.get(id) ?? `Groupe n° ${id}`,
+      labelOf: (id: number) => names.get(id) ?? t('Groupe n° {id}', { id }),
     };
-  }, [rows, failed, reload]);
+  }, [rows, failed, reload, t]);
 }
 
 export interface DossierOptions {

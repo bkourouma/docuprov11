@@ -6,11 +6,10 @@ import { useNotify } from '../../components/feedback';
 import { StateMark, type MarkTone } from '../../components/StateMark';
 import { icons, iconDefaults } from '../../theme/icons';
 import { space as spacing } from '../../theme/tokens';
+import { useT } from '../../i18n/LocaleProvider';
+import { oauthButtonText, oauthScopesText, oauthStatusLabel } from './connector-text';
 import {
-  OAUTH_STATUS_LABELS,
   formatDateTime,
-  oauthButtonLabel,
-  oauthScopesHelp,
   oauthStatus,
   startOAuthAuthorization,
   type GedConnectorTypeInfo,
@@ -27,6 +26,7 @@ const OAUTH_TONE: Record<Exclude<OAuthStatus, 'not_applicable'>, MarkTone> = {
 
 /** Marque d'état d'autorisation : le sens est porté par le texte, pas par la seule couleur. */
 export function OAuthStatusTag({ status }: { status: OAuthStatus }) {
+  const { t } = useT();
   if (status === 'not_applicable') return null;
   const alert = status === 'expired' || status === 'expiring';
   const Glyph = alert ? icons.alert : status === 'authorized' ? icons.check : null;
@@ -35,7 +35,7 @@ export function OAuthStatusTag({ status }: { status: OAuthStatus }) {
       tone={OAUTH_TONE[status]}
       icon={Glyph ? <Glyph size={iconDefaults.size} aria-hidden style={{ flex: 'none' }} /> : undefined}
     >
-      {OAUTH_STATUS_LABELS[status]}
+      {oauthStatusLabel(status, t)}
     </StateMark>
   );
 }
@@ -49,10 +49,11 @@ export function useOAuthAuthorize(
   connector: GedConnectorView,
   typeInfo: GedConnectorTypeInfo | undefined,
 ) {
+  const { t } = useT();
   const notify = useNotify();
   const [loading, setLoading] = useState(false);
   const oauth = typeInfo?.oauth;
-  const label = oauth ? oauthButtonLabel(oauth, oauthStatus(connector, typeInfo)) : null;
+  const label = oauth ? oauthButtonText(oauth, oauthStatus(connector, typeInfo), t) : null;
 
   const run = async () => {
     setLoading(true);
@@ -60,7 +61,7 @@ export function useOAuthAuthorize(
       await startOAuthAuthorization(connector.gedSourceConnectorId);
       // La page est quittée : on laisse l'état de chargement jusqu'au changement de page.
     } catch (e) {
-      notify.error(e, 'Autorisation impossible');
+      notify.error(e, t('Autorisation impossible'));
       setLoading(false);
     }
   };
@@ -90,7 +91,7 @@ export function OAuthAuthorizeButton({
     <Button
       size={size}
       type={type}
-      icon={<Go size={iconDefaults.size} />}
+      icon={<Go size={iconDefaults.size} className="rtl:-scale-x-100" />}
       loading={loading}
       aria-label={`${label} — ${connector.label}`}
       onClick={() => void run()}
@@ -108,21 +109,23 @@ export function OAuthSummary({
   connector: GedConnectorView;
   typeInfo: GedConnectorTypeInfo | undefined;
 }) {
+  const { t, locale } = useT();
   if (!typeInfo?.oauth) return null;
   const status = oauthStatus(connector, typeInfo);
-  const expires = formatDateTime(connector.credentialsExpiresAt);
+  const expires = formatDateTime(connector.credentialsExpiresAt, locale);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
       <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md }}>
         <OAuthStatusTag status={status} />
         {expires && (
           <Typography.Text type="secondary">
-            {status === 'expired' ? 'Expirée le ' : 'Expire le '}
-            {expires}
+            {status === 'expired'
+              ? t('Expirée le {date}', { date: expires })
+              : t('Expire le {date}', { date: expires })}
           </Typography.Text>
         )}
       </span>
-      <Typography.Text type="secondary">{oauthScopesHelp(typeInfo.oauth)}</Typography.Text>
+      <Typography.Text type="secondary">{oauthScopesText(typeInfo.oauth, t)}</Typography.Text>
     </div>
   );
 }
