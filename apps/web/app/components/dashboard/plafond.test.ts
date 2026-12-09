@@ -1,6 +1,7 @@
 // Tests du plafond de lignes des listes de tableau de bord (« Voir tout »).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createTranslator } from '../../i18n/translate';
 import { LIGNES_PLAFOND, TOLERANCE_PLAFOND, libelleVoirTout, plafonner } from './plafond';
 
 const liste = (n: number): number[] => Array.from({ length: n }, (_, i) => i + 1);
@@ -70,4 +71,11 @@ test('plafond et tolérance explicites, bornés à des valeurs utilisables', () 
 test('libellé : le total quand la liste est repliée, « Réduire » quand elle est dépliée', () => {
   assert.equal(libelleVoirTout(24, false), 'Voir tout (24)');
   assert.equal(libelleVoirTout(24, true), 'Réduire');
+});
+
+test('libellé : dans la langue du traducteur', () => {
+  const en = createTranslator('en').t;
+  assert.equal(libelleVoirTout(24, false, en), 'View all (24)');
+  assert.equal(libelleVoirTout(24, true, en), 'Show less');
+  assert.equal(libelleVoirTout(24, false, createTranslator('es').t), 'Ver todo (24)');
 });

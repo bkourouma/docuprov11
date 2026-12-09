@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createTranslator } from '../i18n/translate';
 import { pipelineCounts, pipelineMessage, plural, realPercent } from './batchPipelineLogic';
 
 test('plural : 0 et 1 au singulier, au-delà au pluriel', () => {
@@ -36,4 +37,16 @@ test('pipelineCounts : accords réels', () => {
   assert.equal(pipelineCounts('processing', 1, 3, 0), ' / 3 fichiers traités');
   assert.equal(pipelineCounts('processing', 1, 1, 1), ' / 1 fichier traité · 1 document produit');
   assert.equal(pipelineCounts('uploading', 2, undefined, 0), ' fichiers envoyés');
+});
+
+test('phrases du lot dans la langue courante (anglais, arabe)', () => {
+  const en = createTranslator('en');
+  assert.equal(pipelineMessage('uploading', 0, 1, 0, en), 'Uploading 1 file…');
+  assert.equal(pipelineMessage('uploading', 0, 3, 0, en), 'Uploading 3 files…');
+  assert.equal(pipelineMessage('failed', 0, 3, 0, en), 'Batch processing failed.');
+  assert.match(pipelineMessage('ready', 3, 3, 2, en), /documents ready to be indexed/);
+  assert.equal(pipelineCounts('processing', 1, 3, 1, en), ' / 3 files processed · 1 document produced');
+  assert.equal(pipelineCounts('uploading', 2, undefined, 0, en), ' files uploaded');
+  const ar = createTranslator('ar');
+  assert.equal(pipelineMessage('uploading', 0, 2, 0, ar), 'جارٍ رفع ملفين…');
 });

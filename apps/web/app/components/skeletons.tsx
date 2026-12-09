@@ -2,6 +2,7 @@
 
 import { Skeleton } from 'antd';
 import { radii } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 
 /**
  * Squelettes qui épousent la forme du contenu (pas de spinner générique).
@@ -25,15 +26,16 @@ import { radii } from '../theme/tokens';
 export function TableSkeleton({
   rows = 6,
   columns = 4,
-  label = 'Chargement…',
+  label,
 }: {
   rows?: number;
   columns?: number;
   label?: string;
 }) {
+  const { t } = useT();
   return (
     <div style={{ width: '100%' }} role="status" aria-busy="true">
-      <span className="da-sr-only">{label}</span>
+      <span className="da-sr-only">{label ?? t('Chargement…')}</span>
       <div
         style={{
           display: 'grid',
@@ -82,11 +84,12 @@ export function TableSkeleton({
 /** Squelette de grille de cartes. */
 export function CardsSkeleton({
   count = 4,
-  label = 'Chargement…',
+  label,
 }: {
   count?: number;
   label?: string;
 }) {
+  const { t } = useT();
   return (
     <div
       style={{
@@ -97,7 +100,7 @@ export function CardsSkeleton({
       role="status"
       aria-busy="true"
     >
-      <span className="da-sr-only">{label}</span>
+      <span className="da-sr-only">{label ?? t('Chargement…')}</span>
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
@@ -121,7 +124,8 @@ export function CardsSkeleton({
  * clés, deux graphiques, une liste — au lieu d'une pile de barres identiques. Chaque zone
  * est une feuille de papier bordée, comme les widgets qui la remplaceront.
  */
-export function DashboardSkeleton({ label = 'Chargement…' }: { label?: string }) {
+export function DashboardSkeleton({ label }: { label?: string }) {
+  const { t } = useT();
   const zone = {
     background: 'var(--ant-color-bg-container)',
     border: '1px solid var(--ant-color-border)',
@@ -130,7 +134,7 @@ export function DashboardSkeleton({ label = 'Chargement…' }: { label?: string 
   } as const;
   return (
     <div role="status" aria-busy="true" style={{ display: 'grid', gap: 16 }}>
-      <span className="da-sr-only">{label}</span>
+      <span className="da-sr-only">{label ?? t('Chargement…')}</span>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
         {Array.from({ length: 4 }).map((_, i) => (
           <div key={i} style={zone}>
@@ -159,12 +163,13 @@ export function DashboardSkeleton({ label = 'Chargement…' }: { label?: string 
  * @example <DetailSkeleton fields={8} />
  */
 export function DetailSkeleton({
-  label = 'Chargement…',
+  label,
   fields = 6,
 }: {
   label?: string;
   fields?: number;
 }) {
+  const { t } = useT();
   const zone = {
     background: 'var(--ant-color-bg-container)',
     border: '1px solid var(--ant-color-border)',
@@ -173,7 +178,7 @@ export function DetailSkeleton({
   } as const;
   return (
     <div role="status" aria-busy="true" style={{ display: 'grid', gap: 16 }}>
-      <span className="da-sr-only">{label}</span>
+      <span className="da-sr-only">{label ?? t('Chargement…')}</span>
       <div
         style={{
           ...zone,

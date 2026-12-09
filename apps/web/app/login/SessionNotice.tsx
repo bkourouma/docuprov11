@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Alert } from 'antd';
 import { parseLoginParams } from '../lib/session';
+import { useT } from '../i18n/LocaleProvider';
 
 /**
  * Avis « Votre session a expiré » de l'écran de connexion, affiché quand on y revient par
@@ -12,6 +13,7 @@ import { parseLoginParams } from '../lib/session';
  * @example <SessionNotice />
  */
 export function SessionNotice() {
+  const { t } = useT();
   const [expired, setExpired] = useState(false);
   useEffect(() => {
     setExpired(parseLoginParams(window.location.search).expired);
@@ -22,8 +24,8 @@ export function SessionNotice() {
       type="info"
       showIcon
       role="status"
-      message="Votre session a expiré."
-      description="Reconnectez-vous pour reprendre là où vous étiez."
+      message={t('Votre session a expiré.')}
+      description={t('Reconnectez-vous pour reprendre là où vous étiez.')}
       style={{ marginBottom: 16 }}
     />
   );

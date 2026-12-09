@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useT } from '../../i18n/LocaleProvider';
 import { AccessDenied } from '../AccessDenied';
 import { LoadFailure } from '../LoadFailure';
 import { TableSkeleton } from '../skeletons';
@@ -22,7 +23,7 @@ export function ListBody({
   accessDenied = false,
   onRetry,
   columns,
-  failureTitle = 'La liste n’a pas pu être chargée',
+  failureTitle,
   children,
 }: {
   loading: boolean;
@@ -32,13 +33,15 @@ export function ListBody({
   accessDenied?: boolean;
   onRetry: () => void | Promise<void>;
   columns: number;
+  /** Titre de l'échec ; absent : « La liste n’a pas pu être chargée ». Fourni, il est déjà traduit par l'appelant. */
   failureTitle?: string;
   children: ReactNode;
 }) {
+  const { t } = useT();
   const kind = resolveListBodyView({ loading, loaded, failed, accessDenied });
-  if (kind === 'loading') return <TableSkeleton columns={columns} label="Chargement de la liste…" />;
+  if (kind === 'loading') return <TableSkeleton columns={columns} label={t('Chargement de la liste…')} />;
   if (kind === 'access-denied') return <AccessDenied compact />;
-  if (kind === 'error') return <LoadFailure title={failureTitle} onRetry={onRetry} compact />;
+  if (kind === 'error') return <LoadFailure title={failureTitle ?? t('La liste n’a pas pu être chargée')} onRetry={onRetry} compact />;
   return (
     <>
       {kind === 'refresh-error' && (

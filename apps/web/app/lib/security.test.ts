@@ -11,6 +11,6 @@ test('pluralFr : 0 et 1 au singulier, pluriel dès 2', () => {
 });
 
 test('actorTotalLabel écrit les deux pluriels sans « (s) »', () => {
-  assert.equal(actorTotalLabel(1, 'Rôle', 1), '1 rôle — 1 droit');
-  assert.equal(actorTotalLabel(3, 'Utilisateur', 12), '3 utilisateurs — 12 droits');
+  assert.equal(actorTotalLabel(1, 'role', 1), '1 rôle — 1 droit');
+  assert.equal(actorTotalLabel(3, 'user', 12), '3 utilisateurs — 12 droits');
 });
