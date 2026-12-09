@@ -7,6 +7,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
 import { CardsSkeleton } from '../../components/skeletons';
 import { icons, iconDefaults } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../lib/workflows-api';
 import type { WfInboxEntry } from '../../lib/workflows-api';
 import { useWorkflowAccess } from '../_lib/useWorkflowAccess';
@@ -56,6 +57,7 @@ async function fetchPages(statuses: number[], atLeast: number): Promise<{ items:
  * Les droits sont jugés par le serveur (403/404/409/422 traduits en français, jamais de détail technique).
  */
 export default function BoitePage() {
+  const { t, tn, format } = useT();
   const { message } = App.useApp();
   const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
 
@@ -163,7 +165,7 @@ export default function BoitePage() {
         setRefreshFailed(null);
         lastRefresh.current = Date.now();
         if (opts.announce) {
-          setAnnounce('Boîte actualisée');
+          setAnnounce(t('Boîte actualisée'));
           if (announceTimer.current) clearTimeout(announceTimer.current);
           // Vidée ensuite : la prochaine actualisation sera de nouveau annoncée.
           announceTimer.current = setTimeout(() => setAnnounce(''), 4000);
@@ -178,7 +180,7 @@ export default function BoitePage() {
         }
       }
     },
-    [statuses],
+    [statuses, t],
   );
 
   const refreshRef = useRef(refresh);
@@ -231,7 +233,7 @@ export default function BoitePage() {
   };
 
   const visible = useMemo(() => sortEntries(filterEntries(items, filters, now), sort, now), [items, filters, sort, now]);
-  const summary = countSummary(visible, now);
+  const summary = countSummary(visible, now, t, tn);
   const canReset = !filtersAreDefault(filters) || sort !== DEFAULT_SORT || group !== DEFAULT_STATUS_GROUP;
 
   const resetFilters = () => {
@@ -264,7 +266,7 @@ export default function BoitePage() {
     closeDrawer: boolean,
   ): Promise<string | null> => {
     // Une action est déjà en cours : on NE renvoie PAS null (= succès, la saisie se fermerait) mais un message.
-    if (pendingRef.current) return 'Une action est déjà en cours : patientez quelques secondes puis réessayez.';
+    if (pendingRef.current) return t('Une action est déjà en cours : patientez quelques secondes puis réessayez.');
     pendingRef.current = true;
     setPending(kind);
     try {
@@ -275,7 +277,7 @@ export default function BoitePage() {
       return null;
     } catch (e) {
       if (e instanceof WorkflowApiError && e.status === 409) {
-        message.info('Actualisation…');
+        message.info(t('Actualisation…'));
         void refresh({ announce: false });
       }
       return workflowErrorMessage(e);
@@ -287,17 +289,17 @@ export default function BoitePage() {
 
   const itemId = selected?.item.wfInboxItemId ?? '';
   const actions: DrawerActions = {
-    onClaim: () => perform('claim', () => workflowsApi.claim(itemId), 'Tâche prise en charge.', false),
+    onClaim: () => perform('claim', () => workflowsApi.claim(itemId), t('Tâche prise en charge.'), false),
     onComplete: (result, rowVersion, accepted) =>
       perform(
         accepted ? 'accept' : 'complete',
         () => workflowsApi.complete(itemId, result, rowVersion),
-        accepted ? 'Proposition acceptée.' : 'Tâche terminée.',
+        accepted ? t('Proposition acceptée.') : t('Tâche terminée.'),
         true,
       ),
-    onReject: (comment) => perform('reject', () => workflowsApi.reject(itemId, comment), 'Tâche rejetée.', true),
+    onReject: (comment) => perform('reject', () => workflowsApi.reject(itemId, comment), t('Tâche rejetée.'), true),
     onDelegate: (to, comment) =>
-      perform('delegate', () => workflowsApi.delegate(itemId, to, comment), 'Tâche déléguée.', true),
+      perform('delegate', () => workflowsApi.delegate(itemId, to, comment), t('Tâche déléguée.'), true),
   };
 
   const hasItems = items.length > 0;
@@ -306,10 +308,10 @@ export default function BoitePage() {
   return (
     <div className="wfb-page">
       <PageHeader
-        title="Boîte de tâches"
+        title={t('Boîte de tâches')}
         actions={
           <Button icon={<icons.refresh {...iconDefaults} />} loading={refreshing} onClick={() => void refresh({ announce: true })}>
-            Actualiser
+            {t('Actualiser')}
           </Button>
         }
       />
@@ -327,8 +329,10 @@ export default function BoitePage() {
 
       {/* Régions vivantes : le compteur suit les filtres, la seconde annonce les actualisations. */}
       <p className="wfb-count" role="status" aria-live="polite">
-        {loading ? 'Chargement…' : error && !hasItems ? '' : summary.text}
-        {!loading && remaining > 0 && <span className="wf-muted">{` · ${items.length} chargés sur ${total}`}</span>}
+        {loading ? t('Chargement…') : error && !hasItems ? '' : summary.text}
+        {!loading && remaining > 0 && (
+          <span className="wf-muted">{` · ${t('{loaded} chargés sur {total}', { loaded: format.number(items.length), total: format.number(total) })}`}</span>
+        )}
       </p>
       <div className="wf-sr-only" role="status" aria-live="polite">
         {announce}
@@ -336,14 +340,14 @@ export default function BoitePage() {
       {accessError != null && (
         <LoadFailure
           variant="inline"
-          title="Vos droits d’accès n’ont pas pu être vérifiés."
+          title={t('Vos droits d’accès n’ont pas pu être vérifiés.')}
           onRetry={retryAccess}
         />
       )}
       {refreshFailed && (
         <LoadFailure
           variant="inline"
-          title={`Actualisation impossible. ${refreshFailed} La liste affichée peut ne plus être à jour.`}
+          title={t('Actualisation impossible. {error} La liste affichée peut ne plus être à jour.', { error: refreshFailed })}
           onRetry={() => refresh({ announce: false })}
         />
       )}
@@ -353,27 +357,27 @@ export default function BoitePage() {
           <CardsSkeleton count={4} />
         ) : error && !hasItems ? (
           <>
-            <LoadFailure title="La boîte n’a pas pu être chargée" onRetry={loadInitial} />
+            <LoadFailure title={t('La boîte n’a pas pu être chargée')} onRetry={loadInitial} />
             <p className="wf-muted wfb-error-detail">{error}</p>
           </>
         ) : !hasItems ? (
           <EmptyState
             icon="validated"
-            title={group === 'open' ? 'Rien à traiter' : 'Aucun élément dans cette catégorie'}
-            action={group !== 'open' ? <Button onClick={() => setGroup('open')}>Voir ce qui est à traiter</Button> : undefined}
+            title={group === 'open' ? t('Rien à traiter') : t('Aucun élément dans cette catégorie')}
+            action={group !== 'open' ? <Button onClick={() => setGroup('open')}>{t('Voir ce qui est à traiter')}</Button> : undefined}
           />
         ) : visible.length === 0 ? (
           <EmptyState
             icon="search"
-            title="Aucun résultat pour ces filtres"
+            title={t('Aucun résultat pour ces filtres')}
             action={
               <Button icon={<icons.reset {...iconDefaults} />} onClick={resetFilters}>
-                Réinitialiser les filtres
+                {t('Réinitialiser les filtres')}
               </Button>
             }
           />
         ) : (
-          <ul role="list" className="wfb-list" aria-label="Éléments de la boîte de tâches">
+          <ul role="list" className="wfb-list" aria-label={t('Éléments de la boîte de tâches')}>
             {visible.map((entry) => (
               <InboxCard
                 key={entry.item.wfInboxItemId}
@@ -394,9 +398,11 @@ export default function BoitePage() {
           <div className="wfb-more">
             {moreError && <Alert type="error" showIcon message={moreError} />}
             <Button loading={loadingMore} onClick={() => void loadMore()}>
-              Charger plus
+              {t('Charger plus')}
             </Button>
-            <span className="wf-muted">{`${remaining} élément${remaining > 1 ? 's' : ''} restant${remaining > 1 ? 's' : ''}`}</span>
+            <span className="wf-muted">
+              {tn(remaining, '{count} élément restant', '{count} éléments restants')}
+            </span>
           </div>
         )}
       </div>

@@ -1,12 +1,17 @@
-// Docu-Flow — formats d'affichage (dates en français, échéances, confiance, clé d'idempotence).
-// Fonctions pures, sans dépendance au navigateur hors `Intl`.
+// Docu-Flow — formats d'affichage (dates selon la langue, échéances, confiance, clé d'idempotence).
+// Fonctions pures, sans dépendance au navigateur hors `Intl`. Défaut : français.
+import { DEFAULT_LOCALE, type Locale } from '../../i18n/config';
+import { formatDateTime as formatDateTimeIntl, formatPercent } from '../../i18n/format';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
 
-/** Date et heure locales en français ; « — » si absente ou invalide. */
-export function formatDateTime(iso: string | null | undefined): string {
+const FR_T: TFunction = createTranslator(DEFAULT_LOCALE).t;
+
+/** Date et heure locales dans la langue donnée (français par défaut) ; « — » si absente ou invalide. */
+export function formatDateTime(iso: string | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+  const out = formatDateTimeIntl(locale, iso, { dateStyle: 'medium', timeStyle: 'short' });
+  return out === '' ? '—' : out;
 }
 
 export type DueState = 'none' | 'overdue' | 'soon' | 'ok';
@@ -22,29 +27,42 @@ export interface DueInfo {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-function span(ms: number): string {
+function span(ms: number, t: TFunction): string {
   const abs = Math.abs(ms);
-  if (abs < HOUR) return `${Math.max(1, Math.round(abs / 60_000))} min`;
-  if (abs < DAY) return `${Math.round(abs / HOUR)} h`;
-  return `${Math.round(abs / DAY)} j`;
+  if (abs < HOUR) return t('{n} min', { n: Math.max(1, Math.round(abs / 60_000)) });
+  if (abs < DAY) return t('{n} h', { n: Math.round(abs / HOUR) });
+  return t('{n} j', { n: Math.round(abs / DAY) });
 }
 
 /** État d'une échéance : en retard (dépassée), proche (moins de `soonHours`), correcte. */
-export function dueInfo(dueAt: string | null | undefined, now: Date = new Date(), soonHours = 24): DueInfo {
-  if (!dueAt) return { state: 'none', label: 'Sans échéance', msLeft: null };
+export function dueInfo(
+  dueAt: string | null | undefined,
+  now: Date = new Date(),
+  soonHours = 24,
+  t: TFunction = FR_T,
+): DueInfo {
+  if (!dueAt) return { state: 'none', label: t('Sans échéance'), msLeft: null };
   const due = new Date(dueAt).getTime();
-  if (Number.isNaN(due)) return { state: 'none', label: 'Sans échéance', msLeft: null };
+  if (Number.isNaN(due)) return { state: 'none', label: t('Sans échéance'), msLeft: null };
   const msLeft = due - now.getTime();
-  if (msLeft < 0) return { state: 'overdue', label: `En retard de ${span(msLeft)}`, msLeft };
-  return { state: msLeft <= soonHours * HOUR ? 'soon' : 'ok', label: `Dans ${span(msLeft)}`, msLeft };
+  if (msLeft < 0) return { state: 'overdue', label: t('En retard de {span}', { span: span(msLeft, t) }), msLeft };
+  return {
+    state: msLeft <= soonHours * HOUR ? 'soon' : 'ok',
+    label: t('Dans {span}', { span: span(msLeft, t) }),
+    msLeft,
+  };
 }
 
 /** Confiance décimale (« 0.8500 ») en pourcentage entier (« 85 % ») ; null si absente ou invalide. */
-export function formatConfidence(value: string | number | null | undefined): string | null {
+export function formatConfidence(
+  value: string | number | null | undefined,
+  locale: Locale = DEFAULT_LOCALE,
+): string | null {
   if (value === null || value === undefined || value === '') return null;
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n)) return null;
   const clamped = Math.min(1, Math.max(0, n));
+  if (locale !== DEFAULT_LOCALE) return formatPercent(locale, Math.round(clamped * 100) / 100);
   return `${Math.round(clamped * 100)} %`;
 }
 

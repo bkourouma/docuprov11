@@ -10,8 +10,14 @@ import {
   type WfGraph,
   type WfTemplateSummary,
 } from '@archivage/types';
+import { DEFAULT_LOCALE, type Locale } from '../../i18n/config';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction, TnFunction } from '../../i18n/types';
 import { WF_TEMPLATE_KEY_RE, WorkflowApiError, workflowErrorMessage } from '../../lib/workflows-api';
 import type { StorageLike } from './editor-state';
+
+const FR_T: TFunction = createTranslator(DEFAULT_LOCALE).t;
+const FR_TN: TnFunction = createTranslator(DEFAULT_LOCALE).tn;
 
 // ---------------------------------------------------------------------------
 // Constantes
@@ -20,6 +26,7 @@ import type { StorageLike } from './editor-state';
 export const AUTHORING_DESCRIPTION_MAX = WF_AUTHORING_DESCRIPTION_MAX; // 4000
 export const AUTHORING_DESCRIPTION_MIN = WF_AUTHORING_DESCRIPTION_MIN; // 10
 
+/** Exemple de description envoyé tel quel à l'IA (rédigée en français) : jamais traduit. */
 export const AUTHORING_EXAMPLE =
   'Quand une facture fournisseur arrive, extraire le montant, vérifier le bon de commande, router vers le DAF au-dessus de 5 M FCFA.';
 
@@ -56,16 +63,16 @@ export function counterLabel(text: string): string {
   return `${countChars(text)} / ${AUTHORING_DESCRIPTION_MAX}`;
 }
 
-/** Message d'erreur français, ou `null` si la description peut être envoyée (sans espaces de tête et de queue). */
-export function validateDescription(text: string): string | null {
+/** Message d'erreur (français par défaut), ou `null` si la description peut être envoyée (sans espaces de tête et de queue). */
+export function validateDescription(text: string, t: TFunction = FR_T): string | null {
   const trimmed = text.trim();
   const n = countChars(trimmed);
-  if (n === 0) return 'Décrivez le besoin en quelques phrases.';
+  if (n === 0) return t('Décrivez le besoin en quelques phrases.');
   if (n < AUTHORING_DESCRIPTION_MIN) {
-    return `La description est trop courte : ${AUTHORING_DESCRIPTION_MIN} caractères au moins (${n} saisis).`;
+    return t('La description est trop courte : {min} caractères au moins ({n} saisis).', { min: AUTHORING_DESCRIPTION_MIN, n });
   }
   if (n > AUTHORING_DESCRIPTION_MAX) {
-    return `La description est trop longue : ${AUTHORING_DESCRIPTION_MAX} caractères au plus (${n} saisis).`;
+    return t('La description est trop longue : {max} caractères au plus ({n} saisis).', { max: AUTHORING_DESCRIPTION_MAX, n });
   }
   return null;
 }
@@ -93,30 +100,30 @@ export const AUTHORING_AI_DISABLED_MESSAGE =
  * 429 : limite de débit (avec `Retry-After` si connu) ou budget ; 422 : brouillon inutilisable + problèmes ;
  * 403 : droit refusé ; le reste (session, 5xx, réseau) passe par `workflowErrorMessage`.
  */
-export function authoringErrorMessage(e: unknown): string {
+export function authoringErrorMessage(e: unknown, t: TFunction = FR_T): string {
   if (!(e instanceof WorkflowApiError)) return workflowErrorMessage(e);
   if (e.status === 409) {
     const fr = frenchApiMessage(e.message);
-    if (fr === null || /\bIA\b.*désactiv|désactiv.*\bIA\b/i.test(fr)) return AUTHORING_AI_DISABLED_MESSAGE;
+    if (fr === null || /\bIA\b.*désactiv|désactiv.*\bIA\b/i.test(fr)) return t(AUTHORING_AI_DISABLED_MESSAGE);
     return fr;
   }
   if (e.status === 429) {
     if (typeof e.retryAfterSeconds === 'number' && e.retryAfterSeconds >= 1) {
-      return `Trop de demandes de génération. Réessayez dans ${Math.ceil(e.retryAfterSeconds)} s.`;
+      return t('Trop de demandes de génération. Réessayez dans {s} s.', { s: Math.ceil(e.retryAfterSeconds) });
     }
-    return frenchApiMessage(e.message) ?? 'Trop de demandes de génération. Réessayez dans quelques instants.';
+    return frenchApiMessage(e.message) ?? t('Trop de demandes de génération. Réessayez dans quelques instants.');
   }
   if (e.status === 422 && (e.code === 'AUTHORING_INVALID' || (e.issues?.length ?? 0) > 0)) {
-    const base = 'Le brouillon généré n’est pas utilisable : reformulez le besoin avec plus de détails.';
+    const base = t('Le brouillon généré n’est pas utilisable : reformulez le besoin avec plus de détails.');
     const lines = (e.issues ?? [])
       .map((i) => (typeof i.message === 'string' ? i.message.trim() : ''))
       .filter((m) => m !== '')
       .slice(0, 5)
       .map((m) => (m.length > 200 ? `${m.slice(0, 199)}…` : m));
-    return lines.length > 0 ? `${base} Problèmes relevés : ${lines.join(' ; ')}` : base;
+    return lines.length > 0 ? t('{base} Problèmes relevés : {lines}', { base, lines: lines.join(t(' ; ')) }) : base;
   }
   if (e.status === 403) {
-    return 'Votre rôle ne permet pas de créer un workflow à partir d’une description (droit de conception requis).';
+    return t('Votre rôle ne permet pas de créer un workflow à partir d’une description (droit de conception requis).');
   }
   return workflowErrorMessage(e);
 }
@@ -159,21 +166,23 @@ export const BANNER_LIMITS = {
 
 const clip = (s: string, max: number): string => (countChars(s) > max ? `${Array.from(s).slice(0, max - 1).join('')}…` : s);
 
-export function todoText(item: Pick<WfAuthoringToDoItem, 'stepName' | 'hint' | 'what'>): string {
-  const hint = item.hint ? ` (« ${item.hint} » lu dans la description)` : '';
-  return `Étape « ${item.stepName} » : renseigner le responsable${hint}.`;
+export function todoText(item: Pick<WfAuthoringToDoItem, 'stepName' | 'hint' | 'what'>, t: TFunction = FR_T): string {
+  return item.hint
+    ? t('Étape « {name} » : renseigner le responsable (« {hint} » lu dans la description).', { name: item.stepName, hint: item.hint })
+    : t('Étape « {name} » : renseigner le responsable.', { name: item.stepName });
 }
 
 /** Regroupe les problèmes et les éléments à compléter d'une réponse en lignes lisibles (texte brut). */
 export function describeProblems(
   r: Pick<WfAuthoringGenerateResponse, 'issues' | 'toComplete'> | { issues?: BannerIssue[]; toComplete?: WfAuthoringToDoItem[] },
+  t: TFunction = FR_T,
 ): ProblemLine[] {
   const lines: ProblemLine[] = [];
   for (const i of r.issues ?? []) {
     lines.push({ kind: 'issue', text: i.message, ...(i.stepKey ? { stepKey: i.stepKey } : {}) });
   }
-  for (const t of r.toComplete ?? []) {
-    lines.push({ kind: 'todo', text: todoText(t), stepKey: t.stepKey });
+  for (const item of r.toComplete ?? []) {
+    lines.push({ kind: 'todo', text: todoText(item, t), stepKey: item.stepKey });
   }
   return lines;
 }
@@ -333,8 +342,8 @@ export interface BannerModel {
   countLabel: string;
 }
 
-export function triggerSuggestionText(label: string): string {
-  return `Déclencheur suggéré : ${label} — à créer dans le panneau Déclencheurs ; rien n’a été créé.`;
+export function triggerSuggestionText(label: string, t: TFunction = FR_T): string {
+  return t('Déclencheur suggéré : {label} — à créer dans le panneau Déclencheurs ; rien n’a été créé.', { label });
 }
 
 /**
@@ -342,26 +351,31 @@ export function triggerSuggestionText(label: string): string {
  * Les éléments à compléter sont ceux de l'état ET des marqueurs du graphe, sans doublon, tant que l'étape n'a
  * pas de responsable.
  */
-export function buildBannerModel(input: { state: BannerState | null; graph: WfGraph | null | undefined }): BannerModel | null {
+export function buildBannerModel(
+  input: { state: BannerState | null; graph: WfGraph | null | undefined },
+  t: TFunction = FR_T,
+  tn: TnFunction = FR_TN,
+): BannerModel | null {
   const markers = markersToComplete(input.graph);
   if (!input.state && markers.length === 0) return null;
   const state = input.state;
   const merged: WfAuthoringToDoItem[] = [...(state?.toComplete ?? [])];
-  for (const m of markers) if (!merged.some((t) => t.stepKey === m.stepKey)) merged.push(m);
+  for (const m of markers) if (!merged.some((x) => x.stepKey === m.stepKey)) merged.push(m);
   const remaining = remainingToComplete(merged, input.graph);
-  const lines = describeProblems({ issues: state?.issues ?? [], toComplete: remaining });
+  const lines = describeProblems({ issues: state?.issues ?? [], toComplete: remaining }, t);
   const problems = lines.filter((l) => l.kind === 'issue');
   const toComplete = lines.filter((l) => l.kind === 'todo');
   const assumptions = state?.assumptions ?? [];
   const count = assumptions.length + problems.length + toComplete.length;
   return {
-    title: AUTHORING_BANNER_TITLE,
+    title: t(AUTHORING_BANNER_TITLE),
     assumptions,
     problems,
     toComplete,
-    triggerText: state?.trigger ? triggerSuggestionText(state.trigger.label) : null,
+    triggerText: state?.trigger ? triggerSuggestionText(state.trigger.label, t) : null,
     count,
-    countLabel: count === 0 ? 'Rien d’autre à relire signalé' : count === 1 ? '1 point à relire' : `${count} points à relire`,
+    countLabel:
+      count === 0 ? t('Rien d’autre à relire signalé') : tn(count, '{count} point à relire', '{count} points à relire'),
   };
 }
 
@@ -398,10 +412,14 @@ export function usableTemplates(list: unknown): WfTemplateSummary[] {
 }
 
 /** Filtre de recherche (nom, description, étiquettes), insensible à la casse. */
-export function filterTemplates(list: readonly WfTemplateSummary[], query: string): WfTemplateSummary[] {
-  const q = query.trim().toLocaleLowerCase('fr');
+export function filterTemplates(
+  list: readonly WfTemplateSummary[],
+  query: string,
+  locale: Locale = DEFAULT_LOCALE,
+): WfTemplateSummary[] {
+  const q = query.trim().toLocaleLowerCase(locale);
   if (q === '') return [...list];
-  return list.filter((t) => `${t.name} ${t.description} ${t.tags.join(' ')}`.toLocaleLowerCase('fr').includes(q));
+  return list.filter((tpl) => `${tpl.name} ${tpl.description} ${tpl.tags.join(' ')}`.toLocaleLowerCase(locale).includes(q));
 }
 
 // ---------------------------------------------------------------------------
@@ -416,7 +434,7 @@ export interface ExplanationView {
 }
 
 /** Réponse d'explication normalisée (champs inconnus ignorés, textes bornés) : `null` si inutilisable. */
-export function normalizeExplanation(raw: unknown): ExplanationView | null {
+export function normalizeExplanation(raw: unknown, t: TFunction = FR_T): ExplanationView | null {
   if (!isObj(raw) || typeof raw.summary !== 'string') return null;
   const steps: ExplanationView['steps'] = [];
   for (const s of Array.isArray(raw.steps) ? raw.steps : []) {
@@ -429,10 +447,19 @@ export function normalizeExplanation(raw: unknown): ExplanationView | null {
     });
   }
   const todo: string[] = [];
-  for (const t of Array.isArray(raw.toComplete) ? raw.toComplete : []) {
+  for (const item of Array.isArray(raw.toComplete) ? raw.toComplete : []) {
     if (todo.length >= BANNER_LIMITS.problems) break;
-    if (isObj(t) && typeof t.stepName === 'string') {
-      todo.push(todoText({ stepName: clip(t.stepName, BANNER_LIMITS.nameChars), hint: typeof t.hint === 'string' ? clip(t.hint, BANNER_LIMITS.nameChars) : null, what: 'assignee' }));
+    if (isObj(item) && typeof item.stepName === 'string') {
+      todo.push(
+        todoText(
+          {
+            stepName: clip(item.stepName, BANNER_LIMITS.nameChars),
+            hint: typeof item.hint === 'string' ? clip(item.hint, BANNER_LIMITS.nameChars) : null,
+            what: 'assignee',
+          },
+          t,
+        ),
+      );
     }
   }
   return {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { App, Button, Input, Modal } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useRouter } from 'next/navigation';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { workflowsApi } from '../../../../lib/workflows-api';
 import {
   AUTHORING_DESCRIPTION_MAX,
@@ -31,6 +32,7 @@ export function safeSessionStorage(): BannerStorageLike | null {
 /** Dialogue « Décrire le besoin » : la description devient un BROUILLON de workflow, jamais publié. */
 export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
+  const { t } = useT();
   const { message } = App.useApp();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,7 +54,7 @@ export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: (
 
   const submit = async () => {
     if (busyRef.current || done) return;
-    const problem = validateDescription(text);
+    const problem = validateDescription(text, t);
     if (problem) {
       setError(problem);
       areaRef.current?.focus();
@@ -68,16 +70,16 @@ export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: (
       if (ctrl.signal.aborted) return;
       const path = authoringEditorPath(res?.definitionId);
       if (!path) {
-        setError('La réponse du serveur est incomplète : le brouillon n’a pas pu être ouvert. Consultez la liste des workflows.');
+        setError(t('La réponse du serveur est incomplète : le brouillon n’a pas pu être ouvert. Consultez la liste des workflows.'));
         return;
       }
       // Le bandeau de relecture est retrouvé par l'éditeur : l'état voyage par sessionStorage (borné, facultatif).
       saveBannerState(safeSessionStorage(), res.definitionId, buildBannerState(res));
       setDone(true);
-      message.success('Brouillon créé : relisez-le avant toute publication.');
+      message.success(t('Brouillon créé : relisez-le avant toute publication.'));
       router.push(path);
     } catch (e) {
-      if (!ctrl.signal.aborted) setError(authoringErrorMessage(e));
+      if (!ctrl.signal.aborted) setError(authoringErrorMessage(e, t));
     } finally {
       busyRef.current = false;
       abortRef.current = null;
@@ -92,7 +94,7 @@ export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: (
     <Modal
       open={open}
       className="wfa-modal"
-      title="Décrire le besoin"
+      title={t('Décrire le besoin')}
       onCancel={close}
       maskClosable={false}
       destroyOnHidden
@@ -101,10 +103,10 @@ export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: (
       }}
       footer={[
         <Button key="cancel" onClick={close}>
-          {busy ? 'Annuler la génération' : 'Fermer'}
+          {busy ? t('Annuler la génération') : t('Fermer')}
         </Button>,
         <Button key="ok" type="primary" loading={busy} disabled={busy || done} onClick={() => void submit()}>
-          {busy ? 'Génération en cours…' : 'Générer le brouillon'}
+          {busy ? t('Génération en cours…') : t('Générer le brouillon')}
         </Button>,
       ]}
     >
@@ -117,11 +119,12 @@ export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: (
         }}
       >
         <label htmlFor="wfa-description" className="wfa-label">
-          Décrivez en français le workflow souhaité
+          {t('Décrivez en français le workflow souhaité')}
         </label>
         <p id="wfa-hint" className="wfa-hint">
-          Dites quand il démarre, ce qui doit être vérifié ou extrait, et qui valide selon quels seuils. Vous pourrez tout
-          corriger dans l’éditeur graphique.
+          {t(
+            'Dites quand il démarre, ce qui doit être vérifié ou extrait, et qui valide selon quels seuils. Vous pourrez tout corriger dans l’éditeur graphique.',
+          )}
         </p>
         <Input.TextArea
           id="wfa-description"
@@ -140,24 +143,24 @@ export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: (
         <div className="wfa-row">
           <span id="wfa-counter" className={`wfa-counter${over ? ' wfa-counter--over' : ''}`} aria-live="polite">
             {counterLabel(text)}
-            {over ? ' — limite dépassée' : ''}
+            {over ? ` ${t('— limite dépassée')}` : ''}
           </span>
           <Button size="small" disabled={busy || done} onClick={() => { setText(AUTHORING_EXAMPLE); setError(null); areaRef.current?.focus(); }}>
-            Utiliser l’exemple
+            {t('Utiliser l’exemple')}
           </Button>
         </div>
         <p className="wfa-example">
-          <span className="wfa-example-label">Exemple : </span>
-          {AUTHORING_EXAMPLE}
+          <span className="wfa-example-label">{t('Exemple : ')}</span>
+          <span dir="auto">{AUTHORING_EXAMPLE}</span>
         </p>
         <p id="wfa-warning" className="wfa-notice">
-          <strong>{AUTHORING_WARNING}</strong>
+          <strong>{t(AUTHORING_WARNING)}</strong>
         </p>
         <div id="wfa-error" role="alert" className="wfa-alert-zone">
           {error && <p className="wfa-error">{error}</p>}
         </div>
         <div role="status" className="wfa-status">
-          {busy ? 'Génération en cours…' : done ? 'Brouillon créé. Ouverture de l’éditeur…' : ''}
+          {busy ? t('Génération en cours…') : done ? t('Brouillon créé. Ouverture de l’éditeur…') : ''}
         </div>
       </form>
     </Modal>
@@ -166,12 +169,13 @@ export function DescribeNeedModal({ open, onClose }: { open: boolean; onClose: (
 
 /** Bouton « Décrire le besoin » (en-tête de la liste) et son dialogue ; le focus revient au bouton à la fermeture. */
 export function DescribeNeedButton() {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   return (
     <>
       <Button ref={btnRef} onClick={() => setOpen(true)}>
-        Décrire le besoin
+        {t('Décrire le besoin')}
       </Button>
       <DescribeNeedModal
         open={open}

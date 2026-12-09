@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { InputNumber, Select } from 'antd';
 import type { WfStep } from '@archivage/types';
+import type { TFunction } from '../../../../i18n/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { directoryApi } from '../../../../lib/workflows-api';
 import { PanelField } from './PanelField';
 
@@ -19,9 +21,10 @@ export interface AssigneeFieldsProps {
   allowNone?: boolean;
 }
 
+/** Libellés des types d'affectation (français) ; traduits à l'affichage par `t()`. */
 const KIND_LABELS: Record<AssigneeKind, string> = {
   initiator: 'Le lanceur',
-  subject_owner: "Le propriétaire de l’objet lié",
+  subject_owner: 'Le propriétaire de l’objet lié',
   user: 'Un utilisateur',
   group: 'Un groupe',
   role: 'Un rôle',
@@ -39,6 +42,7 @@ type DirectoryState = DirectoryOption[] | null | undefined;
 const needsId = (kind: AssigneeKind | undefined) => kind === 'user' || kind === 'group' || kind === 'role';
 
 export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, allowNone = true }: AssigneeFieldsProps) {
+  const { t } = useT();
   const kind = value?.kind;
   const [groups, setGroups] = useState<DirectoryState>(undefined);
   const [roles, setRoles] = useState<DirectoryState>(undefined);
@@ -72,8 +76,8 @@ export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, a
 
   const directory: DirectoryState = kind === 'group' ? groups : kind === 'role' ? roles : undefined;
   const typeOptions = [
-    ...(allowNone ? [{ value: NONE, label: 'Aucune affectation prévue' }] : []),
-    ...kinds.map((k) => ({ value: k, label: KIND_LABELS[k] })),
+    ...(allowNone ? [{ value: NONE, label: t('Aucune affectation prévue') }] : []),
+    ...kinds.map((k) => ({ value: k, label: t(KIND_LABELS[k]) })),
   ];
 
   const missingId = needsId(kind) && value?.id === undefined;
@@ -81,12 +85,12 @@ export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, a
   return (
     <div className="wfp-group" aria-disabled={readOnly || undefined}>
       <PanelField
-        label="Affectation"
+        label={t('Affectation')}
         hint={
           kind === undefined
-            ? "Sans affectation, la tâche ira à la personne qui a lancé le workflow."
+            ? t('Sans affectation, la tâche ira à la personne qui a lancé le workflow.')
             : kind === 'subject_owner'
-              ? "À défaut de propriétaire connu, la tâche ira au lanceur."
+              ? t('À défaut de propriétaire connu, la tâche ira au lanceur.')
               : undefined
         }
       >
@@ -109,13 +113,13 @@ export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, a
 
       {needsId(kind) ? (
         <PanelField
-          label={kind === 'group' ? 'Groupe' : kind === 'role' ? 'Rôle' : "Numéro d’utilisateur"}
+          label={kind === 'group' ? t('Groupe') : kind === 'role' ? t('Rôle') : t('Numéro d’utilisateur')}
           hint={
             kind === 'user' || directory === null
-              ? "Numéro d’utilisateur (user_group_id) fourni par l’administration."
+              ? t('Numéro d’utilisateur (user_group_id) fourni par l’administration.')
               : undefined
           }
-          error={missingId ? 'Renseignez la cible pour que l’affectation soit enregistrée.' : null}
+          error={missingId ? t('Renseignez la cible pour que l’affectation soit enregistrée.') : null}
         >
           {({ controlId, describedBy }) =>
             kind !== 'user' && Array.isArray(directory) ? (
@@ -125,10 +129,10 @@ export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, a
                 style={{ width: '100%' }}
                 showSearch
                 optionFilterProp="label"
-                placeholder="Choisir dans la liste"
+                placeholder={t('Choisir dans la liste')}
                 value={value?.id}
                 disabled={readOnly}
-                options={withUnknown(directory, value?.id)}
+                options={withUnknown(directory, value?.id, t)}
                 onChange={(id: number) => onChange({ kind: kind as AssigneeKind, id })}
               />
             ) : (
@@ -140,7 +144,7 @@ export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, a
                 precision={0}
                 value={value?.id ?? null}
                 disabled={readOnly || (kind !== 'user' && directory === undefined)}
-                placeholder={kind !== 'user' && directory === undefined ? 'Chargement…' : 'Numéro'}
+                placeholder={kind !== 'user' && directory === undefined ? t('Chargement…') : t('Numéro')}
                 onChange={(v) => {
                   if (!kind) return;
                   if (typeof v === 'number' && Number.isInteger(v) && v >= 1) onChange({ kind, id: v });
@@ -156,8 +160,8 @@ export function AssigneeFields({ value, readOnly, onChange, kinds = ALL_KINDS, a
 }
 
 /** Garde visible un identifiant absent de l'annuaire (groupe désactivé, par exemple). */
-function withUnknown(list: DirectoryOption[], id: number | undefined) {
+function withUnknown(list: DirectoryOption[], id: number | undefined, t: TFunction) {
   const options = list.map((o) => ({ value: o.id, label: o.name }));
-  if (id !== undefined && !list.some((o) => o.id === id)) options.unshift({ value: id, label: `Numéro ${id} (introuvable)` });
+  if (id !== undefined && !list.some((o) => o.id === id)) options.unshift({ value: id, label: t('Numéro {id} (introuvable)', { id }) });
   return options;
 }

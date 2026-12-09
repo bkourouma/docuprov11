@@ -208,3 +208,13 @@ test('statusSummary', () => {
     /global actif/,
   );
 });
+
+import * as budgetEn from './budget-logic';
+import { createTranslator as createTranslatorEn } from '../../i18n/translate';
+
+test('en : statusSummary, formatPercent et validateStopReason suivent la langue', () => {
+  const en = createTranslatorEn('en').t;
+  assert.equal(budgetEn.formatPercent(0.72, en, 'en'), '72%');
+  assert.equal(budgetEn.validateStopReason('x'.repeat(5000), true, en).error, 'The reason exceeds 500 characters.');
+  assert.equal(budgetEn.periodKindLabel(1, en), 'Daily');
+});

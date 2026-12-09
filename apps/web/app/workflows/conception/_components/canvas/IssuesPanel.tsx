@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Button, Collapse } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import type { WfGraph } from '@archivage/types';
 import type { WfDefinitionIssue } from '../../../../lib/workflows-api';
 import { explainIssue, groupIssuesByStep, summarizeIssues } from '../../../_lib/graph-issues';
@@ -34,15 +35,16 @@ function IssueItem({
   canAdminister: boolean;
   onFocusStep(key: string): void;
 }) {
-  const e = explainIssue(issue, graph ?? undefined, definitionId === undefined ? undefined : { definitionId });
+  const { t } = useT();
+  const e = explainIssue(issue, graph ?? undefined, { ...(definitionId === undefined ? {} : { definitionId }), t });
   const stepName = e.stepKey !== undefined ? graph?.steps.find((s) => s.key === e.stepKey)?.name : undefined;
-  const action = issueActionView(e.code, e.action, canAdminister);
+  const action = issueActionView(e.code, e.action, canAdminister, t);
   return (
     <li className="wfc-issue">
       <h4 className="wfc-issue-title">{e.title}</h4>
       <p className="wfc-issue-text">{e.explain}</p>
       <p className="wfc-issue-text">
-        <strong>Comment corriger : </strong>
+        <strong>{t('Comment corriger : ')}</strong>
         {e.fix}
       </p>
       {action?.kind === 'link' && (
@@ -58,14 +60,14 @@ function IssueItem({
           size="small"
           className="wfc-touch"
           onClick={() => onFocusStep(e.stepKey as string)}
-          aria-label={`Aller à l’étape « ${stepName ?? e.stepKey} »`}
+          aria-label={t('Aller à l’étape « {name} »', { name: stepName ?? e.stepKey })}
         >
-          Aller à l’étape{stepName ? ` « ${stepName} »` : ''}
+          {stepName ? t('Aller à l’étape « {name} »', { name: stepName }) : t('Aller à l’étape')}
         </Button>
       )}
       {e.detail !== undefined && (
         <details className="wfc-issue-detail">
-          <summary>Détail technique</summary>
+          <summary>{t('Détail technique')}</summary>
           {/* Texte brut : le message vient du serveur ou du validateur, jamais interprété comme du HTML. */}
           <p>{e.detail}</p>
         </details>
@@ -82,7 +84,8 @@ export function IssuesPanel({
   serverChecked,
   onFocusStep,
 }: IssuesPanelProps) {
-  const summary = summarizeIssues(issues);
+  const { t, tn } = useT();
+  const summary = summarizeIssues(issues, t, tn);
   const empty = issues.length === 0;
   const { global, byStep } = groupIssuesByStep(issues);
 
@@ -94,19 +97,20 @@ export function IssuesPanel({
 
   const status = empty ? (
     <p className="wfc-issues-status wfc-issues-status--ok">
-      <span aria-hidden="true">✓ </span>Aucun problème détecté
+      <span aria-hidden="true">✓ </span>
+      {t('Aucun problème détecté')}
     </p>
   ) : null;
 
   const note = serverChecked
-    ? 'Vérifié par le serveur.'
-    : 'Vérification locale en direct — le serveur contrôle aussi, à la publication, la présence de l’exécuteur d’agent.';
+    ? t('Vérifié par le serveur.')
+    : t('Vérification locale en direct — le serveur contrôle aussi, à la publication, la présence de l’exécuteur d’agent.');
 
   const body: ReactNode = (
     <div className="wfc-issues-body">
       {global.length > 0 && (
-        <section aria-label="Problèmes généraux">
-          <h3 className="wfc-issues-group">Problèmes généraux</h3>
+        <section aria-label={t('Problèmes généraux')}>
+          <h3 className="wfc-issues-group">{t('Problèmes généraux')}</h3>
           <ul className="wfc-issues-list">
             {global.map((issue, i) => (
               <IssueItem
@@ -124,8 +128,8 @@ export function IssuesPanel({
       {orderedKeys.map((key) => {
         const name = graph?.steps.find((s) => s.key === key)?.name ?? key;
         return (
-          <section key={key} aria-label={`Problèmes de l’étape ${name}`}>
-            <h3 className="wfc-issues-group">Étape « {name} »</h3>
+          <section key={key} aria-label={t('Problèmes de l’étape {name}', { name })}>
+            <h3 className="wfc-issues-group">{t('Étape « {name} »', { name })}</h3>
             <ul className="wfc-issues-list">
               {(byStep[key] ?? []).map((issue, i) => (
                 <IssueItem
@@ -145,7 +149,7 @@ export function IssuesPanel({
   );
 
   return (
-    <section className="wfc-issues" aria-label="Problèmes du workflow">
+    <section className="wfc-issues" aria-label={t('Problèmes du workflow')}>
       {/* Résumé annoncé à chaque changement ; le contenu détaillé reste hors de la région pour ne pas tout relire. */}
       <p className={`wfc-issues-summary${empty ? '' : ' wfc-issues-summary--error'}`} role="status" aria-live="polite">
         {summary}
@@ -156,7 +160,7 @@ export function IssuesPanel({
         <Collapse
           ghost
           defaultActiveKey={['issues']}
-          items={[{ key: 'issues', label: 'Détail des problèmes', children: body }]}
+          items={[{ key: 'issues', label: t('Détail des problèmes'), children: body }]}
         />
       )}
     </section>

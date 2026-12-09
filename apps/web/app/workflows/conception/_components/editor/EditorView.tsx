@@ -13,6 +13,8 @@ import {
   type WfStep,
   type WfTaskTypeKey,
 } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
+import type { Formatters } from '../../../../i18n/format';
 import { PageHeader } from '../../../../components/PageHeader';
 import { EmptyState } from '../../../../components/EmptyState';
 import { CardsSkeleton } from '../../../../components/skeletons';
@@ -98,12 +100,17 @@ import './editeur.css';
 // Le canevas (React Flow) mesure le DOM : on ne le rend pas côté serveur.
 const FlowCanvas = dynamic(() => import('../canvas/FlowCanvas').then((m) => m.FlowCanvas), {
   ssr: false,
-  loading: () => (
-    <div className="wfe-canvas-loading" role="status">
-      Chargement du canevas…
-    </div>
-  ),
+  loading: () => <CanvasLoading />,
 });
+
+function CanvasLoading() {
+  const { t } = useT();
+  return (
+    <div className="wfe-canvas-loading" role="status">
+      {t('Chargement du canevas…')}
+    </div>
+  );
+}
 
 type LoadState =
   | { kind: 'loading' }
@@ -134,8 +141,8 @@ function setUrlVersion(versionNumber: number): void {
   }
 }
 
-function hhmm(): string {
-  return new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+function hhmm(format: Formatters): string {
+  return format.time(new Date(), { hour: '2-digit', minute: '2-digit' });
 }
 
 /** Éditeur d'un workflow : chargement, état, enregistrement, vérification, publication, versions, archivage. */
@@ -143,6 +150,7 @@ export function EditorView() {
   const params = useParams<{ definitionId?: string }>();
   const definitionId = parseDefinitionId(params?.definitionId);
   const router = useRouter();
+  const { t, tn, format, dir, locale } = useT();
   const { message, modal } = App.useApp();
   const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const bp = Grid.useBreakpoint();
@@ -212,7 +220,7 @@ export function EditorView() {
         positions: loadLayout(safeStorage(), def.wfDefinitionId),
         view: initialView,
       });
-      const next = setLiveIssues(base, validateLive(ver.graph, { isLowRisk: def.isLowRisk }).issues);
+      const next = setLiveIssues(base, validateLive(ver.graph, { isLowRisk: def.isLowRisk, t }).issues);
       definitionRef.current = def;
       versionRef.current = ver;
       versionsRef.current = list;
@@ -224,7 +232,7 @@ export function EditorView() {
       setLiveFor(next.graph);
       setSaveStatus({ kind: 'idle', text: '' });
     },
-    [],
+    [t],
   );
 
   const loadAll = useCallback(
@@ -236,7 +244,7 @@ export function EditorView() {
         const detail = await workflowsApi.getDefinition(definitionId);
         const number = pickVersionToOpen(detail.versions, requested);
         if (number === null) {
-          throw new WorkflowApiError(404, 'Ce workflow ne contient aucune version.');
+          throw new WorkflowApiError(404, t('Ce workflow ne contient aucune version.'));
         }
         const [ver, toolList] = await Promise.all([
           workflowsApi.getVersion(definitionId, number),
@@ -259,7 +267,7 @@ export function EditorView() {
         else setLoad({ kind: 'error', message: workflowErrorMessage(e) });
       }
     },
-    [adopt, definitionId],
+    [adopt, definitionId, t],
   );
 
   // Chargement initial : `?version=n` est lu dans l'URL au moment du chargement uniquement.
@@ -287,9 +295,9 @@ export function EditorView() {
       setDefinition(detail.definition);
       setVersions(detail.versions);
     } catch (e) {
-      message.warning(`La liste des versions n’a pas pu être actualisée. ${workflowErrorMessage(e)}`);
+      message.warning(t('La liste des versions n’a pas pu être actualisée. {error}', { error: workflowErrorMessage(e) }));
     }
-  }, [definitionId, message]);
+  }, [definitionId, message, t]);
 
   // ----- Dérivés -----
   const readOnly = version && definition ? isReadOnly(version.status, definition.status) : true;
@@ -356,12 +364,12 @@ export function EditorView() {
   useEffect(() => {
     if (!graph) return;
     const timer = window.setTimeout(() => {
-      const result = validateLive(graph, { isLowRisk });
+      const result = validateLive(graph, { isLowRisk, t });
       update((s) => (s.graph === graph ? setLiveIssues(s, result.issues) : s));
       setLiveFor(graph);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [graph, isLowRisk, update]);
+  }, [graph, isLowRisk, update, t]);
 
   // Positions : conservées localement (le serveur ne stocke aucune position).
   const positions = editor?.positions;
@@ -381,16 +389,16 @@ export function EditorView() {
     () =>
       new Promise<boolean>((resolve) => {
         modal.confirm({
-          title: 'Quitter sans enregistrer ?',
-          content: 'Vos modifications non enregistrées seront perdues.',
-          okText: 'Quitter sans enregistrer',
-          cancelText: 'Rester',
+          title: t('Quitter sans enregistrer ?'),
+          content: t('Vos modifications non enregistrées seront perdues.'),
+          okText: t('Quitter sans enregistrer'),
+          cancelText: t('Rester'),
           okButtonProps: { danger: true },
           onOk: () => resolve(true),
           onCancel: () => resolve(false),
         });
       }),
-    [modal],
+    [modal, t],
   );
   useLeaveGuard(dirty, confirmDiscard, (href) => router.push(href));
 
@@ -401,13 +409,13 @@ export function EditorView() {
           title,
           content,
           okText,
-          cancelText: 'Annuler',
+          cancelText: t('Annuler'),
           okButtonProps: { danger },
           onOk: () => resolve(true),
           onCancel: () => resolve(false),
         });
       }),
-    [modal],
+    [modal, t],
   );
 
   // ----- Modifications du graphe (toujours par les opérations pures de graph-model) -----
@@ -441,18 +449,18 @@ export function EditorView() {
     (type: WfTaskTypeKey, afterKey?: string) => {
       const current = editorRef.current;
       if (!current || readOnlyRef.current) return;
-      const result = addStep(current.graph, type, afterKey !== undefined ? { afterKey } : {});
+      const result = addStep(current.graph, type, afterKey !== undefined ? { afterKey, t } : { t });
       update((s) => select(applyGraph(s, result.graph), { kind: 'step', key: result.key }));
       if (!isDesktop) setPanelOpen(true);
     },
-    [isDesktop, update],
+    [isDesktop, update, t],
   );
 
   const handleDropStep = useCallback(
     (type: WfTaskTypeKey, position: Position) => {
       const current = editorRef.current;
       if (!current || readOnlyRef.current) return;
-      const result = addStep(current.graph, type);
+      const result = addStep(current.graph, type, { t });
       update((s) =>
         select(
           applyGraph(s, result.graph, { positions: { ...s.positions, [result.key]: position } }),
@@ -460,7 +468,7 @@ export function EditorView() {
         ),
       );
     },
-    [update],
+    [update, t],
   );
 
   const handleDeleteSteps = useCallback(
@@ -470,16 +478,18 @@ export function EditorView() {
       let next = current.graph;
       for (const key of keys) next = removeStep(next, key);
       if (next === current.graph) {
-        message.warning('La dernière étape ne peut pas être supprimée : un workflow en a toujours au moins une.');
+        message.warning(t('La dernière étape ne peut pas être supprimée : un workflow en a toujours au moins une.'));
         return;
       }
       if (keys.includes(current.graph.start) && next.start !== current.graph.start) {
         const first = next.steps.find((s) => s.key === next.start);
-        message.info(`L’étape de départ a été supprimée : « ${first?.name ?? next.start} » devient l’étape de départ.`);
+        message.info(
+          t('L’étape de départ a été supprimée : « {name} » devient l’étape de départ.', { name: first?.name ?? next.start }),
+        );
       }
       update((s) => applyGraph(s, next));
     },
-    [message, update],
+    [message, update, t],
   );
 
   const handleDeleteEdges = useCallback(
@@ -503,17 +513,17 @@ export function EditorView() {
   const handleRenameKey = useCallback(
     (oldKey: string, newKey: string): string | undefined =>
       // Le message d'erreur est affiché par le panneau, sous le champ : pas de notification en plus.
-      mutate((g) => renameStepKey(g, oldKey, newKey), {
+      mutate((g) => renameStepKey(g, oldKey, newKey, t), {
         toast: false,
         apply: { renamedKey: { from: oldKey, to: newKey } },
       }),
-    [mutate],
+    [mutate, t],
   );
 
   const handleAutoLayout = useCallback(() => {
     update((s) => setPositions(s, layoutGraph(s.graph)));
-    message.success('Étapes réorganisées automatiquement.');
-  }, [message, update]);
+    message.success(t('Étapes réorganisées automatiquement.'));
+  }, [message, update, t]);
 
   // ----- Enregistrement -----
   const save = useCallback(async (): Promise<boolean> => {
@@ -523,17 +533,17 @@ export function EditorView() {
     if (!s || !def || !ver || readOnlyRef.current) return false;
     const name = s.name.trim();
     if (name.length < 1 || name.length > NAME_MAX) {
-      message.warning(`Le nom du workflow est obligatoire (1 à ${NAME_MAX} caractères).`);
+      message.warning(t('Le nom du workflow est obligatoire (1 à {max} caractères).', { max: NAME_MAX }));
       return false;
     }
     if (s.description.length > DESCRIPTION_MAX) {
-      message.warning(`La description ne peut pas dépasser ${DESCRIPTION_MAX} caractères.`);
+      message.warning(t('La description ne peut pas dépasser {max} caractères.', { max: DESCRIPTION_MAX }));
       return false;
     }
     // Forme invalide (objectif d'agent vide, nom d'étape vide…) : l'API refuserait tout en 400, on explique avant.
-    const blockers = saveBlockers(s.graph, def.isLowRisk);
+    const blockers = saveBlockers(s.graph, def.isLowRisk, t);
     if (blockers.length > 0) {
-      const text = describeSaveBlockers(blockers);
+      const text = describeSaveBlockers(blockers, t);
       setSaveStatus({ kind: 'error', text });
       message.warning(text);
       const first = blockers.find((b) => b.stepKey);
@@ -541,7 +551,7 @@ export function EditorView() {
       return false;
     }
     setBusy('save');
-    setSaveStatus({ kind: 'saving', text: 'Enregistrement en cours…' });
+    setSaveStatus({ kind: 'saving', text: t('Enregistrement en cours…') });
     // Instantané ENVOYÉ : ce qui change pendant l'appel reste « non enregistré ».
     const snapshot = { graph: s.graph, name: s.name, description: s.description };
     try {
@@ -557,28 +567,28 @@ export function EditorView() {
         versionRef.current = res.version;
         setVersion(res.version);
         setUrlVersion(res.version.versionNumber);
-        message.info(`Un nouveau brouillon (version n° ${res.version.versionNumber}) a été créé et ouvert.`);
+        message.info(t('Un nouveau brouillon (version n° {n}) a été créé et ouvert.', { n: res.version.versionNumber }));
         void refreshDetail();
       } else {
         versionRef.current = res.version;
         setVersion(res.version);
       }
       update((cur) => markSaved(cur, snapshot));
-      setSaveStatus({ kind: 'saved', text: `Brouillon enregistré à ${hhmm()}.` });
+      setSaveStatus({ kind: 'saved', text: t('Brouillon enregistré à {time}.', { time: hhmm(format) }) });
       // L'évaluation porte sur la version enregistrée : l'éligibilité des étapes a pu changer.
       void refreshEval();
       void refreshGrants();
       return true;
     } catch (e) {
       const text = workflowErrorMessage(e);
-      setSaveStatus({ kind: 'error', text: 'Échec de l’enregistrement : vos modifications sont conservées à l’écran.' });
+      setSaveStatus({ kind: 'error', text: t('Échec de l’enregistrement : vos modifications sont conservées à l’écran.') });
       message.error(text);
       if (e instanceof WorkflowApiError && e.conflict) void refreshDetail();
       return false;
     } finally {
       setBusy(null);
     }
-  }, [message, refreshDetail, refreshEval, refreshGrants, update]);
+  }, [format, message, refreshDetail, refreshEval, refreshGrants, t, update]);
 
   const verify = useCallback(async () => {
     const s = editorRef.current;
@@ -587,9 +597,9 @@ export function EditorView() {
     if (isDirty(s)) {
       // Le serveur vérifie le brouillon ENREGISTRÉ : on l'enregistre d'abord, avec l'accord de l'utilisateur.
       const ok = await confirmAsk(
-        'Enregistrer avant de vérifier ?',
-        'La vérification porte sur le brouillon enregistré. Vos modifications vont d’abord être enregistrées.',
-        'Enregistrer et vérifier',
+        t('Enregistrer avant de vérifier ?'),
+        t('La vérification porte sur le brouillon enregistré. Vos modifications vont d’abord être enregistrées.'),
+        t('Enregistrer et vérifier'),
       );
       if (!ok || !(await save())) return;
     }
@@ -597,14 +607,18 @@ export function EditorView() {
     try {
       const res = await workflowsApi.validateDraft(def.wfDefinitionId);
       update((cur) => setServerIssues(cur, res.issues, true));
-      if (res.issues.length === 0) message.success('Vérification réussie : aucun problème, le workflow peut être publié.');
-      else message.warning(`Vérification terminée : ${summarizeIssues(res.issues).toLowerCase()}.`);
+      if (res.issues.length === 0) message.success(t('Vérification réussie : aucun problème, le workflow peut être publié.'));
+      else {
+        message.warning(
+          t('Vérification terminée : {summary}.', { summary: summarizeIssues(res.issues, t, tn).toLocaleLowerCase(locale) }),
+        );
+      }
     } catch (e) {
       message.error(workflowErrorMessage(e));
     } finally {
       setBusy(null);
     }
-  }, [confirmAsk, message, save, update]);
+  }, [confirmAsk, locale, message, save, t, update]);
 
   const publish = useCallback(async () => {
     const def = definitionRef.current;
@@ -624,7 +638,7 @@ export function EditorView() {
       setPublishOpen(false);
       setPublishNote('');
       update((cur) => setServerIssues(cur, [], false));
-      message.success(`Version n° ${res.version.versionNumber} publiée. Elle est désormais immuable.`);
+      message.success(t('Version n° {n} publiée. Elle est désormais immuable.', { n: res.version.versionNumber }));
       void refreshDetail();
     } catch (e) {
       setPublishOpen(false);
@@ -632,7 +646,7 @@ export function EditorView() {
         update((cur) => setServerIssues(cur, e.issues ?? [], true));
         // Les causes sont expliquées en français (avec liens d'action) dans le panneau : on le déplie.
         setIssuesKey(['issues']);
-        message.error('Publication refusée : le workflow comporte des problèmes. Ils sont listés sous l’éditeur.');
+        message.error(t('Publication refusée : le workflow comporte des problèmes. Ils sont listés sous l’éditeur.'));
       } else {
         message.error(workflowErrorMessage(e));
         if (e instanceof WorkflowApiError && e.conflict) void refreshDetail();
@@ -640,18 +654,22 @@ export function EditorView() {
     } finally {
       setBusy(null);
     }
-  }, [message, publishNote, refreshDetail, update]);
+  }, [message, publishNote, refreshDetail, t, update]);
 
   const archiveWorkflow = useCallback(async () => {
     const def = definitionRef.current;
     const s = editorRef.current;
     if (!def) return;
     const ok = await confirmAsk(
-      `Archiver « ${def.name} » ?`,
-      `Le workflow n’est plus proposé au lancement et devient non modifiable. Les instances en cours ne sont pas touchées.${
-        s && isDirty(s) ? ' Les modifications non enregistrées seront perdues.' : ''
-      }`,
-      'Archiver',
+      t('Archiver « {name} » ?', { name: def.name }),
+      s && isDirty(s)
+        ? t(
+            'Le workflow n’est plus proposé au lancement et devient non modifiable. Les instances en cours ne sont pas touchées. Les modifications non enregistrées seront perdues.',
+          )
+        : t(
+            'Le workflow n’est plus proposé au lancement et devient non modifiable. Les instances en cours ne sont pas touchées.',
+          ),
+      t('Archiver'),
       true,
     );
     if (!ok) return;
@@ -660,7 +678,7 @@ export function EditorView() {
       const updated = await workflowsApi.archive(def.wfDefinitionId);
       definitionRef.current = updated;
       setDefinition(updated);
-      message.success('Workflow archivé : il est maintenant en lecture seule.');
+      message.success(t('Workflow archivé : il est maintenant en lecture seule.'));
       void refreshDetail();
     } catch (e) {
       message.error(workflowErrorMessage(e));
@@ -668,7 +686,7 @@ export function EditorView() {
     } finally {
       setBusy(null);
     }
-  }, [confirmAsk, message, refreshDetail]);
+  }, [confirmAsk, message, refreshDetail, t]);
 
   /**
    * Nouveau brouillon à partir d'une version figée : `updateDraft` avec le graphe de cette version.
@@ -681,14 +699,19 @@ export function EditorView() {
       if (!def || def.status === WfDefinitionStatus.Archived) return;
       const existing = versionsRef.current.find((v) => v.status === WfDefinitionVersionStatus.Draft);
       if (existing) {
+        const vars = { current: existing.versionNumber, source: versionNumber };
         const ok = await confirmAsk(
-          'Remplacer le brouillon existant ?',
-          `Le brouillon actuel (version n° ${existing.versionNumber}) sera écrasé par le contenu de la version n° ${versionNumber}.${
-            versionRef.current?.versionNumber === existing.versionNumber && s && isDirty(s)
-              ? ' Ses modifications non enregistrées seront aussi perdues.'
-              : ''
-          } Cette action est irréversible.`,
-          'Écraser le brouillon',
+          t('Remplacer le brouillon existant ?'),
+          versionRef.current?.versionNumber === existing.versionNumber && s && isDirty(s)
+            ? t(
+                'Le brouillon actuel (version n° {current}) sera écrasé par le contenu de la version n° {source}. Ses modifications non enregistrées seront aussi perdues. Cette action est irréversible.',
+                vars,
+              )
+            : t(
+                'Le brouillon actuel (version n° {current}) sera écrasé par le contenu de la version n° {source}. Cette action est irréversible.',
+                vars,
+              ),
+          t('Écraser le brouillon'),
           true,
         );
         if (!ok) return;
@@ -706,12 +729,18 @@ export function EditorView() {
             : await workflowsApi.getVersion(def.wfDefinitionId, versionNumber);
         const res = await workflowsApi.updateDraft(def.wfDefinitionId, {
           graph: source.graph,
+          // Note enregistrée côté serveur : volontairement non traduite (donnée partagée entre utilisateurs).
           changeNote: `Copie de la version ${versionNumber}`,
         });
         const detail = await workflowsApi.getDefinition(def.wfDefinitionId);
         adopt(detail.definition, detail.versions, res.version, editorRef.current?.view);
         setUrlVersion(res.version.versionNumber);
-        message.success(`Brouillon (version n° ${res.version.versionNumber}) créé à partir de la version n° ${versionNumber}.`);
+        message.success(
+          t('Brouillon (version n° {n}) créé à partir de la version n° {source}.', {
+            n: res.version.versionNumber,
+            source: versionNumber,
+          }),
+        );
       } catch (e) {
         message.error(workflowErrorMessage(e));
         if (e instanceof WorkflowApiError && e.conflict) void refreshDetail();
@@ -720,7 +749,7 @@ export function EditorView() {
         setVersionsBusy(false);
       }
     },
-    [adopt, confirmAsk, confirmDiscard, message, refreshDetail],
+    [adopt, confirmAsk, confirmDiscard, message, refreshDetail, t],
   );
 
   const openVersion = useCallback(
@@ -752,7 +781,7 @@ export function EditorView() {
         const updated = await workflowsApi.setLowRisk(def.wfDefinitionId, next);
         definitionRef.current = updated;
         setDefinition(updated);
-        message.success(next ? 'Workflow marqué à faible risque.' : 'Le marquage « faible risque » a été retiré.');
+        message.success(next ? t('Workflow marqué à faible risque.') : t('Le marquage « faible risque » a été retiré.'));
       } catch (e) {
         // 409 : une étape agent autonome existe encore ; 403 : réservé aux administrateurs.
         message.error(workflowErrorMessage(e));
@@ -760,7 +789,7 @@ export function EditorView() {
         setLowRiskBusy(false);
       }
     },
-    [message],
+    [message, t],
   );
 
   // Ctrl/Cmd + S : enregistrer (confort ; le bouton reste la voie principale).
@@ -797,7 +826,7 @@ export function EditorView() {
   if (accessError != null) {
     return (
       <div>
-        <PageHeader title="Conception du workflow" />
+        <PageHeader title={t('Conception du workflow')} />
         <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
@@ -805,7 +834,7 @@ export function EditorView() {
   if (access === null) {
     return (
       <div>
-        <PageHeader title="Conception du workflow" />
+        <PageHeader title={t('Conception du workflow')} />
         <CardsSkeleton count={2} />
       </div>
     );
@@ -813,26 +842,28 @@ export function EditorView() {
   if (!canDesign || load.kind === 'forbidden') {
     return (
       <div>
-        <PageHeader title="Conception du workflow" />
-        <AccessDenied message="Accès refusé. Votre rôle ne permet pas de concevoir des workflows. Demandez l’accès à un administrateur." />
+        <PageHeader title={t('Conception du workflow')} />
+        <AccessDenied
+          message={t('Accès refusé. Votre rôle ne permet pas de concevoir des workflows. Demandez l’accès à un administrateur.')}
+        />
       </div>
     );
   }
   if (load.kind === 'invalid' || load.kind === 'notfound') {
     return (
       <div>
-        <PageHeader title="Conception du workflow" />
+        <PageHeader title={t('Conception du workflow')} />
         <div role="alert">
           <EmptyState
             icon="alert"
             title={
               load.kind === 'invalid'
-                ? 'Ce lien ne correspond à aucun workflow.'
-                : 'Ce workflow est introuvable ou n’est plus accessible.'
+                ? t('Ce lien ne correspond à aucun workflow.')
+                : t('Ce workflow est introuvable ou n’est plus accessible.')
             }
             action={
               <LinkButton type="primary" href="/workflows/conception">
-                Retour à la liste des workflows
+                {t('Retour à la liste des workflows')}
               </LinkButton>
             }
           />
@@ -843,7 +874,7 @@ export function EditorView() {
   if (load.kind === 'error') {
     return (
       <div>
-        <PageHeader title="Conception du workflow" />
+        <PageHeader title={t('Conception du workflow')} />
         <Card>
           <LoadFailure title={load.message} onRetry={loadAll} />
         </Card>
@@ -853,7 +884,7 @@ export function EditorView() {
   if (load.kind === 'loading' || !editor || !definition || !version) {
     return (
       <div aria-busy="true">
-        <PageHeader title="Conception du workflow" />
+        <PageHeader title={t('Conception du workflow')} />
         <CardsSkeleton count={2} />
       </div>
     );
@@ -866,26 +897,28 @@ export function EditorView() {
   const publishAllowed = canPublish(editor, ctx) && !livePending;
   const blockedReason = publishAllowed
     ? null
-    : (publishBlockedReason(editor, ctx) ?? (livePending ? 'Vérification en cours…' : null));
+    : (publishBlockedReason(editor, ctx, t) ?? (livePending ? t('Vérification en cours…') : null));
   const hasAutonomousStep = editor.graph.steps.some((s) => s.agent?.autonomy === 'autonome');
-  const displayName = editor.name.trim() === '' ? 'Workflow sans nom' : editor.name;
+  const displayName = editor.name.trim() === '' ? t('Workflow sans nom') : editor.name;
 
   const banner = (() => {
     if (definitionArchived) {
       return {
-        text: 'Ce workflow est archivé : il est en lecture seule.',
+        text: t('Ce workflow est archivé : il est en lecture seule.'),
         draft: false,
       };
     }
     if (version.status === WfDefinitionVersionStatus.Published) {
       return {
-        text: `Version n° ${version.versionNumber} publiée — immuable. Pour la modifier, créez un brouillon.`,
+        text: t('Version n° {n} publiée — immuable. Pour la modifier, créez un brouillon.', { n: version.versionNumber }),
         draft: true,
       };
     }
     if (version.status === WfDefinitionVersionStatus.Archived) {
       return {
-        text: `Version n° ${version.versionNumber} archivée — immuable. Pour la reprendre, créez un brouillon à partir de cette version.`,
+        text: t('Version n° {n} archivée — immuable. Pour la reprendre, créez un brouillon à partir de cette version.', {
+          n: version.versionNumber,
+        }),
         draft: true,
       };
     }
@@ -937,7 +970,7 @@ export function EditorView() {
       onRenameKey={handleRenameKey}
       onSetStart={(key) => mutate((g) => ({ graph: setStart(g, key) }))}
       onRemoveStep={(key) => handleDeleteSteps([key])}
-      onEdgeChange={(from, to, patch) => mutate((g) => updateEdge(g, from, to, patch))}
+      onEdgeChange={(from, to, patch) => mutate((g) => updateEdge(g, from, to, patch, t))}
       onMoveEdge={(from, to, delta) => mutate((g) => ({ graph: moveEdge(g, from, to, delta) }))}
       onRemoveEdge={(from, to) => handleDeleteEdges([{ from, to }])}
       onShowInfo={() => handleSelect(null)}
@@ -946,10 +979,10 @@ export function EditorView() {
 
   const drawerTitle =
     editor.selection?.kind === 'step'
-      ? 'Propriétés de l’étape'
+      ? t('Propriétés de l’étape')
       : editor.selection?.kind === 'edge'
-        ? 'Propriétés de la transition'
-        : 'Fiche du workflow';
+        ? t('Propriétés de la transition')
+        : t('Fiche du workflow');
 
   const showGraph = editor.view === 'graph';
 
@@ -963,7 +996,7 @@ export function EditorView() {
         selection={editor.selection}
         onSelect={handleSelect}
         onPositionsChange={(next: PositionMap) => update((s) => setPositions(s, next))}
-        onConnect={(from, to) => void mutate((g) => addEdge(g, from, to))}
+        onConnect={(from, to) => void mutate((g) => addEdge(g, from, to, {}, t))}
         onDeleteSteps={handleDeleteSteps}
         onDeleteEdges={handleDeleteEdges}
         onDropStep={handleDropStep}
@@ -977,7 +1010,7 @@ export function EditorView() {
       readOnly={readOnly}
       onSelect={handleSelect}
       onAddStep={handleAddStep}
-      onAddEdge={(from, to) => mutate((g) => addEdge(g, from, to), { toast: false })}
+      onAddEdge={(from, to) => mutate((g) => addEdge(g, from, to, {}, t), { toast: false })}
       onRemoveStep={(key) => handleDeleteSteps([key])}
       onRemoveEdge={(from, to) => handleDeleteEdges([{ from, to }])}
     />
@@ -989,14 +1022,14 @@ export function EditorView() {
     <div className="wfe-root">
       <PageHeader
         title={displayName}
-        breadcrumb={[{ label: 'Conception des workflows', href: '/workflows/conception' }, { label: displayName }]}
+        breadcrumb={[{ label: t('Conception des workflows'), href: '/workflows/conception' }, { label: displayName }]}
       />
 
       <div className="wfe-status-row">
         <DefinitionStatusTag status={definition.status} />
-        <span>Version n° {version.versionNumber}</span>
+        <span>{t('Version n° {n}', { n: version.versionNumber })}</span>
         <VersionStatusTag status={version.status} />
-        {dirty && <strong className="wfe-dirty">Modifications non enregistrées</strong>}
+        {dirty && <strong className="wfe-dirty">{t('Modifications non enregistrées')}</strong>}
         <span className="wfe-save-status" role="status" aria-live="polite">
           {saveStatus.kind === 'saved' && dirty ? '' : saveStatus.text}
         </span>
@@ -1011,7 +1044,7 @@ export function EditorView() {
           action={
             banner.draft && !definitionArchived ? (
               <Button size="small" disabled={busy !== null} onClick={() => void createDraftFrom(version.versionNumber)}>
-                Créer un brouillon
+                {t('Créer un brouillon')}
               </Button>
             ) : undefined
           }
@@ -1046,19 +1079,19 @@ export function EditorView() {
 
       {isMobile && showGraph && (
         <p className="wfe-hint">
-          La vue graphique est peu pratique sur un petit écran : la vue liste permet de tout modifier plus facilement.
+          {t('La vue graphique est peu pratique sur un petit écran : la vue liste permet de tout modifier plus facilement.')}
         </p>
       )}
 
       {isDesktop ? (
         <div className={`wfe-main${showGraph ? '' : ' wfe-main--list'}`}>
-          {showGraph && <aside className="wfe-palette" aria-label="Types d’étape">{palette}</aside>}
-          <section className="wfe-center" aria-label={showGraph ? 'Graphique du workflow' : 'Liste des étapes'}>
+          {showGraph && <aside className="wfe-palette" aria-label={t('Types d’étape')}>{palette}</aside>}
+          <section className="wfe-center" aria-label={showGraph ? t('Graphique du workflow') : t('Liste des étapes')}>
             {center}
           </section>
           <aside
             className="wfe-props"
-            aria-label="Propriétés"
+            aria-label={t('Propriétés')}
             tabIndex={-1}
             ref={(el) => {
               propsRef.current = el;
@@ -1072,13 +1105,13 @@ export function EditorView() {
           {showGraph && (
             <Collapse
               size="small"
-              items={[{ key: 'palette', label: 'Ajouter une étape', children: palette }]}
+              items={[{ key: 'palette', label: t('Ajouter une étape'), children: palette }]}
             />
           )}
           <div className="wfe-subbar">
-            <Button onClick={() => setPanelOpen(true)}>Propriétés</Button>
+            <Button onClick={() => setPanelOpen(true)}>{t('Propriétés')}</Button>
           </div>
-          <section className="wfe-center" aria-label={showGraph ? 'Graphique du workflow' : 'Liste des étapes'}>
+          <section className="wfe-center" aria-label={showGraph ? t('Graphique du workflow') : t('Liste des étapes')}>
             {center}
           </section>
         </div>
@@ -1091,7 +1124,7 @@ export function EditorView() {
         items={[
           {
             key: 'issues',
-            label: `Problèmes du workflow (${allIssues.length})`,
+            label: t('Problèmes du workflow ({n})', { n: allIssues.length }),
             children: (
               <IssuesPanel
                 definitionId={definition.wfDefinitionId}
@@ -1111,7 +1144,7 @@ export function EditorView() {
           open={panelOpen}
           onClose={() => setPanelOpen(false)}
           title={drawerTitle}
-          placement={isMobile ? 'bottom' : 'right'}
+          placement={isMobile ? 'bottom' : dir === 'rtl' ? 'left' : 'right'}
           height={isMobile ? '88%' : undefined}
           width={isMobile ? '100%' : 440}
           destroyOnHidden

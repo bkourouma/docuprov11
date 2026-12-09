@@ -9,6 +9,7 @@ import { LinkButton } from '../../../components/LinkButton';
 import { LoadFailure } from '../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../components/skeletons';
 import { icons, iconDefaults } from '../../../theme/icons';
+import { useT } from '../../../i18n/LocaleProvider';
 import {
   WorkflowApiError,
   isWorkflowBigintId,
@@ -27,6 +28,7 @@ import '../instances.css';
 
 /** Docu-Flow : détail d'une instance (en-tête, étapes franchies, journal lisible, actions). */
 export default function InstanceDetailPage() {
+  const { t } = useT();
   const params = useParams<{ instanceId: string }>();
   const rawId = params?.instanceId ?? '';
   // Identifiant d'URL : seul un entier décimal (comme l'API) part au réseau ; sinon page « introuvable ».
@@ -73,33 +75,39 @@ export default function InstanceDetailPage() {
   }, [load]);
 
   const RefreshGlyph = icons.refresh;
-  const crumbs = [{ label: 'Suivi des workflows', href: '/workflows/instances' }, { label: `Instance n° ${instanceId}` }];
+  const crumbs = [
+    { label: t('Suivi des workflows'), href: '/workflows/instances' },
+    { label: t('Instance n° {id}', { id: instanceId }) },
+  ];
   const refreshButton = (
     <Button onClick={() => void load()} loading={loading} icon={<RefreshGlyph size={16} strokeWidth={iconDefaults.strokeWidth} />}>
-      Actualiser
+      {t('Actualiser')}
     </Button>
   );
 
   if (notFound || forbidden || !validId) {
     return (
       <div>
-        <PageHeader title={validId ? `Instance n° ${instanceId}` : 'Instance introuvable'} breadcrumb={crumbs} />
+        <PageHeader
+          title={validId ? t('Instance n° {id}', { id: instanceId }) : t('Instance introuvable')}
+          breadcrumb={crumbs}
+        />
         {notFound || !validId ? (
           <Card>
             <div role="alert">
               <EmptyState
                 icon="search"
-                title="Instance introuvable ou hors de votre périmètre."
+                title={t('Instance introuvable ou hors de votre périmètre.')}
                 action={
                   <LinkButton type="primary" href="/workflows/instances">
-                    Retour au suivi
+                    {t('Retour au suivi')}
                   </LinkButton>
                 }
               />
             </div>
           </Card>
         ) : (
-          <AccessDenied message="Accès refusé. Vous n’avez pas le droit de consulter cette instance." />
+          <AccessDenied message={t('Accès refusé. Vous n’avez pas le droit de consulter cette instance.')} />
         )}
       </div>
     );
@@ -108,7 +116,7 @@ export default function InstanceDetailPage() {
   return (
     <div>
       <PageHeader
-        title={detail ? detail.definitionName : `Instance n° ${instanceId}`}
+        title={detail ? detail.definitionName : t('Instance n° {id}', { id: instanceId })}
         breadcrumb={crumbs}
         actions={
           <>
@@ -123,7 +131,7 @@ export default function InstanceDetailPage() {
       {accessError ? (
         <LoadFailure
           variant="inline"
-          title="Vos droits d’accès n’ont pas pu être vérifiés : les actions sur l’instance sont masquées."
+          title={t('Vos droits d’accès n’ont pas pu être vérifiés : les actions sur l’instance sont masquées.')}
           onRetry={retryAccess}
         />
       ) : null}
@@ -143,7 +151,7 @@ export default function InstanceDetailPage() {
           <section className="wfi-section" aria-labelledby="wfi-steps-title">
             <Card>
               <h2 id="wfi-steps-title" className="wfi-section-title">
-                Étapes franchies
+                {t('Étapes franchies')}
               </h2>
               <StepsTimeline tasks={detail.tasks} inboxItems={detail.inboxItems} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>
@@ -151,7 +159,7 @@ export default function InstanceDetailPage() {
           <section className="wfi-section" aria-labelledby="wfi-journal-title">
             <Card>
               <h2 id="wfi-journal-title" className="wfi-section-title">
-                Journal des événements
+                {t('Journal des événements')}
               </h2>
               <EventJournal events={detail.events} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>

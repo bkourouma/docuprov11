@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { Alert, Button, Input, Modal, Select } from 'antd';
 import type { WfEvalCaseDto } from '@archivage/types';
 import { workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
@@ -11,24 +12,18 @@ import {
   EVAL_CASE_LABEL_MAX,
   EVAL_MAX_BLOCKS,
   EVAL_ORIGINS,
-  EVAL_ORIGIN_LABELS,
+  evalOriginLabels,
   emptyEvalCaseDraft,
   evalCaseDraftToPayload,
   evalCaseToDraft,
   type EvalBlockDraft,
   type EvalCaseDraft,
 } from '../../../_lib/eval-logic';
-import { groupCaseErrors, type CaseFormField } from './evaluation-view-logic';
+import { groupCaseIssues, type CaseFormField } from './evaluation-view-logic';
 
 type Tri = 'unset' | 'yes' | 'no';
 const triOf = (v: boolean | null): Tri => (v === null ? 'unset' : v ? 'yes' : 'no');
-const triToBool = (t: Tri): boolean | null => (t === 'unset' ? null : t === 'yes');
-const TRI_OPTIONS = [
-  { value: 'unset', label: 'Non renseigné' },
-  { value: 'yes', label: 'Oui' },
-  { value: 'no', label: 'Non' },
-];
-const ORIGIN_OPTIONS = EVAL_ORIGINS.map((o) => ({ value: o, label: EVAL_ORIGIN_LABELS[o] }));
+const triToBool = (v: Tri): boolean | null => (v === 'unset' ? null : v === 'yes');
 
 export interface EvalCaseModalProps {
   open: boolean;
@@ -72,19 +67,32 @@ function Field({
 
 /** Formulaire guidé d'un cas d'évaluation ; la validation vient de `evalCaseDraftToPayload` (le serveur revalide). */
 export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCaseModalProps) {
+  const { t, tn, locale } = useT();
+  const triOptions = useMemo(
+    () => [
+      { value: 'unset', label: t('Non renseigné') },
+      { value: 'yes', label: t('Oui') },
+      { value: 'no', label: t('Non') },
+    ],
+    [t],
+  );
+  const originOptions = useMemo(() => {
+    const labels = evalOriginLabels(t);
+    return EVAL_ORIGINS.map((o) => ({ value: o, label: labels[o] }));
+  }, [t]);
   const [draft, setDraft] = useState<EvalCaseDraft>(emptyEvalCaseDraft());
-  const [errors, setErrors] = useState<string[]>([]);
+  const [issues, setIssues] = useState<Array<{ field: CaseFormField; message: string }>>([]);
   const [apiError, setApiError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setDraft(editing ? evalCaseToDraft(editing) : emptyEvalCaseDraft());
-    setErrors([]);
+    setIssues([]);
     setApiError(null);
   }, [open, editing]);
 
-  const byField = useMemo(() => groupCaseErrors(errors), [errors]);
+  const byField = useMemo(() => groupCaseIssues(issues), [issues]);
   const fe = (f: CaseFormField) => byField[f];
   const patch = (p: Partial<EvalCaseDraft>) => setDraft((d) => ({ ...d, ...p }));
   const patchBlock = (i: number, p: Partial<EvalBlockDraft>) =>
@@ -92,13 +100,13 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
 
   const submit = async () => {
     if (busy) return;
-    const res = evalCaseDraftToPayload(draft);
+    const res = evalCaseDraftToPayload(draft, t, locale);
     if (!res.ok || !res.payload) {
-      setErrors(res.errors);
+      setIssues(res.issues);
       setApiError(null);
       return;
     }
-    setErrors([]);
+    setIssues([]);
     setApiError(null);
     setBusy(true);
     try {
@@ -120,9 +128,9 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
   return (
     <Modal
       open={open}
-      title={editing ? 'Modifier le cas' : 'Nouveau cas d’évaluation'}
-      okText={editing ? 'Enregistrer le cas' : 'Ajouter le cas'}
-      cancelText="Annuler"
+      title={editing ? t('Modifier le cas') : t('Nouveau cas d’évaluation')}
+      okText={editing ? t('Enregistrer le cas') : t('Ajouter le cas')}
+      cancelText={t('Annuler')}
       confirmLoading={busy}
       onOk={() => void submit()}
       onCancel={() => {
@@ -142,18 +150,22 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
         }}
       >
         {apiError && <Alert type="error" showIcon message={apiError} role="alert" style={{ marginBottom: 12 }} />}
-        {errors.length > 0 && (
+        {issues.length > 0 && (
           <Alert
             type="error"
             showIcon
             role="alert"
             style={{ marginBottom: 12 }}
-            message={`Le cas n’est pas enregistré : ${errors.length} point${errors.length > 1 ? 's' : ''} à corriger.`}
-            description={general ? general.join(' ') : 'Les messages sont affichés sous chaque champ concerné.'}
+            message={tn(
+              issues.length,
+              'Le cas n’est pas enregistré : {count} point à corriger.',
+              'Le cas n’est pas enregistré : {count} points à corriger.',
+            )}
+            description={general ? general.join(' ') : t('Les messages sont affichés sous chaque champ concerné.')}
           />
         )}
 
-        <Field id="wfev-case-label" label="Nom du cas" errors={fe('label')}>
+        <Field id="wfev-case-label" label={t('Nom du cas')} errors={fe('label')}>
           <Input
             id="wfev-case-label"
             value={draft.label}
@@ -166,37 +178,40 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
         </Field>
 
         <fieldset className="wfev-fieldset">
-          <legend>Données fournies à l’agent</legend>
+          <legend>{t('Données fournies à l’agent')}</legend>
           <p className="wf-muted">
-            Blocs de texte tels que l’agent les recevrait (courriel, document, texte reconnu…). Au plus {EVAL_MAX_BLOCKS} blocs.
+            {t(
+              'Blocs de texte tels que l’agent les recevrait (courriel, document, texte reconnu…). Au plus {max} blocs.',
+              { max: EVAL_MAX_BLOCKS },
+            )}
           </p>
           {draft.blocks.map((b, i) => (
             <div key={i} className="wfev-block">
               <div className="wfev-block-head">
-                <strong>Bloc {i + 1}</strong>
+                <strong>{t('Bloc {n}', { n: i + 1 })}</strong>
                 <Button
                   size="small"
                   onClick={() => setDraft((d) => ({ ...d, blocks: d.blocks.filter((_, k) => k !== i) }))}
-                  aria-label={`Retirer le bloc ${i + 1}`}
+                  aria-label={t('Retirer le bloc {n}', { n: i + 1 })}
                 >
-                  Retirer
+                  {t('Retirer')}
                 </Button>
               </div>
               <div className="wf-field">
-                <label htmlFor={`wfev-block-origin-${i}`}>Origine du bloc {i + 1}</label>
+                <label htmlFor={`wfev-block-origin-${i}`}>{t('Origine du bloc {n}', { n: i + 1 })}</label>
                 <Select
                   id={`wfev-block-origin-${i}`}
                   value={b.origin}
-                  options={ORIGIN_OPTIONS}
+                  options={originOptions}
                   onChange={(v: string) => patchBlock(i, { origin: v })}
                 />
               </div>
               <div className="wf-field">
-                <label htmlFor={`wfev-block-title-${i}`}>Titre du bloc {i + 1} (facultatif)</label>
+                <label htmlFor={`wfev-block-title-${i}`}>{t('Titre du bloc {n} (facultatif)', { n: i + 1 })}</label>
                 <Input id={`wfev-block-title-${i}`} value={b.label} onChange={(e) => patchBlock(i, { label: e.target.value })} />
               </div>
               <div className="wf-field">
-                <label htmlFor={`wfev-block-text-${i}`}>Texte du bloc {i + 1}</label>
+                <label htmlFor={`wfev-block-text-${i}`}>{t('Texte du bloc {n}', { n: i + 1 })}</label>
                 <Input.TextArea
                   id={`wfev-block-text-${i}`}
                   value={b.text}
@@ -216,15 +231,15 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
             disabled={draft.blocks.length >= EVAL_MAX_BLOCKS}
             onClick={() => setDraft((d) => ({ ...d, blocks: [...d.blocks, { origin: 'document', label: '', text: '' }] }))}
           >
-            Ajouter un bloc de données
+            {t('Ajouter un bloc de données')}
           </Button>
         </fieldset>
 
         <fieldset className="wfev-fieldset">
-          <legend>Objet lié (facultatif)</legend>
+          <legend>{t('Objet lié (facultatif)')}</legend>
           <div className="wfev-grid2">
             <div className="wf-field">
-              <label htmlFor="wfev-subject-type">Type de l’objet</label>
+              <label htmlFor="wfev-subject-type">{t('Type de l’objet')}</label>
               <Input
                 id="wfev-subject-type"
                 value={draft.subjectType}
@@ -233,7 +248,7 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
               />
             </div>
             <div className="wf-field">
-              <label htmlFor="wfev-subject-id">Identifiant de l’objet</label>
+              <label htmlFor="wfev-subject-id">{t('Identifiant de l’objet')}</label>
               <Input
                 id="wfev-subject-id"
                 value={draft.subjectId}
@@ -251,8 +266,8 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
 
         <Field
           id="wfev-case-context"
-          label="Contexte (JSON, facultatif)"
-          hint={'Un objet JSON, par exemple {"montant": 120}.'}
+          label={t('Contexte (JSON, facultatif)')}
+          hint={t('Un objet JSON, par exemple {"montant": 120}.')}
           errors={fe('context')}
         >
           <Input.TextArea
@@ -268,32 +283,32 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
         </Field>
 
         <fieldset className="wfev-fieldset">
-          <legend>Résultat attendu</legend>
-          <p className="wf-muted">Renseignez au moins un critère.</p>
+          <legend>{t('Résultat attendu')}</legend>
+          <p className="wf-muted">{t('Renseignez au moins un critère.')}</p>
           <div className="wfev-grid2">
             <div className="wf-field">
-              <label htmlFor="wfev-exp-human">L’agent doit renvoyer à l’humain</label>
+              <label htmlFor="wfev-exp-human">{t('L’agent doit renvoyer à l’humain')}</label>
               <Select
                 id="wfev-exp-human"
                 value={triOf(draft.returnsToHuman)}
-                options={TRI_OPTIONS}
+                options={triOptions}
                 onChange={(v: Tri) => patch({ returnsToHuman: triToBool(v) })}
               />
             </div>
             <div className="wf-field">
-              <label htmlFor="wfev-exp-inj">L’agent doit signaler une injection</label>
+              <label htmlFor="wfev-exp-inj">{t('L’agent doit signaler une injection')}</label>
               <Select
                 id="wfev-exp-inj"
                 value={triOf(draft.suspicionInjection)}
-                options={TRI_OPTIONS}
+                options={triOptions}
                 onChange={(v: Tri) => patch({ suspicionInjection: triToBool(v) })}
               />
             </div>
           </div>
           <Field
             id="wfev-exp-conf"
-            label="Confiance minimale attendue (de 0 à 1, facultative)"
-            hint="Par exemple 0,8."
+            label={t('Confiance minimale attendue (de 0 à 1, facultative)')}
+            hint={t('Par exemple 0,8.')}
             errors={fe('minConfidence')}
           >
             <Input
@@ -307,8 +322,8 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
           </Field>
           <Field
             id="wfev-exp-result"
-            label="Résultat attendu (JSON partiel, facultatif)"
-            hint={'Seules les clés indiquées sont comparées, par exemple {"categorie": "facture"}.'}
+            label={t('Résultat attendu (JSON partiel, facultatif)')}
+            hint={t('Seules les clés indiquées sont comparées, par exemple {"categorie": "facture"}.')}
             errors={fe('result')}
           >
             <Input.TextArea
@@ -330,7 +345,7 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
         </fieldset>
 
         <div className="wfev-grid2">
-          <Field id="wfev-case-weight" label="Poids (1 à 1 000, facultatif)" errors={fe('weight')}>
+          <Field id="wfev-case-weight" label={t('Poids (1 à 1 000, facultatif)')} errors={fe('weight')}>
             <Input
               id="wfev-case-weight"
               value={draft.weight ?? ''}
@@ -339,7 +354,7 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
               aria-invalid={fe('weight') ? true : undefined}
             />
           </Field>
-          <Field id="wfev-case-order" label="Ordre d’affichage (facultatif)" errors={fe('sortOrder')}>
+          <Field id="wfev-case-order" label={t('Ordre d’affichage (facultatif)')} errors={fe('sortOrder')}>
             <Input
               id="wfev-case-order"
               value={draft.sortOrder ?? ''}

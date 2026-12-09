@@ -7,6 +7,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { CardsSkeleton } from '../../components/skeletons';
+import { useT } from '../../i18n/LocaleProvider';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../lib/workflows-api';
 import { useWorkflowAccess } from '../_lib/useWorkflowAccess';
 import { AccessCheckFailed } from '../_components/AccessCheckFailed';
@@ -17,6 +18,7 @@ import '../instances/instances.css';
 
 /** Docu-Flow : liste des workflows lançables et lancement manuel (réservé au menu « Lancer »). */
 export default function LaunchPage() {
+  const { t, locale } = useT();
   const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const [items, setItems] = useState<WfDefinitionDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,16 +48,16 @@ export default function LaunchPage() {
   }, [allowed, load]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLocaleLowerCase('fr');
+    const q = search.trim().toLocaleLowerCase(locale);
     if (!items) return [];
     if (!q) return items;
-    return items.filter((d) => `${d.name} ${d.description ?? ''}`.toLocaleLowerCase('fr').includes(q));
-  }, [items, search]);
+    return items.filter((d) => `${d.name} ${d.description ?? ''}`.toLocaleLowerCase(locale).includes(q));
+  }, [items, search, locale]);
 
   if (access === null) {
     return (
       <div>
-        <PageHeader title="Lancer un workflow" />
+        <PageHeader title={t('Lancer un workflow')} />
         <CardsSkeleton count={3} />
       </div>
     );
@@ -63,7 +65,7 @@ export default function LaunchPage() {
   if (accessError) {
     return (
       <div>
-        <PageHeader title="Lancer un workflow" />
+        <PageHeader title={t('Lancer un workflow')} />
         <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
@@ -71,25 +73,25 @@ export default function LaunchPage() {
   if (!allowed || forbidden) {
     return (
       <div>
-        <PageHeader title="Lancer un workflow" />
-        <AccessDenied message="Accès refusé. Votre rôle ne permet pas de lancer des workflows. Demandez l’accès à un administrateur." />
+        <PageHeader title={t('Lancer un workflow')} />
+        <AccessDenied message={t('Accès refusé. Votre rôle ne permet pas de lancer des workflows. Demandez l’accès à un administrateur.')} />
       </div>
     );
   }
 
   return (
     <div>
-      <PageHeader title="Lancer un workflow" />
+      <PageHeader title={t('Lancer un workflow')} />
 
       <div className="wf-toolbar">
         <div className="wf-field" style={{ minWidth: 260 }}>
-          <label htmlFor="wfi-search">Rechercher un workflow</label>
+          <label htmlFor="wfi-search">{t('Rechercher un workflow')}</label>
           <Input
             id="wfi-search"
             allowClear
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Nom ou description"
+            placeholder={t('Nom ou description')}
           />
         </div>
       </div>
@@ -106,10 +108,10 @@ export default function LaunchPage() {
             icon="send"
             title={
               search.trim()
-                ? 'Aucun workflow ne correspond à cette recherche.'
-                : 'Aucun workflow publié n’est disponible pour le moment.'
+                ? t('Aucun workflow ne correspond à cette recherche.')
+                : t('Aucun workflow publié n’est disponible pour le moment.')
             }
-            action={search.trim() ? <Button onClick={() => setSearch('')}>Effacer la recherche</Button> : undefined}
+            action={search.trim() ? <Button onClick={() => setSearch('')}>{t('Effacer la recherche')}</Button> : undefined}
           />
         </Card>
       ) : (
@@ -125,9 +127,9 @@ export default function LaunchPage() {
                     <Button
                       type={filtered.length === 1 ? 'primary' : 'default'}
                       onClick={() => setSelected(d)}
-                      aria-label={`Lancer le workflow ${d.name}`}
+                      aria-label={t('Lancer le workflow {name}', { name: d.name })}
                     >
-                      Lancer
+                      {t('Lancer')}
                     </Button>
                   </div>
                 </article>

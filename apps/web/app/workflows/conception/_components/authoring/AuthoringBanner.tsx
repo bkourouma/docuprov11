@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button, Collapse } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { workflowsApi } from '../../../../lib/workflows-api';
 import type { WfGraph } from '@archivage/types';
 import {
@@ -34,6 +35,7 @@ function ProblemList({
   onSelectStep?: (stepKey: string) => void;
   knownSteps?: ReadonlySet<string>;
 }) {
+  const { t } = useT();
   return (
     <ul className="wfa-list" aria-label={label}>
       {lines.map((l, i) => (
@@ -42,7 +44,7 @@ function ProblemList({
           <span>{l.text}</span>
           {l.stepKey && onSelectStep && knownSteps?.has(l.stepKey) && (
             <Button type="link" size="small" className="wfa-link" onClick={() => onSelectStep(l.stepKey as string)}>
-              Aller à l’étape
+              {t('Aller à l’étape')}
             </Button>
           )}
         </li>
@@ -67,14 +69,15 @@ export function AuthoringBannerView({
   onSelectStep?: (stepKey: string) => void;
   knownSteps?: ReadonlySet<string>;
 }) {
+  const { t } = useT();
   const items = [];
   if (model.assumptions.length > 0) {
     items.push({
       key: 'assumptions',
-      label: `Hypothèses à relire (${model.assumptions.length})`,
+      label: t('Hypothèses à relire ({n})', { n: model.assumptions.length }),
       forceRender: true,
       children: (
-        <ul className="wfa-list" aria-label="Hypothèses du générateur">
+        <ul className="wfa-list" aria-label={t('Hypothèses du générateur')}>
           {model.assumptions.map((a, i) => (
             <li key={`${i}-${a}`}>{a}</li>
           ))}
@@ -83,25 +86,25 @@ export function AuthoringBannerView({
     });
   }
   return (
-    <section className="wfa-banner" aria-label="Relecture du brouillon généré">
+    <section className="wfa-banner" aria-label={t('Relecture du brouillon généré')}>
       <h2 className="wfa-banner-title">{model.title}</h2>
       <p className="wfa-hint">
-        <strong>{model.countLabel}.</strong> Rien n’est publié : vérifiez les étapes, les responsables et les seuils avant de publier.
+        <strong>{model.countLabel}.</strong> {t('Rien n’est publié : vérifiez les étapes, les responsables et les seuils avant de publier.')}
       </p>
 
       {items.length > 0 && <Collapse size="small" items={items} />}
 
       {model.toComplete.length > 0 && (
         <div className="wfa-block">
-          <h3 className="wfa-block-title">À compléter ({model.toComplete.length})</h3>
-          <ProblemList lines={model.toComplete} label="Éléments à compléter" onSelectStep={onSelectStep} knownSteps={knownSteps} />
+          <h3 className="wfa-block-title">{t('À compléter ({n})', { n: model.toComplete.length })}</h3>
+          <ProblemList lines={model.toComplete} label={t('Éléments à compléter')} onSelectStep={onSelectStep} knownSteps={knownSteps} />
         </div>
       )}
 
       {model.problems.length > 0 && (
         <div className="wfa-block">
-          <h3 className="wfa-block-title">Problèmes signalés ({model.problems.length})</h3>
-          <ProblemList lines={model.problems} label="Problèmes signalés" onSelectStep={onSelectStep} knownSteps={knownSteps} />
+          <h3 className="wfa-block-title">{t('Problèmes signalés ({n})', { n: model.problems.length })}</h3>
+          <ProblemList lines={model.problems} label={t('Problèmes signalés')} onSelectStep={onSelectStep} knownSteps={knownSteps} />
         </div>
       )}
 
@@ -109,13 +112,13 @@ export function AuthoringBannerView({
 
       <div className="wfa-actions">
         <Button onClick={onExplain} loading={explain.kind === 'loading'} disabled={explain.kind === 'loading'}>
-          Expliquer ce workflow
+          {t('Expliquer ce workflow')}
         </Button>
-        <Button onClick={onHide}>Masquer</Button>
+        <Button onClick={onHide}>{t('Masquer')}</Button>
       </div>
 
-      <div className="wfa-explain" role="region" aria-label="Explication du workflow" aria-live="polite" aria-busy={explain.kind === 'loading'}>
-        {explain.kind === 'loading' && <p className="wfa-hint">Explication en cours…</p>}
+      <div className="wfa-explain" role="region" aria-label={t('Explication du workflow')} aria-live="polite" aria-busy={explain.kind === 'loading'}>
+        {explain.kind === 'loading' && <p className="wfa-hint">{t('Explication en cours…')}</p>}
         {explain.kind === 'error' && (
           <p className="wfa-error" role="alert">
             {explain.message}
@@ -124,22 +127,23 @@ export function AuthoringBannerView({
         {explain.kind === 'ready' && (
           <div>
             <p className="wfa-hint">
-              Explication de la dernière version enregistrée
-              {explain.explanation.versionNumber !== null ? ` (version n° ${explain.explanation.versionNumber})` : ''}.
+              {explain.explanation.versionNumber !== null
+                ? t('Explication de la dernière version enregistrée (version n° {n}).', { n: explain.explanation.versionNumber })
+                : t('Explication de la dernière version enregistrée.')}
             </p>
             <p className="wfa-explain-summary">{explain.explanation.summary}</p>
             {explain.explanation.steps.length > 0 && (
-              <ol className="wfa-list wfa-list--ordered" aria-label="Étapes expliquées">
+              <ol className="wfa-list wfa-list--ordered" aria-label={t('Étapes expliquées')}>
                 {explain.explanation.steps.map((s, i) => (
                   <li key={`${i}-${s.key}`}>
-                    {s.name ? <strong>{s.name} : </strong> : null}
+                    {s.name ? <strong>{t('{name} : ', { name: s.name })}</strong> : null}
                     {s.text}
                   </li>
                 ))}
               </ol>
             )}
             {explain.explanation.toComplete.length > 0 && (
-              <ul className="wfa-list" aria-label="Restant à compléter">
+              <ul className="wfa-list" aria-label={t('Restant à compléter')}>
                 {explain.explanation.toComplete.map((t, i) => (
                   <li key={`${i}-${t}`}>{t}</li>
                 ))}
@@ -171,6 +175,7 @@ export function AuthoringBanner({
   const [hidden, setHidden] = useState(false);
   const [explain, setExplain] = useState<ExplainState>({ kind: 'idle' });
   const seq = useRef(0);
+  const { t, tn } = useT();
 
   // Lecture au montage (pas au rendu serveur) : le stockage du navigateur n'existe pas côté serveur.
   useEffect(() => {
@@ -179,7 +184,7 @@ export function AuthoringBanner({
     setExplain({ kind: 'idle' });
   }, [definitionId]);
 
-  const model = hidden ? null : buildBannerModel({ state: stored, graph });
+  const model = hidden ? null : buildBannerModel({ state: stored, graph }, t, tn);
   if (!model) return null;
 
   const knownSteps = new Set(graph.steps.map((s) => s.key));
@@ -188,15 +193,15 @@ export function AuthoringBanner({
     const my = ++seq.current;
     setExplain({ kind: 'loading' });
     try {
-      const view = normalizeExplanation(await explainFn(definitionId));
+      const view = normalizeExplanation(await explainFn(definitionId), t);
       if (my !== seq.current) return;
       setExplain(
         view
           ? { kind: 'ready', explanation: view }
-          : { kind: 'error', message: 'L’explication reçue est inutilisable. Réessayez dans un instant.' },
+          : { kind: 'error', message: t('L’explication reçue est inutilisable. Réessayez dans un instant.') },
       );
     } catch (e) {
-      if (my === seq.current) setExplain({ kind: 'error', message: authoringErrorMessage(e) });
+      if (my === seq.current) setExplain({ kind: 'error', message: authoringErrorMessage(e, t) });
     }
   };
 

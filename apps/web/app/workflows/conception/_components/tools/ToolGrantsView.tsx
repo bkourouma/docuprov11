@@ -5,6 +5,7 @@ import { Alert, App, Button, Card } from 'antd';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import type { WfGraph } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { PageHeader } from '../../../../components/PageHeader';
 import { LoadFailure } from '../../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../../components/skeletons';
@@ -50,6 +51,7 @@ export function ToolGrantsView() {
   const params = useParams<{ definitionId?: string }>();
   const definitionId = parseDefinitionId(params?.definitionId);
   const router = useRouter();
+  const { t, tn } = useT();
   const { modal } = App.useApp();
   const { access, loading: accessLoading, error: accessError, retry: retryAccess } = useWorkflowAccess();
 
@@ -90,7 +92,9 @@ export function ToolGrantsView() {
       setGraphFailedVersion(null);
       if (number === null) {
         setGraph(null);
-        setGraphNote('Ce workflow ne contient aucune version : les outils utilisés par les étapes ne peuvent pas être repérés.');
+        setGraphNote(
+          t('Ce workflow ne contient aucune version : les outils utilisés par les étapes ne peuvent pas être repérés.'),
+        );
       } else {
         try {
           const ver = await workflowsApi.getVersion(definitionId, number);
@@ -99,7 +103,11 @@ export function ToolGrantsView() {
         } catch (e) {
           setGraph(null);
           setGraphFailedVersion(number);
-          setGraphNote(`Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. ${workflowErrorMessage(e)}`);
+          setGraphNote(
+            t('Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. {message}', {
+              message: workflowErrorMessage(e),
+            }),
+          );
         }
       }
       setLoad({ kind: 'ready' });
@@ -108,7 +116,7 @@ export function ToolGrantsView() {
       if (status === 403) setLoad({ kind: 'forbidden' });
       else setLoad({ kind: 'error', message: workflowErrorMessage(e) });
     }
-  }, [definitionId]);
+  }, [definitionId, t]);
 
   /** Relit seulement le graphe (les autorisations en cours d'édition ne sont pas touchées). */
   const retryGraph = useCallback(async () => {
@@ -119,9 +127,13 @@ export function ToolGrantsView() {
       setGraphNote(null);
       setGraphFailedVersion(null);
     } catch (e) {
-      setGraphNote(`Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. ${workflowErrorMessage(e)}`);
+      setGraphNote(
+        t('Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. {message}', {
+          message: workflowErrorMessage(e),
+        }),
+      );
     }
-  }, [definitionId, graphFailedVersion]);
+  }, [definitionId, graphFailedVersion, t]);
 
   useEffect(() => {
     if (definitionId === null) {
@@ -136,22 +148,22 @@ export function ToolGrantsView() {
   const usedSteps = useMemo(() => usedToolsByStep(graph), [graph]);
   const missing = useMemo(() => missingForRows(graph, rows), [graph, rows]);
   const dirty = isDirty(baseline, rows);
-  const blocked = hasBlockingErrors(rows);
+  const blocked = hasBlockingErrors(rows, t);
 
   const confirmDiscard = useCallback(
     () =>
       new Promise<boolean>((resolve) => {
         modal.confirm({
-          title: 'Quitter sans enregistrer ?',
-          content: 'Vos modifications des autorisations ne sont pas enregistrées : elles seront perdues.',
-          okText: 'Quitter sans enregistrer',
-          cancelText: 'Rester',
+          title: t('Quitter sans enregistrer ?'),
+          content: t('Vos modifications des autorisations ne sont pas enregistrées : elles seront perdues.'),
+          okText: t('Quitter sans enregistrer'),
+          cancelText: t('Rester'),
           okButtonProps: { danger: true },
           onOk: () => resolve(true),
           onCancel: () => resolve(false),
         });
       }),
-    [modal],
+    [modal, t],
   );
   useLeaveGuard(dirty, confirmDiscard, (href) => router.push(href));
 
@@ -191,44 +203,51 @@ export function ToolGrantsView() {
       setWarnings(Array.isArray(res.warnings) ? res.warnings : []);
       setAuto(null);
       setSuccess(
-        `Autorisations enregistrées : ${res.grants.length === 0 ? 'aucun outil autorisé' : `${res.grants.length} outil(s) autorisé(s)`}.`,
+        res.grants.length === 0
+          ? t('Autorisations enregistrées : aucun outil autorisé.')
+          : tn(
+              res.grants.length,
+              'Autorisations enregistrées : {count} outil autorisé.',
+              'Autorisations enregistrées : {count} outils autorisés.',
+            ),
       );
     } catch (e) {
       setSaveError(workflowErrorMessage(e));
     } finally {
       setSaving(false);
     }
-  }, [definitionId, rows, catalog]);
+  }, [definitionId, rows, catalog, t, tn]);
 
   const onSave = () => {
-    const summary = describeGrantsDiff(diffAgainst(baseline, rows));
+    const summary = describeGrantsDiff(diffAgainst(baseline, rows), t, tn);
     modal.confirm({
-      title: 'Enregistrer les autorisations ?',
+      title: t('Enregistrer les autorisations ?'),
       content: (
         <div>
           <p>{summary}</p>
           <p>
-            L’ensemble des autorisations de ce workflow est remplacé par la sélection affichée. Un outil retiré
-            devient indisponible à l’exécution, y compris pour les versions déjà publiées.
+            {t(
+              'L’ensemble des autorisations de ce workflow est remplacé par la sélection affichée. Un outil retiré devient indisponible à l’exécution, y compris pour les versions déjà publiées.',
+            )}
           </p>
         </div>
       ),
-      okText: 'Enregistrer',
-      cancelText: 'Revenir',
+      okText: t('Enregistrer'),
+      cancelText: t('Revenir'),
       onOk: doSave,
     });
   };
 
   if (definitionId === null || load.kind === 'invalid') {
     return (
-      <AccessDenied message="Ce workflow est introuvable : l’adresse ne désigne pas un workflow valide." />
+      <AccessDenied message={t('Ce workflow est introuvable : l’adresse ne désigne pas un workflow valide.')} />
     );
   }
   // Une panne de lecture du profil n'est pas un refus : elle passe avant tout « Accès refusé ».
   if (accessError) {
     return (
       <div>
-        <PageHeader title="Outils autorisés" />
+        <PageHeader title={t('Outils autorisés')} />
         <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
@@ -237,13 +256,13 @@ export function ToolGrantsView() {
   if (!canAdminister || load.kind === 'forbidden') {
     return (
       <div>
-        <PageHeader title="Outils autorisés" />
+        <PageHeader title={t('Outils autorisés')} />
         <Card>
           <div role="alert" className="wft-section">
             <p style={{ margin: 0 }}>
-              Cet écran est réservé aux administrateurs des workflows. Demandez l’accès à un administrateur.
+              {t('Cet écran est réservé aux administrateurs des workflows. Demandez l’accès à un administrateur.')}
             </p>
-            <Link href={editorHref}>Retour à l’éditeur du workflow</Link>
+            <Link href={editorHref}>{t('Retour à l’éditeur du workflow')}</Link>
           </div>
         </Card>
       </div>
@@ -253,8 +272,10 @@ export function ToolGrantsView() {
   if (load.kind === 'error') {
     return (
       <div className="wft-root wf-touch">
-        <LoadFailure title={`Impossible de charger les outils autorisés. ${load.message}`} onRetry={() => loadAll()} />
-        <Link href={editorHref}>Retour à l’éditeur du workflow</Link>
+        <LoadFailure title={t('Impossible de charger les outils autorisés. {message}', { message: load.message })}
+          onRetry={() => loadAll()}
+        />
+        <Link href={editorHref}>{t('Retour à l’éditeur du workflow')}</Link>
       </div>
     );
   }
@@ -265,30 +286,31 @@ export function ToolGrantsView() {
   return (
     <div className="wft-root wf-touch">
       <PageHeader
-        title={name ? `Outils autorisés : ${name}` : 'Outils autorisés'}
+        title={name ? t('Outils autorisés : {name}', { name }) : t('Outils autorisés')}
         breadcrumb={[
-          { label: 'Conception', href: '/workflows/conception' },
-          { label: name || 'Workflow', href: editorHref },
-          { label: 'Outils autorisés' },
+          { label: t('Conception'), href: '/workflows/conception' },
+          { label: name || t('Workflow'), href: editorHref },
+          { label: t('Outils autorisés') },
         ]}
-        actions={<Link href={editorHref}>Retour à l’éditeur</Link>}
+        actions={<Link href={editorHref}>{t('Retour à l’éditeur')}</Link>}
       />
 
       <Alert
         type="info"
         showIcon
-        message="À quoi servent les outils autorisés ?"
+        message={t('À quoi servent les outils autorisés ?')}
         description={
           <div className="wft-help">
-            <p>{grantsExplanation()}</p>
+            <p>{grantsExplanation(t)}</p>
             <p>
-              Le code AGENT_TOOL_NOT_GRANTED signifie qu’un outil figure dans une étape agent mais n’est pas
-              autorisé pour ce workflow : la publication est alors refusée. L’autorisation est une règle de
-              sécurité propre à chaque workflow.
+              {t(
+                'Le code AGENT_TOOL_NOT_GRANTED signifie qu’un outil figure dans une étape agent mais n’est pas autorisé pour ce workflow : la publication est alors refusée. L’autorisation est une règle de sécurité propre à chaque workflow.',
+              )}
             </p>
             <p>
-              Retirer une autorisation après la publication rend l’outil indisponible à l’exécution des
-              instances de ce workflow.
+              {t(
+                'Retirer une autorisation après la publication rend l’outil indisponible à l’exécution des instances de ce workflow.',
+              )}
             </p>
           </div>
         }
@@ -301,16 +323,18 @@ export function ToolGrantsView() {
       ) : null}
 
       <section className="wft-section" aria-labelledby="wft-used-title">
-        <h2 id="wft-used-title">Outils utilisés par ce workflow</h2>
+        <h2 id="wft-used-title">{t('Outils utilisés par ce workflow')}</h2>
         {usedSteps.length === 0 ? (
           <p className="wf-muted" style={{ margin: 0 }}>
-            Aucune étape agent de la dernière version n’utilise d’outil pour le moment.
+            {t('Aucune étape agent de la dernière version n’utilise d’outil pour le moment.')}
           </p>
         ) : (
-          <ul style={{ margin: 0, paddingLeft: 20 }}>
+          <ul style={{ margin: 0, paddingInlineStart: 20 }}>
             {usedSteps.map((s) => (
               <li key={s.stepKey}>
-                Étape « {s.stepName} » : {s.toolKeys.length === 0 ? 'aucun outil' : s.toolKeys.join(', ')}
+                {s.toolKeys.length === 0
+                  ? t('Étape « {name} » : aucun outil', { name: s.stepName })
+                  : t('Étape « {name} » : {tools}', { name: s.stepName, tools: s.toolKeys.join(', ') })}
               </li>
             ))}
           </ul>
@@ -319,12 +343,12 @@ export function ToolGrantsView() {
           <Alert
             type="warning"
             showIcon
-            message="Des outils utilisés ne sont pas autorisés : la publication sera refusée avec AGENT_TOOL_NOT_GRANTED"
+            message={t('Des outils utilisés ne sont pas autorisés : la publication sera refusée avec AGENT_TOOL_NOT_GRANTED')}
             description={
               <ul className="wft-missing-list">
                 {missing.map((m) => (
                   <li key={`${m.stepKey}:${m.toolKey}`}>
-                    {m.toolKey} : utilisé par l’étape « {m.stepName} »
+                    {t('{tool} : utilisé par l’étape « {name} »', { tool: m.toolKey, name: m.stepName })}
                   </li>
                 ))}
               </ul>
@@ -333,17 +357,17 @@ export function ToolGrantsView() {
         ) : null}
         <div className="wft-actions">
           <Button onClick={onGrantUsed} disabled={saving || nothingToGrant}>
-            Autoriser les outils utilisés par ce workflow
+            {t('Autoriser les outils utilisés par ce workflow')}
           </Button>
         </div>
         {auto ? <AutoNotice auto={auto} /> : null}
       </section>
 
       <section className="wft-section" aria-labelledby="wft-list-title">
-        <h2 id="wft-list-title">Outils du catalogue</h2>
+        <h2 id="wft-list-title">{t('Outils du catalogue')}</h2>
         {rows.length === 0 ? (
           <p className="wf-muted" style={{ margin: 0 }}>
-            Le catalogue d’outils est vide : aucun outil ne peut être autorisé.
+            {t('Le catalogue d’outils est vide : aucun outil ne peut être autorisé.')}
           </p>
         ) : (
           <ToolsList rows={rows} usedBy={usedBy} busy={saving} onToggle={onToggle} onMaxCalls={onMaxCalls} />
@@ -351,13 +375,17 @@ export function ToolGrantsView() {
       </section>
 
       <section className="wft-section" aria-labelledby="wft-save-title">
-        <h2 id="wft-save-title">Enregistrement</h2>
-        {dirty ? <span className="wft-dirty">Modifications non enregistrées</span> : <span className="wf-muted">Aucune modification en attente.</span>}
+        <h2 id="wft-save-title">{t('Enregistrer les autorisations')}</h2>
+        {dirty ? (
+          <span className="wft-dirty">{t('Modifications non enregistrées')}</span>
+        ) : (
+          <span className="wf-muted">{t('Aucune modification en attente.')}</span>
+        )}
         {blocked ? (
           <Alert
             type="error"
             showIcon
-            message="Corrigez les lignes signalées avant d’enregistrer (plafond invalide, outil désactivé ou absent du catalogue)."
+            message={t('Corrigez les lignes signalées avant d’enregistrer (plafond invalide, outil désactivé ou absent du catalogue).')}
           />
         ) : null}
         {saveError ? <Alert type="error" showIcon message={saveError} /> : null}
@@ -365,7 +393,7 @@ export function ToolGrantsView() {
           <Alert
             type="warning"
             showIcon
-            message="Enregistré avec des avertissements"
+            message={t('Enregistré avec des avertissements')}
             description={
               <ul className="wft-missing-list">
                 {warnings.map((w, i) => (
@@ -382,16 +410,16 @@ export function ToolGrantsView() {
         </div>
         <div className="wft-actions">
           <Button type="primary" onClick={onSave} disabled={!dirty || blocked} loading={saving}>
-            Enregistrer les autorisations
+            {t('Enregistrer les autorisations')}
           </Button>
           <Button onClick={onCancel} disabled={!dirty || saving}>
-            Annuler les modifications
+            {t('Annuler les modifications')}
           </Button>
         </div>
       </section>
 
       <div className="wft-footer">
-        <Link href={editorHref}>Retour à l’éditeur pour publier</Link>
+        <Link href={editorHref}>{t('Retour à l’éditeur pour publier')}</Link>
       </div>
     </div>
   );
@@ -403,35 +431,42 @@ function grantUsedToolsPreview(rows: readonly EditRow[], graph: WfGraph | null):
 }
 
 function AutoNotice({ auto }: { auto: Auto }) {
+  const { t } = useT();
   return (
     <div className="wft-section">
       {auto.added.length > 0 ? (
-        <Alert type="info" showIcon message={`Outils cochés : ${auto.added.join(', ')}. Pensez à enregistrer.`} />
+        <Alert type="info" showIcon message={t('Outils cochés : {list}. Pensez à enregistrer.', { list: auto.added.join(', ') })}
+        />
       ) : (
-        <Alert type="info" showIcon message="Aucun outil à cocher : tous les outils utilisables sont déjà autorisés." />
+        <Alert type="info" showIcon message={t('Aucun outil à cocher : tous les outils utilisables sont déjà autorisés.')}
+        />
       )}
       {auto.irreversibleAdded.length > 0 ? (
         <Alert
           type="warning"
           showIcon
-          message={`Attention, outil irréversible autorisé : ${auto.irreversibleAdded.join(', ')}`}
-          description="Cet outil a des effets externes ou irréversibles : une validation humaine reste obligatoire à l’exécution. Vérifiez ce choix avant d’enregistrer."
+          message={t('Attention, outil irréversible autorisé : {list}', { list: auto.irreversibleAdded.join(', ') })}
+          description={t(
+            'Cet outil a des effets externes ou irréversibles : une validation humaine reste obligatoire à l’exécution. Vérifiez ce choix avant d’enregistrer.',
+          )}
         />
       ) : null}
       {auto.disabled.length > 0 ? (
         <Alert
           type="warning"
           showIcon
-          message={`Non autorisables car désactivés dans le catalogue : ${auto.disabled.join(', ')}`}
-          description="Retirez ces outils des étapes concernées, ou demandez leur réactivation, sinon la publication sera refusée."
+          message={t('Non autorisables car désactivés dans le catalogue : {list}', { list: auto.disabled.join(', ') })}
+          description={t(
+            'Retirez ces outils des étapes concernées, ou demandez leur réactivation, sinon la publication sera refusée.',
+          )}
         />
       ) : null}
       {auto.unknown.length > 0 ? (
         <Alert
           type="warning"
           showIcon
-          message={`Outils inconnus du catalogue : ${auto.unknown.join(', ')}`}
-          description="Retirez ces outils des étapes concernées dans l’éditeur."
+          message={t('Outils inconnus du catalogue : {list}', { list: auto.unknown.join(', ') })}
+          description={t('Retirez ces outils des étapes concernées dans l’éditeur.')}
         />
       ) : null}
     </div>

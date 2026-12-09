@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WfEvalRunDto } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
 import { pollDelayMs, shouldKeepPolling } from '../../../_lib/eval-logic';
 
@@ -25,9 +26,12 @@ export function useEvalRunPolling(options: UseEvalRunPollingOptions) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const token = useRef(0);
   const opts = useRef(options);
+  const { t } = useT();
+  const tRef = useRef(t);
 
   useEffect(() => {
     opts.current = options;
+    tRef.current = t;
   });
 
   const clear = useCallback(() => {
@@ -90,7 +94,11 @@ export function useEvalRunPolling(options: UseEvalRunPollingOptions) {
             failures += 1;
             attempt += 1;
             if (failures >= MAX_CONSECUTIVE_FAILURES) {
-              setPollError(`Le suivi automatique est interrompu : ${workflowErrorMessage(e)} Actualisez la page pour relire l’état.`);
+              setPollError(
+                tRef.current('Le suivi automatique est interrompu : {message} Actualisez la page pour relire l’état.', {
+                  message: workflowErrorMessage(e),
+                }),
+              );
               settle(last);
             } else {
               schedule();

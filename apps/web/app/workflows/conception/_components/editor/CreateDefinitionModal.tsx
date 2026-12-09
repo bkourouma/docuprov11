@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Alert, Form, Input, Modal } from 'antd';
 import { useRouter } from 'next/navigation';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
 import { emptyGraph } from '../../../_lib/graph-model';
 
@@ -12,6 +13,7 @@ const DESCRIPTION_MAX = 4000;
 /** Création d'un workflow : nom + description, graphe de départ à une étape, puis ouverture de l'éditeur. */
 export function CreateDefinitionModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
+  const { t } = useT();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,11 +31,11 @@ export function CreateDefinitionModal({ open, onClose }: { open: boolean; onClos
     if (busy) return;
     const trimmed = name.trim();
     if (trimmed.length < 1 || trimmed.length > NAME_MAX) {
-      setNameError(`Le nom est obligatoire (1 à ${NAME_MAX} caractères).`);
+      setNameError(t('Le nom est obligatoire (1 à {max} caractères).', { max: NAME_MAX }));
       return;
     }
     if (description.length > DESCRIPTION_MAX) {
-      setError(`La description ne peut pas dépasser ${DESCRIPTION_MAX} caractères.`);
+      setError(t('La description ne peut pas dépasser {max} caractères.', { max: DESCRIPTION_MAX }));
       return;
     }
     setBusy(true);
@@ -43,14 +45,14 @@ export function CreateDefinitionModal({ open, onClose }: { open: boolean; onClos
       const res = await workflowsApi.createDefinition({
         name: trimmed,
         ...(description.trim() !== '' ? { description: description.trim() } : {}),
-        graph: emptyGraph(),
+        graph: emptyGraph(t),
       });
       reset();
       router.push(`/workflows/conception/${res.definition.wfDefinitionId}`);
     } catch (e) {
       // 409 : nom déjà pris. Le message est rattaché au champ pour être relié par les lecteurs d'écran.
       if (e instanceof WorkflowApiError && e.conflict) {
-        setNameError('Ce nom est déjà utilisé par un autre workflow. Choisissez-en un autre.');
+        setNameError(t('Ce nom est déjà utilisé par un autre workflow. Choisissez-en un autre.'));
       } else {
         setError(workflowErrorMessage(e));
       }
@@ -62,9 +64,9 @@ export function CreateDefinitionModal({ open, onClose }: { open: boolean; onClos
   return (
     <Modal
       open={open}
-      title="Nouveau workflow"
-      okText="Créer et ouvrir"
-      cancelText="Annuler"
+      title={t('Nouveau workflow')}
+      okText={t('Créer et ouvrir')}
+      cancelText={t('Annuler')}
       confirmLoading={busy}
       onOk={() => void submit()}
       onCancel={() => {
@@ -77,7 +79,7 @@ export function CreateDefinitionModal({ open, onClose }: { open: boolean; onClos
     >
       <Form layout="vertical" onFinish={() => void submit()} requiredMark="optional">
         <Form.Item
-          label="Nom du workflow"
+          label={t('Nom du workflow')}
           htmlFor="wfe-create-name"
           required
           validateStatus={nameError ? 'error' : undefined}
@@ -96,7 +98,7 @@ export function CreateDefinitionModal({ open, onClose }: { open: boolean; onClos
             onPressEnter={() => void submit()}
           />
         </Form.Item>
-        <Form.Item label="Description (facultative)" htmlFor="wfe-create-description">
+        <Form.Item label={t('Description (facultative)')} htmlFor="wfe-create-description">
           <Input.TextArea
             id="wfe-create-description"
             value={description}
