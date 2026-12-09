@@ -85,7 +85,7 @@ export function EvalSetModal({ open, definitionId, stepKey, editing, onClose, on
           });
       onSaved(saved);
     } catch (e) {
-      setError(workflowErrorMessage(e));
+      setError(workflowErrorMessage(e, t));
     } finally {
       setBusy(false);
     }

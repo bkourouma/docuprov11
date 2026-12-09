@@ -37,7 +37,7 @@ export default function LaunchPage() {
       setError(null);
     } catch (e) {
       if (e instanceof WorkflowApiError && e.forbidden) setForbidden(true);
-      else setError(workflowErrorMessage(e));
+      else setError(workflowErrorMessage(e, t));
     } finally {
       setLoading(false);
     }

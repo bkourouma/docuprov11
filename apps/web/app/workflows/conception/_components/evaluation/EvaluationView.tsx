@@ -118,7 +118,7 @@ export function EvaluationView() {
       setStatusError(null);
     } catch (e) {
       if (!alive.current || id !== statusReq.current) return;
-      setStatusError(workflowErrorMessage(e));
+      setStatusError(workflowErrorMessage(e, t));
       setStatus((prev) => (prev === undefined ? null : prev));
     } finally {
       if (alive.current && id === statusReq.current) setStatusLoading(false);
@@ -166,7 +166,7 @@ export function EvaluationView() {
         setDrafts(agents);
         setSteps(found);
       } catch (e) {
-        if (!cancelled) setBaseError(workflowErrorMessage(e));
+        if (!cancelled) setBaseError(workflowErrorMessage(e, t));
       } finally {
         if (!cancelled) setLoadingBase(false);
       }
@@ -188,7 +188,7 @@ export function EvaluationView() {
     } catch (e) {
       if (!alive.current) return;
       setSets((prev) => prev ?? []);
-      setSetsError(workflowErrorMessage(e));
+      setSetsError(workflowErrorMessage(e, t));
     }
   }, [definitionId]);
 
@@ -244,7 +244,7 @@ export function EvaluationView() {
     } catch (e) {
       if (!alive.current || id !== caseReq.current) return;
       setCases([]);
-      setCasesError(workflowErrorMessage(e));
+      setCasesError(workflowErrorMessage(e, t));
     }
   }, []);
 
@@ -262,7 +262,7 @@ export function EvaluationView() {
       } catch (e) {
         if (!alive.current || id !== runsReq.current) return;
         setRuns([]);
-        setRunsError(workflowErrorMessage(e));
+        setRunsError(workflowErrorMessage(e, t));
       }
     },
     [watch],
@@ -337,7 +337,7 @@ export function EvaluationView() {
       setLinkError(
         e instanceof Error && e.message === 'NOT_IN_DRAFT'
           ? t('Cette étape ne figure pas dans le brouillon du workflow : ouvrez l’éditeur et enregistrez-le, puis réessayez.')
-          : workflowErrorMessage(e),
+          : workflowErrorMessage(e, t),
       );
     } finally {
       if (alive.current) setLinkBusy(null);
@@ -378,7 +378,7 @@ export function EvaluationView() {
           setAnnounce(runAnnouncement(run, t));
           watch(run);
         } catch (e) {
-          if (alive.current) setLaunchError(workflowErrorMessage(e));
+          if (alive.current) setLaunchError(workflowErrorMessage(e, t));
         } finally {
           if (alive.current) setLaunching(false);
         }
@@ -411,7 +411,7 @@ export function EvaluationView() {
           await workflowsApi.removeEvalCase(setId, c.wfEvalCaseId);
           if (alive.current) afterCaseChange();
         } catch (e) {
-          if (alive.current) setCaseActionError(workflowErrorMessage(e));
+          if (alive.current) setCaseActionError(workflowErrorMessage(e, t));
         } finally {
           if (alive.current) setCaseBusy(null);
         }
@@ -427,7 +427,7 @@ export function EvaluationView() {
       await workflowsApi.updateEvalCase(selectedSetId, c.wfEvalCaseId, { isActive: true });
       if (alive.current) afterCaseChange();
     } catch (e) {
-      if (alive.current) setCaseActionError(workflowErrorMessage(e));
+      if (alive.current) setCaseActionError(workflowErrorMessage(e, t));
     } finally {
       if (alive.current) setCaseBusy(null);
     }

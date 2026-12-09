@@ -105,7 +105,7 @@ export function ToolGrantsView() {
           setGraphFailedVersion(number);
           setGraphNote(
             t('Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. {message}', {
-              message: workflowErrorMessage(e),
+              message: workflowErrorMessage(e, t),
             }),
           );
         }
@@ -114,7 +114,7 @@ export function ToolGrantsView() {
     } catch (e) {
       const status = (e as { status?: number } | null)?.status;
       if (status === 403) setLoad({ kind: 'forbidden' });
-      else setLoad({ kind: 'error', message: workflowErrorMessage(e) });
+      else setLoad({ kind: 'error', message: workflowErrorMessage(e, t) });
     }
   }, [definitionId, t]);
 
@@ -129,7 +129,7 @@ export function ToolGrantsView() {
     } catch (e) {
       setGraphNote(
         t('Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. {message}', {
-          message: workflowErrorMessage(e),
+          message: workflowErrorMessage(e, t),
         }),
       );
     }
@@ -212,7 +212,7 @@ export function ToolGrantsView() {
             ),
       );
     } catch (e) {
-      setSaveError(workflowErrorMessage(e));
+      setSaveError(workflowErrorMessage(e, t));
     } finally {
       setSaving(false);
     }

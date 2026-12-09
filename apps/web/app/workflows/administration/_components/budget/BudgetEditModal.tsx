@@ -72,7 +72,7 @@ export function BudgetEditModal({
       await workflowsApi.updateAgentBudget(input);
       onSaved(t('Plafond enregistré : {title}.', { title: target.title }));
     } catch (e) {
-      setApiError(workflowErrorMessage(e));
+      setApiError(workflowErrorMessage(e, t));
       setBusy(false);
     }
   };

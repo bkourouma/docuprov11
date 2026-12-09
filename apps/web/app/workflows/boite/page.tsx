@@ -119,7 +119,7 @@ export default function BoitePage() {
       if (id !== requestId.current) return;
       setItems([]);
       setTotal(0);
-      setError(workflowErrorMessage(e));
+      setError(workflowErrorMessage(e, t));
     } finally {
       if (id === requestId.current) setLoading(false);
     }
@@ -172,7 +172,7 @@ export default function BoitePage() {
         }
       } catch (e) {
         if (id !== requestId.current) return;
-        setRefreshFailed(workflowErrorMessage(e));
+        setRefreshFailed(workflowErrorMessage(e, t));
       } finally {
         if (id === requestId.current) {
           setRefreshing(false);
@@ -226,7 +226,7 @@ export default function BoitePage() {
       setTotal(page.total);
     } catch (e) {
       if (id !== requestId.current) return;
-      setMoreError(workflowErrorMessage(e));
+      setMoreError(workflowErrorMessage(e, t));
     } finally {
       if (id === requestId.current) setLoadingMore(false);
     }
@@ -280,7 +280,7 @@ export default function BoitePage() {
         message.info(t('Actualisation…'));
         void refresh({ announce: false });
       }
-      return workflowErrorMessage(e);
+      return workflowErrorMessage(e, t);
     } finally {
       pendingRef.current = false;
       setPending(null);

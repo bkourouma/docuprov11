@@ -263,8 +263,8 @@ export function EditorView() {
       } catch (e) {
         if (seq !== loadSeq.current) return;
         if (e instanceof WorkflowApiError && e.forbidden) setLoad({ kind: 'forbidden' });
-        else if (e instanceof WorkflowApiError && e.notFound) setLoad({ kind: 'notfound', message: workflowErrorMessage(e) });
-        else setLoad({ kind: 'error', message: workflowErrorMessage(e) });
+        else if (e instanceof WorkflowApiError && e.notFound) setLoad({ kind: 'notfound', message: workflowErrorMessage(e, t) });
+        else setLoad({ kind: 'error', message: workflowErrorMessage(e, t) });
       }
     },
     [adopt, definitionId, t],
@@ -295,7 +295,7 @@ export function EditorView() {
       setDefinition(detail.definition);
       setVersions(detail.versions);
     } catch (e) {
-      message.warning(t('La liste des versions n’a pas pu être actualisée. {error}', { error: workflowErrorMessage(e) }));
+      message.warning(t('La liste des versions n’a pas pu être actualisée. {error}', { error: workflowErrorMessage(e, t) }));
     }
   }, [definitionId, message, t]);
 
@@ -580,7 +580,7 @@ export function EditorView() {
       void refreshGrants();
       return true;
     } catch (e) {
-      const text = workflowErrorMessage(e);
+      const text = workflowErrorMessage(e, t);
       setSaveStatus({ kind: 'error', text: t('Échec de l’enregistrement : vos modifications sont conservées à l’écran.') });
       message.error(text);
       if (e instanceof WorkflowApiError && e.conflict) void refreshDetail();
@@ -614,7 +614,7 @@ export function EditorView() {
         );
       }
     } catch (e) {
-      message.error(workflowErrorMessage(e));
+      message.error(workflowErrorMessage(e, t));
     } finally {
       setBusy(null);
     }
@@ -648,7 +648,7 @@ export function EditorView() {
         setIssuesKey(['issues']);
         message.error(t('Publication refusée : le workflow comporte des problèmes. Ils sont listés sous l’éditeur.'));
       } else {
-        message.error(workflowErrorMessage(e));
+        message.error(workflowErrorMessage(e, t));
         if (e instanceof WorkflowApiError && e.conflict) void refreshDetail();
       }
     } finally {
@@ -681,7 +681,7 @@ export function EditorView() {
       message.success(t('Workflow archivé : il est maintenant en lecture seule.'));
       void refreshDetail();
     } catch (e) {
-      message.error(workflowErrorMessage(e));
+      message.error(workflowErrorMessage(e, t));
       if (e instanceof WorkflowApiError && e.conflict) void refreshDetail();
     } finally {
       setBusy(null);
@@ -742,7 +742,7 @@ export function EditorView() {
           }),
         );
       } catch (e) {
-        message.error(workflowErrorMessage(e));
+        message.error(workflowErrorMessage(e, t));
         if (e instanceof WorkflowApiError && e.conflict) void refreshDetail();
       } finally {
         setBusy(null);
@@ -764,7 +764,7 @@ export function EditorView() {
         adopt(def, versionsRef.current, ver, editorRef.current?.view);
         setUrlVersion(versionNumber);
       } catch (e) {
-        message.error(workflowErrorMessage(e));
+        message.error(workflowErrorMessage(e, t));
       } finally {
         setVersionsBusy(false);
       }
@@ -784,7 +784,7 @@ export function EditorView() {
         message.success(next ? t('Workflow marqué à faible risque.') : t('Le marquage « faible risque » a été retiré.'));
       } catch (e) {
         // 409 : une étape agent autonome existe encore ; 403 : réservé aux administrateurs.
-        message.error(workflowErrorMessage(e));
+        message.error(workflowErrorMessage(e, t));
       } finally {
         setLowRiskBusy(false);
       }

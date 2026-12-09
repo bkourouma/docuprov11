@@ -62,7 +62,7 @@ export default function InstanceDetailPage() {
         if (mySeq !== seq.current) return;
         if (e instanceof WorkflowApiError && e.notFound) setNotFound(true);
         else if (e instanceof WorkflowApiError && e.forbidden) setForbidden(true);
-        else setError(workflowErrorMessage(e));
+        else setError(workflowErrorMessage(e, t));
       } finally {
         if (mySeq === seq.current) setLoading(false);
       }

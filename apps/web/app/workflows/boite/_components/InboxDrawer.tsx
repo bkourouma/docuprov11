@@ -117,7 +117,7 @@ export function InboxDrawer({
       } catch (e) {
         // Une actualisation qui échoue ne retire pas un détail déjà affiché (la clôture reste possible,
         // le serveur arbitrera avec expectedRowVersion).
-        if (alive && loadedFor.current !== itemId) setDetailError(workflowErrorMessage(e));
+        if (alive && loadedFor.current !== itemId) setDetailError(workflowErrorMessage(e, t));
         return;
       }
       if (!alive) return;

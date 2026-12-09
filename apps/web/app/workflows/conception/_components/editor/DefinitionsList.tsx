@@ -71,7 +71,7 @@ export function DefinitionsList() {
       setError(null);
     } catch (e) {
       if (e instanceof WorkflowApiError && e.forbidden) setForbidden(true);
-      else setError(workflowErrorMessage(e));
+      else setError(workflowErrorMessage(e, t));
     } finally {
       setLoading(false);
     }
@@ -118,7 +118,7 @@ export function DefinitionsList() {
           // Avec un filtre de statut, la ligne n'a plus sa place : on recharge pour rester fidèle au serveur.
           if (status !== undefined) void load();
         } catch (e) {
-          message.error(workflowErrorMessage(e));
+          message.error(workflowErrorMessage(e, t));
           // Conflit (déjà archivé…) : l'affichage est périmé.
           if (e instanceof WorkflowApiError && e.conflict) void load();
         } finally {

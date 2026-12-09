@@ -75,7 +75,7 @@ export function BudgetView() {
     } catch (e) {
       if (mySeq !== seq.current) return;
       if (e instanceof WorkflowApiError && e.forbidden) setForbidden(true);
-      else setError(workflowErrorMessage(e));
+      else setError(workflowErrorMessage(e, t));
     } finally {
       if (mySeq === seq.current) setLoading(false);
     }
@@ -182,7 +182,7 @@ export function BudgetView() {
       );
       await load();
     } catch (e) {
-      setStopError(workflowErrorMessage(e));
+      setStopError(workflowErrorMessage(e, t));
     } finally {
       setStopBusy(false);
     }

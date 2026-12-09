@@ -4587,7 +4587,7 @@ export default {
   Document: {
     en: 'Document',
     es: 'Documento',
-    ar: 'مستند',
+    ar: 'وثيقة',
   },
   'Texte reconnu (OCR)': {
     en: 'Recognised text (OCR)',
@@ -5662,8 +5662,8 @@ export default {
     ar: 'المستخدم',
   },
   Bénéficiaire: {
-    en: 'Assignee',
-    es: 'Destinatario',
+    en: 'Beneficiary',
+    es: 'Beneficiario',
     ar: 'المستفيد',
   },
   'Chargement de la liste…': {

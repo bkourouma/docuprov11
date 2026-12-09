@@ -66,7 +66,7 @@ export function actionErrorMessage(e: unknown, t: TFunction = frT): string {
     if (e.status === 409)
       return t('L’état de l’instance a changé entre-temps. Actualisez puis réessayez.');
   }
-  return workflowErrorMessage(e);
+  return workflowErrorMessage(e, t);
 }
 
 /**

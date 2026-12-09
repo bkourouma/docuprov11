@@ -96,7 +96,7 @@ export function useEvalRunPolling(options: UseEvalRunPollingOptions) {
             if (failures >= MAX_CONSECUTIVE_FAILURES) {
               setPollError(
                 tRef.current('Le suivi automatique est interrompu : {message} Actualisez la page pour relire l’état.', {
-                  message: workflowErrorMessage(e),
+                  message: workflowErrorMessage(e, t),
                 }),
               );
               settle(last);

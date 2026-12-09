@@ -101,7 +101,7 @@ export const AUTHORING_AI_DISABLED_MESSAGE =
  * 403 : droit refusé ; le reste (session, 5xx, réseau) passe par `workflowErrorMessage`.
  */
 export function authoringErrorMessage(e: unknown, t: TFunction = FR_T): string {
-  if (!(e instanceof WorkflowApiError)) return workflowErrorMessage(e);
+  if (!(e instanceof WorkflowApiError)) return workflowErrorMessage(e, t);
   if (e.status === 409) {
     const fr = frenchApiMessage(e.message);
     if (fr === null || /\bIA\b.*désactiv|désactiv.*\bIA\b/i.test(fr)) return t(AUTHORING_AI_DISABLED_MESSAGE);
@@ -125,7 +125,7 @@ export function authoringErrorMessage(e: unknown, t: TFunction = FR_T): string {
   if (e.status === 403) {
     return t('Votre rôle ne permet pas de créer un workflow à partir d’une description (droit de conception requis).');
   }
-  return workflowErrorMessage(e);
+  return workflowErrorMessage(e, t);
 }
 
 // ---------------------------------------------------------------------------

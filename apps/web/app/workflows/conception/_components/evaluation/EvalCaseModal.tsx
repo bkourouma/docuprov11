@@ -117,7 +117,7 @@ export function EvalCaseModal({ open, setId, editing, onClose, onSaved }: EvalCa
         : await workflowsApi.addEvalCase(setId, body);
       onSaved(saved);
     } catch (e) {
-      setApiError(workflowErrorMessage(e));
+      setApiError(workflowErrorMessage(e, t));
     } finally {
       setBusy(false);
     }

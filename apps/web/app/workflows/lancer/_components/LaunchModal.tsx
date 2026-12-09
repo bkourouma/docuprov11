@@ -30,7 +30,7 @@ export function launchErrorMessage(e: unknown, t: TFunction = frT): string {
       return t('Accès refusé : vous ne pouvez pas lancer ce workflow ou utiliser cet objet lié.');
     }
   }
-  return workflowErrorMessage(e);
+  return workflowErrorMessage(e, t);
 }
 
 /**

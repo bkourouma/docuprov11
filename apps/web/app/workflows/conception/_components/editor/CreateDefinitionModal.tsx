@@ -54,7 +54,7 @@ export function CreateDefinitionModal({ open, onClose }: { open: boolean; onClos
       if (e instanceof WorkflowApiError && e.conflict) {
         setNameError(t('Ce nom est déjà utilisé par un autre workflow. Choisissez-en un autre.'));
       } else {
-        setError(workflowErrorMessage(e));
+        setError(workflowErrorMessage(e, t));
       }
     } finally {
       setBusy(false);
