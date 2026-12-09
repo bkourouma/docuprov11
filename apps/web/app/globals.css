@@ -143,6 +143,33 @@ body {
   font-variant-numeric: lining-nums;
 }
 
+/*
+ * Socle RTL / arabe (lot 0 i18n). `app/layout.tsx` pose `<html lang="ar" dir="rtl">` quand le
+ * cookie `docupro-locale` vaut `ar`. Archivo n'a pas de glyphes arabes : la pile ci-dessous met
+ * en tête des polices SYSTÈME arabes (pas de `next/font/google` pour l'arabe : un téléchargement
+ * de plus casserait le build hors ligne). Le latin et les chiffres restent en Archivo.
+ * Le reste du CSS (marges/positions physiques) est repris au lot 7.
+ */
+html[lang='ar'] body,
+html[lang='ar'] .da-display {
+  font-family:
+    var(--font-sans),
+    'Segoe UI',
+    Tahoma,
+    'Noto Sans Arabic',
+    'Noto Naskh Arabic',
+    'Geeza Pro',
+    'Arabic Typesetting',
+    system-ui,
+    sans-serif;
+}
+
+/* Un interlettrage non nul coupe les liaisons des lettres arabes : on le neutralise. */
+html[lang='ar'] body,
+html[lang='ar'] body * {
+  letter-spacing: normal;
+}
+
 /* Display : Archivo en largeur étroite et en gras — la voix des titres d'écran. */
 .da-display {
   font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;

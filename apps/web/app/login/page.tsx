@@ -11,6 +11,7 @@ import { Logo } from '../components/BrandMark';
 import { CLIENT_BRAND } from '../theme/client-brand';
 import { icons } from '../theme/icons';
 import { fadeUp } from '../theme/motion';
+import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
 
 interface LoginForm {
   username: string;
@@ -201,6 +202,11 @@ export default function LoginPage() {
           background: 'var(--ant-color-bg-container, #fff)',
         }}
       >
+        {/* Sélecteur de langue : en haut de la colonne du formulaire, au coin de fin de ligne. */}
+        <div style={{ position: 'absolute', top: 16, insetInlineEnd: 16, zIndex: 2 }}>
+          <LanguageSwitcher />
+        </div>
+
         {/* Filigrane du logo client. Décoratif : `aria-hidden`, et l'appartenance
             reste énoncée en toutes lettres sous le titre du formulaire. */}
         {CLIENT_BRAND && (

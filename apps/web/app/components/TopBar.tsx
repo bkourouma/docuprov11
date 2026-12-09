@@ -9,6 +9,7 @@ import { resolveBreadcrumb } from './nav';
 import { useDocumentScreenTitle } from './usePageTitle';
 import { LogoIcon } from './BrandMark';
 import { NotificationsBell } from './NotificationsBell';
+import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
 import { UserMenu, type ShellUser } from './UserMenu';
 
 /**
@@ -197,6 +198,8 @@ export function TopBar({
           onClick={onOpenAssistant}
         />
       )}
+
+      <LanguageSwitcher />
 
       <NotificationsBell />
 
