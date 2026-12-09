@@ -63,6 +63,8 @@ export interface FakeMember {
   groupId: number;
   roleId: number | null;
   isDisabled: boolean;
+  /** Langue du compte (`app_user.locale`) ; défaut `fr`. */
+  locale?: string;
 }
 
 export interface FakeStore {
@@ -80,6 +82,12 @@ export interface FakeStore {
   failEventType?: string;
   /** Cibles d'escalade actives ; absent = toutes actives. */
   targets?: { users: number[]; groups: number[]; roles: number[] };
+  /** Langue par userGroupId (prioritaire sur celle des membres) ; défaut `fr`. */
+  locales?: Record<number, string>;
+  /** Fait échouer la lecture des langues (repli français attendu). */
+  failLocales?: boolean;
+  /** Arguments des lectures de langue. */
+  localeQueries: Array<Record<string, unknown>>;
   /** Fait échouer la lecture des membres (simule une panne d'annuaire). */
   failMembers?: boolean;
   /** SQL reçu par `$queryRaw` (texte et valeurs), dans l'ordre. */
@@ -101,6 +109,7 @@ export function emptyStore(): FakeStore {
     notifications: [],
     sqlLog: [],
     memberQueries: [],
+    localeQueries: [],
     nextId: 1000,
   };
 }
@@ -111,8 +120,13 @@ function matches(row: Row, where: Row | undefined): boolean {
   if (!where) return true;
   return Object.entries(where).every(([key, cond]) => {
     if (cond === undefined) return true;
-    if (cond !== null && typeof cond === 'object' && !(cond instanceof Date) && 'in' in (cond as Row)) {
-      return ((cond as { in: unknown[] }).in).includes(row[key]);
+    if (
+      cond !== null &&
+      typeof cond === 'object' &&
+      !(cond instanceof Date) &&
+      'in' in (cond as Row)
+    ) {
+      return (cond as { in: unknown[] }).in.includes(row[key]);
     }
     return row[key] === cond;
   });
@@ -120,7 +134,12 @@ function matches(row: Row, where: Row | undefined): boolean {
 
 function applyData(row: Row, data: Row): void {
   for (const [key, value] of Object.entries(data)) {
-    if (value !== null && typeof value === 'object' && !(value instanceof Date) && 'increment' in (value as Row)) {
+    if (
+      value !== null &&
+      typeof value === 'object' &&
+      !(value instanceof Date) &&
+      'increment' in (value as Row)
+    ) {
       row[key] = (row[key] as number) + (value as { increment: number }).increment;
     } else {
       row[key] = value;
@@ -137,7 +156,8 @@ function restore(store: FakeStore, snapshot: FakeStore): void {
 }
 
 export function makeFakePrisma(store: FakeStore): PrismaClient {
-  const updateMany = <T extends object>(rows: T[]) =>
+  const updateMany =
+    <T extends object>(rows: T[]) =>
     async ({ where, data }: { where?: Row; data: Row }) => {
       const hit = rows.filter((r) => matches(r as Row, where));
       hit.forEach((r) => applyData(r as Row, data));
@@ -149,7 +169,13 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
       store.sqlLog.push({ sql: query.sql, values: query.values });
       if (query.sql.includes('UPDATE "wf_timer"')) {
         // values : worker, bail, now (x2), lot — on lit les paramètres par position.
-        const [workerId, leaseUntil, now, , batchSize] = query.values as [string, Date, Date, Date, number];
+        const [workerId, leaseUntil, now, , batchSize] = query.values as [
+          string,
+          Date,
+          Date,
+          Date,
+          number,
+        ];
         const due = store.timers
           .filter((t) => {
             const inst = store.instances.find((i) => i.wfInstanceId === t.instanceId);
@@ -245,7 +271,8 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
         store.events.push(data as unknown as FakeEvent);
         return data;
       },
-      count: async ({ where }: { where: Row }) => store.events.filter((e) => matches(e as unknown as Row, where)).length,
+      count: async ({ where }: { where: Row }) =>
+        store.events.filter((e) => matches(e as unknown as Row, where)).length,
     },
     wfDefinitionVersion: {
       findUnique: async ({ where }: { where: { wfDefinitionVersionId: number } }) => {
@@ -255,8 +282,30 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
     },
     appUserGroup: {
       findFirst: async ({ where }: { where: { userGroupId: number } }) =>
-        !store.targets || store.targets.users.includes(where.userGroupId) ? { userGroupId: where.userGroupId } : null,
-      findMany: async (args: { where: { groupId?: number; user: { roleId?: number; isDisabled: boolean } } }) => {
+        !store.targets || store.targets.users.includes(where.userGroupId)
+          ? { userGroupId: where.userGroupId }
+          : null,
+      findMany: async (args: {
+        where: {
+          groupId?: number;
+          userGroupId?: { in: number[] };
+          user: { roleId?: number; isDisabled: boolean };
+        };
+      }) => {
+        if (args.where.userGroupId) {
+          // Lecture de la langue des destinataires (`app_user.locale`).
+          store.localeQueries.push(args as unknown as Row);
+          if (store.failLocales) throw new Error('langues indisponibles');
+          return args.where.userGroupId.in.map((id) => ({
+            userGroupId: id,
+            user: {
+              locale:
+                store.locales?.[id] ??
+                store.members.find((m) => m.userGroupId === id)?.locale ??
+                'fr',
+            },
+          }));
+        }
         store.memberQueries.push(args as unknown as Row);
         if (store.failMembers) throw new Error('annuaire indisponible');
         const { groupId, user } = args.where;
@@ -274,11 +323,15 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
     },
     role: {
       findFirst: async ({ where }: { where: { roleId: number } }) =>
-        !store.targets || store.targets.roles.includes(where.roleId) ? { roleId: where.roleId } : null,
+        !store.targets || store.targets.roles.includes(where.roleId)
+          ? { roleId: where.roleId }
+          : null,
     },
     appGroup: {
       findFirst: async ({ where }: { where: { groupId: number } }) =>
-        !store.targets || store.targets.groups.includes(where.groupId) ? { groupId: where.groupId } : null,
+        !store.targets || store.targets.groups.includes(where.groupId)
+          ? { groupId: where.groupId }
+          : null,
     },
     notification: {
       createMany: async ({ data }: { data: Array<Record<string, unknown>> }) => {

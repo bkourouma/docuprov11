@@ -2,6 +2,7 @@ import {
   dateButoireAlert,
   dateButoireMessage,
   daysUntil,
+  inputationReminderMessage,
   shouldRemindInputation,
 } from './mail-reminders';
 
@@ -85,6 +86,65 @@ describe('Rappels §03.5 — échéance d’imputation', () => {
     // Fenêtre réduite à 12 h : une échéance à +24 h sort du périmètre.
     expect(shouldRemindInputation({ deadline: inWindow, lastReminderSent: null }, now, 12, 6)).toBe(
       false,
+    );
+  });
+});
+
+describe('libellés de rappel par langue', () => {
+  const fr = {
+    PREMIERE_ALERTE: 'Première alerte — échéance dans 7 jours',
+    RAPPEL: 'Rappel — échéance dans 3 jours',
+    DERNIERE_CHANCE: 'Dernière chance — échéance demain',
+    URGENCE: "Urgence — échéance aujourd'hui",
+    RETARD: 'Retard — échéance dépassée',
+  } as const;
+  const en = {
+    PREMIERE_ALERTE: 'First alert — due in 7 days',
+    RAPPEL: 'Reminder — due in 3 days',
+    DERNIERE_CHANCE: 'Last chance — due tomorrow',
+    URGENCE: 'Urgent — due today',
+    RETARD: 'Overdue — due date passed',
+  } as const;
+  const alerts = Object.keys(fr) as Array<keyof typeof fr>;
+
+  it('français par défaut, identique au source, pour les 5 paliers', () => {
+    for (const a of alerts) {
+      expect(dateButoireMessage(a, 'T')).toBe(`${fr[a]} : T`);
+      expect(dateButoireMessage(a, 'T', 'fr')).toBe(`${fr[a]} : T`);
+      expect(dateButoireMessage(a, 'T', 'zz')).toBe(`${fr[a]} : T`);
+    }
+  });
+
+  it('anglais pour les 5 paliers', () => {
+    for (const a of alerts) expect(dateButoireMessage(a, 'T', 'en')).toBe(`${en[a]} : T`);
+  });
+
+  it('espagnol et arabe : traduits, distincts du français, titre conservé', () => {
+    for (const locale of ['es', 'ar'] as const) {
+      const seen = new Set<string>();
+      for (const a of alerts) {
+        const m = dateButoireMessage(a, 'Lettre {x}', locale);
+        expect(m.endsWith(' : Lettre {x}')).toBe(true);
+        expect(m).not.toContain(fr[a]);
+        seen.add(m);
+      }
+      expect(seen.size).toBe(5);
+    }
+  });
+
+  it('imputation dans les 4 langues', () => {
+    const d = new Date('2026-07-17T10:00:00.000Z');
+    expect(inputationReminderMessage('Dossier', d)).toBe(
+      "Échéance d'imputation le 2026-07-17 10:00 (UTC) : Dossier",
+    );
+    expect(inputationReminderMessage('Dossier', d, 'en')).toBe(
+      'Assignment due on 2026-07-17 10:00 (UTC): Dossier',
+    );
+    expect(inputationReminderMessage('Dossier', d, 'es')).toBe(
+      'Vencimiento de la asignación el 2026-07-17 10:00 (UTC): Dossier',
+    );
+    expect(inputationReminderMessage('Dossier', d, 'ar')).toBe(
+      'موعد استحقاق الإسناد في 2026-07-17 10:00 (UTC): Dossier',
     );
   });
 });

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
+import { t } from '../../i18n';
 import type { AnalyticsFilterDto, AnalyticsTargetsDto } from './analytics.dto';
 
 // ---- Formes de réponse (contrat consommé par apps/web) ----
@@ -507,15 +508,15 @@ export class AnalyticsService {
   async overviewRows(params: AnalyticsFilterDto, user: AuthUser): Promise<Array<Record<string, unknown>>> {
     const o = await this.overview(params, user);
     const rows: Array<Record<string, unknown>> = [
-      { section: 'Synthèse', libelle: 'Total archivé (documents)', valeur: o.kpis.totalDocuments },
-      { section: 'Synthèse', libelle: 'Pages numérisées', valeur: o.kpis.totalPages },
-      { section: 'Synthèse', libelle: 'Volume (octets)', valeur: o.kpis.totalBytes },
-      { section: 'Synthèse', libelle: 'Documents sur la période', valeur: o.kpis.periodDocuments },
-      { section: 'Synthèse', libelle: "Taux d'indexation", valeur: `${Math.round(o.kpis.indexationRate * 100)}%` },
-      { section: 'Synthèse', libelle: "Taux d'échec des lots", valeur: `${Math.round(o.pipeline.failureRate * 100)}%` },
+      { section: t('Synthèse'), libelle: t('Total archivé (documents)'), valeur: o.kpis.totalDocuments },
+      { section: t('Synthèse'), libelle: t('Pages numérisées'), valeur: o.kpis.totalPages },
+      { section: t('Synthèse'), libelle: t('Volume (octets)'), valeur: o.kpis.totalBytes },
+      { section: t('Synthèse'), libelle: t('Documents sur la période'), valeur: o.kpis.periodDocuments },
+      { section: t('Synthèse'), libelle: t("Taux d'indexation"), valeur: `${Math.round(o.kpis.indexationRate * 100)}%` },
+      { section: t('Synthèse'), libelle: t("Taux d'échec des lots"), valeur: `${Math.round(o.pipeline.failureRate * 100)}%` },
     ];
-    for (const t of o.byType) rows.push({ section: 'Par type', libelle: t.name, valeur: t.value });
-    for (const d of o.byDossier) rows.push({ section: 'Par dossier', libelle: d.name, valeur: d.value });
+    for (const ty of o.byType) rows.push({ section: t('Par type'), libelle: ty.name, valeur: ty.value });
+    for (const d of o.byDossier) rows.push({ section: t('Par dossier'), libelle: d.name, valeur: d.value });
     return rows;
   }
 }

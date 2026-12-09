@@ -1,5 +1,8 @@
 import { NotFoundException } from '@nestjs/common';
-import { MailStatus, MailType } from '@archivage/types';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MailActionCode, MailStatus, MailType } from '@archivage/types';
+import { runWithLocale } from '../../i18n';
 import { MailFicheService } from './mail-fiche.service';
 
 const actor = (fullName: string | null, username = 'u') => ({ user: { fullName, username } });
@@ -156,5 +159,102 @@ describe('MailFicheService — données de la Fiche d’Imputation (§09)', () =
     prisma.mail.findFirst.mockResolvedValue({ ...baseMail, parent: { title: 'Courrier initial' } });
     const f = await service.getFicheData(7);
     expect(f.mailDisplayProperty).toBe('Courrier initial');
+  });
+
+  describe('rendu de la fiche dans la langue de l’appelant', () => {
+    const now = new Date(2026, 6, 16, 8, 5, 3);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let full: Record<string, any>;
+    let svc: MailFicheService;
+
+    const withImputation = {
+      ...baseMail,
+      inputations: [
+        {
+          mailInputationId: 1,
+          type: { label: 'Pour Suivi' },
+          user: actor('Jean Agent'),
+          instructions: 'À traiter',
+          deadline: new Date(2026, 6, 18),
+          dateTreated: null,
+        },
+      ],
+    };
+
+    beforeEach(() => {
+      full = {
+        mail: { findFirst: jest.fn().mockResolvedValue(withImputation) },
+        mailDocument: { findFirst: jest.fn().mockResolvedValue(null) },
+        mailActionLog: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              createdAt: new Date(2026, 6, 16, 9, 0),
+              actionCode: MailActionCode.ValidationDG,
+              details: 'ok',
+              userGroup: actor('Agent BO'),
+            },
+            { createdAt: new Date(2026, 6, 16, 9, 5), actionCode: 99, details: null, userGroup: null },
+          ]),
+        },
+        role: { findMany: jest.fn().mockResolvedValue([{ name: 'Directeur' }]) },
+        mailInputationType: { findMany: jest.fn().mockResolvedValue([{ label: 'Pour Suivi' }]) },
+      };
+      svc = new MailFicheService(full as never);
+    });
+
+    it('français : libellés d’action et nom de fichier inchangés', async () => {
+      const inputs = await svc.getFicheInputs(7, now, 'fr');
+      expect(inputs.historique.map((h) => h.actionName)).toEqual(['Validation DG', 'Action 99']);
+      const docx = await svc.renderDocx(7, now, 'fr');
+      expect(docx.filename).toBe('FICHE_IMPUTATION_7_20260716080503.docx');
+      expect(docx.buffer.subarray(0, 2).toString()).toBe('PK');
+      const pdf = await svc.renderPdf(7, now, 'fr');
+      expect(pdf.filename).toBe('FICHE_IMPUTATION_7_20260716080503.pdf');
+      expect(pdf.buffer.subarray(0, 5).toString()).toBe('%PDF-');
+    });
+
+    it.each([
+      ['en', 'DG approval', 'Action 99', 'ASSIGNMENT_SHEET_'],
+      ['es', 'Validación DG', 'Acción 99', 'FICHA_IMPUTACION_'],
+      ['ar', 'اعتماد المدير العام', 'الإجراء 99', 'بطاقة_الإسناد_'],
+    ] as const)('%s : actions de l’historique, code inconnu et nom de fichier traduits', async (loc, action, unknown, prefix) => {
+      const inputs = await svc.getFicheInputs(7, now, loc);
+      expect(inputs.historique.map((h) => h.actionName)).toEqual([action, unknown]);
+      const docx = await svc.renderDocx(7, now, loc);
+      expect(docx.filename).toBe(`${prefix}7_20260716080503.docx`);
+      expect(docx.buffer.subarray(0, 2).toString()).toBe('PK');
+      const pdf = await svc.renderPdf(7, now, loc);
+      expect(pdf.filename).toBe(`${prefix}7_20260716080503.pdf`);
+      expect(pdf.buffer.subarray(0, 5).toString()).toBe('%PDF-');
+    });
+
+    it('sans paramètre, la langue de la requête (runWithLocale) est utilisée', async () => {
+      const { filename } = await runWithLocale('es', () => svc.renderPdf(7, now));
+      expect(filename).toBe('FICHA_IMPUTACION_7_20260716080503.pdf');
+      // Hors requête : français.
+      expect((await svc.renderPdf(7, now)).filename).toBe('FICHE_IMPUTATION_7_20260716080503.pdf');
+    });
+
+    it('modèle introuvable : message dans la langue demandée', async () => {
+      const config = { get: () => join(tmpdir(), 'dossier-sans-modeles-xyz') };
+      const lost = new MailFicheService(full as never, config as never);
+      await expect(lost.renderDocx(7, now, 'fr')).rejects.toThrow(
+        'Modèle de document non trouvé : FICHE_IMPUTATION.docx',
+      );
+      await expect(lost.renderDocx(7, now, 'en')).rejects.toThrow(
+        'Document template not found: FICHE_IMPUTATION.docx',
+      );
+      await expect(lost.renderDocx(7, now, 'es')).rejects.toThrow(
+        'Plantilla de documento no encontrada: FICHE_IMPUTATION.docx',
+      );
+      await expect(lost.renderDocx(7, now, 'ar')).rejects.toThrow(
+        'قالب الوثيقة غير موجود: FICHE_IMPUTATION.docx',
+      );
+    });
+
+    it('courrier introuvable : NotFound avec la clé française (le filtre global la traduit)', async () => {
+      full['mail'].findFirst.mockResolvedValue(null);
+      await expect(svc.renderPdf(99, now, 'ar')).rejects.toThrow('Courrier introuvable');
+    });
   });
 });

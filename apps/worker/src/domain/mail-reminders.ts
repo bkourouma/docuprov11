@@ -10,9 +10,14 @@ export {
   type DateButoireAlert,
 } from '@archivage/types';
 import type { DateButoireAlert } from '@archivage/types';
+import { workerTranslator } from '../i18n';
 
 /** Libellé de notification d'échéance courrier, par palier. */
-export function dateButoireMessage(alert: DateButoireAlert, title: string): string {
+export function dateButoireMessage(
+  alert: DateButoireAlert,
+  title: string,
+  locale?: string | null,
+): string {
   const prefix: Record<DateButoireAlert, string> = {
     PREMIERE_ALERTE: 'Première alerte — échéance dans 7 jours',
     RAPPEL: 'Rappel — échéance dans 3 jours',
@@ -20,7 +25,7 @@ export function dateButoireMessage(alert: DateButoireAlert, title: string): stri
     URGENCE: "Urgence — échéance aujourd'hui",
     RETARD: 'Retard — échéance dépassée',
   };
-  return `${prefix[alert]} : ${title}`;
+  return `${workerTranslator(locale)(prefix[alert])} : ${title}`;
 }
 
 /**
@@ -45,7 +50,14 @@ export function shouldRemindInputation(
 }
 
 /** Libellé de notification d'échéance d'imputation. */
-export function inputationReminderMessage(title: string, deadline: Date): string {
+export function inputationReminderMessage(
+  title: string,
+  deadline: Date,
+  locale?: string | null,
+): string {
   const when = deadline.toISOString().slice(0, 16).replace('T', ' ');
-  return `Échéance d'imputation le ${when} (UTC) : ${title}`;
+  return workerTranslator(locale)("Échéance d'imputation le {when} (UTC) : {title}", {
+    when,
+    title,
+  });
 }

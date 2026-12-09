@@ -15,6 +15,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { contentDisposition } from '@archivage/exports';
 import { createReadStream } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
@@ -262,7 +263,7 @@ export class MailsController {
     const { buffer, filename } = await this.fiche.renderPdf(id, new Date());
     return new StreamableFile(buffer, {
       type: 'application/pdf',
-      disposition: `inline; filename="${filename}"`,
+      disposition: contentDisposition('inline', filename),
     });
   }
 
@@ -274,7 +275,7 @@ export class MailsController {
     const { buffer, filename } = await this.fiche.renderDocx(id, new Date());
     return new StreamableFile(buffer, {
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      disposition: `attachment; filename="${filename}"`,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 
