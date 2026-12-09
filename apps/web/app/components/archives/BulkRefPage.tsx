@@ -89,7 +89,7 @@ export function BulkRefPage<T>({
   singleEntry?: boolean;
 }) {
   const { message } = App.useApp();
-  const { t, tn, locale } = useT();
+  const { t, tn, locale, dir } = useT();
   /** Échec : message lisible de l'erreur, dans la langue courante. */
   const failureText = (e: unknown, fallback: string): string => errorMessage(e, t(fallback), t);
   const [rows, setRows] = useState<T[]>([]);
@@ -213,7 +213,7 @@ export function BulkRefPage<T>({
       // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
       // fallait faire défiler toute la ligne pour atteindre l'action. Sans effet visible en
       // desktop, où le tableau tient dans sa carte et n'a donc rien à faire défiler.
-      fixed: 'right',
+      fixed: dir === 'rtl' ? 'left' : 'right',
       render: (_, r) => (
         <Popconfirm
           title={t('Désactiver {label} ?', { label: itemSingular })}

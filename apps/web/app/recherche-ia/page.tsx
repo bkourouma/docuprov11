@@ -149,7 +149,7 @@ export default function RechercheIaPage() {
           <Text id="ria-hint" type="secondary" style={{ fontSize: fontSize.xs }}>
             {t('Entrée pour envoyer, Maj+Entrée pour un saut de ligne.')}
           </Text>
-          <span id="ria-count" className="ria-counter">
+          <span id="ria-count" className="ria-counter" dir="ltr">
             {format.number(text.length)} / {format.number(GED_SEMANTIC_QUERY_MAX_CHARS)}
           </span>
         </div>

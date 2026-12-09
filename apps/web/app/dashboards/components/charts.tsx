@@ -71,7 +71,8 @@ function GraphiqueLisible({
   const idTableau = useId();
   return (
     <div>
-      <div role="img" aria-label={description}>
+      {/* RTL: exception — le canevas G2 (axes, légende, étiquettes) n'est pas miroité : il reste en ltr, comme les nombres. */}
+      <div role="img" aria-label={description} dir="ltr">
         {children}
       </div>
       <Button

@@ -433,7 +433,7 @@ export function ConnectorFormModal({
 
         {!isWa && info && info.configFields.length > 0 && (
           <>
-            <Divider orientation="left" plain>
+            <Divider orientation="start" plain>
               {t('Configuration')}
             </Divider>
             {info.configFields.map((f) => (
@@ -454,7 +454,7 @@ export function ConnectorFormModal({
 
         {!isWa && info && credentialFields.length > 0 && (
           <>
-            <Divider orientation="left" plain>
+            <Divider orientation="start" plain>
               {t('Identifiants')}
             </Divider>
             {keptCredentials && (
@@ -498,7 +498,7 @@ export function ConnectorFormModal({
           </>
         )}
 
-        <Divider orientation="left" plain>
+        <Divider orientation="start" plain>
           {isWa ? t('Destination') : t('Planification et destination')}
         </Divider>
         {!isWa && (
@@ -574,7 +574,7 @@ export function ConnectorFormModal({
 
         {!isWa && (
           <>
-            <Divider orientation="left" plain>
+            <Divider orientation="start" plain>
               {t('Droits d’origine')}
             </Divider>
             <Alert

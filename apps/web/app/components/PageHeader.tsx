@@ -79,7 +79,7 @@ export function PageHeader({
    */
   collapseActions?: boolean;
 }) {
-  const { t } = useT();
+  const { t, dir } = useT();
   const screens = Grid.useBreakpoint();
   const stacked = !screens.sm;
   const pathname = usePathname();
@@ -246,7 +246,7 @@ export function PageHeader({
             {collapse && (
               <Dropdown
                 trigger={['click']}
-                placement="bottomLeft"
+                placement={dir === 'rtl' ? 'bottomRight' : 'bottomLeft'}
                 open={moreOpen}
                 onOpenChange={setMoreOpen}
                 // Le popover porte les actions telles quelles (boutons arbitraires) : on ignore

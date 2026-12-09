@@ -55,7 +55,7 @@ export function WhatsappFormSection({
 
   return (
     <>
-      <Divider orientation="left" plain>
+      <Divider orientation="start" plain>
         WhatsApp Business
       </Divider>
       <Alert
@@ -111,7 +111,7 @@ export function WhatsappFormSection({
         <Checkbox>{t('Répondre poliment aux expéditeurs inconnus')}</Checkbox>
       </Form.Item>
 
-      <Divider orientation="left" plain>
+      <Divider orientation="start" plain>
         {t('Secrets')}
       </Divider>
       {editing && hasCredentials && (
@@ -143,7 +143,7 @@ export function WhatsappFormSection({
           </Form.Item>
         ))}
 
-      <Divider orientation="left" plain>
+      <Divider orientation="start" plain>
         {t('Expéditeurs autorisés')}
       </Divider>
       <Typography.Text strong id="wa-senders-label">
@@ -156,7 +156,7 @@ export function WhatsappFormSection({
       </Typography.Paragraph>
       <WhatsappSendersEditor groups={groups} />
 
-      <Divider orientation="left" plain>
+      <Divider orientation="start" plain>
         {t('Droits d’origine')}
       </Divider>
       <Form.Item

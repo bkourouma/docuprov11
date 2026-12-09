@@ -40,7 +40,7 @@ function unreadDescription(unread: number, t: TFunction, tn: TnFunction): string
  */
 export function NotificationsBell() {
   const router = useRouter();
-  const { t, tn, format } = useT();
+  const { t, tn, format, dir } = useT();
   const notify = useNotify();
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
@@ -236,7 +236,7 @@ export function NotificationsBell() {
         open={open}
         onOpenChange={onOpenChange}
         trigger={['click']}
-        placement="bottomRight"
+        placement={dir === 'rtl' ? 'bottomLeft' : 'bottomRight'}
         // Sous 768 px, le panneau est ramené à la largeur de l'écran par `globals.css` : aligné
         // sur la cloche (bord droit à 288 px sur un 360), ses 360 px partaient sinon 56 px hors
         // de l'écran À GAUCHE — `autoAdjustOverflow` d'AntD bascule le placement mais ne traite
