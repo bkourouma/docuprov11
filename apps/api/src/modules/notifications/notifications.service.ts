@@ -1,27 +1,85 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { MAIL_INTL_TAGS, createMailTranslator } from '@archivage/mailer';
+import { localeOfUserRecord, tFor, type Locale } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService, type MailDetailRow, type MailSeverity } from './email.service';
+
+/**
+ * Texte d'une notification, résolu DANS LA LANGUE DE CHAQUE DESTINATAIRE :
+ * - une chaîne : texte français (clé du dictionnaire) — traduite si elle est connue, sinon inchangée ;
+ * - `{ key, vars }` : clé du dictionnaire + variables `{x}` interpolées dans la langue du destinataire.
+ *   Une variable peut être un nombre, une chaîne BRUTE (donnée : nom d'utilisateur, titre… jamais
+ *   traduite) ou elle-même un descripteur `{ key }` / `{ date }`, résolu dans la langue du
+ *   destinataire (ex. nom d'acteur de repli « le service courrier ») ;
+ * - `{ date, time? }` : date (ou date et heure) formatée selon la langue du destinataire.
+ * Les appelants qui passent une chaîne simple continuent de fonctionner à l'identique.
+ */
+export type NotifyText =
+  | string
+  | { key: string; vars?: Record<string, string | number | NotifyDescriptor> }
+  | { date: Date; time?: boolean };
+
+/** Descripteur (non chaîne) de `NotifyText` : seul ce qui peut être traduit ou formaté. */
+export type NotifyDescriptor = Exclude<NotifyText, string>;
+
+/** Ligne du tableau de détails de l'e-mail ; libellé et valeur peuvent être des `NotifyText`. */
+export interface NotifyDetailRow {
+  label: NotifyText;
+  value: NotifyText;
+  /** Met la valeur en évidence (référence, échéance dépassée…). */
+  strong?: boolean;
+}
+
+/**
+ * Résout un `NotifyText` pour une langue (fonction pure).
+ * `translateString` : une chaîne simple est cherchée dans le dictionnaire (message, objet, corps,
+ * libellé). Mettre `false` pour une VALEUR de détail : c'est une donnée saisie par un utilisateur,
+ * elle n'est jamais traduite.
+ */
+export function resolveNotifyText(
+  locale: Locale,
+  text: NotifyText,
+  opts: { translateString?: boolean } = {},
+): string {
+  if (typeof text === 'string') {
+    return opts.translateString === false ? text : tFor(locale, text);
+  }
+  if ('date' in text) {
+    const tag = MAIL_INTL_TAGS[locale];
+    return text.time ? text.date.toLocaleString(tag) : text.date.toLocaleDateString(tag);
+  }
+  // Variables : une chaîne brute reste telle quelle (donnée), un descripteur est résolu récursivement.
+  const vars = text.vars
+    ? Object.fromEntries(
+        Object.entries(text.vars).map(([name, v]) => [
+          name,
+          typeof v === 'object' ? resolveNotifyText(locale, v) : v,
+        ]),
+      )
+    : undefined;
+  return tFor(locale, text.key, vars);
+}
 
 /** Entrée de création d'une notification in-app (§03.5). */
 export interface CreateNotificationInput {
   recipientUserGroupId: number;
-  message: string;
+  message: NotifyText;
   targetType?: string | null;
   targetId?: number | null;
   /** Objet de l'e-mail et titre de sa bannière ; à défaut le message lui-même. */
-  subject?: string;
+  subject?: NotifyText;
   severity?: MailSeverity;
   /**
    * Corps de l'e-mail, quand il doit différer du message in-app. Les deux canaux n'ont pas les
    * mêmes contraintes : la cloche impose une ligne courte et autoportante, l'e-mail affiche déjà
    * le titre et le tableau de détails — y répéter l'objet le rend redondant.
    */
-  emailBody?: string;
+  emailBody?: NotifyText;
   /**
    * Lignes ajoutées au tableau de détails de l'e-mail, APRÈS celles du courrier — pour ce que
    * seul l'appelant connaît (type d'imputation, échéance, instructions…).
    */
-  extraDetails?: MailDetailRow[];
+  extraDetails?: NotifyDetailRow[];
 }
 
 /** Écran à ouvrir depuis l'e-mail, par type de cible. */
@@ -29,6 +87,19 @@ const TARGET_LINK: Record<string, (id: number) => string> = {
   mail: (id) => `/courriers/suivi/${id}`,
   document: (id) => `/editeur/${id}`,
 };
+
+/** Champs du courrier lus pour le tableau de détails de l'e-mail. */
+interface MailForDetails {
+  title: string | null;
+  nReference: string | null;
+  reference: string | null;
+  date: Date | null;
+  dateButoire: Date | null;
+  description: string | null;
+  externalEntity: { label: string | null } | null;
+  destinataireRole: { name: string | null } | null;
+  destinataire: { user: { fullName: string | null; username: string } } | null;
+}
 
 export interface NotificationRow {
   notificationId: number;
@@ -69,10 +140,12 @@ export class NotificationsService {
 
   /** Crée une notification pour un acteur (app_user_group). Silencieux si recipient est null. */
   async create(input: CreateNotificationInput) {
+    // Le message in-app est écrit dans la langue du destinataire.
+    const locales = await this.localesOf([input.recipientUserGroupId]);
     const row = await this.prisma.notification.create({
       data: {
         recipientUserGroupId: input.recipientUserGroupId,
-        message: input.message,
+        message: resolveNotifyText(locales.get(input.recipientUserGroupId) ?? 'fr', input.message),
         targetType: input.targetType ?? null,
         targetId: input.targetId ?? null,
       },
@@ -84,21 +157,23 @@ export class NotificationsService {
   /** Crée la même notification pour plusieurs destinataires (dédoublonnés, non nuls). */
   async createMany(
     recipientUserGroupIds: readonly (number | null | undefined)[],
-    message: string,
+    message: NotifyText,
     target?: { type: string; id: number },
     opts?: {
-      subject?: string;
+      subject?: NotifyText;
       severity?: MailSeverity;
-      extraDetails?: MailDetailRow[];
-      emailBody?: string;
+      extraDetails?: NotifyDetailRow[];
+      emailBody?: NotifyText;
     },
   ) {
     const ids = [...new Set(recipientUserGroupIds.filter((id): id is number => id != null))];
     if (ids.length === 0) return { count: 0 };
+    // Une ligne par destinataire, chacune dans sa langue (repli français).
+    const locales = await this.localesOf(ids);
     const res = await this.prisma.notification.createMany({
       data: ids.map((recipientUserGroupId) => ({
         recipientUserGroupId,
-        message,
+        message: resolveNotifyText(locales.get(recipientUserGroupId) ?? 'fr', message),
         targetType: target?.type ?? null,
         targetId: target?.id ?? null,
       })),
@@ -110,6 +185,29 @@ export class NotificationsService {
       ...opts,
     });
     return res;
+  }
+
+  /**
+   * Langue de chaque destinataire (`app_user.locale`). Ne rejette jamais : en cas d'échec de
+   * lecture, la map est vide et tout le monde reçoit le français — une notification ne doit pas
+   * échouer pour une question de langue.
+   */
+  private async localesOf(recipientUserGroupIds: readonly number[]): Promise<Map<number, Locale>> {
+    const out = new Map<number, Locale>();
+    try {
+      const rows = await this.prisma.appUserGroup.findMany({
+        where: { userGroupId: { in: [...recipientUserGroupIds] } },
+        select: { userGroupId: true, user: { select: { locale: true } } },
+      });
+      for (const r of rows ?? []) {
+        if (r.userGroupId != null && !out.has(r.userGroupId)) {
+          out.set(r.userGroupId, localeOfUserRecord(r.user));
+        }
+      }
+    } catch {
+      /* repli français */
+    }
+    return out;
   }
 
   /**
@@ -135,16 +233,20 @@ export class NotificationsService {
   ): Promise<void> {
     // Une personne portant plusieurs `app_user_group` ne doit pas recevoir le même e-mail en
     // plusieurs exemplaires : on dédoublonne par ADRESSE, pas par acteur. Le NOM est conservé pour
-    // la civilité de l'e-mail (« À l'attention de … »).
+    // la civilité de l'e-mail (« À l'attention de … ») et la LANGUE de l'utilisateur décide de celle
+    // de son message.
     const rows = await this.prisma.appUserGroup.findMany({
       where: { userGroupId: { in: [...recipientUserGroupIds] }, user: { isDisabled: false } },
-      select: { user: { select: { email: true, fullName: true, username: true } } },
+      select: { user: { select: { email: true, fullName: true, username: true, locale: true } } },
     });
-    const byAddress = new Map<string, string>();
+    const byAddress = new Map<string, { name: string; locale: Locale }>();
     for (const r of rows) {
       const email = r.user.email?.trim();
       if (email && !byAddress.has(email)) {
-        byAddress.set(email, r.user.fullName?.trim() || r.user.username);
+        byAddress.set(email, {
+          name: r.user.fullName?.trim() || r.user.username,
+          locale: localeOfUserRecord(r.user),
+        });
       }
     }
     if (byAddress.size === 0) return;
@@ -154,48 +256,54 @@ export class NotificationsService {
         ? (TARGET_LINK[input.targetType]?.(input.targetId) ?? null)
         : null;
 
-    // Tableau de détails : une requête, partagée par tous les destinataires du même message.
-    // Les lignes propres à l'appelant (imputation…) viennent APRÈS celles du courrier.
-    const details = [
-      ...(input.targetType === 'mail' && input.targetId != null
-        ? await this.mailDetails(input.targetId)
-        : []),
-      ...(input.extraDetails ?? []),
-    ];
+    // Données du courrier : UNE requête, partagée par tous les destinataires du même message ; la
+    // mise en forme (libellés, dates) se fait ensuite dans la langue de chacun.
+    const mail =
+      input.targetType === 'mail' && input.targetId != null
+        ? await this.mailForDetails(input.targetId)
+        : null;
 
-    const title = input.subject ?? 'Notification';
     await Promise.all(
-      [...byAddress].map(([to, recipientName]) =>
-        this.email.send({
+      [...byAddress].map(([to, { name: recipientName, locale }]) => {
+        // Les lignes propres à l'appelant (imputation…) viennent APRÈS celles du courrier.
+        const details: MailDetailRow[] = [
+          ...(mail ? this.mailDetailRows(mail, locale) : []),
+          ...(input.extraDetails ?? []).map((d) => ({
+            label: resolveNotifyText(locale, d.label),
+            // Valeur : donnée saisie ou déjà formatée, jamais traduite si c'est une chaîne.
+            value: resolveNotifyText(locale, d.value, { translateString: false }),
+            strong: d.strong,
+          })),
+        ];
+        const title = resolveNotifyText(locale, input.subject ?? 'Notification');
+        return this.email.send({
           to,
           subject: `${title}${details.length ? ` — ${details[0]?.value ?? ''}` : ''}`.trim(),
           title,
           recipientName,
-          body: input.emailBody ?? input.message,
+          body: resolveNotifyText(locale, input.emailBody ?? input.message),
           severity: input.severity,
           details,
           link,
-        }),
-      ),
+          locale,
+        });
+      }),
     );
   }
 
   /**
-   * Détails du courrier affichés dans l'e-mail (objet, référence, dates, correspondant…).
-   * Reproduit le tableau « DÉTAILS DU COURRIER » du source. Les lignes vides sont omises plutôt
-   * qu'affichées avec un tiret : un tableau clairsemé se lit moins bien qu'un tableau court.
+   * Données du courrier pour le tableau « Détails du courrier » de l'e-mail. Leur échec ne doit pas
+   * priver le destinataire de l'e-mail lui-même, qui porte déjà l'essentiel dans son message.
    */
-  private async mailDetails(mailId: number): Promise<MailDetailRow[]> {
+  private async mailForDetails(mailId: number): Promise<MailForDetails | null> {
     try {
-      return await this.buildMailDetails(mailId);
+      return await this.loadMailForDetails(mailId);
     } catch {
-      // Les détails ne sont qu'un enrichissement : leur échec ne doit pas priver le destinataire
-      // de l'e-mail lui-même, qui porte déjà l'essentiel dans son message.
-      return [];
+      return null;
     }
   }
 
-  private async buildMailDetails(mailId: number): Promise<MailDetailRow[]> {
+  private async loadMailForDetails(mailId: number): Promise<MailForDetails | null> {
     const mail = await this.prisma.mail
       .findUnique({
         where: { mailId },
@@ -212,9 +320,19 @@ export class NotificationsService {
         },
       })
       .catch(() => null);
-    if (!mail) return [];
+    return mail ?? null;
+  }
 
-    const fmt = (d: Date | null) => (d ? d.toLocaleDateString('fr-FR') : null);
+  /**
+   * Détails du courrier affichés dans l'e-mail (objet, référence, dates, correspondant…), dans la
+   * langue du destinataire. Reproduit le tableau « DÉTAILS DU COURRIER » du source. Les lignes
+   * vides sont omises plutôt qu'affichées avec un tiret : un tableau clairsemé se lit moins bien
+   * qu'un tableau court. Les valeurs (titre, correspondant…) sont des données : jamais traduites.
+   */
+  private mailDetailRows(mail: MailForDetails, locale: Locale): MailDetailRow[] {
+    const tr = createMailTranslator(locale);
+    const tag = MAIL_INTL_TAGS[locale];
+    const fmt = (d: Date | null) => (d ? d.toLocaleDateString(tag) : null);
     const destinataire =
       mail.destinataireRole?.name ??
       mail.destinataire?.user.fullName?.trim() ??
@@ -222,14 +340,14 @@ export class NotificationsService {
       null;
 
     const rows: Array<[string, string | null, boolean?]> = [
-      ['Objet', mail.title],
-      ['Référence', mail.nReference, true],
-      ['Date du courrier', fmt(mail.date)],
-      ['Correspondant', mail.externalEntity?.label ?? null],
-      ['Destinataire', destinataire],
-      ['N° d’origine', mail.reference],
-      ['Échéance', fmt(mail.dateButoire)],
-      ['Résumé', mail.description],
+      [tr('Objet'), mail.title],
+      [tr('Référence'), mail.nReference, true],
+      [tr('Date du courrier'), fmt(mail.date)],
+      [tr('Correspondant'), mail.externalEntity?.label ?? null],
+      [tr('Destinataire'), destinataire],
+      [tr('N° d’origine'), mail.reference],
+      [tr('Échéance'), fmt(mail.dateButoire)],
+      [tr('Résumé'), mail.description],
     ];
     return rows
       .filter((r): r is [string, string, boolean?] => !!r[1]?.trim())

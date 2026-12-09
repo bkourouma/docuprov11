@@ -9,6 +9,7 @@ import {
   inputationReminderMessage,
   shouldRemindInputation,
 } from '../domain/mail-reminders';
+import { formatShortDate, normalizeMailLocale, workerTranslator, type MailLocale } from '../i18n';
 
 export interface ReminderEnv {
   /** Fenêtre d'alerte avant échéance d'imputation, en heures (`DelaisAlerte`, défaut 48). */
@@ -31,14 +32,40 @@ interface NotificationRow {
 }
 
 /**
- * Détails « courrier » du gabarit e-mail, par mailId. Miroir de `NotificationsService.mailDetails`
- * côté API — le worker n'a pas accès à ses services Nest, mais l'e-mail doit être identique.
+ * Langue de chaque destinataire (`app_user.locale`), lue en UNE requête. Repli français pour un
+ * destinataire absent, une valeur inconnue ou une lecture impossible : un rappel ne doit jamais
+ * échouer à cause de la langue.
+ */
+async function loadRecipientLocales(
+  prisma: PrismaClient,
+  userGroupIds: readonly number[],
+): Promise<Map<number, MailLocale>> {
+  const out = new Map<number, MailLocale>();
+  const ids = [...new Set(userGroupIds)];
+  if (ids.length === 0) return out;
+  try {
+    const rows = await prisma.appUserGroup.findMany({
+      where: { userGroupId: { in: ids } },
+      select: { userGroupId: true, user: { select: { locale: true } } },
+    });
+    for (const r of rows ?? []) out.set(r.userGroupId, normalizeMailLocale(r.user?.locale));
+  } catch {
+    // Repli français pour tous.
+  }
+  return out;
+}
+
+/**
+ * Détails « courrier » du gabarit e-mail, par mailId puis par langue. Miroir de
+ * `NotificationsService.mailDetails` côté API — le worker n'a pas accès à ses services Nest, mais
+ * l'e-mail doit être identique.
  */
 async function loadMailDetails(
   prisma: PrismaClient,
   mailIds: readonly number[],
-): Promise<Map<number, MailDetailRow[]>> {
-  const out = new Map<number, MailDetailRow[]>();
+  locales: ReadonlySet<MailLocale>,
+): Promise<Map<number, Partial<Record<MailLocale, MailDetailRow[]>>>> {
+  const out = new Map<number, Partial<Record<MailLocale, MailDetailRow[]>>>();
   if (mailIds.length === 0) return out;
 
   const mails = await prisma.mail.findMany({
@@ -56,28 +83,30 @@ async function loadMailDetails(
     },
   });
 
-  const fmt = (d: Date | null) => (d ? d.toLocaleDateString('fr-FR') : null);
   for (const m of mails) {
-    const destinataire =
-      m.destinataireRole?.name ??
-      m.destinataire?.user.fullName?.trim() ??
-      m.destinataire?.user.username ??
-      null;
-    const candidates: Array<[string, string | null, boolean?]> = [
-      ['Objet', m.title],
-      ['Référence', m.nReference, true],
-      ['Date du courrier', fmt(m.date)],
-      ['Correspondant', m.externalEntity?.label ?? null],
-      ['Destinataire', destinataire],
-      ['N° d’origine', m.reference],
-      ['Échéance', fmt(m.dateButoire), true],
-    ];
-    out.set(
-      m.mailId,
-      candidates
+    const perLocale: Partial<Record<MailLocale, MailDetailRow[]>> = {};
+    for (const locale of locales) {
+      const t = workerTranslator(locale);
+      const fmt = (d: Date | null) => (d ? formatShortDate(d, locale) : null);
+      const destinataire =
+        m.destinataireRole?.name ??
+        m.destinataire?.user.fullName?.trim() ??
+        m.destinataire?.user.username ??
+        null;
+      const candidates: Array<[string, string | null, boolean?]> = [
+        ['Objet', m.title],
+        ['Référence', m.nReference, true],
+        ['Date du courrier', fmt(m.date)],
+        ['Correspondant', m.externalEntity?.label ?? null],
+        ['Destinataire', destinataire],
+        ['N° d’origine', m.reference],
+        ['Échéance', fmt(m.dateButoire), true],
+      ];
+      perLocale[locale] = candidates
         .filter((r): r is [string, string, boolean?] => !!r[1]?.trim())
-        .map(([label, value, strong]) => ({ label, value, strong })),
-    );
+        .map(([label, value, strong]) => ({ label: t(label), value, strong }));
+    }
+    out.set(m.mailId, perLocale);
   }
   return out;
 }
@@ -96,6 +125,7 @@ async function dispatchReminderEmails<T extends NotificationRow>(
   mailer: Mailer | undefined,
   rows: readonly T[],
   subject: string,
+  localeOf: (userGroupId: number) => MailLocale,
   severityOf: (row: T) => MailSeverity,
 ): Promise<void> {
   if (!mailer?.enabled || rows.length === 0) return;
@@ -126,7 +156,12 @@ async function dispatchReminderEmails<T extends NotificationRow>(
     );
 
     // Détails du courrier, mutualisés : un même courrier peut viser plusieurs destinataires.
-    const detailsByMail = await loadMailDetails(prisma, [...new Set(rows.map((r) => r.targetId))]);
+    const locales = new Set(rows.map((r) => localeOf(r.recipientUserGroupId)));
+    const detailsByMail = await loadMailDetails(
+      prisma,
+      [...new Set(rows.map((r) => r.targetId))],
+      locales,
+    );
 
     // Une même adresse peut être visée par plusieurs lignes (multi-groupes) : on ne garde que la
     // première, sinon la personne recevrait le même rappel en plusieurs exemplaires.
@@ -136,15 +171,18 @@ async function dispatchReminderEmails<T extends NotificationRow>(
       const actor = emailByActor.get(row.recipientUserGroupId);
       if (!actor || seen.has(actor.email)) continue;
       seen.add(actor.email);
+      const locale = localeOf(row.recipientUserGroupId);
+      const localized = workerTranslator(locale)(subject);
       sends.push(
         mailer.send({
           to: actor.email,
-          subject,
-          title: subject,
+          subject: localized,
+          title: localized,
+          locale,
           recipientName: actor.name,
           body: row.message,
           severity: severityOf(row),
-          details: detailsByMail.get(row.targetId) ?? [],
+          details: detailsByMail.get(row.targetId)?.[locale] ?? [],
           link: `/courriers/suivi/${row.targetId}`,
         }),
       );
@@ -197,10 +235,14 @@ export async function runDateButoireReminders(
 
   // `alert` est conservé par ligne : c'est lui qui décide de la teinte de l'e-mail (retard/urgence
   // en rouge), une information que le message seul ne permettrait pas de retrouver.
-  const rows = due.flatMap(({ mail, alert }) =>
-    destinataires(mail, byRole).map((recipientUserGroupId) => ({
+  const recipientsOf = due.map(({ mail }) => destinataires(mail, byRole));
+  const locales = await loadRecipientLocales(prisma, recipientsOf.flat());
+  const localeOf = (id: number): MailLocale => locales.get(id) ?? 'fr';
+
+  const rows = due.flatMap(({ mail, alert }, i) =>
+    (recipientsOf[i] ?? []).map((recipientUserGroupId) => ({
       recipientUserGroupId,
-      message: dateButoireMessage(alert, mail.title),
+      message: dateButoireMessage(alert, mail.title, localeOf(recipientUserGroupId)),
       targetType: 'mail',
       targetId: mail.mailId,
       alert,
@@ -212,7 +254,7 @@ export async function runDateButoireReminders(
     await prisma.notification.createMany({
       data: rows.map(({ alert: _alert, ...row }) => row),
     });
-    await dispatchReminderEmails(prisma, mailer, rows, 'Échéance de courrier', (row) =>
+    await dispatchReminderEmails(prisma, mailer, rows, 'Échéance de courrier', localeOf, (row) =>
       // Retard et échéance du jour appellent une action immédiate : bannière rouge.
       row.alert === 'RETARD' || row.alert === 'URGENCE' ? 'warn' : 'info',
     );
@@ -294,15 +336,24 @@ export async function runInputationReminders(
   );
   if (due.length === 0) return { scanned: candidates.length, notified: 0 };
 
+  const locales = await loadRecipientLocales(
+    prisma,
+    due.flatMap((c) => [c.userId, c.createdBy].filter((id): id is number => id != null)),
+  );
+  const localeOf = (id: number): MailLocale => locales.get(id) ?? 'fr';
+
   const rows = due.flatMap((c) => {
-    const message = inputationReminderMessage(c.mail.title, c.deadline as Date);
     // Agent imputé + créateur, dédoublonnés : quand on s'impute soi-même, une seule notification.
     const recipients = [
       ...new Set([c.userId, c.createdBy].filter((id): id is number => id != null)),
     ];
     return recipients.map((recipientUserGroupId) => ({
       recipientUserGroupId,
-      message,
+      message: inputationReminderMessage(
+        c.mail.title,
+        c.deadline as Date,
+        localeOf(recipientUserGroupId),
+      ),
       targetType: 'mail',
       targetId: c.mail.mailId,
     }));
@@ -318,7 +369,14 @@ export async function runInputationReminders(
 
   // APRÈS la transaction : l'horodatage anti-spam doit être acquis avant tout envoi. Sinon un
   // échec e-mail laisserait `lastReminderSent` vide et le job relancerait à la minute suivante.
-  await dispatchReminderEmails(prisma, mailer, rows, "Échéance d'imputation", () => 'info');
+  await dispatchReminderEmails(
+    prisma,
+    mailer,
+    rows,
+    "Échéance d'imputation",
+    localeOf,
+    () => 'info',
+  );
 
   return { scanned: candidates.length, notified: rows.length };
 }

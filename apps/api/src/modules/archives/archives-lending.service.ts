@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DocumentState } from '@archivage/types';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import { toIsoDate } from './domain';
 import type { CreateLendingDto, LendingQueryDto } from './archives.dto';
@@ -104,13 +105,15 @@ export class ArchivesLendingService {
       (id) => !documents.some((d) => d.documentId === id),
     );
     if (missing.length) {
-      throw new NotFoundException(`Document(s) introuvable(s) : ${missing.join(', ')}`);
+      throw new NotFoundException(t('Document(s) introuvable(s) : {ids}', { ids: missing.join(', ') }));
     }
 
     const purged = documents.filter((d) => d.documentState === DocumentState.Epure);
     if (purged.length) {
       throw new ConflictException(
-        `Document(s) épuré(s), non communicable(s) : ${purged.map((d) => d.label).join(', ')}`,
+        t('Document(s) épuré(s), non communicable(s) : {labels}', {
+          labels: purged.map((d) => d.label).join(', '),
+        }),
       );
     }
 
@@ -120,9 +123,9 @@ export class ArchivesLendingService {
     });
     if (alreadyOut.length) {
       throw new ConflictException(
-        `Document(s) déjà communiqué(s) et non rendu(s) : ${alreadyOut
-          .map((l) => l.document.label)
-          .join(', ')}`,
+        t('Document(s) déjà communiqué(s) et non rendu(s) : {labels}', {
+          labels: alreadyOut.map((l) => l.document.label).join(', '),
+        }),
       );
     }
 

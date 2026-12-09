@@ -1,6 +1,7 @@
 import { MailActionCode, MailInputationTypeId, MailStatus, MailType } from '@archivage/types';
 import { MailsService } from './mails.service';
 import type { AuthUser } from '../auth/auth.types';
+import { resolveNotifyText } from '../notifications/notifications.service';
 
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };
 
@@ -396,7 +397,7 @@ describe('MailsService', () => {
         );
         // In-app : même libellé pour tous, la cloche n'affiche qu'une ligne.
         for (const call of notifications.createMany.mock.calls) {
-          expect(call[1]).toBe('Validation Direction : Objet');
+          expect(resolveNotifyText('fr', call[1])).toBe('Validation Direction : Objet');
         }
       });
 
@@ -434,7 +435,7 @@ describe('MailsService', () => {
         expect(opts.severity).toBe('success');
         expect(opts.extraDetails).toEqual([
           { label: 'Validé par', value: 'Ibrahim KABLAN', strong: true },
-          { label: 'Date de validation', value: expect.any(String) },
+          { label: 'Date de validation', value: { date: expect.any(Date), time: true } },
         ]);
       });
     });
@@ -553,7 +554,7 @@ describe('MailsService', () => {
       });
       expect(notifications.createMany).toHaveBeenCalledWith(
         [5],
-        expect.any(String),
+        expect.objectContaining({ key: expect.stringContaining('{titre}') }),
         {
           type: 'mail',
           id: 1,
@@ -594,7 +595,7 @@ describe('MailsService', () => {
       );
       expect(notifications.createMany).toHaveBeenCalledWith(
         [30, 31],
-        expect.any(String),
+        expect.objectContaining({ key: expect.stringContaining('{titre}') }),
         {
           type: 'mail',
           id: 1,
@@ -686,7 +687,7 @@ describe('MailsService', () => {
 
       expect(notifications.createMany).toHaveBeenCalledWith(
         [30],
-        expect.any(String),
+        expect.objectContaining({ key: expect.stringContaining('{titre}') }),
         {
           type: 'mail',
           id: 1,

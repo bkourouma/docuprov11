@@ -4,7 +4,11 @@ import { MailActionCode, MailInputationTypeId, MailStatus, MailType } from '@arc
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 import { effectiveMenuKeys } from '../auth/menu-access';
-import { NotificationsService } from '../notifications/notifications.service';
+import {
+  NotificationsService,
+  type NotifyDetailRow,
+  type NotifyText,
+} from '../notifications/notifications.service';
 import type { MailSeverity } from '../notifications/email.service';
 import { MailScannedDocumentsService } from './mail-scanned.service';
 import { WorkflowEventBus, mailArrivedEvent } from '../workflow-triggers/bus';
@@ -489,9 +493,9 @@ export class MailsService {
       destinataireExpediteur: number | null;
       destinataireRoleId: number | null;
     },
-    message: string,
+    message: NotifyText,
     /** Objet de l'e-mail (§03.5) et teinte de sa bannière ; l'in-app n'en tient pas compte. */
-    mailOpts?: { subject?: string; severity?: MailSeverity },
+    mailOpts?: { subject?: NotifyText; severity?: MailSeverity },
   ): Promise<void> {
     const recipients = await this.destinataireRecipients(mail);
     await this.notifications.createMany(
@@ -604,13 +608,13 @@ export class MailsService {
     const target = { type: 'mail', id: mail.mailId };
     await this.notifications.createMany(
       await this.roleRecipients(input.destinataireRoleId),
-      `Nouveau courrier enregistré : ${mail.title}`,
+      { key: 'Nouveau courrier enregistré : {titre}', vars: { titre: mail.title } },
       target,
       { subject: 'Enregistrement de courrier' },
     );
     await this.notifications.createMany(
       input.enCopieUserGroupIds ?? [],
-      `Courrier enregistré, vous êtes en copie : ${mail.title}`,
+      { key: 'Courrier enregistré, vous êtes en copie : {titre}', vars: { titre: mail.title } },
       target,
       { subject: 'Enregistrement en copie' },
     );
@@ -709,7 +713,10 @@ export class MailsService {
       });
       await this.notifications.createMany(
         await this.mailAudience(input.parentMailId),
-        `Courrier traité et archivé — réponse envoyée : ${parent?.title ?? mail.title}`,
+        {
+          key: 'Courrier traité et archivé — réponse envoyée : {titre}',
+          vars: { titre: parent?.title ?? mail.title },
+        },
         // Cible = le courrier PARENT : c'est celui que les acteurs connaissent, et son onglet
         // Fichiers contient désormais la réponse (rattachée à la création du Départ).
         { type: 'mail', id: input.parentMailId },
@@ -722,7 +729,7 @@ export class MailsService {
             { label: 'Réponse (Départ)', value: mail.title },
             ...(mail.nReference ? [{ label: 'N° de la réponse', value: mail.nReference }] : []),
             { label: 'Rédigée par', value: await this.actorName(emetteur) },
-            { label: "Date d'archivage", value: now.toLocaleString('fr-FR') },
+            { label: "Date d'archivage", value: { date: now, time: true } },
           ],
         },
       );
@@ -734,7 +741,7 @@ export class MailsService {
   /** Contrôle / validation bureau d'ordre (§06) : Valider=true + notification destinataire. */
   async valider(mailId: number, user: AuthUser) {
     const mail = await this.setFlags(mailId, { valider: true }, user);
-    await this.notifyDestinataires(mail, `Courrier à imputer : ${mail.title}`, {
+    await this.notifyDestinataires(mail, { key: 'Courrier à imputer : {titre}', vars: { titre: mail.title } }, {
       subject: 'Courrier à imputer',
     });
     await this.log(mailId, MailActionCode.Controle, user.userGroupId, 'Contrôle courrier');
@@ -783,7 +790,7 @@ export class MailsService {
   async dechargeCourrier(mailId: number, user: AuthUser) {
     const mail = await this.setFlags(mailId, { decharge: true }, user);
     // Archivage définitif : la source le signale en rouge — c'est une action sans retour.
-    await this.notifyDestinataires(mail, `Courrier déchargé : ${mail.title}`, {
+    await this.notifyDestinataires(mail, { key: 'Courrier déchargé : {titre}', vars: { titre: mail.title } }, {
       subject: 'Archivage définitif',
       severity: 'warn',
     });
@@ -794,7 +801,7 @@ export class MailsService {
   /** Transfert Guichet Unique / enregistrement réponse (§08). */
   async enregistrementReponse(mailId: number, user: AuthUser) {
     const mail = await this.setFlags(mailId, { enregistrementReponse: true }, user);
-    await this.notifyDestinataires(mail, `Réponse enregistrée : ${mail.title}`, {
+    await this.notifyDestinataires(mail, { key: 'Réponse enregistrée : {titre}', vars: { titre: mail.title } }, {
       subject: 'Transfert vers Guichet Unique',
     });
     await this.log(
@@ -838,7 +845,7 @@ export class MailsService {
     });
     // UNE seule notification : la source en envoie deux à la même personne (branche if/else morte,
     // les deux variables étant toujours égales) — bug relevé à l'audit, non reproduit.
-    await this.notifyDestinataires(mail, `Validation DG : ${mail.title}`, {
+    await this.notifyDestinataires(mail, { key: 'Validation DG : {titre}', vars: { titre: mail.title } }, {
       subject: 'Validation DG',
       severity: 'success',
     });
@@ -884,8 +891,8 @@ export class MailsService {
         inputations: { select: { userId: true, mailInputationTypeId: true } },
       },
     });
-    const validateur =
-      user.userGroupId != null ? await this.actorName(user.userGroupId) : 'la Direction';
+    const validateur: NotifyText =
+      user.userGroupId != null ? await this.actorName(user.userGroupId) : { key: 'la Direction' };
     await Promise.all(mails.map((m) => this.notifyValidationDirection(m, validateur, now)));
     return { updated: res.count };
   }
@@ -904,7 +911,7 @@ export class MailsService {
       destinataireRoleId: number | null;
       inputations: { userId: number; mailInputationTypeId: number }[];
     },
-    validateur: string,
+    validateur: NotifyText,
     now: Date,
   ): Promise<void> {
     const destinataires = await this.destinataireRecipients(mail);
@@ -925,32 +932,42 @@ export class MailsService {
       return retenus;
     };
 
+    // Corps de l'e-mail par rôle : une phrase entière par rôle (accords propres à chaque langue).
     const groupes: Array<[number[], string]> = [
-      [prendre(destinataires), 'destinataire principal'],
-      [prendre(enCopie), 'personne en copie'],
-      [prendre(imputes), 'personne imputée'],
+      [
+        prendre(destinataires),
+        'Le courrier auquel vous êtes associé en tant que destinataire principal a été validé par la Direction.',
+      ],
+      [
+        prendre(enCopie),
+        'Le courrier auquel vous êtes associé en tant que personne en copie a été validé par la Direction.',
+      ],
+      [
+        prendre(imputes),
+        'Le courrier auquel vous êtes associé en tant que personne imputée a été validé par la Direction.',
+      ],
     ];
 
-    const extraDetails = [
+    const extraDetails: NotifyDetailRow[] = [
       { label: 'Validé par', value: validateur, strong: true },
-      { label: 'Date de validation', value: now.toLocaleString('fr-FR') },
+      { label: 'Date de validation', value: { date: now, time: true } },
     ];
 
     await Promise.all(
       groupes
         .filter(([ids]) => ids.length > 0)
-        .map(([ids, role]) =>
+        .map(([ids, emailBody]) =>
           this.notifications.createMany(
             ids,
             // In-app : court et autoportant, la cloche n'affiche qu'une ligne.
-            `Validation Direction : ${mail.title}`,
+            { key: 'Validation Direction : {titre}', vars: { titre: mail.title } },
             { type: 'mail', id: mail.mailId },
             {
               subject: 'Validation Direction',
               severity: 'success',
               // E-mail : phrase complète. Le titre et l'objet figurent déjà ailleurs dans le
               // gabarit, les répéter ici alourdirait pour rien.
-              emailBody: `Le courrier auquel vous êtes associé en tant que ${role} a été validé par la Direction.`,
+              emailBody,
               extraDetails,
             },
           ),
@@ -959,17 +976,18 @@ export class MailsService {
   }
 
   /** Nom lisible d'un acteur, pour les libellés de notification. */
-  private async actorName(userGroupId: number | null): Promise<string> {
+  private async actorName(userGroupId: number | null): Promise<NotifyText> {
     // `null` = compte sans identité effective : un libellé neutre vaut mieux qu'une ligne vide
-    // dans l'e-mail (ou qu'un plantage de la notification).
-    if (userGroupId == null) return 'le service courrier';
+    // dans l'e-mail (ou qu'un plantage de la notification). Le nom d'utilisateur est une chaîne
+    // brute (donnée) ; le repli est un descripteur, traduit dans la langue de chaque destinataire.
+    if (userGroupId == null) return { key: 'le service courrier' };
     const row = await this.prisma.appUserGroup
       .findUnique({
         where: { userGroupId },
         select: { user: { select: { fullName: true, username: true } } },
       })
       .catch(() => null);
-    return row?.user.fullName?.trim() || row?.user.username || 'le service courrier';
+    return row?.user.fullName?.trim() || row?.user.username || { key: 'le service courrier' };
   }
 
   /** Archivage service courrier (§03.1) : DateTraited=now, statut inchangé. */
@@ -980,7 +998,7 @@ export class MailsService {
       modifiedBy: user.userGroupId,
       modifiedAt: now,
     });
-    await this.notifyDestinataires(mail, `Courrier archivé : ${mail.title}`, {
+    await this.notifyDestinataires(mail, { key: 'Courrier archivé : {titre}', vars: { titre: mail.title } }, {
       subject: 'Courrier archivé',
     });
     return mail;
@@ -1042,7 +1060,7 @@ export class MailsService {
       }
       return m;
     });
-    await this.notifyDestinataires(mail, `Décharge intégrée : ${mail.title}`, {
+    await this.notifyDestinataires(mail, { key: 'Décharge intégrée : {titre}', vars: { titre: mail.title } }, {
       subject: 'Décharge intégrée',
       severity: 'success',
     });
@@ -1060,7 +1078,10 @@ export class MailsService {
       });
       await this.notifications.createMany(
         await this.mailAudience(mail.mailParent),
-        `Décharge reçue — échange clos : ${parent?.title ?? mail.title}`,
+        {
+          key: 'Décharge reçue — échange clos : {titre}',
+          vars: { titre: parent?.title ?? mail.title },
+        },
         { type: 'mail', id: mail.mailParent },
         {
           subject: 'Décharge reçue',
@@ -1070,7 +1091,7 @@ export class MailsService {
           extraDetails: [
             { label: 'Réponse (Départ)', value: mail.title },
             { label: 'Décharge intégrée par', value: await this.actorName(actor) },
-            { label: "Date d'intégration", value: now.toLocaleString('fr-FR') },
+            { label: "Date d'intégration", value: { date: now, time: true } },
           ],
         },
       );
@@ -1198,7 +1219,7 @@ export class MailsService {
 
   private async notify(
     recipientUserGroupId: number | null,
-    message: string,
+    message: NotifyText,
     mailId: number,
   ): Promise<void> {
     if (recipientUserGroupId == null) return;

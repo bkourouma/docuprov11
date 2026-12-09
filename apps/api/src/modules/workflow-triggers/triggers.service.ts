@@ -26,6 +26,7 @@ import type {
   TriggerDto,
   UpdateTriggerInput,
 } from './triggers.dto';
+import { t } from '../../i18n';
 
 const INVALID_RUN_AS = 'Le compte lanceur doit être actif et posséder le menu Lancer.';
 const FOREIGN_TRIGGER_REFUSED = "Seul un administrateur peut modifier ou supprimer un déclencheur dont le lanceur est le compte d'une autre personne.";
@@ -118,9 +119,9 @@ export class WorkflowTriggersService {
       eventTypes: (Object.entries(WF_EVENT_CATALOG) as [WfTriggerEventType, (typeof WF_EVENT_CATALOG)[WfTriggerEventType]][]).map(
         ([type, spec]) => ({
           type,
-          label: spec.label,
+          label: t(spec.label),
           subjectType: spec.subjectType,
-          fields: Object.entries(spec.fields).map(([name, f]) => ({ name, kind: f.kind, label: f.label })),
+          fields: Object.entries(spec.fields).map(([name, f]) => ({ name, kind: f.kind, label: t(f.label) })),
         }),
       ),
       operators: [...WF_TRIGGER_OPS],

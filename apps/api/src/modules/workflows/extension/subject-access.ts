@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { t } from '../../../i18n';
 
 /** Acteur dont on vérifie l'accès à l'objet lié. */
 export interface SubjectActor {
@@ -56,7 +57,7 @@ export class SubjectAccessRegistry {
     }
     const checker = this.checkers.get(subjectType);
     if (!checker) {
-      throw new ForbiddenException(`Type d'objet sans contrôle d'accès : « ${subjectType} ».`);
+      throw new ForbiddenException(t("Type d'objet sans contrôle d'accès : « {type} ».", { type: subjectType }));
     }
     if (!(await checker.canAccess(actor, subjectId))) {
       throw new ForbiddenException("Accès refusé à l'objet lié.");

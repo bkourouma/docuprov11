@@ -7,6 +7,7 @@ import {
   type AgentIdentity,
   type WfAgentIdentityPort,
 } from '../agent.contracts';
+import { t } from '../../../i18n';
 
 /**
  * Identité d'un agent = celle du LANCEUR (`started_by`), reconstruite EN BASE à chaque exécution :
@@ -24,7 +25,7 @@ export class AgentIdentityService implements WfAgentIdentityPort {
 
   async resolve(userGroupId: number): Promise<AgentIdentity> {
     if (!Number.isSafeInteger(userGroupId) || userGroupId < 1) {
-      throw new AgentIdentityError('invalid', 'Identifiant de lanceur invalide.');
+      throw new AgentIdentityError('invalid', t('Identifiant de lanceur invalide.'));
     }
 
     const row = await this.prisma.appUserGroup.findUnique({
@@ -34,12 +35,12 @@ export class AgentIdentityService implements WfAgentIdentityPort {
         user: { select: { username: true, fullName: true, isAdmin: true, isDisabled: true } },
       },
     });
-    if (!row || !row.user) throw new AgentIdentityError('not_found', 'Lanceur introuvable.');
-    if (row.user.isDisabled) throw new AgentIdentityError('disabled', 'Compte du lanceur désactivé.');
+    if (!row || !row.user) throw new AgentIdentityError('not_found', t('Lanceur introuvable.'));
+    if (row.user.isDisabled) throw new AgentIdentityError('disabled', t('Compte du lanceur désactivé.'));
 
     // Le droit de lancer est revérifié à chaque exécution : un droit retiré depuis arrête l'agent.
     if (!(await this.principals.canLaunch(userGroupId))) {
-      throw new AgentIdentityError('no_launch_right', 'Le lanceur n’a plus le droit de lancer un workflow.');
+      throw new AgentIdentityError('no_launch_right', t('Le lanceur n’a plus le droit de lancer un workflow.'));
     }
 
     const user: AuthUser = {
@@ -55,12 +56,12 @@ export class AgentIdentityService implements WfAgentIdentityPort {
       principal = await this.principals.buildPrincipal(user);
     } catch (err) {
       if (err instanceof ForbiddenException) {
-        throw new AgentIdentityError('invalid', 'Identité du lanceur refusée.');
+        throw new AgentIdentityError('invalid', t('Identité du lanceur refusée.'));
       }
       throw err;
     }
     if (principal.userGroupId !== userGroupId || principal.userId !== row.userId) {
-      throw new AgentIdentityError('invalid', 'Identité du lanceur incohérente.');
+      throw new AgentIdentityError('invalid', t('Identité du lanceur incohérente.'));
     }
     return { principal, user };
   }

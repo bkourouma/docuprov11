@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { exportRows, type ExportFormat } from '@archivage/exports';
+import { currentLocale, t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import { HierarchyService } from '../../common/hierarchy.service';
 import type {
@@ -62,11 +63,12 @@ export class ReferentialsService {
   async exportDocumentTypes(format: ExportFormat) {
     const types = await this.prisma.documentType.findMany({ where: { isActive: true }, orderBy: { label: 'asc' } });
     const res = await exportRows(format, {
-      title: 'Types de document',
-      columns: [{ key: 'label', header: 'Libellé' }],
-      rows: types.map((t) => ({ label: t.label })),
+      title: t('Types de document'),
+      columns: [{ key: 'label', header: t('Libellé') }],
+      rows: types.map((ty) => ({ label: ty.label })),
+      locale: currentLocale(),
     });
-    return { ...res, filename: `types-document.${format}` };
+    return { ...res, filename: `${t('types-document')}.${format}` };
   }
 
   // ---- File types (unique extension) ---------------------------------------
@@ -240,15 +242,16 @@ export class ReferentialsService {
       parent: p.parentId != null ? (labelById.get(p.parentId) ?? '') : '',
     }));
     const res = await exportRows(format, {
-      title: 'Plan de classement',
+      title: t('Plan de classement'),
       columns: [
-        { key: 'label', header: "Nom de l'élément" },
-        { key: 'code', header: 'Code' },
-        { key: 'parent', header: 'Parent' },
+        { key: 'label', header: t("Nom de l'élément") },
+        { key: 'code', header: t('Code') },
+        { key: 'parent', header: t('Parent') },
       ],
       rows,
+      locale: currentLocale(),
     });
-    return { ...res, filename: `plan-classement.${format}` };
+    return { ...res, filename: `${t('plan-classement')}.${format}` };
   }
 
   async createLocation(input: CreateTreeNodeDto) {
@@ -285,15 +288,16 @@ export class ReferentialsService {
       parent: l.parentId != null ? (labelById.get(l.parentId) ?? '') : '',
     }));
     const res = await exportRows(format, {
-      title: 'Géolocalisation',
+      title: t('Géolocalisation'),
       columns: [
-        { key: 'label', header: "Nom de l'élément" },
-        { key: 'code', header: 'Code' },
-        { key: 'parent', header: 'Parent' },
+        { key: 'label', header: t("Nom de l'élément") },
+        { key: 'code', header: t('Code') },
+        { key: 'parent', header: t('Parent') },
       ],
       rows,
+      locale: currentLocale(),
     });
-    return { ...res, filename: `geolocalisation.${format}` };
+    return { ...res, filename: `${t('geolocalisation')}.${format}` };
   }
 
   /** Export the active dossier categories (flat list). */
@@ -409,15 +413,16 @@ export class ReferentialsService {
       parent: d.parentId != null ? (dossierLabelById.get(d.parentId) ?? '') : '',
     }));
     const res = await exportRows(format, {
-      title: 'Dossiers',
+      title: t('Dossiers'),
       columns: [
-        { key: 'label', header: "Nom de l'élément" },
-        { key: 'code', header: 'Code' },
-        { key: 'parent', header: 'Élément parent' },
+        { key: 'label', header: t("Nom de l'élément") },
+        { key: 'code', header: t('Code') },
+        { key: 'parent', header: t('Élément parent') },
       ],
       rows,
+      locale: currentLocale(),
     });
-    return { ...res, filename: `dossiers.${format}` };
+    return { ...res, filename: `${t('dossiers')}.${format}` };
   }
 
   // ---- Permission grants ----------------------------------------------------
@@ -490,7 +495,7 @@ export class ReferentialsService {
       userGroupId: r.userGroupId,
       label:
         r.roleId != null
-          ? (r.role?.name ?? `Rôle #${r.roleId}`)
+          ? (r.role?.name ?? t('Rôle #{id}', { id: r.roleId }))
           : r.userGroup?.user?.fullName || r.userGroup?.user?.username || `#${r.userGroupId}`,
       // Profil de l'acteur nommé, affiché en second rang par l'écran « par utilisateur ». Un droit
       // « par rôle » n'a pas d'acteur, donc pas de profil à montrer.

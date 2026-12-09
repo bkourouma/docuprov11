@@ -1,10 +1,14 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { MailInputationTypeId } from '@archivage/types';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import {
+  NotificationsService,
+  type NotifyDetailRow,
+  type NotifyText,
+} from '../notifications/notifications.service';
 import type { AuthUser } from '../auth/auth.types';
 import { MailsService } from './mails.service';
-import type { MailDetailRow, MailSeverity } from '../notifications/email.service';
+import type { MailSeverity } from '../notifications/email.service';
 import {
   computeAutomaticValidation,
   computeManualTreatment,
@@ -51,19 +55,19 @@ export class MailInputationsService {
       this.inputationTypeLabel(input.mailInputationTypeId),
       user.userGroupId != null ? this.actorName(user.userGroupId) : Promise.resolve(null),
     ]);
-    const extraDetails = [
+    const extraDetails: NotifyDetailRow[] = [
       ...(typeLabel ? [{ label: "Type d'imputation", value: typeLabel }] : []),
       ...(auteur ? [{ label: 'Imputé par', value: auteur }] : []),
       // L'échéance est mise en évidence : c'est l'information qui engage le destinataire.
       ...(input.deadline
-        ? [{ label: 'Échéance', value: input.deadline.toLocaleString('fr-FR'), strong: true }]
+        ? [{ label: 'Échéance', value: { date: input.deadline, time: true }, strong: true }]
         : []),
       ...(input.instructions?.trim()
         ? [{ label: 'Instructions', value: input.instructions.trim() }]
         : []),
     ];
 
-    await this.notify(input.userGroupId, `Courrier imputé : ${titre}`, input.mailId, {
+    await this.notify(input.userGroupId, { key: 'Courrier imputé : {titre}', vars: { titre } }, input.mailId, {
       subject: 'Courrier imputé',
       extraDetails,
     });
@@ -100,12 +104,14 @@ export class MailInputationsService {
       },
       user,
     );
-    const cible = isDG ? 'DG' : 'Direction';
+    const titre = await this.mailTitle(mailId);
     await this.notify(
       userGroupId,
-      `Soumission à validation ${cible} : ${await this.mailTitle(mailId)}`,
+      isDG
+        ? { key: 'Soumission à validation DG : {titre}', vars: { titre } }
+        : { key: 'Soumission à validation Direction : {titre}', vars: { titre } },
       mailId,
-      { subject: `Soumission pour validation ${cible}` },
+      { subject: isDG ? 'Soumission pour validation DG' : 'Soumission pour validation Direction' },
     );
     return row;
   }
@@ -181,7 +187,7 @@ export class MailInputationsService {
 
     await this.notifications.createMany(
       auteurs,
-      `Imputation traitée par ${traiteur} : ${titre}`,
+      { key: 'Imputation traitée par {traiteur} : {titre}', vars: { traiteur, titre } },
       { type: 'mail', id: mailId },
       {
         subject: 'Imputation traitée',
@@ -189,21 +195,25 @@ export class MailInputationsService {
         extraDetails: [
           ...(types ? [{ label: "Type d'imputation", value: types }] : []),
           { label: 'Traitée par', value: traiteur, strong: true },
-          { label: 'Date de traitement', value: now.toLocaleString('fr-FR') },
+          { label: 'Date de traitement', value: { date: now, time: true } },
         ],
       },
     );
   }
 
   /** Nom lisible d'un acteur, pour les libellés de notification. */
-  private async actorName(userGroupId: number): Promise<string> {
+  private async actorName(userGroupId: number): Promise<NotifyText> {
     const row = await this.prisma.appUserGroup
       .findUnique({
         where: { userGroupId },
         select: { user: { select: { fullName: true, username: true } } },
       })
       .catch(() => null);
-    return row?.user.fullName?.trim() || row?.user.username || `Acteur ${userGroupId}`;
+    // Nom d'utilisateur = donnée brute ; le repli est un descripteur traduit par destinataire.
+    return (
+      row?.user.fullName?.trim() ||
+      row?.user.username || { key: 'Acteur {id}', vars: { id: userGroupId } }
+    );
   }
 
   /**
@@ -247,9 +257,9 @@ export class MailInputationsService {
 
   private async notify(
     recipientUserGroupId: number,
-    message: string,
+    message: NotifyText,
     mailId: number,
-    mailOpts?: { subject?: string; severity?: MailSeverity; extraDetails?: MailDetailRow[] },
+    mailOpts?: { subject?: NotifyText; severity?: MailSeverity; extraDetails?: NotifyDetailRow[] },
   ): Promise<void> {
     await this.notifications.create({
       recipientUserGroupId,

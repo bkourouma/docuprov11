@@ -134,7 +134,10 @@ describe('runDateButoireReminders (§03.5)', () => {
 
       await runDateButoireReminders(prisma as never, now, mailer as never);
 
-      expect(prisma.appUserGroup.findMany).not.toHaveBeenCalled();
+      // Seule la langue des destinataires est lue (notifications in-app) : aucune adresse.
+      for (const [args] of prisma.appUserGroup.findMany.mock.calls) {
+        expect(JSON.stringify(args)).not.toContain('email');
+      }
       expect(mailer.send).not.toHaveBeenCalled();
     });
 
@@ -229,5 +232,148 @@ describe('runInputationReminders (§03.5)', () => {
 
     expect(res).toEqual({ scanned: 1, notified: 0 });
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('langue du destinataire (app_user.locale)', () => {
+  const dueMail = (mailId: number, who: number) => ({
+    mailId,
+    title: 'Lettre A',
+    dateButoire: new Date('2026-07-23T08:00:00.000Z'), // J-7 => PREMIERE_ALERTE
+    destinataireExpediteur: who,
+  });
+
+  const makePrisma = (mails: unknown[], actors: unknown[]) => ({
+    mail: {
+      findMany: jest.fn().mockImplementation(async (args: { select: Record<string, unknown> }) =>
+        // Premier appel : sélection des échéances ; second : détails du courrier.
+        'destinataireExpediteur' in args.select
+          ? mails
+          : [
+              {
+                mailId: 1,
+                title: 'Lettre A',
+                nReference: 'REF-1',
+                reference: null,
+                date: new Date('2026-07-01T10:00:00.000Z'),
+                dateButoire: new Date('2026-07-23T08:00:00.000Z'),
+                externalEntity: null,
+                destinataireRole: null,
+                destinataire: null,
+              },
+            ],
+      ),
+    },
+    notification: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    appUserGroup: { findMany: jest.fn().mockResolvedValue(actors) },
+  });
+
+  const actors = [
+    { userGroupId: 10, user: { email: 'fr@ex.ci', fullName: 'Fr', username: 'fr', locale: 'fr' } },
+    { userGroupId: 11, user: { email: 'en@ex.ci', fullName: 'En', username: 'en', locale: 'en' } },
+    { userGroupId: 12, user: { email: 'es@ex.ci', fullName: 'Es', username: 'es', locale: 'es' } },
+    { userGroupId: 13, user: { email: 'ar@ex.ci', fullName: 'Ar', username: 'ar', locale: 'ar' } },
+    { userGroupId: 14, user: { email: 'xx@ex.ci', fullName: 'Xx', username: 'xx', locale: 'zz' } },
+  ];
+
+  it('écrit chaque notification et chaque e-mail dans la langue de son destinataire', async () => {
+    const prisma = makePrisma(
+      [dueMail(1, 10), dueMail(1, 11), dueMail(1, 12), dueMail(1, 13), dueMail(1, 14)],
+      actors,
+    );
+    const mailer = fakeMailer();
+
+    await runDateButoireReminders(prisma as never, now, mailer as never);
+
+    const rows = prisma.notification.createMany.mock.calls[0][0].data as Array<{
+      recipientUserGroupId: number;
+      message: string;
+    }>;
+    const msg = (id: number) => rows.find((r) => r.recipientUserGroupId === id)?.message;
+    expect(msg(10)).toBe('Première alerte — échéance dans 7 jours : Lettre A');
+    expect(msg(11)).toBe('First alert — due in 7 days : Lettre A');
+    expect(msg(12)).toBe('Primera alerta — vence en 7 días : Lettre A');
+    expect(msg(13)).toBe('التنبيه الأول — الاستحقاق خلال 7 أيام : Lettre A');
+    // Langue inconnue => repli français.
+    expect(msg(14)).toBe(msg(10));
+
+    const sent = (to: string) => mailer.send.mock.calls.map((c) => c[0]).find((s) => s.to === to);
+    expect(sent('fr@ex.ci')).toMatchObject({
+      locale: 'fr',
+      subject: 'Échéance de courrier',
+      body: msg(10),
+    });
+    expect(sent('fr@ex.ci').details).toEqual(
+      expect.arrayContaining([
+        { label: 'Objet', value: 'Lettre A', strong: undefined },
+        { label: 'Échéance', value: '23/07/2026', strong: true },
+      ]),
+    );
+    expect(sent('en@ex.ci')).toMatchObject({
+      locale: 'en',
+      subject: 'Mail due date',
+      title: 'Mail due date',
+      body: msg(11),
+    });
+    expect(sent('en@ex.ci').details).toEqual(
+      expect.arrayContaining([
+        { label: 'Subject', value: 'Lettre A', strong: undefined },
+        { label: 'Due date', value: '23/07/2026', strong: true },
+      ]),
+    );
+    expect(sent('es@ex.ci')).toMatchObject({
+      locale: 'es',
+      subject: 'Vencimiento de correspondencia',
+    });
+    expect(sent('ar@ex.ci')).toMatchObject({ locale: 'ar', subject: 'استحقاق المراسلة' });
+    expect(sent('xx@ex.ci')).toMatchObject({ locale: 'fr', subject: 'Échéance de courrier' });
+  });
+
+  it('repli français quand la langue ne peut pas être lue, sans faire échouer le job', async () => {
+    const prisma = makePrisma([dueMail(1, 11)], []);
+    prisma.appUserGroup.findMany.mockRejectedValue(new Error('indisponible'));
+    const mailer = fakeMailer();
+
+    const res = await runDateButoireReminders(prisma as never, now, mailer as never);
+
+    expect(res.notified).toBe(1);
+    expect(prisma.notification.createMany.mock.calls[0][0].data[0].message).toBe(
+      'Première alerte — échéance dans 7 jours : Lettre A',
+    );
+  });
+
+  it('imputation : notifications et objet dans la langue de chacun (agent en, créateur ar)', async () => {
+    const prisma = {
+      mailInputation: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            mailInputationId: 5,
+            deadline: new Date('2026-07-17T10:00:00.000Z'),
+            lastReminderSent: null,
+            userId: 11,
+            createdBy: 13,
+            mail: { mailId: 3, title: 'Dossier X' },
+          },
+        ]),
+        updateMany: jest.fn().mockReturnValue('upd'),
+      },
+      mail: { findMany: jest.fn().mockResolvedValue([]) },
+      notification: { createMany: jest.fn().mockReturnValue('notif') },
+      appUserGroup: { findMany: jest.fn().mockResolvedValue(actors) },
+      $transaction: jest.fn().mockResolvedValue([]),
+    };
+    const mailer = fakeMailer();
+
+    await runInputationReminders(prisma as never, now, env, mailer as never);
+
+    const rows = prisma.notification.createMany.mock.calls[0][0].data;
+    expect(rows[0].message).toBe('Assignment due on 2026-07-17 10:00 (UTC): Dossier X');
+    expect(rows[1].message).toBe('موعد استحقاق الإسناد في 2026-07-17 10:00 (UTC): Dossier X');
+    const sent = mailer.send.mock.calls.map((c) => c[0]);
+    expect(sent.find((s) => s.to === 'en@ex.ci')).toMatchObject({
+      locale: 'en',
+      subject: 'Assignment due date',
+    });
+    expect(sent.find((s) => s.to === 'ar@ex.ci')).toMatchObject({ locale: 'ar' });
   });
 });
