@@ -4,6 +4,7 @@
 // réponses tardives ignorées (démontage, changement de conversation), POST confirm/refuse jamais abandonnés.
 import type { AsstPageContext } from '@archivage/types';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useT } from '../../i18n/LocaleProvider';
 import {
   AssistantApiError,
   confirmProposal,
@@ -53,6 +54,10 @@ export function useAssistantChat(opts: { open: boolean; pageContext: AsstPageCon
   const { open, pageContext } = opts;
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  // Traducteur courant (messages d'erreur construits dans la langue de l'interface) ; ref : callbacks stables.
+  const tr = useT();
+  const trRef = useRef(tr);
+  trRef.current = tr;
 
   // Dernières valeurs pour les gestionnaires (évite les fermetures périmées).
   const stateRef = useRef(state);
@@ -83,7 +88,7 @@ export function useAssistantChat(opts: { open: boolean; pageContext: AsstPageCon
   /** Une erreur 503/501 verrouille la saisie, quelle que soit la route. */
   const noteError = useCallback((e: unknown): void => {
     if (isAbortError(e)) return;
-    const ui = toUiError(e);
+    const ui = toUiError(e, trRef.current);
     if (isBlockingError(ui)) dispatch({ type: 'blocked', error: ui });
   }, []);
 
@@ -124,7 +129,7 @@ export function useAssistantChat(opts: { open: boolean; pageContext: AsstPageCon
       .catch((e: unknown) => {
         if (ctrl.signal.aborted || isAbortError(e) || !mountedRef.current) return;
         noteError(e);
-        dispatch({ type: 'listFailed', error: toUiError(e) });
+        dispatch({ type: 'listFailed', error: toUiError(e, trRef.current) });
       })
       .finally(() => {
         release();
@@ -189,7 +194,7 @@ export function useAssistantChat(opts: { open: boolean; pageContext: AsstPageCon
         .catch((e: unknown) => {
           if (ctrl.signal.aborted || isAbortError(e) || !alive(gen)) return;
           noteError(e);
-          dispatch({ type: 'conversationFailed', error: toUiError(e) });
+          dispatch({ type: 'conversationFailed', error: toUiError(e, trRef.current) });
         })
         .finally(() => {
           release();
@@ -247,7 +252,7 @@ export function useAssistantChat(opts: { open: boolean; pageContext: AsstPageCon
         } catch (e) {
           if (ctrl.signal.aborted || isAbortError(e) || !alive(gen)) return;
           noteError(e);
-          dispatch({ type: 'sendFailed', error: toUiError(e) });
+          dispatch({ type: 'sendFailed', error: toUiError(e, trRef.current) });
         } finally {
           if (sendCtrlRef.current === ctrl) {
             sendCtrlRef.current = null;
@@ -313,6 +318,7 @@ export function useAssistantChat(opts: { open: boolean; pageContext: AsstPageCon
       gen: genRef.current,
       isAlive: alive,
       noteError,
+      tr: trRef.current,
     }),
     [alive, newGetCtrl, noteError],
   );
@@ -340,7 +346,7 @@ export function useAssistantChat(opts: { open: boolean; pageContext: AsstPageCon
         if (!(e instanceof AssistantApiError && e.status === 404)) {
           if (mountedRef.current) {
             noteError(e);
-            dispatch({ type: 'deleteFailed', error: toUiError(e) });
+            dispatch({ type: 'deleteFailed', error: toUiError(e, trRef.current) });
           }
           return false;
         }

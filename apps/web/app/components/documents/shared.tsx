@@ -2,6 +2,7 @@
 
 import type { CSSProperties, ReactNode } from 'react';
 import { Skeleton, Typography } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { fontSize, space } from '../../theme/tokens';
 import { StateMark, type MarkTone } from '../StateMark';
 
@@ -58,8 +59,9 @@ export function SectionTitle({ children }: { children: ReactNode }) {
  * sautait de hauteur à chaque changement d'onglet.
  */
 export function TabSkeleton({ rows = 4 }: { rows?: number }) {
+  const { t } = useT();
   return (
-    <div aria-busy="true" aria-label="Chargement…" style={{ paddingBlock: space.sm }}>
+    <div aria-busy="true" aria-label={t('Chargement…')} style={{ paddingBlock: space.sm }}>
       <Skeleton active title={{ width: 200 }} paragraph={{ rows }} />
     </div>
   );

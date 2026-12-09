@@ -21,6 +21,7 @@ import { MailStatusTag, MailTypeTag } from './tags';
 import { useMailWorkflow } from './useMailWorkflow';
 import { DeadlineValue, fmt, fmtDt, imputationHistory } from './mailFormat';
 import { choisirRetour, stockageSession } from './listeRetour';
+import { useT } from '../../i18n/LocaleProvider';
 
 /**
  * Largeur de confort des blocs de lecture (Descriptions, bandeaux). Sans plafond, sur un moniteur
@@ -92,6 +93,7 @@ export function MailDetailPage({
   const router = useRouter();
   const { message } = App.useApp();
   const { confirm } = useConfirm();
+  const { t, tn, locale, dir, format } = useT();
   const [docOpen, setDocOpen] = useState(false);
   // État local (et non `act`) : télécharger ne mute pas le courrier, il ne faut donc ni le
   // recharger ni afficher un toast de succès — le fichier qui arrive est la confirmation.
@@ -101,10 +103,10 @@ export function MailDetailPage({
     setDownloadingId(mailDocumentId);
     try {
       if (!(await downloadDocument(documentId, label))) {
-        message.error('Fichier introuvable : le binaire de ce document n’est pas disponible.');
+        message.error(t('Fichier introuvable : le binaire de ce document n’est pas disponible.'));
       }
     } catch (e) {
-      message.error(errorMessage(e, 'Téléchargement impossible.'));
+      message.error(errorMessage(e, t('Téléchargement impossible.')));
     } finally {
       setDownloadingId(null);
     }
@@ -136,7 +138,7 @@ export function MailDetailPage({
   const backToList = () => {
     router.push(choisirRetour(stockageSession(), listHref));
   };
-  const backButton = <Button onClick={backToList}>Retour à la liste</Button>;
+  const backButton = <Button onClick={backToList}>{t('Retour à la liste')}</Button>;
 
   if (!mail) {
     // Une panne n'est pas « introuvable » (R1) : seul un 404 (ou l'absence d'identifiant) l'est.
@@ -145,16 +147,16 @@ export function MailDetailPage({
       return (
         <div>
           <PageHeader
-            title="Courrier"
-            breadcrumb={[{ label: listLabel, href: listHref }, { label: 'Courrier' }]}
+            title={t('Courrier')}
+            breadcrumb={[{ label: listLabel, href: listHref }, { label: t('Courrier') }]}
             actions={backButton}
           />
           <QueryState
             loading={loading}
             error={loadError}
             onRetry={reload}
-            skeleton={<DetailSkeleton label="Chargement du courrier" fields={6} />}
-            failureTitle="Le courrier n’a pas pu être chargé"
+            skeleton={<DetailSkeleton label={t('Chargement du courrier')} fields={6} />}
+            failureTitle={t('Le courrier n’a pas pu être chargé')}
           />
         </div>
       );
@@ -164,12 +166,12 @@ export function MailDetailPage({
     return (
       <div>
         <PageHeader
-          title="Courrier introuvable"
-          breadcrumb={[{ label: listLabel, href: listHref }, { label: 'Introuvable' }]}
+          title={t('Courrier introuvable')}
+          breadcrumb={[{ label: listLabel, href: listHref }, { label: t('Introuvable') }]}
           actions={backButton}
         />
         <Card>
-          <EmptyState icon="mail" title="Courrier introuvable" />
+          <EmptyState icon="mail" title={t('Courrier introuvable')} />
         </Card>
       </div>
     );
@@ -197,7 +199,7 @@ export function MailDetailPage({
         <MailStatusTag status={mail.status} />
         {mail.dateButoire && (
           <span>
-            Date butoir :{' '}
+            {t('Date butoir :')}{' '}
             <DeadlineValue iso={mail.dateButoire} treated={mail.dateTraited != null} />
           </span>
         )}
@@ -216,7 +218,7 @@ export function MailDetailPage({
             setDocOpen(true);
           }}
         >
-          Visualiser le courrier
+          {t('Visualiser le courrier')}
         </Button>
         {extraActions}
         {showWorkflowActions &&
@@ -238,30 +240,30 @@ export function MailDetailPage({
           items={[
             {
               key: 'courrier',
-              label: 'Courrier',
+              label: t('Courrier'),
               children: (
                 // Plafond de largeur : la carte occupe toute la page, mais une paire
                 // libellé/valeur étirée sur 1600 px ne se lit plus.
                 <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
                   <Descriptions column={2} size="small" bordered>
-                    <Descriptions.Item label="N° enregistrement">
+                    <Descriptions.Item label={t('N° enregistrement')}>
                       {mail.nReference ? <span className="da-mono">{mail.nReference}</span> : '—'}
                     </Descriptions.Item>
-                    <Descriptions.Item label="Date du courrier">
-                      <span style={{ whiteSpace: 'nowrap' }}>{fmt(mail.date)}</span>
+                    <Descriptions.Item label={t('Date du courrier')}>
+                      <span style={{ whiteSpace: 'nowrap' }}>{fmt(mail.date, locale)}</span>
                     </Descriptions.Item>
-                    <Descriptions.Item label="Enregistré le">
+                    <Descriptions.Item label={t('Enregistré le')}>
                       <span style={{ whiteSpace: 'nowrap' }}>
-                        {fmtDt(mail.dateEnregistrementCourrier)}
+                        {fmtDt(mail.dateEnregistrementCourrier, locale)}
                       </span>
                     </Descriptions.Item>
-                    <Descriptions.Item label="Correspondant">
+                    <Descriptions.Item label={t('Correspondant')}>
                       {mail.externalEntity?.label || '—'}
                     </Descriptions.Item>
-                    <Descriptions.Item label="Destinataire">
+                    <Descriptions.Item label={t('Destinataire')}>
                       {destinataireLabel(mail)}
                     </Descriptions.Item>
-                    <Descriptions.Item label="Description">
+                    <Descriptions.Item label={t('Description')}>
                       {mail.description || '—'}
                     </Descriptions.Item>
                   </Descriptions>
@@ -271,7 +273,11 @@ export function MailDetailPage({
                       type="info"
                       showIcon
                       style={{ marginTop: space.md }}
-                      message={`${mail.documents.length} documents rattachés — l'aperçu affiche le premier.`}
+                      message={tn(
+                        mail.documents.length,
+                        "{count} document rattaché — l'aperçu affiche le premier.",
+                        "{count} documents rattachés — l'aperçu affiche le premier.",
+                      )}
                     />
                   )}
                 </div>
@@ -279,7 +285,7 @@ export function MailDetailPage({
             },
             {
               key: 'imputations',
-              label: `Imputations (${mail.inputations.length})`,
+              label: t('Imputations ({count})', { count: mail.inputations.length }),
               children: (
                 <>
                   {canAddImputations && impOpen ? (
@@ -295,12 +301,12 @@ export function MailDetailPage({
                       }}
                     >
                       <Button icon={<icons.add size={16} />} onClick={() => setImpOpen(true)}>
-                        Ajouter une imputation
+                        {t('Ajouter une imputation')}
                       </Button>
                     </div>
                   ) : null}
                   {mail.inputations.length === 0 ? (
-                    <EmptyState compact icon="users" title="Aucune imputation" />
+                    <EmptyState compact icon="users" title={t('Aucune imputation')} />
                   ) : (
                     <List
                       size="small"
@@ -321,11 +327,11 @@ export function MailDetailPage({
                                     void act(
                                       `traiter-${i.userId}`,
                                       () => treatRecipient(mail.mailId, i.userId),
-                                      `Imputations de ${actorLabel(i.userId)} traitées.`,
+                                      t('Imputations de {name} traitées.', { name: actorLabel(i.userId) }),
                                     )
                                   }
                                 >
-                                  Traiter
+                                  {t('Traiter')}
                                 </Button>,
                               ]
                             : []),
@@ -342,8 +348,11 @@ export function MailDetailPage({
                                   loading={busy === `supprimer-${i.mailInputationId}`}
                                   onClick={() =>
                                     confirm({
-                                      title: 'Supprimer cette imputation ?',
-                                      content: `L’imputation à ${actorLabel(i.userId)} (${i.type?.label ?? 'type inconnu'}) sera supprimée avec ses instructions et son échéance. Cette action est définitive.`,
+                                      title: t('Supprimer cette imputation ?'),
+                                      content: t(
+                                        'L’imputation à {name} ({type}) sera supprimée avec ses instructions et son échéance. Cette action est définitive.',
+                                        { name: actorLabel(i.userId), type: i.type?.label ?? t('type inconnu') },
+                                      ),
                                       kind: 'delete',
                                       onOk: async () => {
                                         await deleteImputation(i.mailInputationId);
@@ -351,7 +360,7 @@ export function MailDetailPage({
                                     })
                                   }
                                 >
-                                  Supprimer
+                                  {t('Supprimer')}
                                 </Button>,
                               ]
                             : []),
@@ -362,14 +371,14 @@ export function MailDetailPage({
                               title={
                                 <Space size={6} wrap>
                                   <Typography.Text strong>
-                                    {i.type?.label ?? `Type ${i.mailInputationTypeId}`}
+                                    {i.type?.label ?? t('Type {id}', { id: i.mailInputationTypeId })}
                                   </Typography.Text>
                                   <Typography.Text type="secondary">
                                     {actorLabel(i.userId)}
                                   </Typography.Text>
                                   {canTreatImputations && (
                                     <StateMark tone={i.dateTreated ? 'success' : 'warning'}>
-                                      {i.dateTreated ? 'Traitée' : 'En attente'}
+                                      {i.dateTreated ? t('Traitée') : t('En attente')}
                                     </StateMark>
                                   )}
                                 </Space>
@@ -387,7 +396,7 @@ export function MailDetailPage({
                                   {/* Historique de l'imputation : création → échéance → traitement. */}
                                   <Timeline
                                     style={{ marginTop: 4, marginBottom: 0 }}
-                                    items={imputationHistory(i, actorLabel)}
+                                    items={imputationHistory(i, actorLabel, { t, format })}
                                   />
                                 </>
                               }
@@ -406,10 +415,10 @@ export function MailDetailPage({
               ? [
                   {
                     key: 'fichiers',
-                    label: `Fichiers (${mail.documents.length})`,
+                    label: t('Fichiers ({count})', { count: mail.documents.length }),
                     children:
                       mail.documents.length === 0 ? (
-                        <EmptyState compact icon="document" title="Aucun fichier rattaché" />
+                        <EmptyState compact icon="document" title={t('Aucun fichier rattaché')} />
                       ) : (
                         <List
                           size="small"
@@ -431,7 +440,7 @@ export function MailDetailPage({
                                           setDocOpen(true);
                                         }}
                                       >
-                                        Visualiser
+                                        {t('Visualiser')}
                                       </Button>,
                                       <Button
                                         key="telecharger"
@@ -446,7 +455,7 @@ export function MailDetailPage({
                                           )
                                         }
                                       >
-                                        Télécharger
+                                        {t('Télécharger')}
                                       </Button>,
                                     ]
                                   : undefined
@@ -457,12 +466,12 @@ export function MailDetailPage({
                                 title={
                                   <Space size={6} wrap>
                                     <Typography.Text>
-                                      {d.document?.label ?? 'Document introuvable'}
+                                      {d.document?.label ?? t('Document introuvable')}
                                     </Typography.Text>
                                     {d.decharge ? (
-                                      <StateMark tone="success">Décharge signée</StateMark>
+                                      <StateMark tone="success">{t('Décharge signée')}</StateMark>
                                     ) : (
-                                      <Typography.Text type="secondary">Courrier</Typography.Text>
+                                      <Typography.Text type="secondary">{t('Courrier')}</Typography.Text>
                                     )}
                                   </Space>
                                 }
@@ -480,8 +489,8 @@ export function MailDetailPage({
 
       {/* Tiroir large : la visionneuse embarque sa barre d'outils (zoom, recherche, vignettes). */}
       <Drawer
-        title="Aperçu du courrier"
-        placement="right"
+        title={t('Aperçu du courrier')}
+        placement={dir === 'rtl' ? 'left' : 'right'}
         width="min(1100px, 96vw)"
         open={docOpen}
         onClose={() => setDocOpen(false)}
@@ -497,7 +506,7 @@ export function MailDetailPage({
           loading={viewerLoading}
           fileName={`${mail?.nReference || `courrier-${mailId}`}.pdf`}
           style={{ flex: 1, border: 'none', borderRadius: 0 }}
-          empty={<EmptyState compact icon="document" title="Aucun aperçu" />}
+          empty={<EmptyState compact icon="document" title={t('Aucun aperçu')} />}
         />
       </Drawer>
     </div>

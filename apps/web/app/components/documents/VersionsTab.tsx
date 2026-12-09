@@ -14,12 +14,13 @@ import {
   Upload,
 } from 'antd';
 import type { UploadFile } from 'antd';
-import dayjs from 'dayjs';
-import { GED_VERSION_CHANGE_KIND_LABELS, type GedDocumentVersionRow } from '@archivage/types';
+import { GedVersionChangeKind, type GedDocumentVersionRow } from '@archivage/types';
 import { docVersionsApi } from '../../lib/doc-versions';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
 import { StateTag, TabSkeleton } from './shared';
+import type { TFunction } from '../../i18n/types';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
@@ -27,6 +28,22 @@ const { Text } = Typography;
 
 /** 64 hex vers « 1a2b3c4d…9f8e7d6c » : assez pour comparer à l'oeil, le hash complet est copiable. */
 const shortHash = (h: string) => `${h.slice(0, 8)}…${h.slice(-8)}`;
+
+/** Libellé de la nature d'une version (équivalent traduit de `GED_VERSION_CHANGE_KIND_LABELS`). */
+function changeKindLabel(kind: GedVersionChangeKind, t: TFunction): string {
+  switch (kind) {
+    case GedVersionChangeKind.Creation:
+      return t('Création');
+    case GedVersionChangeKind.Modification:
+      return t('Modification');
+    case GedVersionChangeKind.SynchroSource:
+      return t('Synchro depuis la source');
+    case GedVersionChangeKind.Restauration:
+      return t('Restauration');
+    case GedVersionChangeKind.ModificationIa:
+      return t("Modification par l'IA");
+  }
+}
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -51,6 +68,7 @@ export function VersionsTab({
   onChanged?: () => void;
 }) {
   const { message } = App.useApp();
+  const { t, format } = useT();
   const [rows, setRows] = useState<GedDocumentVersionRow[]>([]);
   const [loading, setLoading] = useState(true);
   // Échec de lecture mémorisé : il ne doit jamais se lire « Aucune version enregistrée ».
@@ -86,19 +104,19 @@ export function VersionsTab({
   const submitNew = async () => {
     const file = fileList[0]?.originFileObj;
     if (!file) {
-      message.warning('Choisissez un fichier PDF.');
+      message.warning(t('Choisissez un fichier PDF.'));
       return;
     }
     setSubmitting(true);
     try {
       const created = await docVersionsApi.create(documentId, file, { changeSummary: summary });
-      message.success(`Version ${created.versionNumber} créée`);
+      message.success(t('Version {n} créée', { n: created.versionNumber }));
       closeModal();
       await load();
       onChanged?.();
     } catch (e) {
       // 409 « contenu identique », 403, 413… : le message de l'API dit quoi corriger.
-      message.error(errMsg(e, 'Création de la version impossible'));
+      message.error(errMsg(e, t('Création de la version impossible')));
     } finally {
       setSubmitting(false);
     }
@@ -108,11 +126,16 @@ export function VersionsTab({
     setRestoringId(row.documentVersionId);
     try {
       const created = await docVersionsApi.restore(documentId, row.documentVersionId);
-      message.success(`Version ${row.versionNumber} restaurée en version ${created.versionNumber}`);
+      message.success(
+        t('Version {from} restaurée en version {to}', {
+          from: row.versionNumber,
+          to: created.versionNumber,
+        }),
+      );
       await load();
       onChanged?.();
     } catch (e) {
-      message.error(errMsg(e, 'Restauration impossible'));
+      message.error(errMsg(e, t('Restauration impossible')));
     } finally {
       setRestoringId(null);
     }
@@ -121,10 +144,10 @@ export function VersionsTab({
   const copyHash = async (hash: string) => {
     try {
       await navigator.clipboard.writeText(hash);
-      message.success('Empreinte copiée');
+      message.success(t('Empreinte copiée'));
     } catch {
       // Presse-papiers refusé (contexte non sécurisé, permission) : on le dit plutôt que de se taire.
-      message.error('Copie impossible');
+      message.error(t('Copie impossible'));
     }
   };
 
@@ -132,14 +155,14 @@ export function VersionsTab({
     try {
       await docVersionsApi.open(documentId, versionId, fileId);
     } catch (e) {
-      message.error(errMsg(e, 'Ouverture du fichier impossible'));
+      message.error(errMsg(e, t('Ouverture du fichier impossible')));
     }
   };
 
   const header = canEdit && (
     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: space.md }}>
       <Button icon={<icons.upload size={16} />} onClick={() => setModalOpen(true)}>
-        Nouvelle version
+        {t('Nouvelle version')}
       </Button>
     </div>
   );
@@ -148,9 +171,9 @@ export function VersionsTab({
   if (loading) {
     body = <TabSkeleton rows={6} />;
   } else if (failed) {
-    body = <LoadFailure compact title="Les versions n’ont pas pu être chargées" onRetry={load} />;
+    body = <LoadFailure compact title={t('Les versions n’ont pas pu être chargées')} onRetry={load} />;
   } else if (rows.length === 0) {
-    body = <EmptyState compact icon="document" title="Aucune version enregistrée" />;
+    body = <EmptyState compact icon="document" title={t('Aucune version enregistrée')} />;
   } else {
     body = (
       <Timeline
@@ -164,30 +187,32 @@ export function VersionsTab({
                 style={{ display: 'flex', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}
               >
                 <Text strong style={{ fontSize: fontSize.base }}>
-                  Version {r.versionNumber}
+                  {t('Version {n}', { n: r.versionNumber })}
                 </Text>
-                {r.isCurrent && <StateTag tone="brand">Courante</StateTag>}
-                {r.isValidated && <StateTag tone="success">Validée</StateTag>}
-                <StateTag tone="neutral">{GED_VERSION_CHANGE_KIND_LABELS[r.changeKind]}</StateTag>
+                {r.isCurrent && <StateTag tone="brand">{t('Courante')}</StateTag>}
+                {r.isValidated && <StateTag tone="success">{t('Validée')}</StateTag>}
+                <StateTag tone="neutral">{changeKindLabel(r.changeKind, t)}</StateTag>
                 {r.restoredFromVersionNumber != null && (
                   <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                    Restaurée depuis la v{r.restoredFromVersionNumber}
+                    {t('Restaurée depuis la v{n}', { n: r.restoredFromVersionNumber })}
                   </Text>
                 )}
                 {canEdit && !r.isCurrent && (
                   <Popconfirm
-                    title={`Restaurer la version ${r.versionNumber} ?`}
-                    description={`Une nouvelle version sera créée à partir de la v${r.versionNumber} ; l'historique est conservé.`}
-                    okText="Restaurer"
-                    cancelText="Annuler"
+                    title={t('Restaurer la version {n} ?', { n: r.versionNumber })}
+                    description={t("Une nouvelle version sera créée à partir de la v{n} ; l'historique est conservé.", {
+                      n: r.versionNumber,
+                    })}
+                    okText={t('Restaurer')}
+                    cancelText={t('Annuler')}
                     onConfirm={() => restore(r)}
                   >
                     <Button
                       icon={<icons.reset size={14} />}
                       loading={restoringId === r.documentVersionId}
-                      aria-label={`Restaurer la version ${r.versionNumber}`}
+                      aria-label={t('Restaurer la version {n}', { n: r.versionNumber })}
                     >
-                      Restaurer
+                      {t('Restaurer')}
                     </Button>
                   </Popconfirm>
                 )}
@@ -196,7 +221,7 @@ export function VersionsTab({
                 style={{ display: 'flex', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}
               >
                 <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                  {dayjs(r.createdAt).format('DD/MM/YYYY HH:mm')}
+                  {format.dateTime(r.createdAt)}
                 </Text>
                 <Text type="secondary" style={{ fontSize: fontSize.xs }}>
                   <icons.users
@@ -204,7 +229,7 @@ export function VersionsTab({
                     strokeWidth={1.75}
                     style={{ verticalAlign: '-2px', marginInlineEnd: 4 }}
                   />
-                  {r.createdByName ?? 'Auteur non journalisé'}
+                  {r.createdByName ?? t('Auteur non journalisé')}
                 </Text>
               </div>
               {r.changeSummary && <Text style={{ fontSize: fontSize.sm }}>{r.changeSummary}</Text>}
@@ -215,7 +240,7 @@ export function VersionsTab({
               )}
               {r.contentHash && (
                 <div style={{ display: 'flex', gap: space.xs, alignItems: 'center' }}>
-                  <Tooltip title={`Empreinte du fichier (SHA-256) : ${r.contentHash}`}>
+                  <Tooltip title={t('Empreinte du fichier (SHA-256) : {hash}', { hash: r.contentHash })}>
                     <Text code style={{ fontSize: fontSize.xs }}>
                       {shortHash(r.contentHash)}
                     </Text>
@@ -223,7 +248,9 @@ export function VersionsTab({
                   <Button
                     type="text"
                     icon={<icons.check size={14} />}
-                    aria-label={`Copier l’empreinte (SHA-256) de la version ${r.versionNumber}`}
+                    aria-label={t('Copier l’empreinte (SHA-256) de la version {n}', {
+                      n: r.versionNumber,
+                    })}
                     onClick={() => void copyHash(r.contentHash as string)}
                   />
                 </div>
@@ -236,10 +263,16 @@ export function VersionsTab({
                       type="link"
                       style={{ paddingInline: 0 }}
                       icon={<icons.view size={14} />}
-                      aria-label={`Ouvrir ${f.originalName ?? `le fichier ${f.fileId}`} (version ${r.versionNumber})`}
+                      aria-label={
+                        f.originalName
+                          ? t('Ouvrir {name} (version {n})', { name: f.originalName, n: r.versionNumber })
+                          : t('Ouvrir le fichier {id} (version {n})', { id: f.fileId, n: r.versionNumber })
+                      }
                       onClick={() => void openFile(r.documentVersionId, f.fileId)}
                     >
-                      Ouvrir{f.originalName ? ` — ${f.originalName}` : ''}
+                      {f.originalName
+                        ? t('Ouvrir — {name}', { name: f.originalName })
+                        : t('Ouvrir')}
                     </Button>
                   ))}
                 </div>
@@ -256,22 +289,23 @@ export function VersionsTab({
       {header}
       {body}
       <Modal
-        title="Nouvelle version"
+        title={t('Nouvelle version')}
         open={modalOpen}
         onCancel={closeModal}
         onOk={() => void submitNew()}
-        okText="Créer la version"
-        cancelText="Annuler"
+        okText={t('Créer la version')}
+        cancelText={t('Annuler')}
         confirmLoading={submitting}
         okButtonProps={{ disabled: fileList.length === 0 }}
         destroyOnHidden
       >
         <Text type="secondary" style={{ display: 'block', marginBottom: space.md }}>
-          Le fichier déposé devient la version courante. La version actuelle est conservée dans
-          l&apos;historique et reste consultable.
+          {t(
+            "Le fichier déposé devient la version courante. La version actuelle est conservée dans l'historique et reste consultable.",
+          )}
         </Text>
         <Form layout="vertical">
-          <Form.Item label="Fichier PDF" required>
+          <Form.Item label={t('Fichier PDF')} required>
             <Upload
               accept=".pdf,application/pdf"
               maxCount={1}
@@ -279,24 +313,24 @@ export function VersionsTab({
               // Pas d'envoi automatique : le fichier part avec le résumé, en un seul POST.
               beforeUpload={(file) => {
                 if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-                  message.error('Seuls les fichiers PDF sont acceptés.');
+                  message.error(t('Seuls les fichiers PDF sont acceptés.'));
                   return Upload.LIST_IGNORE;
                 }
                 return false;
               }}
               onChange={({ fileList: l }) => setFileList(l.slice(-1))}
             >
-              <Button icon={<icons.upload size={16} />}>Choisir un PDF</Button>
+              <Button icon={<icons.upload size={16} />}>{t('Choisir un PDF')}</Button>
             </Upload>
           </Form.Item>
-          <Form.Item label="Résumé du changement (facultatif)">
+          <Form.Item label={t('Résumé du changement (facultatif)')}>
             <Input.TextArea
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               maxLength={500}
               showCount
               rows={3}
-              placeholder="Ex. : pages 3 et 4 remplacées après correction"
+              placeholder={t('Ex. : pages 3 et 4 remplacées après correction')}
             />
           </Form.Item>
         </Form>

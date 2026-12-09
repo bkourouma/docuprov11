@@ -29,6 +29,7 @@ import { MailStatusTag, MailTypeTag } from './tags';
 import { ImputationForm } from './ImputationForm';
 import { useMailWorkflow } from './useMailWorkflow';
 import { DeadlineValue, fmt, fmtDt, imputationHistory } from './mailFormat';
+import { useT } from '../../i18n/LocaleProvider';
 
 /** Hauteur de la cible d'un bouton d'action de ligne (R9 : 40 px). */
 const ROW_ACTION_HEIGHT = 40;
@@ -72,6 +73,7 @@ export function MailViewer({
    */
   canTreatImputations?: boolean;
 }) {
+  const { t, tn, locale, format } = useT();
   const wf = useMailWorkflow({ mailId, autoTreatOnOpen, allowArchive, onChanged });
   const { mail, loadError, notFound, reload, busy, viewerUrl, viewerLoading, actions } = wf;
   const { act, actorLabel } = wf;
@@ -96,7 +98,7 @@ export function MailViewer({
         content: { borderRadius: radii.lg, boxShadow: 'var(--da-shadow-popover)' },
         body: stacked ? { maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' } : undefined,
       }}
-      title={<span className="da-display">{mail?.title ?? 'Courrier'}</span>}
+      title={<span className="da-display">{mail?.title ?? t('Courrier')}</span>}
       footer={
         <div
           style={{
@@ -119,7 +121,7 @@ export function MailViewer({
             ))}
           </Space>
           {/* Jamais primaire : la seule action primaire est celle du workflow (`a.type`). */}
-          <Button onClick={onClose}>Fermer</Button>
+          <Button onClick={onClose}>{t('Fermer')}</Button>
         </div>
       }
     >
@@ -128,13 +130,13 @@ export function MailViewer({
         // (avec « Réessayer »). Jamais d'attente sans fin. Le courrier déjà affiché, lui, n'est
         // jamais démonté pendant une actualisation : la saisie d'imputation reste en place.
         loadError == null ? (
-          <DetailSkeleton label="Chargement du courrier…" />
+          <DetailSkeleton label={t('Chargement du courrier…')} />
         ) : notFound ? (
-          <EmptyState compact icon="document" title="Courrier introuvable" />
+          <EmptyState compact icon="document" title={t('Courrier introuvable')} />
         ) : forbidden ? (
           <AccessDenied compact />
         ) : (
-          <LoadFailure compact title="Le courrier n’a pas pu être chargé." onRetry={reload} />
+          <LoadFailure compact title={t('Le courrier n’a pas pu être chargé.')} onRetry={reload} />
         )
       ) : (
         <>
@@ -159,7 +161,7 @@ export function MailViewer({
                 src={viewerUrl}
                 loading={viewerLoading}
                 fileName={`${mail.nReference || `courrier-${mail.mailId}`}.pdf`}
-                empty={<EmptyState compact icon="document" title="Aucun aperçu" />}
+                empty={<EmptyState compact icon="document" title={t('Aucun aperçu')} />}
               />
             </Col>
 
@@ -170,36 +172,36 @@ export function MailViewer({
                 items={[
                   {
                     key: 'courrier',
-                    label: 'Courrier',
+                    label: t('Courrier'),
                     children: (
                       <>
                         <Descriptions column={1} size="small" bordered>
-                          <Descriptions.Item label="N° enregistrement">
+                          <Descriptions.Item label={t('N° enregistrement')}>
                             {mail.nReference ? (
                               <span className="da-mono">{mail.nReference}</span>
                             ) : (
                               '—'
                             )}
                           </Descriptions.Item>
-                          <Descriptions.Item label="Date du courrier">
-                            {fmt(mail.date)}
+                          <Descriptions.Item label={t('Date du courrier')}>
+                            {fmt(mail.date, locale)}
                           </Descriptions.Item>
-                          <Descriptions.Item label="Date butoire">
+                          <Descriptions.Item label={t('Date butoir')}>
                             <DeadlineValue
                               iso={mail.dateButoire}
                               treated={mail.dateTraited != null}
                             />
                           </Descriptions.Item>
-                          <Descriptions.Item label="Enregistré le">
-                            {fmtDt(mail.dateEnregistrementCourrier)}
+                          <Descriptions.Item label={t('Enregistré le')}>
+                            {fmtDt(mail.dateEnregistrementCourrier, locale)}
                           </Descriptions.Item>
-                          <Descriptions.Item label="Correspondant">
+                          <Descriptions.Item label={t('Correspondant')}>
                             {mail.externalEntity?.label || '—'}
                           </Descriptions.Item>
-                          <Descriptions.Item label="Destinataire">
+                          <Descriptions.Item label={t('Destinataire')}>
                             {destinataireLabel(mail)}
                           </Descriptions.Item>
-                          <Descriptions.Item label="Description">
+                          <Descriptions.Item label={t('Description')}>
                             {mail.description || '—'}
                           </Descriptions.Item>
                         </Descriptions>
@@ -209,7 +211,11 @@ export function MailViewer({
                             type="info"
                             showIcon
                             style={{ marginTop: space.md }}
-                            message={`${mail.documents.length} documents rattachés — l'aperçu affiche le premier.`}
+                            message={tn(
+                              mail.documents.length,
+                              "{count} document rattaché — l'aperçu affiche le premier.",
+                              "{count} documents rattachés — l'aperçu affiche le premier.",
+                            )}
                           />
                         )}
                       </>
@@ -217,7 +223,7 @@ export function MailViewer({
                   },
                   {
                     key: 'imputations',
-                    label: `Imputations (${mail.inputations.length})`,
+                    label: t('Imputations ({count})', { count: mail.inputations.length }),
                     children: (
                       <>
                         {!wf.impOpen && (
@@ -233,12 +239,12 @@ export function MailViewer({
                               icon={<icons.add size={16} />}
                               onClick={() => wf.setImpOpen(true)}
                             >
-                              Ajouter une imputation
+                              {t('Ajouter une imputation')}
                             </Button>
                           </div>
                         )}
                         {mail.inputations.length === 0 ? (
-                          <EmptyState compact icon="users" title="Aucune imputation" />
+                          <EmptyState compact icon="users" title={t('Aucune imputation')} />
                         ) : (
                           <List
                             size="small"
@@ -262,11 +268,11 @@ export function MailViewer({
                                             void act(
                                               `traiter-${i.userId}`,
                                               () => treatRecipient(mail.mailId, i.userId),
-                                              `Imputations de ${actorLabel(i.userId)} traitées.`,
+                                              t('Imputations de {name} traitées.', { name: actorLabel(i.userId) }),
                                             )
                                           }
                                         >
-                                          Traiter
+                                          {t('Traiter')}
                                         </Button>,
                                       ]
                                 }
@@ -275,14 +281,14 @@ export function MailViewer({
                                   title={
                                     <Space size={6} wrap>
                                       <Typography.Text strong>
-                                        {i.type?.label ?? `Type ${i.mailInputationTypeId}`}
+                                        {i.type?.label ?? t('Type {id}', { id: i.mailInputationTypeId })}
                                       </Typography.Text>
                                       <Typography.Text type="secondary">
                                         {actorLabel(i.userId)}
                                       </Typography.Text>
                                       {canTreatImputations && (
                                         <StateMark tone={i.dateTreated ? 'success' : 'warning'}>
-                                          {i.dateTreated ? 'Traitée' : 'En attente'}
+                                          {i.dateTreated ? t('Traitée') : t('En attente')}
                                         </StateMark>
                                       )}
                                     </Space>
@@ -300,7 +306,7 @@ export function MailViewer({
                                       {/* Historique de l'imputation : création → échéance → traitement. */}
                                       <Timeline
                                         style={{ marginTop: 4, marginBottom: 0 }}
-                                        items={imputationHistory(i, actorLabel)}
+                                        items={imputationHistory(i, actorLabel, { t, format })}
                                       />
                                     </>
                                   }

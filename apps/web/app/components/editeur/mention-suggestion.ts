@@ -1,10 +1,21 @@
+import { createTranslator, type Translator } from '../../i18n/translate';
 import { editeurApi, type GedCollabMentionCandidate } from '../../lib/editeur';
 import styles from './editeur.module.css';
 
 /** Délai avant l'appel API : on n'interroge pas le serveur à chaque frappe. */
 export const MENTION_DEBOUNCE_MS = 250;
 
-export const MENTION_HELP = 'Mentionner une personne ne lui donne pas accès au document.';
+/** Traducteur par défaut : le français (clés = texte français). */
+const FR = createTranslator('fr');
+
+/** Texte d'aide d'une mention, dans la langue de `tr` (français par défaut). */
+export function mentionHelp(tr: Translator = FR): string {
+  const { t } = tr;
+  return t('Mentionner une personne ne lui donne pas accès au document.');
+}
+
+/** Texte d'aide d'une mention en français (valeur par défaut). */
+export const MENTION_HELP = mentionHelp();
 
 /**
  * Recherche débouncée et annulable. Un nouvel appel annule le minuteur ET la requête en vol du
@@ -76,8 +87,9 @@ let popupSeq = 0;
 /**
  * Option `suggestion` du nœud mention (Tiptap) : liste ARIA (listbox) rendue en DOM natif, sans
  * dépendance React. Le texte d'aide rappelle qu'une mention n'ouvre aucun droit.
+ * `getTr` : fournit le traducteur courant (lu à chaque affichage de la liste ; français par défaut).
  */
-export function createMentionSuggestion(documentId: number) {
+export function createMentionSuggestion(documentId: number, getTr: () => Translator = () => FR) {
   const source = createMentionSearch(documentId);
 
   return {
@@ -106,12 +118,13 @@ export function createMentionSuggestion(documentId: number) {
 
       const paint = () => {
         if (!root || !list || !props) return;
+        const { t } = getTr();
         list.textContent = '';
         if (props.items.length === 0) {
           const li = document.createElement('li');
           li.className = styles.mentionEmpty ?? '';
           li.setAttribute('role', 'presentation');
-          li.textContent = 'Aucune personne trouvée';
+          li.textContent = t('Aucune personne trouvée');
           list.appendChild(li);
           return;
         }
@@ -141,10 +154,11 @@ export function createMentionSuggestion(documentId: number) {
           list.id = listId;
           list.className = styles.mentionList ?? '';
           list.setAttribute('role', 'listbox');
-          list.setAttribute('aria-label', 'Personnes à mentionner');
+          const { t } = getTr();
+          list.setAttribute('aria-label', t('Personnes à mentionner'));
           const help = document.createElement('p');
           help.className = styles.mentionHelp ?? '';
-          help.textContent = MENTION_HELP;
+          help.textContent = mentionHelp(getTr());
           root.append(list, help);
           // Dans le shell (là où vivent les variables du thème), sinon dans le body.
           const host = p.editor.view.dom.closest('[data-editeur-root]') ?? document.body;
