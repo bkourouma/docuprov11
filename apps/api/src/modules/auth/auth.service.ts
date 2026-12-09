@@ -4,6 +4,7 @@ import bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import type { JwtPayload } from './auth.types';
 import { effectiveMenuKeys } from './menu-access';
+import { type Locale, normalizeLocale } from '../../i18n/config';
 
 export interface LoginResult {
   accessToken: string;
@@ -72,6 +73,7 @@ export class AuthService {
         isAdmin: true,
         isDisabled: true,
         mustChangePwd: true,
+        locale: true,
         createdAt: true,
         role: {
           select: {
@@ -95,6 +97,7 @@ export class AuthService {
     const { role, userGroups, ...rest } = row;
     return {
       ...rest,
+      locale: normalizeLocale(rest.locale),
       role: role
         ? {
             roleId: role.roleId,
@@ -114,6 +117,21 @@ export class AuthService {
         isDefault: ug.isDefault,
       })),
     };
+  }
+
+  /** Langue d'interface du compte connecte uniquement (preference : pas d'ecriture au journal d'audit). */
+  async updateLocale(userId: number, locale: Locale): Promise<{ locale: Locale }> {
+    try {
+      const row = await this.prisma.appUser.update({
+        where: { userId },
+        data: { locale },
+        select: { locale: true },
+      });
+      return { locale: normalizeLocale(row.locale) };
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2025') throw new UnauthorizedException('Compte introuvable');
+      throw e;
+    }
   }
 
   /** Change the current user's password after verifying the current one (clears must_change_pwd). */

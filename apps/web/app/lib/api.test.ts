@@ -7,6 +7,7 @@ import {
   apiErrorFromResponse,
   apiFetch,
   apiJson,
+  authHeaders,
   errorMessage,
   filenameFromDisposition,
   httpErrorMessage,
@@ -222,5 +223,21 @@ test('apiJson : statut non-2xx → ApiError au message français ; 204 → undef
     assert.equal(await apiJson('/x'), undefined);
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+test('authHeaders : hors navigateur, jeton -> Authorization seul ; sans jeton -> {}', () => {
+  assert.deepEqual(authHeaders('abc'), { Authorization: 'Bearer abc' });
+  assert.deepEqual(authHeaders(null), {});
+});
+
+test('authHeaders : en navigateur, la langue part avec ou sans jeton', () => {
+  const g = globalThis as { document?: unknown };
+  g.document = { cookie: 'docupro-locale=en' };
+  try {
+    assert.deepEqual(authHeaders('abc'), { 'Accept-Language': 'en', Authorization: 'Bearer abc' });
+    assert.deepEqual(authHeaders(null), { 'Accept-Language': 'en' });
+  } finally {
+    delete g.document;
   }
 });
