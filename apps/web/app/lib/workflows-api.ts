@@ -32,6 +32,8 @@ import type {
   WfToolDto,
   WfTriggerDto,
 } from '@archivage/types';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 import { API_BASE, authHeaders, errorMessage } from './api';
 import { handleSessionExpired, readSessionToken } from './session';
 
@@ -290,23 +292,30 @@ export function fieldsFromValidationMessage(message: string): string[] {
 /**
  * Message affichable. Les erreurs 5xx et 400 n'affichent JAMAIS le texte de l'API : une panne serveur ne doit
  * rien divulguer, et un 400 est un message de validation brut (anglais, noms de champs techniques).
- * Les autres statuts reprennent le message de l'API (en français : moteur et services du workflow).
+ * Les autres statuts reprennent le message de l'API (en français : moteur et services du workflow) ;
+ * ce message brut reste tel quel, sauf s'il a été produit par le client (phrase connue du
+ * dictionnaire), qui est traduite.
+ *
+ * @param t traducteur facultatif (défaut : français), à passer depuis `useT()`.
  */
-export function workflowErrorMessage(e: unknown): string {
+export function workflowErrorMessage(e: unknown, t: TFunction = getTranslator('fr').t): string {
   if (e instanceof WorkflowApiError) {
-    if (e.status === 401 || e.status >= 500 || e.status === 0) return errorMessage(e);
+    if (e.status === 401 || e.status >= 500 || e.status === 0) return errorMessage(e, undefined, t);
     if (e.status === 400) {
       const fields = fieldsFromValidationMessage(e.message);
       return fields.length > 0
-        ? `Les informations envoyées sont refusées par le serveur (champs concernés : ${fields.join(', ')}). Corrigez-les puis réessayez.`
-        : 'Les informations envoyées sont refusées par le serveur. Corrigez-les puis réessayez.';
+        ? t(
+            'Les informations envoyées sont refusées par le serveur (champs concernés : {champs}). Corrigez-les puis réessayez.',
+            { champs: fields.join(', ') },
+          )
+        : t('Les informations envoyées sont refusées par le serveur. Corrigez-les puis réessayez.');
     }
     // Message brut du routeur (« Route GET /api/... not found ») : jamais montré tel quel.
-    if (/^(Route|Cannot) [A-Z]+ /.test(e.message)) return 'Cette fonction n’est pas disponible sur ce serveur.';
-    if (e.message && !/^HTTP \d+$/.test(e.message)) return e.message;
+    if (/^(Route|Cannot) [A-Z]+ /.test(e.message)) return t('Cette fonction n’est pas disponible sur ce serveur.');
+    if (e.message && !/^HTTP \d+$/.test(e.message)) return t(e.message);
   }
   // 403/404/409/422/429 sans message utile, statut inconnu, erreur non-WorkflowApiError.
-  return errorMessage(e);
+  return errorMessage(e, undefined, t);
 }
 
 /** Identifiant BigInt décimal d'instance ou d'élément de boîte (même motif que l'API). */

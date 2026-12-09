@@ -1,4 +1,14 @@
+import { getTranslator } from '../i18n/translate';
+import type { TFunction, TnFunction } from '../i18n/types';
 import { handleSessionExpired, readSessionToken } from './session';
+
+/**
+ * Traducteur français par défaut des fonctions de ce module : le paramètre facultatif `t` des
+ * fonctions qui produisent un texte visible vaut ce traducteur (appelants existants et tests
+ * restent en français). Un composant passe le `t` de `useT()`.
+ */
+const frT: TFunction = getTranslator('fr').t;
+const frTn: TnFunction = getTranslator('fr').tn;
 
 // Même origine : le navigateur appelle /api, Next réécrit vers l'API (voir next.config.mjs).
 // En Docker, NEXT_PUBLIC_API_URL=/api est aussi posé au build (variable inlinée).
@@ -90,23 +100,33 @@ function sentence(text: string): string {
  *   la phrase du statut.
  * - Statut sans phrase connue : `fallback`, ou la phrase générique.
  *
+ * `fallback` est déjà traduit par l'appelant ; `t` (facultatif, défaut français) traduit les
+ * phrases de statut et les messages produits par le client.
+ *
  * @example httpErrorMessage(409, 'Ce nom est déjà utilisé.') // 'Ce nom est déjà utilisé.'
  */
-export function httpErrorMessage(status: number, serverMessage?: unknown, fallback?: string): string {
-  const generic = fallback ?? GENERIC_ERROR_MESSAGE;
-  if (status === 0) return NETWORK_ERROR_MESSAGE;
-  if (status === 401) return STATUS_MESSAGES[401];
-  if (status === 413) return STATUS_MESSAGES[413];
-  if (status === 429) return STATUS_MESSAGES[429];
-  if (status >= 500) return STATUS_MESSAGES[5];
+export function httpErrorMessage(
+  status: number,
+  serverMessage?: unknown,
+  fallback?: string,
+  t: TFunction = frT,
+): string {
+  const generic = fallback ?? t(GENERIC_ERROR_MESSAGE);
+  if (status === 0) return t(NETWORK_ERROR_MESSAGE);
+  if (status === 401) return t(STATUS_MESSAGES[401]);
+  if (status === 413) return t(STATUS_MESSAGES[413]);
+  if (status === 429) return t(STATUS_MESSAGES[429]);
+  if (status >= 500) return t(STATUS_MESSAGES[5]);
   const messages = toMessages(serverMessage);
   if (status === 404 && messages.some((m) => /^(Route|Cannot) [A-Z]+ /.test(m))) {
-    return ROUTE_UNAVAILABLE_MESSAGE;
+    return t(ROUTE_UNAVAILABLE_MESSAGE);
   }
   const showable = [...new Set(messages.filter(isShowable))];
-  if (showable.length > 0) return showable.map(sentence).join(' ');
+  // `t` ne change que les phrases connues du dictionnaire (messages produits par le client) ;
+  // un message français brut du serveur, absent du dictionnaire, reste tel quel.
+  if (showable.length > 0) return showable.map((m) => t(sentence(m))).join(' ');
   if (status === 400 || status === 403 || status === 404 || status === 409 || status === 422) {
-    return STATUS_MESSAGES[status];
+    return t(STATUS_MESSAGES[status]);
   }
   return generic;
 }
@@ -141,16 +161,17 @@ export function retryAfterSeconds(header: string | null | undefined, now: number
 /**
  * Délai lisible, arrondi à l'unité supérieure : on n'invite jamais à réessayer trop tôt.
  *
+ * @param t traducteur facultatif (défaut : français) ; `tn` : pluriel de la langue (défaut : français).
  * @example waitText(45) // '45 secondes'
  * @example waitText(61) // '2 minutes'
  */
-export function waitText(seconds: number): string {
+export function waitText(seconds: number, _t: TFunction = frT, tn: TnFunction = frTn): string {
   const s = Math.max(1, Math.ceil(seconds));
-  if (s < 60) return s === 1 ? '1 seconde' : `${s} secondes`;
+  if (s < 60) return tn(s, '1 seconde', '{count} secondes');
   const minutes = Math.ceil(s / 60);
-  if (minutes < 60) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  if (minutes < 60) return tn(minutes, '1 minute', '{count} minutes');
   const hours = Math.ceil(minutes / 60);
-  return hours === 1 ? '1 heure' : `${hours} heures`;
+  return tn(hours, '1 heure', '{count} heures');
 }
 
 /** Identifiants refusés (401 de la connexion) : inconnus, faux ou compte désactivé, sans distinction. */
@@ -170,18 +191,25 @@ export const LOGIN_UNAVAILABLE_MESSAGE = 'Le service ne répond pas. Réessayez 
  * quand le serveur le donne. Aucun texte du serveur n'est repris.
  *
  * @param retryAfter valeur brute de l'en-tête `Retry-After` de la réponse.
+ * @param t traducteur facultatif (défaut : français).
  * @example loginErrorMessage(429, '120') // 'Trop d’essais. Réessayez dans 2 minutes.'
  */
-export function loginErrorMessage(status: number, retryAfter?: string | null, now: number = Date.now()): string {
-  if (status === 401) return LOGIN_REFUSED_MESSAGE;
-  if (status === 400) return LOGIN_INCOMPLETE_MESSAGE;
+export function loginErrorMessage(
+  status: number,
+  retryAfter?: string | null,
+  now: number = Date.now(),
+  t: TFunction = frT,
+  tn: TnFunction = frTn,
+): string {
+  if (status === 401) return t(LOGIN_REFUSED_MESSAGE);
+  if (status === 400) return t(LOGIN_INCOMPLETE_MESSAGE);
   if (status === 429) {
     const seconds = retryAfterSeconds(retryAfter, now);
     return seconds === null
-      ? 'Trop d’essais. Patientez quelques minutes puis réessayez.'
-      : `Trop d’essais. Réessayez dans ${waitText(seconds)}.`;
+      ? t('Trop d’essais. Patientez quelques minutes puis réessayez.')
+      : t('Trop d’essais. Réessayez dans {delai}.', { delai: waitText(seconds, t, tn) });
   }
-  return LOGIN_UNAVAILABLE_MESSAGE;
+  return t(LOGIN_UNAVAILABLE_MESSAGE);
 }
 
 /** Champ concerné et message brut d'une ligne class-validator (« email must be an email »). */
@@ -231,23 +259,26 @@ function hasNumericStatus(e: unknown): e is { status: number; message?: unknown 
  * route, anglais technique ni trace. Comprend `ApiError`, les erreurs à `status` des clients de
  * module, la panne réseau (`TypeError: Failed to fetch`) et les erreurs inconnues.
  *
- * @param fallback phrase propre à l'écran, utilisée quand l'erreur ne dit rien d'exploitable.
- * @example message.error(errorMessage(e, 'Enregistrement impossible.'))
+ * @param fallback phrase propre à l'écran (déjà traduite par l'appelant), utilisée quand l'erreur
+ *   ne dit rien d'exploitable.
+ * @param t traducteur facultatif (défaut : français) : un `Error` français construit par le client
+ *   est reconnu tel quel puis traduit à l'affichage ; un message brut du serveur reste inchangé.
+ * @example message.error(errorMessage(e, t('Enregistrement impossible.'), t))
  */
-export function errorMessage(e: unknown, fallback?: string): string {
-  const generic = fallback ?? GENERIC_ERROR_MESSAGE;
-  if (e instanceof ApiError) return httpErrorMessage(e.status, e.serverMessages, fallback);
-  if (typeof e === 'string') return isShowable(e.trim()) ? sentence(e.trim()) : generic;
+export function errorMessage(e: unknown, fallback?: string, t: TFunction = frT): string {
+  const generic = fallback ?? t(GENERIC_ERROR_MESSAGE);
+  if (e instanceof ApiError) return httpErrorMessage(e.status, e.serverMessages, fallback, t);
+  if (typeof e === 'string') return isShowable(e.trim()) ? t(sentence(e.trim())) : generic;
   const text = e instanceof Error ? e.message : hasNumericStatus(e) ? e.message : undefined;
   const raw = typeof text === 'string' ? text.trim() : '';
   if (hasNumericStatus(e)) {
     // Repli historique « HTTP 404 » d'un client de module : le statut parle, pas le texte.
-    return httpErrorMessage(e.status, /^HTTP \d+$/.test(raw) ? '' : raw, fallback);
+    return httpErrorMessage(e.status, /^HTTP \d+$/.test(raw) ? '' : raw, fallback, t);
   }
-  if (NETWORK_TEXT.test(raw)) return NETWORK_ERROR_MESSAGE;
+  if (NETWORK_TEXT.test(raw)) return t(NETWORK_ERROR_MESSAGE);
   const legacy = /^HTTP (\d{3})$/.exec(raw);
-  if (legacy) return httpErrorMessage(Number(legacy[1]), '', fallback);
-  if (e instanceof Error && isShowable(raw)) return sentence(raw);
+  if (legacy) return httpErrorMessage(Number(legacy[1]), '', fallback, t);
+  if (e instanceof Error && isShowable(raw)) return t(sentence(raw));
   return generic;
 }
 

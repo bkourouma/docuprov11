@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Divider, Typography } from 'antd';
 import type { IconName } from '../theme/icons';
 import { fontSize } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 import { StateMark } from './StateMark';
 
 /**
@@ -55,5 +56,6 @@ export function FormSection({
  * une marque d'état de ton info (pastille puis libellé), plus d'étiquette pleine à texte blanc.
  */
 export function AiFilledTag() {
-  return <StateMark tone="info">IA</StateMark>;
+  const { t } = useT();
+  return <StateMark tone="info">{t('IA')}</StateMark>;
 }

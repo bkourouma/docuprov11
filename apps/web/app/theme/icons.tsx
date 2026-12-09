@@ -7,6 +7,7 @@
  */
 'use client';
 
+import { forwardRef } from 'react';
 import {
   Archive,
   ArrowDown,
@@ -48,6 +49,7 @@ import {
   FolderOpen,
   FolderTree,
   Inbox,
+  Languages,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -81,9 +83,23 @@ import {
   ZoomIn,
   ZoomOut,
   type LucideIcon,
+  type LucideProps,
 } from 'lucide-react';
 
 export type { LucideIcon };
+
+/**
+ * Icône directionnelle (flèche, chevron, panneau latéral) : retournée à l'horizontale en arabe
+ * (`dir="rtl"`), pour qu'elle pointe toujours dans le sens de lecture. Les autres icônes ne
+ * changent pas.
+ */
+function flipInRtl(Icon: LucideIcon): LucideIcon {
+  const Flipped = forwardRef<SVGSVGElement, LucideProps>(({ className, ...props }, ref) => (
+    <Icon ref={ref} {...props} className={className ? `${className} rtl:-scale-x-100` : 'rtl:-scale-x-100'} />
+  ));
+  Flipped.displayName = `FlipInRtl(${Icon.displayName ?? 'Icon'})`;
+  return Flipped as LucideIcon;
+}
 
 /** Props par défaut appliquées partout (sauf override ponctuel). */
 export const iconDefaults = { size: 18, strokeWidth: 1.75 } as const;
@@ -132,13 +148,14 @@ export const icons = {
   filter: Filter,
   reset: RotateCcw,
   refresh: RefreshCw,
-  logout: LogOut,
+  logout: flipInRtl(LogOut),
   lock: Lock,
   close: X,
   menu: Menu,
   command: CommandIcon,
-  collapse: PanelLeftClose,
-  expand: PanelLeftOpen,
+  collapse: flipInRtl(PanelLeftClose),
+  expand: flipInRtl(PanelLeftOpen),
+  languages: Languages, // sélecteur de langue
   more: Ellipsis, // « Plus d'actions » (menu de ligne)
   disable: Ban, // désactiver (cercle barré)
 
@@ -172,12 +189,12 @@ export const icons = {
   thumbnails: Columns2,
 
   // Direction
-  chevronRight: ChevronRight,
-  chevronLeft: ChevronLeft,
+  chevronRight: flipInRtl(ChevronRight),
+  chevronLeft: flipInRtl(ChevronLeft),
   chevronUp: ChevronUp,
   chevronDown: ChevronDown,
-  arrowRight: ArrowRight,
-  arrowLeft: ArrowLeft,
+  arrowRight: flipInRtl(ArrowRight),
+  arrowLeft: flipInRtl(ArrowLeft),
   arrowUp: ArrowUp,
   arrowDown: ArrowDown,
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { Button, List, Modal, Typography } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../EmptyState';
 import { fontSize } from '../../theme/tokens';
 
@@ -33,18 +34,19 @@ export function ModaleAjoutWidget<T extends WidgetAjoutable>({
   onAjouter: (def: T) => void;
   onFermer: () => void;
 }) {
+  const { t } = useT();
   const ajoutables = disponibles.filter((d) => !dejaPlaces.includes(d.id));
 
   return (
     <Modal
       open={ouvert}
       onCancel={onFermer}
-      footer={<Button onClick={onFermer}>Fermer</Button>}
-      title="Ajouter un widget"
+      footer={<Button onClick={onFermer}>{t('Fermer')}</Button>}
+      title={t('Ajouter un widget')}
       width={620}
     >
       {ajoutables.length === 0 ? (
-        <EmptyState compact icon="analytics" title="Tous les widgets sont déjà affichés" />
+        <EmptyState compact icon="analytics" title={t('Tous les widgets sont déjà affichés')} />
       ) : (
         <List
           dataSource={ajoutables}
@@ -52,7 +54,7 @@ export function ModaleAjoutWidget<T extends WidgetAjoutable>({
             <List.Item
               actions={[
                 <Button key="add" onClick={() => onAjouter(d)}>
-                  Ajouter
+                  {t('Ajouter')}
                 </Button>,
               ]}
             >

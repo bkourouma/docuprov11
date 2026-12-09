@@ -8,6 +8,8 @@ import { EditableText } from '../editable';
 import { icons, type IconName } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 import { bulkMessage, type BulkCreateResult } from '../../lib/archives';
+import { errorMessage } from '../../lib/api';
+import { useT } from '../../i18n/LocaleProvider';
 import { isForbidden } from './forbidden';
 
 /**
@@ -19,6 +21,7 @@ const EFFET_UN =
   'Le libellé reste lisible sur les enregistrements existants, mais il ne sera plus proposé dans les listes de choix.';
 const EFFET_PLUSIEURS =
   'Leurs libellés restent lisibles sur les enregistrements existants, mais ils ne seront plus proposés dans les listes de choix.';
+// Clés de traduction (texte français) : `t(EFFET_UN)`, `t(EFFET_PLUSIEURS)` dans le composant.
 
 /**
  * Écran de référentiel plat à CRÉATION EN MASSE — patron des trois référentiels du cycle de vie
@@ -29,6 +32,11 @@ const EFFET_PLUSIEURS =
  * saisie, tout est créé d'un coup et les doublons sont ignorés sans faire échouer le lot.
  * La suppression est une DÉSACTIVATION (convention V6) : les documents déjà classés gardent un
  * libellé lisible.
+ *
+ * TRADUCTION : les textes de props (`title`, `tableTitle`, `formTitle`, `itemSingular`, `itemPlural`,
+ * `itemNoun`, `placeholder`, titres de `extraColumns`) sont affichés tels quels : la page appelante
+ * les traduit déjà (`t(...)`). Hors français, `formTitle` est affiché tel quel, y compris avec
+ * `singleEntry` : il doit alors être fourni AU SINGULIER (« Nouveau mode de destruction »).
  */
 export function BulkRefPage<T>({
   icon,
@@ -81,27 +89,33 @@ export function BulkRefPage<T>({
   singleEntry?: boolean;
 }) {
   const { message } = App.useApp();
+  const { t, tn, locale } = useT();
+  /** Échec : en français, le message de l'erreur comme avant ; ailleurs, sa version traduite. */
+  const failureText = (e: unknown, fallback: string): string =>
+    locale === 'fr' ? (e instanceof Error ? e.message : fallback) : errorMessage(e, t(fallback), t);
   const [rows, setRows] = useState<T[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
 
   /**
-   * En saisie unitaire, le titre fourni par les pages est au pluriel (« Nouveaux modes ») alors
-   * que le formulaire ne crée qu'un élément : on le reconstruit au singulier sur le nom nu. Le
-   * genre se lit sur le démonstratif d'`itemSingular` (« ce … » / « cette … »), seule marque de
-   * genre dont le composant dispose.
+   * En saisie unitaire, le titre fourni par les pages était au pluriel (« Nouveaux modes ») alors
+   * que le formulaire ne crée qu'un élément : en FRANÇAIS, on le reconstruit au singulier sur le
+   * nom nu (le genre se lit sur le démonstratif d'`itemSingular`, « ce … » / « cette … »). Dans les
+   * autres langues, cette grammaire française n'a pas de sens : `formTitle` est affiché tel quel
+   * (la page fournit le titre traduit, au singulier).
    */
   const nomNu = itemNoun ?? itemSingular.replace(/^(cette|cet|ce)\s+/i, '');
-  const formTitleAffiche = singleEntry
-    ? `${
-        /^cette\s/i.test(itemSingular)
-          ? 'Nouvelle'
-          : /^[aeiouâàéèêîïôûü]/i.test(nomNu)
-            ? 'Nouvel'
-            : 'Nouveau'
-      } ${nomNu}`
-    : formTitle;
+  const formTitleAffiche =
+    singleEntry && locale === 'fr'
+      ? `${
+          /^cette\s/i.test(itemSingular)
+            ? 'Nouvelle'
+            : /^[aeiouâàéèêîïôûü]/i.test(nomNu)
+              ? 'Nouvel'
+              : 'Nouveau'
+        } ${nomNu}`
+      : formTitle;
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
@@ -117,13 +131,13 @@ export function BulkRefPage<T>({
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      message.error(failureText(e, 'Erreur de chargement'));
     } finally {
       setLoading(false);
     }
     // `api` est un objet de module (une constante), son identité ne change pas d'un rendu à
     // l'autre : le citer en dépendance est exact et ne relance rien.
-  }, [api, message]);
+  }, [api, message, t]);
 
   useEffect(() => {
     void load();
@@ -144,12 +158,18 @@ export function BulkRefPage<T>({
       const result = await api.create(labels);
       setDraft('');
       await load();
+      const noun = itemNoun ?? itemSingular;
       message.success(
-        bulkMessage(result, `${itemNoun ?? itemSingular} créé`, `${itemPlural} créés`),
+        bulkMessage(
+          result,
+          t('{noun} créé', { noun }),
+          t('{noun} créés', { noun: itemPlural }),
+          t,
+        ),
       );
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      message.error(failureText(e, 'Création impossible'));
     } finally {
       setBusy(false);
     }
@@ -159,9 +179,9 @@ export function BulkRefPage<T>({
     try {
       await api.update(id, label);
       await load();
-      message.success('Modifié');
+      message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      message.error(failureText(e, 'Modification impossible'));
       await load();
     }
   };
@@ -171,15 +191,15 @@ export function BulkRefPage<T>({
       await api.remove(ids);
       setSelected((s) => s.filter((id) => !ids.includes(id)));
       await load();
-      message.success(ids.length > 1 ? `${ids.length} éléments désactivés` : 'Élément désactivé');
+      message.success(tn(ids.length, 'Élément désactivé', '{count} éléments désactivés'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      message.error(failureText(e, 'Désactivation impossible'));
     }
   };
 
   const columns: TableColumnsType<T> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       key: 'label',
       render: (_, r) => (
         <EditableText value={labelOf(r)} required onSave={(v) => rename(idOf(r), v)} />
@@ -197,18 +217,18 @@ export function BulkRefPage<T>({
       fixed: 'right',
       render: (_, r) => (
         <Popconfirm
-          title={`Désactiver ${itemSingular} ?`}
-          description={EFFET_UN}
-          okText="Désactiver"
+          title={t('Désactiver {label} ?', { label: itemSingular })}
+          description={t(EFFET_UN)}
+          okText={t('Désactiver')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void remove([idOf(r)])}
         >
           <Button
             type="text"
             size="small"
             className="da-ref-remove"
-            aria-label={`Désactiver ${itemSingular}`}
+            aria-label={t('Désactiver {label}', { label: itemSingular })}
             icon={<icons.disable size={16} />}
           />
         </Popconfirm>
@@ -235,23 +255,28 @@ export function BulkRefPage<T>({
           <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 28 }}>
             {selected.length > 0 ? (
               <>
-                <Typography.Text type="secondary">{selected.length} sélectionné(s)</Typography.Text>
+                <Typography.Text type="secondary">
+                  {t('{count} sélectionné(s)', { count: selected.length })}
+                </Typography.Text>
                 <Popconfirm
-                  title={`Désactiver ces ${selected.length} ${itemPlural} ?`}
-                  description={EFFET_PLUSIEURS}
-                  okText="Désactiver"
+                  title={t('Désactiver ces {count} {label} ?', {
+                    count: selected.length,
+                    label: itemPlural,
+                  })}
+                  description={t(EFFET_PLUSIEURS)}
+                  okText={t('Désactiver')}
                   okButtonProps={{ danger: true }}
-                  cancelText="Annuler"
+                  cancelText={t('Annuler')}
                   onConfirm={() => void remove(selected)}
                 >
                   <Button danger size="small" icon={<icons.disable size={14} />}>
-                    Désactiver la sélection
+                    {t('Désactiver la sélection')}
                   </Button>
                 </Popconfirm>
               </>
             ) : (
               <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Cochez des lignes pour les désactiver en lot.
+                {t('Cochez des lignes pour les désactiver en lot.')}
               </Typography.Text>
             )}
           </div>
@@ -270,14 +295,14 @@ export function BulkRefPage<T>({
             pagination={{
               pageSize: 10,
               showSizeChanger: true,
-              showTotal: (t) => `${t} élément(s)`,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
             }}
           />
         </Space>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label={singleEntry ? 'Libellé' : 'Libellé(s) — un par ligne'} required>
+          <NewItemField label={singleEntry ? t('Libellé') : t('Libellé(s) — un par ligne')} required>
             {singleEntry ? (
               <Input
                 value={draft}
@@ -298,7 +323,7 @@ export function BulkRefPage<T>({
               où elle explique pourquoi certaines lignes collées peuvent ne pas apparaître. */}
           {!singleEntry && (
             <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              Les libellés déjà utilisés sont ignorés — la casse et les espaces ne comptent pas.
+              {t('Les libellés déjà utilisés sont ignorés — la casse et les espaces ne comptent pas.')}
             </Typography.Text>
           )}
           <Button
@@ -308,7 +333,7 @@ export function BulkRefPage<T>({
             disabled={parseDraft().length === 0}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

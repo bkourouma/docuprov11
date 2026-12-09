@@ -5,14 +5,13 @@ import { Button, Card, Input, Popconfirm, Space, Table, Typography } from 'antd'
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { SorterResult } from 'antd/es/table/interface';
 import Link from 'next/link';
-import dayjs from 'dayjs';
+import { useT } from '../../i18n/LocaleProvider';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
 import { StateMark } from '../StateMark';
 import { useNotify } from '../feedback';
 import { ListBody } from './ListBody';
 import { lateLabel } from './delay';
-import { count } from './wording';
 import { icons, type IconName } from '../../theme/icons';
 import {
   lendingsApi,
@@ -21,9 +20,6 @@ import {
   type ListQuery,
 } from '../../lib/archives';
 import { isForbidden } from './forbidden';
-
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
-const fmtDt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY HH:mm') : '—');
 
 /**
  * Patron des trois listes de communications : « Documents communiqués » (tous), « Mes documents
@@ -57,6 +53,9 @@ export function LendingListPage({
   fetch: (query: ListQuery) => Promise<LendingResult>;
 }) {
   const notify = useNotify();
+  const { t, tn, format } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
+  const fmtDt = (iso: string | null) => (iso ? format.dateTime(iso) : '—');
   const [data, setData] = useState<LendingResult>({ total: 0, page: 1, pageSize: 25, rows: [] });
   const [loading, setLoading] = useState(true);
   // Au moins une lecture a réussi : avant, squelette ; après un échec, la liste reste affichée.
@@ -83,13 +82,13 @@ export function LendingListPage({
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      notify.error(e, 'Chargement de la liste impossible.');
+      notify.error(e, t('Chargement de la liste impossible.'));
     } finally {
       setLoading(false);
     }
     // `fetch` est une méthode d'un objet de module (`lendingsApi.out`…), donc d'identité stable :
     // la citer en dépendance est exact et ne provoque pas de rechargement en boucle.
-  }, [fetch, query, notify]);
+  }, [fetch, query, notify, t]);
 
   useEffect(() => {
     void load();
@@ -103,11 +102,11 @@ export function LendingListPage({
       await load();
       notify.success(
         r.lendingClosed
-          ? `Document n° ${row.documentId} retourné — la communication est close`
-          : `Document n° ${row.documentId} retourné`,
+          ? t('Document n° {id} retourné — la communication est close', { id: row.documentId })
+          : t('Document n° {id} retourné', { id: row.documentId }),
       );
     } catch (e) {
-      notify.error(e, `Retour du document n° ${row.documentId} impossible.`);
+      notify.error(e, t('Retour du document n° {id} impossible.', { id: row.documentId }));
     } finally {
       setReturning((s) => {
         const next = new Set(s);
@@ -135,14 +134,14 @@ export function LendingListPage({
 
   const columns: TableColumnsType<LendingRow> = [
     {
-      title: 'N°',
+      title: t('N°'),
       key: 'documentId',
       width: 80,
       sorter: true,
       render: (_, r) => <Typography.Text className="da-mono">{r.documentId}</Typography.Text>,
     },
     {
-      title: 'Document',
+      title: t('Document'),
       key: 'document',
       sorter: true,
       // Le libellé ouvre la fiche du document (`/documents/:id`), d'où part la visionneuse —
@@ -174,28 +173,28 @@ export function LendingListPage({
       ? []
       : [
           {
-            title: 'Bénéficiaire',
+            title: t('Bénéficiaire'),
             key: 'beneficiary',
             sorter: true,
             render: (_: unknown, r: LendingRow) => r.fullName,
           },
         ]),
     {
-      title: 'Motif',
+      title: t('Motif'),
       key: 'motive',
       sorter: true,
       render: (_, r) =>
         r.lendingMotiveName ?? <Typography.Text type="secondary">—</Typography.Text>,
     },
     {
-      title: 'Début',
+      title: t('Début'),
       key: 'startDate',
       width: 120,
       sorter: true,
       render: (_, r) => fmt(r.startDate),
     },
     {
-      title: 'Retour prévu',
+      title: t('Retour prévu'),
       key: 'projectedReturnDate',
       width: 165,
       sorter: true,
@@ -209,9 +208,9 @@ export function LendingListPage({
             <StateMark
               tone="danger"
               icon={<icons.alert size={14} strokeWidth={2.2} aria-hidden />}
-              title="Date de retour prévue dépassée"
+              title={t('Date de retour prévue dépassée')}
             >
-              {lateLabel(r.projectedReturnDate)}
+              {lateLabel(r.projectedReturnDate, new Date(), t)}
             </StateMark>
           </Space>
         ) : (
@@ -219,7 +218,7 @@ export function LendingListPage({
         ),
     },
     {
-      title: 'Retour effectif',
+      title: t('Retour effectif'),
       key: 'returnedDate',
       width: 160,
       sorter: true,
@@ -229,7 +228,7 @@ export function LendingListPage({
         r.returnedDate ? (
           fmtDt(r.returnedDate)
         ) : (
-          <Typography.Text type="secondary">en cours</Typography.Text>
+          <Typography.Text type="secondary">{t('en cours')}</Typography.Text>
         ),
     },
     ...(canReturn
@@ -245,15 +244,15 @@ export function LendingListPage({
               const busy = returning.has(r.lendingDocumentDetailId);
               return (
                 <Popconfirm
-                  title="Enregistrer le retour de ce document ?"
-                  description="Il réintègre l'archive et redevient communicable."
-                  okText="Enregistrer le retour"
-                  cancelText="Annuler"
+                  title={t('Enregistrer le retour de ce document ?')}
+                  description={t("Il réintègre l'archive et redevient communicable.")}
+                  okText={t('Enregistrer le retour')}
+                  cancelText={t('Annuler')}
                   disabled={busy}
                   onConfirm={() => void doReturn(r)}
                 >
                   <Button icon={<icons.check size={14} />} loading={busy} disabled={busy}>
-                    Retour
+                    {t('Retourner')}
                   </Button>
                 </Popconfirm>
               );
@@ -269,17 +268,17 @@ export function LendingListPage({
         title={title}
         actions={
           <Button icon={<icons.refresh size={16} />} onClick={() => void load()}>
-            Actualiser
+            {t('Actualiser')}
           </Button>
         }
       />
       <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Input.Search
-            aria-label="Rechercher dans la liste"
+            aria-label={t('Rechercher dans la liste')}
             allowClear
             style={{ maxWidth: 420 }}
-            placeholder="Rechercher un document, un bénéficiaire, un motif…"
+            placeholder={t('Rechercher un document, un bénéficiaire, un motif…')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onSearch={(v) => setQuery((q) => ({ ...q, search: v.trim() || undefined, page: 1 }))}
@@ -306,7 +305,9 @@ export function LendingListPage({
                     compact
                     icon={icon}
                     title={
-                      canReturn ? 'Aucune communication en cours' : 'Aucune communication terminée'
+                      canReturn
+                        ? t('Aucune communication en cours')
+                        : t('Aucune communication terminée')
                     }
                   />
                 ),
@@ -318,7 +319,7 @@ export function LendingListPage({
                 showSizeChanger: true,
                 pageSizeOptions: ['10', '25', '50', '100'],
                 // Une ligne = un document communiqué.
-                showTotal: (t) => count(t, 'document', 'documents'),
+                showTotal: (total) => tn(total, '{count} document', '{count} documents'),
               }}
             />
           </ListBody>

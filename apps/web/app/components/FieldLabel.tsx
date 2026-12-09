@@ -3,6 +3,7 @@
 import { cloneElement, isValidElement, useId, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { Space } from 'antd';
 import { fontSize, space } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 
 /**
  * Libellé de champ du registre : un VRAI `<label htmlFor>` de 14 px posé 8 px au-dessus du champ.
@@ -32,18 +33,19 @@ export function FieldLabel({
   optional?: boolean;
   style?: CSSProperties;
 }) {
+  const { t } = useT();
   const content = (
     <>
       {children}
       {required && (
-        <span aria-hidden style={{ marginLeft: 4, color: 'var(--ant-color-text-secondary)' }}>
+        <span aria-hidden style={{ marginInlineStart: 4, color: 'var(--ant-color-text-secondary)' }}>
           *
         </span>
       )}
       {/* Libellé de groupe (pas de champ unique portant `aria-required`) : l'obligation est dite au lecteur d'écran. */}
-      {required && !htmlFor && <span className="da-sr-only"> (obligatoire)</span>}
+      {required && !htmlFor && <span className="da-sr-only"> {t('(obligatoire)')}</span>}
       {optional && !required && (
-        <span style={{ marginLeft: 6, color: 'var(--ant-color-text-secondary)' }}>(facultatif)</span>
+        <span style={{ marginInlineStart: 6, color: 'var(--ant-color-text-secondary)' }}>{t('(facultatif)')}</span>
       )}
     </>
   );

@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Badge, Button, Dropdown, List, Spin, Tooltip, Typography } from 'antd';
-import dayjs from 'dayjs';
 import { icons } from '../theme/icons';
 import { colors, radii, shadows } from '../theme/tokens';
 import { EmptyState } from './EmptyState';
 import { LoadFailure } from './LoadFailure';
 import { useNotify } from './feedback';
+import { useT } from '../i18n/LocaleProvider';
+import type { TnFunction, TFunction } from '../i18n/types';
 import {
   listNotifications,
   markAllNotificationsRead,
@@ -25,9 +26,9 @@ const POLL_MS = 60_000;
  * annoncé. Elle complète le nom « Notifications » sans le changer (les tests de bout en bout
  * cherchent le bouton par ce nom exact) ; lu « Notifications, bouton, 3 non lues ».
  */
-function unreadDescription(unread: number): string {
-  if (unread <= 0) return 'Aucune non lue';
-  return `${unread} non ${unread === 1 ? 'lue' : 'lues'}`;
+function unreadDescription(unread: number, t: TFunction, tn: TnFunction): string {
+  if (unread <= 0) return t('Aucune non lue');
+  return tn(unread, '{count} non lue', '{count} non lues');
 }
 
 /**
@@ -39,6 +40,7 @@ function unreadDescription(unread: number): string {
  */
 export function NotificationsBell() {
   const router = useRouter();
+  const { t, tn, format } = useT();
   const notify = useNotify();
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
@@ -92,7 +94,7 @@ export function NotificationsBell() {
       );
       setUnread((u) => Math.max(0, u - 1));
     } catch (e) {
-      notify.error(e, 'La notification n’a pas pu être marquée comme lue.');
+      notify.error(e, t('La notification n’a pas pu être marquée comme lue.'));
     } finally {
       marking.current.delete(n.notificationId);
     }
@@ -116,7 +118,7 @@ export function NotificationsBell() {
       setRows((rs) => rs.map((r) => ({ ...r, isRead: true })));
       setUnread(0);
     } catch (e) {
-      notify.error(e, 'Les notifications n’ont pas pu être marquées comme lues.');
+      notify.error(e, t('Les notifications n’ont pas pu être marquées comme lues.'));
     } finally {
       setMarkingAll(false);
     }
@@ -145,7 +147,7 @@ export function NotificationsBell() {
           borderBottom: '1px solid var(--ant-color-border-secondary)',
         }}
       >
-        <Typography.Text strong>Notifications</Typography.Text>
+        <Typography.Text strong>{t('Notifications')}</Typography.Text>
         <Button
           type="link"
           size="small"
@@ -153,22 +155,22 @@ export function NotificationsBell() {
           loading={markingAll}
           onClick={() => void readAll()}
         >
-          Tout marquer lu
+          {t('Tout marquer lu')}
         </Button>
       </div>
       {loading ? (
         <div role="status" style={{ display: 'grid', placeItems: 'center', padding: 32 }}>
           <Spin size="small" />
-          <span className="da-sr-only">Chargement…</span>
+          <span className="da-sr-only">{t('Chargement…')}</span>
         </div>
       ) : failed ? (
         <LoadFailure
           compact
-          title="Les notifications n’ont pas pu être chargées"
+          title={t('Les notifications n’ont pas pu être chargées')}
           onRetry={loadList}
         />
       ) : rows.length === 0 ? (
-        <EmptyState compact icon="notifications" title="Aucune notification" />
+        <EmptyState compact icon="notifications" title={t('Aucune notification')} />
       ) : (
         <List
           size="small"
@@ -193,7 +195,7 @@ export function NotificationsBell() {
                     role: 'button',
                     tabIndex: 0,
                     onKeyDown,
-                    'aria-label': `${n.message} — marquer comme lue`,
+                    'aria-label': t('{message} — marquer comme lue', { message: n.message }),
                   }
                 : {};
             return (
@@ -216,7 +218,7 @@ export function NotificationsBell() {
                   }
                   description={
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {dayjs(n.createdAt).format('DD/MM/YYYY HH:mm')}
+                      {format.dateTime(n.createdAt)}
                     </Typography.Text>
                   }
                 />
@@ -244,11 +246,11 @@ export function NotificationsBell() {
         popupRender={() => panel}
       >
         {/* Panneau ouvert : l'infobulle se retire, elle recouvrirait « Tout marquer lu ». */}
-        <Tooltip title="Notifications" open={open ? false : undefined}>
+        <Tooltip title={t('Notifications')} open={open ? false : undefined}>
           <Badge count={unread} size="small" offset={[-2, 2]}>
             <Button
               type="text"
-              aria-label="Notifications"
+              aria-label={t('Notifications')}
               aria-describedby={descriptionId}
               aria-expanded={open}
               icon={<icons.notifications size={19} strokeWidth={1.75} />}
@@ -258,7 +260,7 @@ export function NotificationsBell() {
       </Dropdown>
       {/* `hidden` : hors rendu et hors flux de la barre, mais toujours lu via aria-describedby. */}
       <span id={descriptionId} hidden>
-        {unreadDescription(unread)}
+        {unreadDescription(unread, t, tn)}
       </span>
     </>
   );
