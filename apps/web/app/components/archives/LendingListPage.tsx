@@ -53,7 +53,7 @@ export function LendingListPage({
   fetch: (query: ListQuery) => Promise<LendingResult>;
 }) {
   const notify = useNotify();
-  const { t, tn, format } = useT();
+  const { t, tn, format, dir } = useT();
   const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
   const fmtDt = (iso: string | null) => (iso ? format.dateTime(iso) : '—');
   const [data, setData] = useState<LendingResult>({ total: 0, page: 1, pageSize: 25, rows: [] });
@@ -239,7 +239,7 @@ export function LendingListPage({
             width: 120,
             align: 'center',
             // Épinglée à droite : sur un petit écran, le geste du jour ne défile pas hors de vue.
-            fixed: 'right',
+            fixed: dir === 'rtl' ? 'left' : 'right',
             render: (_, r: LendingRow) => {
               const busy = returning.has(r.lendingDocumentDetailId);
               return (

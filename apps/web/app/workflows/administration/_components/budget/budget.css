@@ -42,7 +42,7 @@
 .wfq-badge-depasse { color: var(--ant-color-error-text, var(--ant-color-error)); background: var(--ant-color-error-bg); }
 .wfq-stop-flag {
   margin: 0 0 10px; padding: 8px 10px; overflow-wrap: anywhere;
-  background: var(--ant-color-error-bg); border-left: 4px solid var(--ant-color-error); border-radius: var(--ant-border-radius);
+  background: var(--ant-color-error-bg); border-inline-start: 4px solid var(--ant-color-error); border-radius: var(--ant-border-radius);
 }
 .wfq-progress-block { margin-bottom: 12px; }
 .wfq-progress {

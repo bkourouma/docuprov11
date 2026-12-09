@@ -102,7 +102,7 @@ export function TypeSecurityPage({
   actorsLoader: () => Promise<ActorRow[]>;
 }) {
   const notify = useNotify();
-  const { t, tn, locale, format } = useT();
+  const { t, tn, locale, format, dir } = useT();
   const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
   // Fond des lignes de groupe : le ton d'en-tête de table, identique au fond de carte dans les
   // deux thèmes (theadBg === bgContainer) : la variable du thème suffit, sans branche claire/sombre.
@@ -242,7 +242,7 @@ export function TypeSecurityPage({
       align: 'end',
       // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
       // fallait faire défiler toute la ligne pour atteindre l'action.
-      fixed: 'right',
+      fixed: dir === 'rtl' ? 'left' : 'right',
       render: (_, g) => (
         <Popconfirm
           title={tn(

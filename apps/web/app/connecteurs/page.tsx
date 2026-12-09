@@ -62,7 +62,7 @@ function ConnectorRowActions({
   onEdit: () => void;
   onOpen: () => void;
 }) {
-  const { t } = useT();
+  const { t, dir } = useT();
   const Sync = icons.refresh;
   const Check = icons.check;
   const Edit = icons.edit;
@@ -135,7 +135,7 @@ function ConnectorRowActions({
           {t('Tester')}
         </Button>
       )}
-      <Dropdown menu={{ items }} trigger={['click']} placement="bottomRight">
+      <Dropdown menu={{ items }} trigger={['click']} placement={dir === 'rtl' ? 'bottomLeft' : 'bottomRight'}>
         <Button
           loading={menuBusy}
           style={{ minHeight: ROW_ACTION_HEIGHT }}
@@ -156,7 +156,7 @@ function ConnectorRowActions({
  * réservé aux administrateurs ». Les identifiants ne sont jamais affichés ici.
  */
 export default function ConnecteursPage() {
-  const { t, locale } = useT();
+  const { t, locale, dir } = useT();
   const router = useRouter();
   const [rows, setRows] = useState<GedConnectorView[]>([]);
   const [types, setTypes] = useState<GedConnectorTypeInfo[]>([]);
@@ -287,7 +287,8 @@ export default function ConnecteursPage() {
       title: t('Actions'),
       key: 'actions',
       // Toujours visible : les autres colonnes défilent dessous (filet, pas d'ombre : globals.css).
-      fixed: 'right',
+      // Colonne figée côté fin : `fixed` AntD est physique (non miroité).
+      fixed: dir === 'rtl' ? 'left' : 'right',
       render: (_, r) => (
         <ConnectorRowActions
           connector={r}

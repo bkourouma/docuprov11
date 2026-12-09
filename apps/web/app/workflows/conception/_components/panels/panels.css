@@ -26,7 +26,7 @@
 .wfp-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .wfp-radios { display: flex; flex-direction: column; gap: 8px; }
 .wfp-radio { display: flex; flex-direction: column; gap: 2px; }
-.wfp-radio-desc { padding-left: 24px; }
+.wfp-radio-desc { padding-inline-start: 24px; }
 .wfp-tool { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .wfp-tool-off { opacity: 0.55; }
 .wfp-details { display: flex; flex-direction: column; gap: 14px; }
@@ -65,13 +65,13 @@ fieldset.wfp-section[disabled] { opacity: 1; }
 }
 .wfp-link-btn:hover { background: var(--ant-color-primary-bg); }
 .wfp-link-btn:focus-visible, .wfp-refresh:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
-.wfp-refresh { padding-inline: 0; height: auto; white-space: normal; text-align: left; }
+.wfp-refresh { padding-inline: 0; height: auto; white-space: normal; text-align: start; }
 .wfp-eligibility { margin: 0; min-width: 0; }
 .wfp-eligibility > .wfp-hint { margin: 0; }
 .wfp-tone-word { font-weight: 600; color: var(--ant-color-text); }
 .wfp-checklist { margin-top: 4px; }
 .wfp-checklist summary { cursor: pointer; padding: 4px 0; }
-.wfp-checklist ul { margin: 4px 0 0; padding-left: 4px; list-style: none; }
+.wfp-checklist ul { margin: 4px 0 0; padding-inline-start: 4px; list-style: none; }
 .wfp-checklist li { padding: 2px 0; }
 .wfp-sr-only {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;

@@ -4,14 +4,14 @@
 /* Tuile cliquable : un vrai bouton qui enveloppe une StatTile (le filet de la tuile porte l'état). */
 .gov-card {
   display: block; width: 100%; padding: 0; margin: 0; border: 0; background: none;
-  font: inherit; text-align: left; color: inherit; cursor: pointer;
+  font: inherit; text-align: start; color: inherit; cursor: pointer;
   border-radius: var(--ant-border-radius);
 }
 .gov-card:hover .da-tile { border-color: var(--ant-color-primary); }
 .gov-card:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
 .gov-card[aria-pressed='true'] .da-tile { border-color: var(--ant-color-primary); background: var(--ant-color-primary-bg); }
 .gov-card-static { display: block; }
-.gov-card-active { display: inline-flex; align-items: center; gap: var(--ant-margin-xxs); margin-left: var(--ant-margin-xs); color: var(--ant-color-text); }
+.gov-card-active { display: inline-flex; align-items: center; gap: var(--ant-margin-xxs); margin-inline-start: var(--ant-margin-xs); color: var(--ant-color-text); }
 .gov-infos { display: grid; gap: var(--ant-margin-xxs); margin-bottom: var(--ant-margin); }
 .gov-info { margin: 0; color: var(--ant-color-text-secondary); font-size: var(--ant-font-size); }
 .gov-info-more { text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -36,7 +36,7 @@
 .gov-field { padding: var(--ant-padding-xxs) 0; border-top: 1px solid var(--ant-color-border-secondary); overflow-wrap: anywhere; }
 .gov-field:first-of-type { border-top: 0; }
 .gov-field-name { display: flex; align-items: center; gap: var(--ant-margin-xs); font-size: var(--ant-font-size-sm); color: var(--ant-color-text-secondary); }
-.gov-field-diff { background: var(--ant-color-warning-bg); border-radius: var(--ant-border-radius-xs); padding-left: var(--ant-padding-xs); margin-left: calc(-1 * var(--ant-padding-xs)); }
+.gov-field-diff { background: var(--ant-color-warning-bg); border-radius: var(--ant-border-radius-xs); padding-inline-start: var(--ant-padding-xs); margin-inline-start: calc(-1 * var(--ant-padding-xs)); }
 .gov-pii { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ant-margin-sm); }
 .gov-pii > li { border: 1px solid var(--ant-color-border-secondary); border-radius: var(--ant-border-radius); padding: var(--ant-padding-xs) var(--ant-padding-sm); }
 .gov-actions { display: flex; flex-wrap: wrap; gap: var(--ant-margin-xs); }
