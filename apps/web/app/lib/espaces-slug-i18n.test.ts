@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createTranslator } from '../../i18n/translate';
-import { slugCollisionMessage, validateSlugT } from './slug-validation';
+import { createTranslator } from '../i18n/translate';
+import { slugCollisionMessage, validateSlug as validateSlugT } from './espaces-logic';
 
 test('messages d’adresse traduits en anglais puis en arabe', () => {
   const en = createTranslator('en').t;

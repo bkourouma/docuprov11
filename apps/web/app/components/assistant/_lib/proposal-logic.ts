@@ -220,7 +220,7 @@ export function describeAction(a: AsstProposedAction, tr: Translator = FR): Acti
         const preview = htmlToPlainText(html, 400);
         const rows: Row[] = [
           { label: t('Intitulé'), value: text(args.label) },
-          { label: t('Modèle'), value: text(args.templateId) },
+          { label: t('Modèle de document'), value: text(args.templateId) },
         ];
         if (present(args.mailId)) rows.push({ label: t('Courrier'), value: num(args.mailId, tr) });
         if (present(args.spaceId)) rows.push({ label: t('Espace'), value: num(args.spaceId, tr) });

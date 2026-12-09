@@ -8,6 +8,7 @@ import {
   isAssistantUnavailable,
   isRateLimited,
 } from '../../../lib/assistant-api';
+import { errorMessage } from '../../../lib/api';
 import { createTranslator, type Translator } from '../../../i18n/translate';
 
 /** Traducteur par défaut : le français (clés = texte français). */
@@ -44,13 +45,13 @@ export function toUiError(e: unknown, tr: Translator = FR): UiError {
   if (!(e instanceof AssistantApiError)) {
     return {
       kind: 'generic',
-      message: t('Une erreur est survenue. Réessayez dans un instant.'),
+      message: errorMessage(e, t('Une erreur est survenue. Réessayez dans un instant.'), t),
       retryAfterSeconds: null,
       retryable: true,
     };
   }
-  // Message français du client API traduit par clé : les phrases dynamiques (délai, message serveur) restent en français.
-  const message = t(assistantErrorMessage(e));
+  // Le client API traduit ses phrases ; le message serveur éventuel est repris tel quel.
+  const message = assistantErrorMessage(e, t);
   const retryAfterSeconds = e.retryAfterSeconds;
   if (isRateLimited(e)) return { kind: 'rate_limited', message, retryAfterSeconds, retryable: true };
   if (isAssistantUnavailable(e)) return { kind: 'unavailable', message, retryAfterSeconds, retryable: false };

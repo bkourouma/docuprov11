@@ -120,11 +120,11 @@ export function EditorShell({ documentId }: { documentId: number }) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
         setPhase('notfound');
       } else {
-        setLoadError(errorMessage(e));
+        setLoadError(errorMessage(e, undefined, t));
         setPhase('error');
       }
     }
-  }, [documentId]);
+  }, [documentId, t]);
 
   useEffect(() => {
     void load();
@@ -444,7 +444,7 @@ function EditorCanvas({
         error: null as string | null,
       };
     } catch (e) {
-      return { extensions: [], error: errorMessage(e, t('Éditeur indisponible.')) };
+      return { extensions: [], error: errorMessage(e, t('Éditeur indisponible.'), t) };
     }
   }, [documentId, ydoc, provider, me.name, me.userGroupId, t]);
 

@@ -44,7 +44,7 @@ export function FicheImputationModal({
         created = u;
         setUrl(u);
       } catch (e) {
-        if (!cancelled) message.error(errorMessage(e, t('Fiche indisponible.')));
+        if (!cancelled) message.error(errorMessage(e, t('Fiche indisponible.'), t));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -78,7 +78,7 @@ export function FicheImputationModal({
       await downloadFicheImputation(mailId);
       message.success(t('Fiche téléchargée (DOCX).'));
     } catch (e) {
-      message.error(errorMessage(e, t('Téléchargement impossible.')));
+      message.error(errorMessage(e, t('Téléchargement impossible.'), t));
     } finally {
       setBusy(false);
     }

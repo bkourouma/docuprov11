@@ -37,8 +37,7 @@ import { ApiError } from '../../lib/api';
 import { getMe } from '../../lib/auth';
 import { goBackOr } from '../../lib/back-navigation';
 import { isModifiedClick, type LinkClickEvent } from '../_lib/modified-click';
-import { SLUG_MAX } from '../../lib/espaces-logic';
-import { slugCollisionMessage, validateSlugT } from '../_lib/slug-validation';
+import { SLUG_MAX, slugCollisionMessage, validateSlug } from '../../lib/espaces-logic';
 import { useT } from '../../i18n/LocaleProvider';
 import type { TFunction } from '../../i18n/types';
 import {
@@ -487,13 +486,13 @@ function PublishModal({
   const [touched, setTouched] = useState(false);
   /** Adresse refusée par le serveur (409) : dite sous le champ jusqu'à la prochaine frappe. */
   const [collision, setCollision] = useState(false);
-  const ruleError = touched ? validateSlugT(slug, t) : null;
+  const ruleError = touched ? validateSlug(slug, t) : null;
   const fieldError = ruleError ?? (collision ? slugCollisionMessage(t) : null);
 
   const submit = async () => {
     if (saving) return;
     setTouched(true);
-    if (validateSlugT(slug, t) !== null) return;
+    if (validateSlug(slug, t) !== null) return;
     setSaving(true);
     try {
       await onPublish(slug.trim() || undefined);

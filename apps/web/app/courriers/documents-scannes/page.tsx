@@ -81,7 +81,7 @@ export default function DocumentsScannesPage() {
             await uploadScannedDocument(file);
             ok += 1;
           } catch (e) {
-            failures.push({ name: file.name, reason: errorMessage(e, t('Dépôt impossible.')) });
+            failures.push({ name: file.name, reason: errorMessage(e, t('Dépôt impossible.'), t) });
           }
         }
         if (failures.length === 0) {

@@ -90,9 +90,8 @@ export function BulkRefPage<T>({
 }) {
   const { message } = App.useApp();
   const { t, tn, locale } = useT();
-  /** Échec : en français, le message de l'erreur comme avant ; ailleurs, sa version traduite. */
-  const failureText = (e: unknown, fallback: string): string =>
-    locale === 'fr' ? (e instanceof Error ? e.message : fallback) : errorMessage(e, t(fallback), t);
+  /** Échec : message lisible de l'erreur, dans la langue courante. */
+  const failureText = (e: unknown, fallback: string): string => errorMessage(e, t(fallback), t);
   const [rows, setRows] = useState<T[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);

@@ -106,7 +106,7 @@ export function MailDetailPage({
         message.error(t('Fichier introuvable : le binaire de ce document n’est pas disponible.'));
       }
     } catch (e) {
-      message.error(errorMessage(e, t('Téléchargement impossible.')));
+      message.error(errorMessage(e, t('Téléchargement impossible.'), t));
     } finally {
       setDownloadingId(null);
     }

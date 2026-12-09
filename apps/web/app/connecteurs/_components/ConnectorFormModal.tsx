@@ -32,6 +32,7 @@ import {
   type GedConnectorTypeInfo,
   type GedConnectorView,
 } from '../../lib/connecteurs';
+import { errorMessage } from '../../lib/api';
 import { LookupRetry } from './LookupRetry';
 import { modeHelp, modeLabel, oauthScopesText, rightsHelp } from './connector-text';
 import { useDocuproDossiers, useDocuproGroups, type GroupOptions } from './useDocuproGroups';
@@ -316,7 +317,7 @@ export function ConnectorFormModal({
       form.resetFields();
       onSaved(saved);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : t('Enregistrement impossible'));
+      message.error(errorMessage(e, t('Enregistrement impossible'), t));
     } finally {
       // Les secrets saisis ne restent jamais dans l'état du formulaire après un envoi.
       form.setFieldValue(['whatsapp', 'secrets'], {});

@@ -36,15 +36,15 @@ interface Props {
   onClose?: () => void;
 }
 
-/** Message d'erreur affichable : le texte français de `describeDraftError` est traduit par clé (message serveur 400 : tel quel). */
+/** Message d'erreur affichable : `describeDraftError` traduit via `t` (message serveur 400 : tel quel). */
 function errorText(e: unknown, t: TFunction): string {
   if (e instanceof RedactionApiError) {
-    const base = t(describeDraftError(e.status, e.message));
+    const base = describeDraftError(e.status, e.message, t);
     return e.status === 429 && e.retryAfterSeconds
       ? t('{message} (environ {secondes} s)', { message: base, secondes: e.retryAfterSeconds })
       : base;
   }
-  return t(describeDraftError(0, ''));
+  return describeDraftError(0, '', t);
 }
 
 /** Panneau latéral « Rédiger avec l'IA ». Le brouillon est une proposition : jamais inséré sans clic. */
@@ -110,7 +110,7 @@ export function DraftingPanel({ editor, documentId, readOnly }: Props) {
         const res = await redactionApi.draft(req);
         if (mine !== seq.current) return;
         if (res.disabled) {
-          setDisabledMessage(res.message);
+          setDisabledMessage(t(res.message));
           setProposal(null);
           setStatus(t('L’IA est désactivée par l’administrateur.'));
         } else {
@@ -265,7 +265,7 @@ export function DraftingPanel({ editor, documentId, readOnly }: Props) {
     <div className={styles.root} aria-busy={busy}>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={`${ids}-tpl`}>
-          {t('Modèle')}
+          {t('Modèle de document')}
         </label>
         <Select
           id={`${ids}-tpl`}

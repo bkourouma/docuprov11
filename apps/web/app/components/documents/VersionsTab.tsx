@@ -15,6 +15,7 @@ import {
 } from 'antd';
 import type { UploadFile } from 'antd';
 import { GedVersionChangeKind, type GedDocumentVersionRow } from '@archivage/types';
+import { errorMessage } from '../../lib/api';
 import { docVersionsApi } from '../../lib/doc-versions';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
@@ -44,8 +45,6 @@ function changeKindLabel(kind: GedVersionChangeKind, t: TFunction): string {
       return t("Modification par l'IA");
   }
 }
-
-const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /**
  * Onglet « Versions » : chronologie des versions du document, dépôt d'une nouvelle version et
@@ -116,7 +115,7 @@ export function VersionsTab({
       onChanged?.();
     } catch (e) {
       // 409 « contenu identique », 403, 413… : le message de l'API dit quoi corriger.
-      message.error(errMsg(e, t('Création de la version impossible')));
+      message.error(errorMessage(e, t('Création de la version impossible'), t));
     } finally {
       setSubmitting(false);
     }
@@ -135,7 +134,7 @@ export function VersionsTab({
       await load();
       onChanged?.();
     } catch (e) {
-      message.error(errMsg(e, t('Restauration impossible')));
+      message.error(errorMessage(e, t('Restauration impossible'), t));
     } finally {
       setRestoringId(null);
     }
@@ -155,7 +154,7 @@ export function VersionsTab({
     try {
       await docVersionsApi.open(documentId, versionId, fileId);
     } catch (e) {
-      message.error(errMsg(e, t('Ouverture du fichier impossible')));
+      message.error(errorMessage(e, t('Ouverture du fichier impossible'), t));
     }
   };
 

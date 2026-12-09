@@ -284,7 +284,7 @@ export default {
   'Un document brouillon sera créé.': {
     en: 'A draft document will be created.',
     es: 'Se creará un documento borrador.',
-    ar: 'سيتم إنشاء مستند مسودة.',
+    ar: 'سيتم إنشاء وثيقة مسودة.',
   },
   'Cette action écrit dans l’application et ne peut pas être annulée automatiquement.': {
     en: 'This action writes to the application and cannot be undone automatically.',

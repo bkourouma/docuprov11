@@ -443,9 +443,9 @@ export default {
     ar: 'تمت صياغته',
   },
   'Déchargé': {
-    en: 'Discharged',
-    es: 'Descargado',
-    ar: 'تم إبراء الذمة',
+    en: 'Receipted',
+    es: 'Con acuse de recibo',
+    ar: 'تم تسجيل وصل الاستلام',
   },
   'Traité': {
     en: 'Processed',
@@ -1445,7 +1445,7 @@ export default {
   'Document': {
     en: 'Document',
     es: 'Documento',
-    ar: 'مستند',
+    ar: 'وثيقة',
   },
   '{count} documents déposés.': {
     en: { one: '{count} document uploaded.', other: '{count} documents uploaded.' },

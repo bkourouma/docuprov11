@@ -148,8 +148,8 @@ export default function DocumentDetailPage() {
   // Libellé calculé après l'hydratation (le navigateur n'est pas lu pendant le rendu).
   const [backLabel, setBackLabel] = useState('Retour à la recherche');
   useEffect(() => {
-    setBackLabel(backButtonLabel(readBackContext()));
-  }, []);
+    setBackLabel(backButtonLabel(readBackContext(), '/search', t));
+  }, [t]);
 
   if (loading) {
     return <DetailSkeleton label={t('Chargement du document')} />;

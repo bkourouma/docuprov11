@@ -13,6 +13,7 @@ import {
 import { Button, Input, InputNumber, Select, Space, Spin, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import { errorMessage } from '../../lib/api';
 import { EmptyState } from '../EmptyState';
 import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
@@ -163,7 +164,7 @@ export function PdfViewer({
         if (!cancelled) {
           setDoc(null);
           setDocError(
-            (e as Error)?.message || t("Ce fichier n'a pas pu être ouvert comme document PDF."),
+            errorMessage(e, t("Ce fichier n'a pas pu être ouvert comme document PDF."), t),
           );
         }
       } finally {

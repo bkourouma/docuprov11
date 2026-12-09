@@ -14,6 +14,7 @@ import {
   formatDateTime,
   isForbiddenError,
 } from '../../../lib/connecteurs';
+import { errorMessage } from '../../../lib/api';
 import { ForbiddenState } from '../../_components/ForbiddenState';
 
 /** Délai d'affichage du message de réussite avant le retour à la fiche du connecteur. */
@@ -60,10 +61,7 @@ export default function OAuthCallbackPage() {
       else {
         setView({
           kind: 'failure',
-          message:
-            outcome.error instanceof Error && outcome.error.message
-              ? outcome.error.message
-              : t('L’autorisation n’a pas pu être finalisée.'),
+          message: errorMessage(outcome.error, t('L’autorisation n’a pas pu être finalisée.'), t),
         });
       }
     });

@@ -5,7 +5,7 @@ export default {
   // --- Réutilisées à l'identique d'autres zones (cohérence imposée par i18n.test.ts) ---
   'Acquisition par lot': { en: 'Batch acquisition', es: 'Adquisición por lotes', ar: 'الإدخال بالدفعات' },
   'Confidentialité': { en: 'Confidentiality', es: 'Confidencialidad', ar: 'السرية' },
-  'Document': { en: 'Document', es: 'Documento', ar: 'مستند' },
+  'Document': { en: 'Document', es: 'Documento', ar: 'وثيقة' },
   'Dossier': { en: 'Folder', es: 'Carpeta', ar: 'مجلد' },
   'Pages': { en: 'Pages', es: 'Páginas', ar: 'الصفحات' },
   'Enregistrement impossible.': { en: 'Unable to save.', es: 'No se pudo guardar.', ar: 'تعذّر الحفظ.' },
@@ -44,12 +44,12 @@ export default {
   'Quels documents allez-vous numériser ?': {
     en: 'Which documents will you be scanning?',
     es: '¿Qué documentos va a digitalizar?',
-    ar: 'ما المستندات التي ستقوم بمسحها ضوئيًا؟',
+    ar: 'ما الوثائق التي ستقوم بمسحها ضوئيًا؟',
   },
   'Type de repli, utilisé pour les documents dont l’intercalaire QR n’indique pas le type.': {
     en: 'Fallback type, used for documents whose QR separator sheet does not indicate the type.',
     es: 'Tipo de reserva, utilizado para los documentos cuya hoja separadora QR no indica el tipo.',
-    ar: 'نوع احتياطي، يُستخدم للمستندات التي لا تحدد ورقة الفصل ذات رمز QR نوعها.',
+    ar: 'نوع احتياطي، يُستخدم للوثائق التي لا تحدد ورقة الفصل ذات رمز QR نوعها.',
   },
   'Les listes de choix n’ont pas pu être chargées.': {
     en: 'The selection lists could not be loaded.',
@@ -69,7 +69,7 @@ export default {
   'En mode « avec intercalaires », le dossier de destination et le plan de classement de chaque document sont déterminés automatiquement par la lecture de ses intercalaires QR.': {
     en: 'In “with separator sheets” mode, the destination folder and classification plan of each document are determined automatically by reading its QR separator sheets.',
     es: 'En el modo «con hojas separadoras», la carpeta de destino y el cuadro de clasificación de cada documento se determinan automáticamente leyendo sus hojas separadoras QR.',
-    ar: 'في وضع «مع أوراق الفصل»، يتم تحديد مجلد الوجهة وخطة التصنيف لكل مستند تلقائيًا بقراءة أوراق الفصل ذات رمز QR الخاصة به.',
+    ar: 'في وضع «مع أوراق الفصل»، يتم تحديد مجلد الوجهة وخطة التصنيف لكل وثيقة تلقائيًا بقراءة أوراق الفصل ذات رمز QR الخاصة به.',
   },
   'Le paramétrage de ce type n’a pas pu être chargé.': {
     en: 'The configuration of this type could not be loaded.',
@@ -165,7 +165,7 @@ export default {
   'Lot téléversé, chargement des documents en cours…': {
     en: 'Batch uploaded, loading the documents…',
     es: 'Lote cargado, cargando los documentos…',
-    ar: 'تم رفع الدفعة، وجارٍ تحميل المستندات…',
+    ar: 'تم رفع الدفعة، وجارٍ تحميل الوثائق…',
   },
   'L’envoi des fichiers a échoué.': {
     en: 'Sending the files failed.',
@@ -226,7 +226,7 @@ export default {
   'Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot.': {
     en: 'An error occurred while loading the documents. You can restart processing. Files already sent are kept: the restart resumes this same batch.',
     es: 'Se produjo un error al cargar los documentos. Puede reiniciar el procesamiento. Los archivos ya enviados se conservan: el reinicio retoma este mismo lote.',
-    ar: 'حدث خطأ أثناء تحميل المستندات. يمكنك إعادة تشغيل المعالجة. الملفات المرسلة سابقًا محفوظة: تستأنف إعادة التشغيل الدفعة نفسها.',
+    ar: 'حدث خطأ أثناء تحميل الوثائق. يمكنك إعادة تشغيل المعالجة. الملفات المرسلة سابقًا محفوظة: تستأنف إعادة التشغيل الدفعة نفسها.',
   },
   'Relancer le traitement': { en: 'Restart processing', es: 'Reiniciar el procesamiento', ar: 'إعادة تشغيل المعالجة' },
   'La relance du traitement a échoué.': {
@@ -234,9 +234,9 @@ export default {
     es: 'Ha fallado el reinicio del procesamiento.',
     ar: 'فشلت إعادة تشغيل المعالجة.',
   },
-  'Documents produits': { en: 'Documents produced', es: 'Documentos generados', ar: 'المستندات الناتجة' },
+  'Documents produits': { en: 'Documents produced', es: 'Documentos generados', ar: 'الوثائق الناتجة' },
   'Validés': { en: 'Validated', es: 'Validados', ar: 'المعتمدة' },
-  'Aucun document produit': { en: 'No document produced', es: 'Ningún documento generado', ar: 'لم يتم إنتاج أي مستند' },
+  'Aucun document produit': { en: 'No document produced', es: 'Ningún documento generado', ar: 'لم يتم إنتاج أي وثيقة' },
   'Acquisition finalisée — prêt pour un nouveau lot.': {
     en: 'Acquisition completed — ready for a new batch.',
     es: 'Adquisición finalizada — listo para un nuevo lote.',
@@ -248,22 +248,22 @@ export default {
     en: { one: 'Indexing batch #{id} — {count} document', other: 'Indexing batch #{id} — {count} documents' },
     es: { one: 'Indexación del lote n.º {id} — {count} documento', other: 'Indexación del lote n.º {id} — {count} documentos' },
     ar: {
-      one: 'فهرسة الدفعة رقم {id} — مستند واحد',
-      two: 'فهرسة الدفعة رقم {id} — مستندان',
-      few: 'فهرسة الدفعة رقم {id} — {count} مستندات',
-      many: 'فهرسة الدفعة رقم {id} — {count} مستندًا',
-      other: 'فهرسة الدفعة رقم {id} — {count} مستند',
+      one: 'فهرسة الدفعة رقم {id} — وثيقة واحدة',
+      two: 'فهرسة الدفعة رقم {id} — وثيقتان',
+      few: 'فهرسة الدفعة رقم {id} — {count} وثائق',
+      many: 'فهرسة الدفعة رقم {id} — {count} وثيقةً',
+      other: 'فهرسة الدفعة رقم {id} — {count} وثيقة',
     },
   },
   'Indexation du lot — {count} documents': {
     en: { one: 'Batch indexing — {count} document', other: 'Batch indexing — {count} documents' },
     es: { one: 'Indexación del lote — {count} documento', other: 'Indexación del lote — {count} documentos' },
     ar: {
-      one: 'فهرسة الدفعة — مستند واحد',
-      two: 'فهرسة الدفعة — مستندان',
-      few: 'فهرسة الدفعة — {count} مستندات',
-      many: 'فهرسة الدفعة — {count} مستندًا',
-      other: 'فهرسة الدفعة — {count} مستند',
+      one: 'فهرسة الدفعة — وثيقة واحدة',
+      two: 'فهرسة الدفعة — وثيقتان',
+      few: 'فهرسة الدفعة — {count} وثائق',
+      many: 'فهرسة الدفعة — {count} وثيقةً',
+      other: 'فهرسة الدفعة — {count} وثيقة',
     },
   },
   'Vous avez des modifications non enregistrées. Fermer quand même ?': {
@@ -280,21 +280,21 @@ export default {
   'Champs communs appliqués à tous les documents.': {
     en: 'Common fields applied to all documents.',
     es: 'Campos comunes aplicados a todos los documentos.',
-    ar: 'تم تطبيق الحقول المشتركة على جميع المستندات.',
+    ar: 'تم تطبيق الحقول المشتركة على جميع الوثائق.',
   },
   'Indexation enregistrée.': { en: 'Indexing saved.', es: 'Indexación guardada.', ar: 'تم حفظ الفهرسة.' },
-  'Valider le document': { en: 'Validate the document', es: 'Validar el documento', ar: 'اعتماد المستند' },
+  'Valider le document': { en: 'Validate the document', es: 'Validar el documento', ar: 'اعتماد الوثيقة' },
   'Valider tout le lot': { en: 'Validate the whole batch', es: 'Validar todo el lote', ar: 'اعتماد الدفعة بأكملها' },
   'Valider le lot': { en: 'Validate the batch', es: 'Validar el lote', ar: 'اعتماد الدفعة' },
   'Le document sera archivé. Continuer ?': {
     en: 'The document will be archived. Continue?',
     es: 'El documento se archivará. ¿Continuar?',
-    ar: 'سيتم أرشفة المستند. هل تريد المتابعة؟',
+    ar: 'سيتم أرشفة الوثيقة. هل تريد المتابعة؟',
   },
   'Tous les documents seront archivés. Cette action finalise le lot. Continuer ?': {
     en: 'All documents will be archived. This action finalizes the batch. Continue?',
     es: 'Todos los documentos se archivarán. Esta acción finaliza el lote. ¿Continuar?',
-    ar: 'ستتم أرشفة جميع المستندات. يؤدي هذا الإجراء إلى إنهاء الدفعة. هل تريد المتابعة؟',
+    ar: 'ستتم أرشفة جميع الوثائق. يؤدي هذا الإجراء إلى إنهاء الدفعة. هل تريد المتابعة؟',
   },
   'Les champs de ce type n’ont pas pu être chargés.': {
     en: 'The fields of this type could not be loaded.',
@@ -304,10 +304,10 @@ export default {
   'Document {current} sur {total}': {
     en: 'Document {current} of {total}',
     es: 'Documento {current} de {total}',
-    ar: 'المستند {current} من {total}',
+    ar: 'الوثيقة {current} من {total}',
   },
-  'Document validé': { en: 'Document validated', es: 'Documento validado', ar: 'تم اعتماد المستند' },
-  'Document à valider': { en: 'Document to validate', es: 'Documento por validar', ar: 'مستند بانتظار الاعتماد' },
+  'Document validé': { en: 'Document validated', es: 'Documento validado', ar: 'تم اعتماد الوثيقة' },
+  'Document à valider': { en: 'Document to validate', es: 'Documento por validar', ar: 'وثيقة بانتظار الاعتماد' },
   '{done}/{total} validés': {
     en: { one: '{done}/{total} validated', other: '{done}/{total} validated' },
     es: { one: '{done}/{total} validado', other: '{done}/{total} validados' },
@@ -326,14 +326,14 @@ export default {
   'L’aperçu du document n’a pas pu être chargé.': {
     en: 'The document preview could not be loaded.',
     es: 'No se pudo cargar la vista previa del documento.',
-    ar: 'تعذّر تحميل معاينة المستند.',
+    ar: 'تعذّر تحميل معاينة الوثيقة.',
   },
   'Aucun aperçu': { en: 'No preview', es: 'Sin vista previa', ar: 'لا توجد معاينة' },
-  'Indexation du document': { en: 'Document indexing', es: 'Indexación del documento', ar: 'فهرسة المستند' },
+  'Indexation du document': { en: 'Document indexing', es: 'Indexación del documento', ar: 'فهرسة الوثيقة' },
   'Indexation commune (appliquée à tous les documents)': {
     en: 'Common indexing (applied to all documents)',
     es: 'Indexación común (aplicada a todos los documentos)',
-    ar: 'فهرسة مشتركة (تُطبّق على جميع المستندات)',
+    ar: 'فهرسة مشتركة (تُطبّق على جميع الوثائق)',
   },
   'Plusieurs types dans ce lot': {
     en: 'Several types in this batch',
@@ -361,10 +361,10 @@ export default {
     es: 'Este tipo de documento no requiere ningún campo adicional.',
     ar: 'لا يتطلب نوع الوثيقة هذا أي حقول إضافية.',
   },
-  'Documents du lot': { en: 'Batch documents', es: 'Documentos del lote', ar: 'مستندات الدفعة' },
+  'Documents du lot': { en: 'Batch documents', es: 'Documentos del lote', ar: 'وثائق الدفعة' },
   'Champs du document {current}/{total}': {
     en: 'Fields of document {current}/{total}',
     es: 'Campos del documento {current}/{total}',
-    ar: 'حقول المستند {current}/{total}',
+    ar: 'حقول الوثيقة {current}/{total}',
   },
 } satisfies Messages;

@@ -91,7 +91,7 @@ export function DocumentPicker(props: SingleProps | MultiProps) {
       setOptions(rows);
     } catch (e) {
       if (!sequence.current.isCurrent(seq)) return;
-      const msg = errorMessage(e, t('La recherche a échoué.'));
+      const msg = errorMessage(e, t('La recherche a échoué.'), t);
       setFailure(msg);
       setOptions([]);
       onSearchErrorRef.current?.(msg);

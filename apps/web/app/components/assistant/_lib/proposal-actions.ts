@@ -84,8 +84,8 @@ async function handleFailure(
     {
       status: api?.status ?? 0,
       errorCode: api?.errorCode ?? null,
-      // Message français du client API traduit par clé (les phrases dynamiques restent en français).
-      message: api ? t(assistantErrorMessage(api)) : toUiError(e, tr).message,
+      // Le client API traduit ses phrases ; le message serveur éventuel est repris tel quel.
+      message: api ? assistantErrorMessage(api, t) : toUiError(e, tr).message,
       proposal: api?.proposal ?? null,
     },
     tr,

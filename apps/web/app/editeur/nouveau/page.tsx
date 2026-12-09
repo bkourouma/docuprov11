@@ -211,7 +211,7 @@ function NouveauDocumentForm() {
             {catalog && (
               <Form.Item
                 name="templateId"
-                label={t('Modèle')}
+                label={t('Modèle de document')}
                 extra={
                   withImport
                     ? t('Indisponible avec l’import DOCX : le contenu vient du fichier.')
@@ -221,7 +221,7 @@ function NouveauDocumentForm() {
                 <Select
                   disabled={!!withImport}
                   options={catalog.templates.map((t) => ({ value: t.id, label: t.label }))}
-                  aria-label={t('Modèle')}
+                  aria-label={t('Modèle de document')}
                 />
               </Form.Item>
             )}

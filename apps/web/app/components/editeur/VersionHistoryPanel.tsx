@@ -72,7 +72,7 @@ export function VersionHistoryPanel({
       setLoadError(
         e instanceof ApiError && e.status === 403
           ? t('Votre niveau d’accès ne permet pas de consulter l’historique de ce document.')
-          : errorMessage(e, t('Le chargement de l’historique a échoué.')),
+          : errorMessage(e, t('Le chargement de l’historique a échoué.'), t),
       );
     } finally {
       setLoading(false);
@@ -90,7 +90,7 @@ export function VersionHistoryPanel({
       onRestored(created);
       await load();
     } catch (e) {
-      onError(errorMessage(e, t('Restauration impossible.')));
+      onError(errorMessage(e, t('Restauration impossible.'), t));
     } finally {
       setRestoringId(null);
     }

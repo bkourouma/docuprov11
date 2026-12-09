@@ -50,7 +50,7 @@ export default {
   'Document': {
     en: 'Document',
     es: 'Documento',
-    ar: 'مستند',
+    ar: 'وثيقة',
   },
   'N° pièce {cote}': {
     en: 'Piece no. {cote}',
@@ -123,8 +123,8 @@ export default {
     ar: 'الإعارة',
   },
   'Bénéficiaire': {
-    en: 'Assignee',
-    es: 'Destinatario',
+    en: 'Beneficiary',
+    es: 'Beneficiario',
     ar: 'المستفيد',
   },
   'À qui le document est-il remis ?': {

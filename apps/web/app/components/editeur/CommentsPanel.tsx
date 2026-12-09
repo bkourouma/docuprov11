@@ -24,10 +24,10 @@ import {
   type EditorComment,
 } from '@archivage/editor';
 import { useT } from '../../i18n/LocaleProvider';
-import type { TFunction } from '../../i18n/types';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
 import { fontSize } from '../../theme/tokens';
+import { errorMessage } from '../../lib/api';
 import type { GedCollabMentionCandidate } from '../../lib/editeur';
 import { createMentionSearch, mentionHelp } from './mention-suggestion';
 import styles from './editeur.module.css';
@@ -42,12 +42,6 @@ export interface CommentDraft {
 }
 
 type Filter = 'open' | 'resolved' | 'all';
-
-/**
- * Message d'une erreur. Les erreurs de la bibliothèque d'édition portent un message français : il est traduit par clé
- * quand il est connu (sinon affiché tel quel).
- */
-const errMsg = (e: unknown, fallback: string, t: TFunction) => (e instanceof Error ? t(e.message) : fallback);
 
 /** Position (from/to) de l'ancre d'un commentaire : parcourt le document à la recherche de la marque. */
 function findAnchor(editor: Editor, commentId: string): { from: number; to: number } | null {
@@ -178,7 +172,7 @@ function Composer({
       setValue('');
       picked.current.clear();
     } catch (e) {
-      setError(errMsg(e, t('Publication impossible.'), t));
+      setError(errorMessage(e, t('Publication impossible.'), t));
     } finally {
       setBusy(false);
     }
@@ -388,7 +382,7 @@ export function CommentsPanel({
     try {
       fn();
     } catch (e) {
-      setActionError(errMsg(e, t('Action impossible.'), t));
+      setActionError(errorMessage(e, t('Action impossible.'), t));
     }
   };
 

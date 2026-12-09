@@ -373,7 +373,8 @@ export default function AcquisitionPage() {
       setError(
         errorMessage(
           e,
-          created ? SEND_FAILED : CREATE_FAILED,
+          created ? t(SEND_FAILED) : t(CREATE_FAILED),
+          t,
         ),
       );
       setErrorKind(created ? 'send' : 'create');

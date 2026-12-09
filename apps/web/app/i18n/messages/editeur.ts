@@ -45,7 +45,7 @@ export default {
     es: 'Ej.: Acta de la reunión del comité',
     ar: 'مثال: محضر اجتماع اللجنة',
   },
-  'Modèle': { en: 'Template', es: 'Plantilla', ar: 'القالب' },
+  'Modèle de document': { en: 'Template', es: 'Plantilla', ar: 'القالب' },
   'Indisponible avec l’import DOCX : le contenu vient du fichier.': {
     en: 'Not available with DOCX import: the content comes from the file.',
     es: 'No disponible con la importación DOCX: el contenido procede del archivo.',
@@ -99,14 +99,14 @@ export default {
   'Le document n’a pas pu être chargé.': {
     en: 'The document could not be loaded.',
     es: 'No se pudo cargar el documento.',
-    ar: 'تعذّر تحميل المستند.',
+    ar: 'تعذّر تحميل الوثيقة.',
   },
   'Retour à la fiche': { en: 'Back to the record', es: 'Volver a la ficha', ar: 'العودة إلى البطاقة' },
-  'Contenu du document': { en: 'Document content', es: 'Contenido del documento', ar: 'محتوى المستند' },
+  'Contenu du document': { en: 'Document content', es: 'Contenido del documento', ar: 'محتوى الوثيقة' },
   'Contenu du document (lecture seule)': {
     en: 'Document content (read-only)',
     es: 'Contenido del documento (solo lectura)',
-    ar: 'محتوى المستند (للقراءة فقط)',
+    ar: 'محتوى الوثيقة (للقراءة فقط)',
   },
   'Commentaires ({nombre})': { en: 'Comments ({nombre})', es: 'Comentarios ({nombre})', ar: 'التعليقات ({nombre})' },
   'Historique des versions': {
@@ -145,7 +145,7 @@ export default {
   'Remplacer le contenu du document ?': {
     en: 'Replace the document content?',
     es: '¿Reemplazar el contenido del documento?',
-    ar: 'هل تريد استبدال محتوى المستند؟',
+    ar: 'هل تريد استبدال محتوى الوثيقة؟',
   },
   'Le contenu actuel sera remplacé, pour toutes les personnes connectées, par celui de « {fichier} ». Une version « Avant import DOCX » est créée automatiquement : vous pourrez la restaurer.': {
     en: 'The current content will be replaced, for everyone connected, by that of “{fichier}”. A version named “Avant import DOCX” is created automatically: you will be able to restore it.',
@@ -240,7 +240,7 @@ export default {
   'Votre dernière modification est incompatible avec celle d’un collaborateur et n’a pas été enregistrée. Les modifications locales non synchronisées seront perdues. Rechargez le document.': {
     en: 'Your latest change is incompatible with a collaborator’s and was not saved. Unsynchronized local changes will be lost. Reload the document.',
     es: 'Su último cambio es incompatible con el de un colaborador y no se ha guardado. Los cambios locales no sincronizados se perderán. Recargue el documento.',
-    ar: 'تعديلك الأخير غير متوافق مع تعديل أحد المتعاونين ولم يتم حفظه. ستُفقد التعديلات المحلية غير المتزامنة. أعد تحميل المستند.',
+    ar: 'تعديلك الأخير غير متوافق مع تعديل أحد المتعاونين ولم يتم حفظه. ستُفقد التعديلات المحلية غير المتزامنة. أعد تحميل الوثيقة.',
   },
   'Recharger': { en: 'Reload', es: 'Recargar', ar: 'إعادة التحميل' },
   'Limite de débit ou de taille atteinte.': {
@@ -275,7 +275,7 @@ export default {
   'Mise en forme du document': {
     en: 'Document formatting',
     es: 'Formato del documento',
-    ar: 'تنسيق المستند',
+    ar: 'تنسيق الوثيقة',
   },
   'Annuler la dernière action': { en: 'Undo', es: 'Deshacer', ar: 'تراجع' },
   'Rétablir': { en: 'Redo', es: 'Rehacer', ar: 'إعادة التنفيذ' },
@@ -337,7 +337,7 @@ export default {
   'Mentionner une personne ne lui donne pas accès au document.': {
     en: 'Mentioning a person does not give them access to the document.',
     es: 'Mencionar a una persona no le da acceso al documento.',
-    ar: 'الإشارة إلى شخص لا تمنحه حق الوصول إلى المستند.',
+    ar: 'الإشارة إلى شخص لا تمنحه حق الوصول إلى الوثيقة.',
   },
 
   // --- Commentaires ------------------------------------------------------------------------------
@@ -458,14 +458,14 @@ export default {
   'Votre niveau d’accès ne permet pas de consulter l’historique de ce document.': {
     en: 'Your access level does not allow you to view the history of this document.',
     es: 'Su nivel de acceso no le permite consultar el historial de este documento.',
-    ar: 'مستوى صلاحياتك لا يسمح لك بالاطلاع على سجل هذا المستند.',
+    ar: 'مستوى صلاحياتك لا يسمح لك بالاطلاع على سجل هذه الوثيقة.',
   },
 
   // --- Rédaction assistée ------------------------------------------------------------------------
   'Ce document est en lecture seule : l’insertion est désactivée.': {
     en: 'This document is read-only: insertion is disabled.',
     es: 'Este documento es de solo lectura: la inserción está desactivada.',
-    ar: 'هذا المستند للقراءة فقط: الإدراج معطّل.',
+    ar: 'هذه الوثيقة للقراءة فقط: الإدراج معطّل.',
   },
   'L’IA est désactivée par l’administrateur.': {
     en: 'AI is disabled by the administrator.',
@@ -503,7 +503,7 @@ export default {
   'Utiliser ce document comme contexte': {
     en: 'Use this document as context',
     es: 'Usar este documento como contexto',
-    ar: 'استخدام هذا المستند كسياق',
+    ar: 'استخدام هذه الوثيقة كسياق',
   },
   'Générer un brouillon': { en: 'Generate a draft', es: 'Generar un borrador', ar: 'توليد مسودة' },
   'La consigne doit contenir au moins 3 caractères.': {
@@ -519,7 +519,7 @@ export default {
   'Proposition de l’IA prête. Elle n’est pas insérée dans le document.': {
     en: 'The AI proposal is ready. It has not been inserted into the document.',
     es: 'La propuesta de la IA está lista. No se ha insertado en el documento.',
-    ar: 'اقتراح الذكاء الاصطناعي جاهز. لم يتم إدراجه في المستند.',
+    ar: 'اقتراح الذكاء الاصطناعي جاهز. لم يتم إدراجه في الوثيقة.',
   },
   'Proposition de l’IA — non insérée': {
     en: 'AI proposal — not inserted',
@@ -530,7 +530,7 @@ export default {
   'Proposition déjà insérée dans le document.': {
     en: 'Proposal already inserted into the document.',
     es: 'Propuesta ya insertada en el documento.',
-    ar: 'تم إدراج الاقتراح في المستند بالفعل.',
+    ar: 'تم إدراج الاقتراح في الوثيقة بالفعل.',
   },
   'Cette proposition est vide ou trop longue pour être insérée.': {
     en: 'This proposal is empty or too long to be inserted.',
@@ -542,12 +542,12 @@ export default {
   'Sélectionnez du texte dans le document pour le remplacer.': {
     en: 'Select some text in the document to replace it.',
     es: 'Seleccione texto en el documento para reemplazarlo.',
-    ar: 'حدّد نصًا في المستند لاستبداله.',
+    ar: 'حدّد نصًا في الوثيقة لاستبداله.',
   },
   'Proposition rejetée. Le document n’a pas été modifié.': {
     en: 'Proposal rejected. The document has not been modified.',
     es: 'Propuesta rechazada. El documento no se ha modificado.',
-    ar: 'تم رفض الاقتراح. لم يتم تعديل المستند.',
+    ar: 'تم رفض الاقتراح. لم يتم تعديل الوثيقة.',
   },
   'La sélection a été remplacée par la proposition.': {
     en: 'The selection was replaced by the proposal.',
@@ -562,7 +562,7 @@ export default {
   'L’insertion a échoué : le document n’a pas été modifié.': {
     en: 'Insertion failed: the document has not been modified.',
     es: 'Error al insertar: el documento no se ha modificado.',
-    ar: 'فشل الإدراج: لم يتم تعديل المستند.',
+    ar: 'فشل الإدراج: لم يتم تعديل الوثيقة.',
   },
   '{message} (environ {secondes} s)': {
     en: '{message} (about {secondes} s)',

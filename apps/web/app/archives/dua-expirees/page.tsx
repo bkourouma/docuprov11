@@ -235,7 +235,7 @@ export default function DuaExpireesPage() {
       // seule l'information.
       render: (_, r) => {
         if (!r.usefulnessLifespan) return dash;
-        const delay = formatDuaDelay(r.usefulnessLifespan);
+        const delay = formatDuaDelay(r.usefulnessLifespan, new Date(), t);
         return (
           <Space direction="vertical" size={0}>
             <span>{fmt(r.usefulnessLifespan)}</span>
