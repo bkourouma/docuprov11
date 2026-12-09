@@ -2,6 +2,7 @@
 
 import { apiJson } from '../../../lib/api';
 import { TypeSecurityPage } from '../../../components/security/TypeSecurityPage';
+import { useT } from '../../../i18n/LocaleProvider';
 
 interface RoleRow {
   roleId: number;
@@ -15,13 +16,14 @@ interface RoleRow {
  * que rien n'alimente. La route garde son nom, qui est aussi la clé de permission stockée en base.
  */
 export default function TypeParRolePage() {
+  const { t } = useT();
   return (
     <TypeSecurityPage
       scope="role"
       icon="roles"
-      title="Sécurité type document par rôle"
-      actorLabel="Rôle"
-      actorPlaceholder="Rôles…"
+      title={t('Sécurité type document par rôle')}
+      actorLabel={t('Rôle')}
+      actorPlaceholder={t('Rôles…')}
       actorsLoader={() =>
         apiJson<RoleRow[]>('/roles').then((rows) =>
           rows.filter((r) => r.isActive).map((r) => ({ value: r.roleId, label: r.name })),

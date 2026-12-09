@@ -2,15 +2,17 @@
 
 import { MailRefPage } from '../../../components/mail/MailRefPage';
 import { departTypesApi, type MailDepartTypeRow } from '../../../lib/courriers';
+import { useT } from '../../../i18n/LocaleProvider';
 
 export default function MailDepartTypesPage() {
+  const { t } = useT();
   return (
     <MailRefPage<MailDepartTypeRow>
       icon="send"
-      title="Types de courrier départ"
-      formTitle="Nouveau type de départ"
-      placeholder="Ex. Note de service"
-      confirmLabel="ce type de départ"
+      title={t('Types de courrier départ')}
+      formTitle={t('Nouveau type de départ')}
+      placeholder={t('Ex. Note de service')}
+      confirmLabel={t('ce type de départ')}
       api={departTypesApi}
       idOf={(r) => r.mailDepartTypeId}
     />

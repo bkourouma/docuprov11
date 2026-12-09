@@ -12,12 +12,14 @@ import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
 import { inputationTypesApi, type MailInputationTypeRow } from '../../../lib/courriers';
 import { ApiError } from '../../../lib/api';
+import { useT } from '../../../i18n/LocaleProvider';
 
 /** Types « système » référencés en dur par le domaine : ne pas désactiver. */
 const SYSTEM_IDS: number[] = Object.values(MailInputationTypeId);
 
 export default function MailInputationTypesPage() {
   const notify = useNotify();
+  const { t, tn } = useT();
   const suiviFieldId = useId();
   const [rows, setRows] = useState<MailInputationTypeRow[]>([]);
   const [label, setLabel] = useState('');
@@ -62,10 +64,10 @@ export default function MailInputationTypesPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      notify.success("Type d'imputation créé");
+      notify.success(t("Type d'imputation créé"));
       close();
     } catch (e) {
-      notify.error(e, 'Création impossible.');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -75,9 +77,9 @@ export default function MailInputationTypesPage() {
     try {
       await inputationTypesApi.update(id, body);
       await load();
-      notify.success('Modifié');
+      notify.success(t('Modifié'));
     } catch (e) {
-      notify.error(e, 'Modification impossible.');
+      notify.error(e, t('Modification impossible.'));
       await load();
     }
   };
@@ -95,15 +97,15 @@ export default function MailInputationTypesPage() {
     try {
       await inputationTypesApi.remove(id);
       await load();
-      notify.success('Type désactivé');
+      notify.success(t('Type désactivé'));
     } catch (e) {
-      notify.error(e, 'Désactivation impossible.');
+      notify.error(e, t('Désactivation impossible.'));
     }
   };
 
   const columns: TableColumnsType<MailInputationTypeRow> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -114,7 +116,11 @@ export default function MailInputationTypesPage() {
             onSave={(v) => patch(r.mailInputationTypeId, { label: v })}
           />
           {SYSTEM_IDS.includes(r.mailInputationTypeId) && (
-            <Tooltip title="Type référencé par le workflow (validation DG/Direction, pour suivi, en copie). À ne pas désactiver.">
+            <Tooltip
+              title={t(
+                'Type référencé par le workflow (validation DG/Direction, pour suivi, en copie). À ne pas désactiver.',
+              )}
+            >
               {/* Simple texte à l'encre secondaire : « système » n'est pas un état, pas
                   d'aplat. */}
               <span
@@ -124,7 +130,7 @@ export default function MailInputationTypesPage() {
                   fontWeight: 600,
                 }}
               >
-                système
+                {t('système')}
               </span>
             </Tooltip>
           )}
@@ -132,16 +138,16 @@ export default function MailInputationTypesPage() {
       ),
     },
     {
-      title: 'Suivi',
+      title: t('Suivi'),
       dataIndex: 'suivi',
       key: 'suivi',
       width: 150,
       render: (_, r) => (
-        <Tooltip title="Si actif, l'imputation est traitée automatiquement à la lecture du courrier.">
+        <Tooltip title={t("Si actif, l'imputation est traitée automatiquement à la lecture du courrier.")}>
           <Switch
             checked={r.suivi}
             loading={savingId === r.mailInputationTypeId}
-            aria-label={`Traitement automatique à la lecture pour « ${r.label} »`}
+            aria-label={t('Traitement automatique à la lecture pour « {label} »', { label: r.label })}
             onChange={(v) => void toggleSuivi(r.mailInputationTypeId, v)}
           />
         </Tooltip>
@@ -158,10 +164,12 @@ export default function MailInputationTypesPage() {
       render: (_, r) =>
         SYSTEM_IDS.includes(r.mailInputationTypeId) ? null : (
           <Popconfirm
-            title="Désactiver ce type d'imputation ?"
-            description="Il ne sera plus proposé à l'imputation ; les courriers déjà imputés le conservent."
-            okText="Désactiver"
-            cancelText="Annuler"
+            title={t("Désactiver ce type d'imputation ?")}
+            description={t(
+              "Il ne sera plus proposé à l'imputation ; les courriers déjà imputés le conservent.",
+            )}
+            okText={t('Désactiver')}
+            cancelText={t('Annuler')}
             okButtonProps={{ danger: true }}
             onConfirm={() => void remove(r.mailInputationTypeId)}
           >
@@ -169,7 +177,7 @@ export default function MailInputationTypesPage() {
               type="text"
               danger
               size="small"
-              aria-label={`Désactiver le type ${r.label}`}
+              aria-label={t('Désactiver le type {label}', { label: r.label })}
               style={{ height: 40, minWidth: 40 }}
               icon={<icons.delete size={16} />}
             />
@@ -185,9 +193,9 @@ export default function MailInputationTypesPage() {
       onRetry={load}
       loading={loading && rows.length === 0}
       icon="documentType"
-      title="Types d'imputation"
-      tableTitle="Types d'imputation"
-      formTitle="Nouveau type d'imputation"
+      title={t("Types d'imputation")}
+      tableTitle={t("Types d'imputation")}
+      formTitle={t("Nouveau type d'imputation")}
       table={
         // Liste vide, premier chargement et échec : états de RefLayout.
         <>
@@ -205,19 +213,19 @@ export default function MailInputationTypesPage() {
             pagination={{
               pageSize: 20,
               showSizeChanger: true,
-              showTotal: (t) => `${t} ${t > 1 ? 'éléments' : 'élément'}`,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
             }}
           />
         </>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label="Libellé" required>
+          <NewItemField label={t('Libellé')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
-              placeholder="Ex. Pour attribution"
+              placeholder={t('Ex. Pour attribution')}
             />
           </NewItemField>
           <div style={{ display: 'flex', alignItems: 'center', gap: space.sm }}>
@@ -228,7 +236,7 @@ export default function MailInputationTypesPage() {
               htmlFor={suiviFieldId}
               style={{ fontSize: fontSize.base, color: 'var(--ant-color-text)', cursor: 'pointer' }}
             >
-              Traitement automatique à la lecture
+              {t('Traitement automatique à la lecture')}
             </label>
           </div>
           <Button
@@ -238,7 +246,7 @@ export default function MailInputationTypesPage() {
             disabled={!label.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

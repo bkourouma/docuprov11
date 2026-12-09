@@ -14,6 +14,9 @@ import { LoadFailure } from '../../../components/LoadFailure';
 import { StateMark } from '../../../components/StateMark';
 import { CardsSkeleton } from '../../../components/skeletons';
 import { useLeaveGuard } from '../../../lib/useLeaveGuard';
+import { useT } from '../../../i18n/LocaleProvider';
+import type { TFunction } from '../../../i18n/types';
+import type { Formatters } from '../../../i18n/format';
 import { colors, fontSize, radii } from '../../../theme/tokens';
 import {
   deleteEmailLogo,
@@ -56,23 +59,24 @@ const absolutise = (url: string): string =>
  * évidence, bouton d'action, note de pied) pour que le réglage se juge sur un cas
  * complet, pas sur un e-mail vide.
  */
-const EXEMPLE_NOTIFICATION = {
-  title: 'Courrier imputé',
-  body: 'Un courrier vous a été imputé pour traitement.',
+const exempleNotification = (t: TFunction, format: Formatters) => ({
+  title: t('Courrier imputé'),
+  body: t('Un courrier vous a été imputé pour traitement.'),
   recipientName: 'Awa Koné',
   severity: 'info' as const,
   details: [
-    { label: 'N° d’enregistrement', value: 'ARR-2026-000814', strong: true },
-    { label: 'Objet', value: 'Demande de subvention' },
-    { label: 'Correspondant', value: 'Ministère de la Culture' },
-    { label: 'Échéance', value: '31/08/2026', strong: true },
+    { label: t('N° d’enregistrement'), value: 'ARR-2026-000814', strong: true },
+    { label: t('Objet'), value: t('Demande de subvention') },
+    { label: t('Correspondant'), value: t('Ministère de la Culture') },
+    { label: t('Échéance'), value: format.date(Date.UTC(2026, 7, 31, 12)), strong: true },
   ],
   actionUrl: 'https://exemple.invalid/courriers/parapheur',
-  actionLabel: 'Ouvrir le courrier',
-  footerNote: 'Imputé par le bureau d’ordre.',
-};
+  actionLabel: t('Ouvrir le courrier'),
+  footerNote: t('Imputé par le bureau d’ordre.'),
+});
 
 export default function ParametrageEmailPage() {
+  const { t, format } = useT();
   const notify = useNotify();
   const router = useRouter();
   const { confirm } = useFeedback();
@@ -127,9 +131,9 @@ export default function ParametrageEmailPage() {
     dirty,
     () =>
       ask({
-        title: 'Quitter sans enregistrer ?',
-        content: 'Les modifications non enregistrées seront perdues.',
-        okText: 'Quitter',
+        title: t('Quitter sans enregistrer ?'),
+        content: t('Les modifications non enregistrées seront perdues.'),
+        okText: t('Quitter'),
       }),
     router.push,
   );
@@ -147,9 +151,9 @@ export default function ParametrageEmailPage() {
         websiteUrl: norm(values.websiteUrl),
       };
       apply(await saveEmailTemplate(payload));
-      notify.success('Paramétrage enregistré');
+      notify.success(t('Paramétrage enregistré'));
     } catch (e) {
-      notify.error(e, 'Enregistrement impossible.');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setSaving(false);
     }
@@ -169,9 +173,9 @@ export default function ParametrageEmailPage() {
           const next = await uploadEmailLogo(file as File);
           setSetting((prev) => mergeLogoOnly(prev, next));
           setLogoVersion((v) => v + 1);
-          notify.success('Logo mis à jour');
+          notify.success(t('Logo mis à jour'));
         } catch (e) {
-          notify.error(e, 'Envoi du logo impossible.');
+          notify.error(e, t('Envoi du logo impossible.'));
         }
       })();
       return false;
@@ -180,18 +184,18 @@ export default function ParametrageEmailPage() {
 
   const removeLogo = () =>
     confirm({
-      title: 'Retirer le logo ?',
-      content: 'Les e-mails partiront sans logo tant qu’aucun autre ne sera déposé.',
+      title: t('Retirer le logo ?'),
+      content: t('Les e-mails partiront sans logo tant qu’aucun autre ne sera déposé.'),
       danger: true,
-      okText: 'Retirer',
+      okText: t('Retirer'),
       onOk: async () => {
         try {
           const next = await deleteEmailLogo();
           setSetting((prev) => mergeLogoOnly(prev, next));
           setLogoVersion((v) => v + 1);
-          notify.success('Logo retiré');
+          notify.success(t('Logo retiré'));
         } catch (e) {
-          notify.error(e, 'Retrait du logo impossible.');
+          notify.error(e, t('Retrait du logo impossible.'));
         }
       },
     });
@@ -205,7 +209,7 @@ export default function ParametrageEmailPage() {
 
   const previewHtml = useMemo(
     () =>
-      renderNotificationEmail(EXEMPLE_NOTIFICATION, {
+      renderNotificationEmail(exempleNotification(t, format), {
         orgName: norm(orgName),
         // Le vrai envoi embarque le logo en pièce jointe (CID) ; ici il faut une URL
         // ABSOLUE : le document de l'iframe n'a pas d'origine pour résoudre un chemin.
@@ -213,19 +217,19 @@ export default function ParametrageEmailPage() {
         contactEmail: norm(contactEmail),
         websiteUrl: norm(websiteUrl),
       }),
-    [orgName, contactEmail, websiteUrl, hasLocalLogo, logoVersion],
+    [orgName, contactEmail, websiteUrl, hasLocalLogo, logoVersion, t, format],
   );
 
   return (
     <>
       <PageHeader
-        title="Paramétrage e-mail"
-        breadcrumb={[{ label: 'Administration' }, { label: 'Paramétrage e-mail' }]}
+        title={t('Paramétrage e-mail')}
+        breadcrumb={[{ label: t('Administration') }, { label: t('Paramétrage e-mail') }]}
         actions={
           <Space size={8}>
             {/* Marque d'état sans fond plein : la mention se voit depuis les champs, à l'autre
                 bout de l'écran, sans étiquette blanche sur ambre. */}
-            {dirty && <StateMark tone="warning">Modifications non enregistrées</StateMark>}
+            {dirty && <StateMark tone="warning">{t('Modifications non enregistrées')}</StateMark>}
             {/* Absent après un échec de lecture : rien à enregistrer tant que les valeurs
                 du serveur ne sont pas lues. */}
             {state !== 'failed' && (
@@ -235,7 +239,7 @@ export default function ParametrageEmailPage() {
                 disabled={state !== 'ready'}
                 onClick={() => void form.submit()}
               >
-                Enregistrer
+                {t('Enregistrer')}
               </Button>
             )}
           </Space>
@@ -243,7 +247,7 @@ export default function ParametrageEmailPage() {
       />
 
       {state === 'loading' && <CardsSkeleton count={2} />}
-      {state === 'failed' && <LoadFailure title="Le chargement du paramétrage a échoué" onRetry={load} />}
+      {state === 'failed' && <LoadFailure title={t('Le chargement du paramétrage a échoué')} onRetry={load} />}
 
       <Form<FormValues>
         form={form}
@@ -257,19 +261,19 @@ export default function ParametrageEmailPage() {
       >
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={14}>
-            <Card title="Identité" style={{ marginBottom: 16 }}>
-              <Form.Item name="orgName" label="Nom de l’organisation">
-                <Input placeholder="Ex. Direction générale" maxLength={200} />
+            <Card title={t('Identité')} style={{ marginBottom: 16 }}>
+              <Form.Item name="orgName" label={t('Nom de l’organisation')}>
+                <Input placeholder={t('Ex. Direction générale')} maxLength={200} />
               </Form.Item>
             </Card>
 
-            <Card title="Coordonnées">
+            <Card title={t('Coordonnées')}>
               <Row gutter={16}>
                 <Col xs={24} md={12}>
                   <Form.Item
                     name="contactEmail"
-                    label="E-mail de contact"
-                    rules={[{ type: 'email', message: 'Adresse e-mail invalide' }]}
+                    label={t('E-mail de contact')}
+                    rules={[{ type: 'email', message: t('Adresse e-mail invalide') }]}
                   >
                     <Input placeholder="contact@exemple.ci" maxLength={200} />
                   </Form.Item>
@@ -277,8 +281,8 @@ export default function ParametrageEmailPage() {
                 <Col xs={24} md={12}>
                   <Form.Item
                     name="websiteUrl"
-                    label="Site web"
-                    rules={[{ type: 'url', message: 'URL absolue attendue (https://…)' }]}
+                    label={t('Site web')}
+                    rules={[{ type: 'url', message: t('URL absolue attendue (https://…)') }]}
                   >
                     <Input placeholder="https://exemple.ci" maxLength={300} />
                   </Form.Item>
@@ -288,7 +292,7 @@ export default function ParametrageEmailPage() {
           </Col>
 
           <Col xs={24} lg={10}>
-            <Card title="Logo">
+            <Card title={t('Logo')}>
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
                 <div
                   style={{
@@ -309,21 +313,21 @@ export default function ParametrageEmailPage() {
                     // couche de cache entre le dépôt et l'aperçu — l'inverse du but recherché.
                     <img
                       src={emailLogoPreviewUrl(logoVersion)}
-                      alt="Logo des e-mails"
+                      alt={t('Logo des e-mails')}
                       style={{ maxHeight: 72, maxWidth: '100%' }}
                     />
                   ) : (
-                    <Typography.Text type="secondary">Aucun logo déposé</Typography.Text>
+                    <Typography.Text type="secondary">{t('Aucun logo déposé')}</Typography.Text>
                   )}
                 </div>
 
                 <Space wrap>
                   <Upload {...uploadProps}>
-                    <Button>{hasLocalLogo ? 'Remplacer' : 'Déposer un logo'}</Button>
+                    <Button>{hasLocalLogo ? t('Remplacer') : t('Déposer un logo')}</Button>
                   </Upload>
                   {hasLocalLogo && (
                     <Button danger onClick={removeLogo}>
-                      Retirer
+                      {t('Retirer')}
                     </Button>
                   )}
                 </Space>
@@ -334,25 +338,25 @@ export default function ParametrageEmailPage() {
       </Form>
 
       <Card
-        title="Aperçu de l’e-mail"
+        title={t('Aperçu de l’e-mail')}
         style={{ marginTop: 16, ...(state === 'ready' ? {} : { display: 'none' }) }}
         extra={
           <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-            Notification d’exemple — rendu réel du gabarit
+            {t('Notification d’exemple — rendu réel du gabarit')}
           </Typography.Text>
         }
       >
         <Typography.Paragraph type="secondary">
-          Les valeurs saisies ci-dessus apparaissent immédiatement. Le rendu final dépend du client
-          de messagerie du destinataire (Outlook, Gmail…), qui applique ses propres règles
-          d’affichage.
+          {t(
+            'Les valeurs saisies ci-dessus apparaissent immédiatement. Le rendu final dépend du client de messagerie du destinataire (Outlook, Gmail…), qui applique ses propres règles d’affichage.',
+          )}
         </Typography.Paragraph>
         {/* iframe et non `dangerouslySetInnerHTML` : le gabarit porte ses propres styles,
             calibrés pour les clients mail. Injecté dans la page, il en hériterait la
             typographie et contaminerait l'application avec ses règles — l'aperçu ne
             montrerait plus ce qui part réellement. */}
         <iframe
-          title="Aperçu de l’e-mail de notification"
+          title={t('Aperçu de l’e-mail de notification')}
           srcDoc={previewHtml}
           sandbox=""
           style={{

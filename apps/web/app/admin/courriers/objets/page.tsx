@@ -11,6 +11,7 @@ import { icons } from '../../../theme/icons';
 import { colors, radii } from '../../../theme/tokens';
 import { mailObjetsApi, type MailObjetRow } from '../../../lib/courriers';
 import { ApiError } from '../../../lib/api';
+import { useT } from '../../../i18n/LocaleProvider';
 
 /**
  * Cellule de durée (jours) : enregistre au blur si la valeur a changé.
@@ -75,6 +76,7 @@ function DurationCell({
 
 export default function MailObjetsPage() {
   const notify = useNotify();
+  const { t, tn } = useT();
   const [rows, setRows] = useState<MailObjetRow[]>([]);
   const [label, setLabel] = useState('');
   const [ext, setExt] = useState<number>(0);
@@ -122,10 +124,10 @@ export default function MailObjetsPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      notify.success('Objet créé');
+      notify.success(t('Objet créé'));
       close();
     } catch (e) {
-      notify.error(e, 'Création impossible.');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -135,10 +137,10 @@ export default function MailObjetsPage() {
     try {
       await mailObjetsApi.update(id, body);
       await load();
-      notify.success('Modifié');
+      notify.success(t('Modifié'));
       return true;
     } catch (e) {
-      notify.error(e, 'Modification impossible.');
+      notify.error(e, t('Modification impossible.'));
       await load();
       return false;
     }
@@ -148,15 +150,15 @@ export default function MailObjetsPage() {
     try {
       await mailObjetsApi.remove(id);
       await load();
-      notify.success('Objet désactivé');
+      notify.success(t('Objet désactivé'));
     } catch (e) {
-      notify.error(e, 'Désactivation impossible.');
+      notify.error(e, t('Désactivation impossible.'));
     }
   };
 
   const columns: TableColumnsType<MailObjetRow> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -170,27 +172,27 @@ export default function MailObjetsPage() {
       ),
     },
     {
-      title: 'Suivi externe (j)',
+      title: t('Suivi externe (j)'),
       dataIndex: 'dureeSuiviExterne',
       key: 'dureeSuiviExterne',
       width: 150,
       render: (_, r) => (
         <DurationCell
           value={r.dureeSuiviExterne}
-          label={`Durée de suivi externe en jours pour « ${r.label} »`}
+          label={t('Durée de suivi externe en jours pour « {label} »', { label: r.label })}
           onSave={(v) => patch(r.mailObjetId, { dureeSuiviExterne: v })}
         />
       ),
     },
     {
-      title: 'Suivi interne (j)',
+      title: t('Suivi interne (j)'),
       dataIndex: 'dureeSuiviInterne',
       key: 'dureeSuiviInterne',
       width: 150,
       render: (_, r) => (
         <DurationCell
           value={r.dureeSuiviInterne}
-          label={`Durée de suivi interne en jours pour « ${r.label} »`}
+          label={t('Durée de suivi interne en jours pour « {label} »', { label: r.label })}
           onSave={(v) => patch(r.mailObjetId, { dureeSuiviInterne: v })}
         />
       ),
@@ -205,10 +207,12 @@ export default function MailObjetsPage() {
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) => (
         <Popconfirm
-          title="Désactiver cet objet ?"
-          description="Il ne sera plus proposé à l'enregistrement ; les courriers existants le conservent, avec leur date de suivi déjà calculée."
-          okText="Désactiver"
-          cancelText="Annuler"
+          title={t('Désactiver cet objet ?')}
+          description={t(
+            "Il ne sera plus proposé à l'enregistrement ; les courriers existants le conservent, avec leur date de suivi déjà calculée.",
+          )}
+          okText={t('Désactiver')}
+          cancelText={t('Annuler')}
           okButtonProps={{ danger: true }}
           onConfirm={() => void remove(r.mailObjetId)}
         >
@@ -216,7 +220,7 @@ export default function MailObjetsPage() {
             type="text"
             danger
             size="small"
-            aria-label={`Désactiver l'objet ${r.label}`}
+            aria-label={t("Désactiver l'objet {label}", { label: r.label })}
             style={{ height: 40, minWidth: 40 }}
             icon={<icons.delete size={16} />}
           />
@@ -231,11 +235,11 @@ export default function MailObjetsPage() {
       accessDenied={forbidden}
       onRetry={load}
       loading={loading && rows.length === 0}
-      breadcrumb={[{ label: 'Paramétrage Courrier' }, { label: 'Objets de courrier' }]}
+      breadcrumb={[{ label: t('Paramétrage Courrier') }, { label: t('Objets de courrier') }]}
       icon="document"
-      title="Objets de courrier"
-      tableTitle="Objets de courrier"
-      formTitle="Nouvel objet"
+      title={t('Objets de courrier')}
+      tableTitle={t('Objets de courrier')}
+      formTitle={t('Nouvel objet')}
       table={
         // Liste vide, premier chargement et échec : états de RefLayout.
         <>
@@ -253,22 +257,22 @@ export default function MailObjetsPage() {
             pagination={{
               pageSize: 20,
               showSizeChanger: true,
-              showTotal: (t) => `${t} ${t > 1 ? 'éléments' : 'élément'}`,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
             }}
           />
         </>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label="Libellé" required>
+          <NewItemField label={t('Libellé')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
-              placeholder="Ex. Demande de subvention"
+              placeholder={t('Ex. Demande de subvention')}
             />
           </NewItemField>
-          <NewItemField label="Durée de suivi externe (jours)">
+          <NewItemField label={t('Durée de suivi externe (jours)')}>
             <InputNumber
               min={0}
               value={ext}
@@ -276,7 +280,7 @@ export default function MailObjetsPage() {
               style={{ width: '100%' }}
             />
           </NewItemField>
-          <NewItemField label="Durée de suivi interne (jours)">
+          <NewItemField label={t('Durée de suivi interne (jours)')}>
             <InputNumber
               min={0}
               value={int}
@@ -291,7 +295,7 @@ export default function MailObjetsPage() {
             disabled={!label.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

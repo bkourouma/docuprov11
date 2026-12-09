@@ -22,9 +22,7 @@ import {
   type MetaDataRow,
 } from '../../../lib/archives';
 import { isForbidden } from '../../../components/archives/forbidden';
-
-const typeLabel = (dataType: number) =>
-  METADATA_TYPE_LABELS[dataType as MetaDataType] ?? METADATA_TYPE_LABELS[MetaDataType.Aucun];
+import { useT } from '../../../i18n/LocaleProvider';
 
 /**
  * Conséquence énoncée dans les confirmations (« verbe + objet + conséquence ») : délier ne touche
@@ -45,6 +43,10 @@ const EFFET_DELIAISON =
  */
 export default function MetaDataDocumentTypesPage() {
   const notify = useNotify();
+  const { t, tn, locale } = useT();
+  /** Libellés du type de saisie (clés françaises du paquet partagé), traduits à l'affichage. */
+  const typeLabel = (dataType: number) =>
+    t(METADATA_TYPE_LABELS[dataType as MetaDataType] ?? METADATA_TYPE_LABELS[MetaDataType.Aucun]);
   const [links, setLinks] = useState<MetaDataDocumentTypeRow[]>([]);
   const [documentTypes, setDocumentTypes] = useState<DocumentTypeOption[]>([]);
   const [metaDatas, setMetaDatas] = useState<MetaDataRow[]>([]);
@@ -89,16 +91,16 @@ export default function MetaDataDocumentTypesPage() {
   }, [load]);
 
   const typeOptions = useMemo(
-    () => documentTypes.map((t) => ({ value: t.documentTypeId, label: t.label })),
+    () => documentTypes.map((dt) => ({ value: dt.documentTypeId, label: dt.label })),
     [documentTypes],
   );
   const metaOptions = useMemo(
     () =>
       metaDatas.map((m) => ({
         value: m.metaDataId,
-        label: `${m.label} — ${typeLabel(m.dataType)}`,
+        label: `${m.label} — ${t(METADATA_TYPE_LABELS[m.dataType as MetaDataType] ?? METADATA_TYPE_LABELS[MetaDataType.Aucun])}`,
       })),
-    [metaDatas],
+    [metaDatas, t],
   );
 
   /**
@@ -124,11 +126,11 @@ export default function MetaDataDocumentTypesPage() {
     }
     const groupes = [...parType.values()];
     groupes.forEach((g) =>
-      g.items.sort((a, b) => a.metaData.label.localeCompare(b.metaData.label, 'fr')),
+      g.items.sort((a, b) => a.metaData.label.localeCompare(b.metaData.label, locale)),
     );
-    groupes.sort((a, b) => a.documentTypeLabel.localeCompare(b.documentTypeLabel, 'fr'));
+    groupes.sort((a, b) => a.documentTypeLabel.localeCompare(b.documentTypeLabel, locale));
     return groupes;
-  }, [links]);
+  }, [links, locale]);
 
   /**
    * Nombre de liaisons que « Enregistrer la liste » RETIRERAIT en l'état : c'est le chiffre que la
@@ -160,14 +162,16 @@ export default function MetaDataDocumentTypesPage() {
     try {
       const r = await metaDataDocumentTypesApi.link(linkTypeIds, linkMetaIds);
       await load();
-      const created = `${r.created} association${r.created > 1 ? 's' : ''} créée${r.created > 1 ? 's' : ''}`;
+      const created = tn(r.created, '{count} association créée', '{count} associations créées');
       notify.success(
-        r.alreadyLinked > 0 ? `${created} — ${r.alreadyLinked} déjà en place` : created,
+        r.alreadyLinked > 0
+          ? t('{created} — {count} déjà en place', { created, count: r.alreadyLinked })
+          : created,
       );
       setLinkTypeIds([]);
       setLinkMetaIds([]);
     } catch (e) {
-      notify.error(e, 'Association impossible.');
+      notify.error(e, t('Association impossible.'));
     } finally {
       setBusy(false);
     }
@@ -179,14 +183,14 @@ export default function MetaDataDocumentTypesPage() {
     try {
       await metaDataDocumentTypesApi.setForType(editTypeId, editMetaIds);
       await load();
-      const typeLabelText = documentTypes.find((t) => t.documentTypeId === editTypeId)?.label;
+      const typeLabelText = documentTypes.find((dt) => dt.documentTypeId === editTypeId)?.label;
       notify.success(
         typeLabelText
-          ? `Liste des métadonnées mise à jour pour « ${typeLabelText} »`
-          : 'Liste des métadonnées mise à jour',
+          ? t('Liste des métadonnées mise à jour pour « {type} »', { type: typeLabelText })
+          : t('Liste des métadonnées mise à jour'),
       );
     } catch (e) {
-      notify.error(e, 'Mise à jour impossible.');
+      notify.error(e, t('Mise à jour impossible.'));
     } finally {
       setBusy(false);
     }
@@ -196,11 +200,9 @@ export default function MetaDataDocumentTypesPage() {
     try {
       await metaDataDocumentTypesApi.unlink(ids);
       await load();
-      notify.success(
-        ids.length > 1 ? `${ids.length} associations supprimées` : 'Association supprimée',
-      );
+      notify.success(tn(ids.length, 'Association supprimée', '{count} associations supprimées'));
     } catch (e) {
-      notify.error(e, 'Suppression impossible.');
+      notify.error(e, t('Suppression impossible.'));
     }
   };
 
@@ -214,12 +216,12 @@ export default function MetaDataDocumentTypesPage() {
   /** Ligne d'en-tête (accordéon) : le type et le nombre de métadonnées qui lui sont associées. */
   const outerColumns: TableColumnsType<TypeGroup> = [
     {
-      title: 'Type de document',
+      title: t('Type de document'),
       key: 'documentType',
       render: (_, g) => (
         <Space>
           <Typography.Text strong>{g.documentTypeLabel}</Typography.Text>
-          <CountBadge value={g.items.length} label={`métadonnée${g.items.length > 1 ? 's' : ''}`} />
+          <CountBadge value={g.items.length} label={tn(g.items.length, 'métadonnée', 'métadonnées')} />
         </Space>
       ),
     },
@@ -227,27 +229,29 @@ export default function MetaDataDocumentTypesPage() {
       title: '',
       key: 'actions',
       width: 180,
-      align: 'right',
+      // Alignement logique (fin de ligne) : `align: 'right'` d'AntD resterait physique en RTL.
       render: (_, g) => (
-        <Popconfirm
-          title={`Retirer les ${g.items.length} métadonnées de ce type ?`}
-          description={EFFET_DELIAISON}
-          okText="Tout retirer"
-          okButtonProps={{ danger: true }}
-          cancelText="Annuler"
-          onConfirm={() => void unlink(g.items.map((i) => i.metaDataDocumentTypeId))}
-        >
-          <RestDangerButton icon={<icons.delete size={14} />}>Tout retirer</RestDangerButton>
-        </Popconfirm>
+        <div style={{ textAlign: 'end' }}>
+          <Popconfirm
+            title={t('Retirer les {count} métadonnées de ce type ?', { count: g.items.length })}
+            description={t(EFFET_DELIAISON)}
+            okText={t('Tout retirer')}
+            okButtonProps={{ danger: true }}
+            cancelText={t('Annuler')}
+            onConfirm={() => void unlink(g.items.map((i) => i.metaDataDocumentTypeId))}
+          >
+            <RestDangerButton icon={<icons.delete size={14} />}>{t('Tout retirer')}</RestDangerButton>
+          </Popconfirm>
+        </div>
       ),
     },
   ];
 
   /** Contenu déplié : le détail des métadonnées de ce type, retrait individuel possible. */
   const innerColumns: TableColumnsType<MetaDataDocumentTypeRow> = [
-    { title: 'Métadonnée', key: 'metaData', render: (_, r) => r.metaData.label },
+    { title: t('Métadonnée'), key: 'metaData', render: (_, r) => r.metaData.label },
     {
-      title: 'Type de saisie',
+      title: t('Type de saisie'),
       key: 'dataType',
       width: 160,
       render: (_, r) => typeLabel(r.metaData.dataType),
@@ -259,15 +263,15 @@ export default function MetaDataDocumentTypesPage() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Retirer cette métadonnée de ce type ?"
-          description={EFFET_DELIAISON}
-          okText="Retirer"
+          title={t('Retirer cette métadonnée de ce type ?')}
+          description={t(EFFET_DELIAISON)}
+          okText={t('Retirer')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void unlink([r.metaDataDocumentTypeId])}
         >
           <RestDangerButton
-            aria-label="Retirer cette métadonnée de ce type"
+            aria-label={t('Retirer cette métadonnée de ce type')}
             icon={<icons.delete size={16} />}
           />
         </Popconfirm>
@@ -277,11 +281,11 @@ export default function MetaDataDocumentTypesPage() {
 
   return (
     <div>
-      <PageHeader title="Métadonnées par type de document" />
+      <PageHeader title={t('Métadonnées par type de document')} />
 
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={15}>
-          <Card title="Associations" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+          <Card title={t('Associations')} className="da-flush-card" styles={{ body: { padding: 0 } }}>
             <ListBody
               loading={loading}
               loaded={loaded}
@@ -289,7 +293,7 @@ export default function MetaDataDocumentTypesPage() {
               accessDenied={denied}
               onRetry={load}
               columns={2}
-              failureTitle="Les associations n’ont pas pu être chargées"
+              failureTitle={t('Les associations n’ont pas pu être chargées')}
             >
             {/* Un type = une ligne d'en-tête repliée par défaut ; on déplie ceux qu'on veut
                 inspecter, plutôt que d'imposer les 87 associations d'un coup. */}
@@ -300,7 +304,7 @@ export default function MetaDataDocumentTypesPage() {
               size="middle"
               scroll={{ x: 'max-content' }}
               pagination={false}
-              locale={{ emptyText: 'Aucune association pour le moment' }}
+              locale={{ emptyText: t('Aucune association pour le moment') }}
               // Ligne de GROUPE posée sur le fond de layout : sans elle, l'en-tête d'accordéon et
               // son contenu déplié formaient une nappe uniforme où le regroupement se devinait.
               onRow={() => ({ style: { background: 'var(--ant-color-bg-layout)' } })}
@@ -322,9 +326,9 @@ export default function MetaDataDocumentTypesPage() {
         </Col>
 
         <Col xs={24} lg={9}>
-          <Card title="Associer">
+          <Card title={t('Associer')}>
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-              <NewItemField label="Types de documents" required>
+              <NewItemField label={t('Types de documents')} required>
                 <Select
                   mode="multiple"
                   style={{ width: '100%' }}
@@ -333,10 +337,10 @@ export default function MetaDataDocumentTypesPage() {
                   options={typeOptions}
                   showSearch
                   optionFilterProp="label"
-                  placeholder="Un ou plusieurs types"
+                  placeholder={t('Un ou plusieurs types')}
                 />
               </NewItemField>
-              <NewItemField label="Métadonnées" required>
+              <NewItemField label={t('Métadonnées')} required>
                 <Select
                   mode="multiple"
                   style={{ width: '100%' }}
@@ -345,12 +349,13 @@ export default function MetaDataDocumentTypesPage() {
                   options={metaOptions}
                   showSearch
                   optionFilterProp="label"
-                  placeholder="Une ou plusieurs métadonnées"
+                  placeholder={t('Une ou plusieurs métadonnées')}
                 />
               </NewItemField>
               <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Chaque type sélectionné reçoit chaque métadonnée sélectionnée. Cela s’ajoute aux
-                champs déjà associés : rien n’est retiré.
+                {t(
+                  'Chaque type sélectionné reçoit chaque métadonnée sélectionnée. Cela s’ajoute aux champs déjà associés : rien n’est retiré.',
+                )}
               </Typography.Text>
               <Button
                 type="primary"
@@ -359,14 +364,14 @@ export default function MetaDataDocumentTypesPage() {
                 disabled={!linkTypeIds.length || !linkMetaIds.length}
                 onClick={() => void associate()}
               >
-                Associer
+                {t('Associer')}
               </Button>
             </Space>
           </Card>
 
-          <Card title="Remplacer la liste d’un type" style={{ marginTop: 16 }}>
+          <Card title={t('Remplacer la liste d’un type')} style={{ marginTop: 16 }}>
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-              <NewItemField label="Type de document" required>
+              <NewItemField label={t('Type de document')} required>
                 <Select
                   style={{ width: '100%' }}
                   value={editTypeId ?? undefined}
@@ -374,10 +379,10 @@ export default function MetaDataDocumentTypesPage() {
                   options={typeOptions}
                   showSearch
                   optionFilterProp="label"
-                  placeholder="Sélectionner un type"
+                  placeholder={t('Sélectionner un type')}
                 />
               </NewItemField>
-              <NewItemField label="Métadonnées de ce type">
+              <NewItemField label={t('Métadonnées de ce type')}>
                 <Select
                   mode="multiple"
                   style={{ width: '100%' }}
@@ -386,14 +391,14 @@ export default function MetaDataDocumentTypesPage() {
                   options={metaOptions}
                   showSearch
                   optionFilterProp="label"
-                  placeholder="Aucune"
+                  placeholder={t('Aucune')}
                   disabled={editTypeId == null}
                 />
               </NewItemField>
               {/* `type="warning"` retombe sur `colorWarning`, le dérivé fort qui passe le
                     contraste AA : le warning vif ne porte jamais de texte (règle d'or §4.1). */}
               <Typography.Text type="warning" style={{ fontSize: fontSize.xs }}>
-                Les métadonnées retirées de cette liste seront déliées de ce type.
+                {t('Les métadonnées retirées de cette liste seront déliées de ce type.')}
               </Typography.Text>
               {/* Geste de REMPLACEMENT : il délie tout ce qui n'est plus coché. Il porte donc le
                     poids visuel d'une action primaire, vire au danger dès qu'il retire quelque
@@ -403,17 +408,21 @@ export default function MetaDataDocumentTypesPage() {
               <Popconfirm
                 title={
                   deliaisons > 0
-                    ? `Retirer ${deliaisons} métadonnée${deliaisons > 1 ? 's' : ''} de ce type ?`
-                    : 'Enregistrer la liste de ce type ?'
+                    ? tn(
+                        deliaisons,
+                        'Retirer {count} métadonnée de ce type ?',
+                        'Retirer {count} métadonnées de ce type ?',
+                      )
+                    : t('Enregistrer la liste de ce type ?')
                 }
                 description={
                   deliaisons > 0
-                    ? EFFET_DELIAISON
-                    : 'Les métadonnées cochées composeront le formulaire d’indexation de ce type.'
+                    ? t(EFFET_DELIAISON)
+                    : t('Les métadonnées cochées composeront le formulaire d’indexation de ce type.')
                 }
-                okText="Enregistrer"
+                okText={t('Enregistrer')}
                 okButtonProps={{ danger: deliaisons > 0 }}
-                cancelText="Annuler"
+                cancelText={t('Annuler')}
                 onConfirm={() => void replace()}
               >
                 <Button
@@ -423,7 +432,7 @@ export default function MetaDataDocumentTypesPage() {
                   loading={busy}
                   disabled={editTypeId == null}
                 >
-                  Enregistrer la liste
+                  {t('Enregistrer la liste')}
                 </Button>
               </Popconfirm>
             </Space>
