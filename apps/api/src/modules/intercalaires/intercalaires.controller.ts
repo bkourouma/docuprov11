@@ -1,4 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post, Query, StreamableFile } from '@nestjs/common';
+import { contentDisposition } from '@archivage/exports';
+import { t } from '../../i18n';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { IntercalairesService } from './intercalaires.service';
 import { generateIntercalairesSchema, type GenerateIntercalairesDto } from './intercalaires.dto';
@@ -25,7 +27,7 @@ export class IntercalairesController {
     const pdf = await this.service.generate(body.category, body.itemIds);
     return new StreamableFile(Buffer.from(pdf), {
       type: 'application/pdf',
-      disposition: 'inline; filename="intercalaires.pdf"',
+      disposition: contentDisposition('inline', `${t('intercalaires')}.pdf`),
     });
   }
 }

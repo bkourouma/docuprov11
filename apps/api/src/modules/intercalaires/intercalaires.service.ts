@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { formatPayload, generateQrPng, type IntercalaireCategoryCode } from '@archivage/qr';
 import { composeIntercalairesPdf, type IntercalaireSheet } from '@archivage/pdf';
+import { composeIntercalairesPdfUnicode, hasRtlChars, needsUnicodeFont } from '@archivage/exports';
+import { currentLocale, t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface SelectableItem {
@@ -111,11 +113,13 @@ export class IntercalairesService {
     if (!cat) throw new BadRequestException('Catégorie inconnue');
 
     const sheets: IntercalaireSheet[] = [];
+    // Libellé de catégorie : traduit s'il est connu du dictionnaire (catégories système), sinon intact.
+    const categoryLabel = t(cat.label);
 
     if (cat.isBlank) {
       sheets.push({
-        categoryLabel: cat.label,
-        itemLabel: '(séparateur vierge)',
+        categoryLabel,
+        itemLabel: t('(séparateur vierge)'),
         qrPng: await generateQrPng(formatPayload('BLANK', 0)),
       });
     } else {
@@ -127,7 +131,7 @@ export class IntercalairesService {
         const label = labels.get(id);
         if (label == null) continue;
         sheets.push({
-          categoryLabel: cat.label,
+          categoryLabel,
           itemLabel: label,
           qrPng: await generateQrPng(formatPayload(category as IntercalaireCategoryCode, id)),
         });
@@ -137,7 +141,11 @@ export class IntercalairesService {
       }
     }
 
-    return composeIntercalairesPdf(sheets);
+    // Helvetica (pdf-lib) n'encode que le Latin-1 : arabe ou autre caractère hors Latin-1 => DejaVu.
+    const rtl =
+      currentLocale() === 'ar' || sheets.some((s) => hasRtlChars(s.categoryLabel) || hasRtlChars(s.itemLabel));
+    const unicode = rtl || sheets.some((s) => needsUnicodeFont(s.categoryLabel) || needsUnicodeFont(s.itemLabel));
+    return unicode ? composeIntercalairesPdfUnicode(sheets, { rtl }) : composeIntercalairesPdf(sheets);
   }
 
   private async resolveLabels(category: string, ids: number[]): Promise<Map<number, string>> {

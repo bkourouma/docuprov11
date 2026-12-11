@@ -2,6 +2,7 @@
 // dans oauth.ts (fonctions pures), oauth-http.ts (client HTTP gardé) et oauth-session.ts (jeton d'accès
 // + appels d'API). Les connecteurs google_drive / microsoft_* et le module API oauth codent contre ces
 // types ; toute évolution se discute avec le chef de lot.
+import { fillTemplate, type MessageVars } from './message-template';
 import type { ConnectorCredentials } from './types';
 
 export type OAuthProviderId = 'google' | 'microsoft';
@@ -65,8 +66,12 @@ export class OAuthHostError extends Error {
 
 /** Fournisseur non configuré (variables d'environnement absentes) : message = NOMS des variables. */
 export class OAuthConfigError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(
+    /** Modèle français avec variables {nom} (clé de traduction côté API). */
+    readonly template: string,
+    readonly vars?: MessageVars,
+  ) {
+    super(fillTemplate(template, vars));
     this.name = 'OAuthConfigError';
   }
 }
@@ -74,7 +79,8 @@ export class OAuthConfigError extends Error {
 /** Échec d'un protocole OAuth (state invalide, échange de code refusé…). Message sûr (sans secret). */
 export class OAuthFlowError extends Error {
   constructor(
-    message: string,
+    /** Modèle français avec variables {nom} (clé de traduction côté API). */
+    readonly template: string,
     readonly code:
       | 'state_invalid'
       | 'state_expired'
@@ -83,8 +89,9 @@ export class OAuthFlowError extends Error {
       | 'redirect_not_allowed'
       | 'exchange_failed'
       | 'no_refresh_token',
+    readonly vars?: MessageVars,
   ) {
-    super(message);
+    super(fillTemplate(template, vars));
     this.name = 'OAuthFlowError';
   }
 }
