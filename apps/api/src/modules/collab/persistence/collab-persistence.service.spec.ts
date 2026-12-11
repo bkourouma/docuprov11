@@ -19,7 +19,7 @@ import type { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../auth/auth.types';
 import { computeVersionHash, sha256Hex } from '../../doc-versions/domain/version-hash';
 import type { DocumentsService } from '../../documents/documents.service';
-import type { NotificationsService } from '../../notifications/notifications.service';
+import { resolveNotifyText, type NotificationsService, type NotifyText } from '../../notifications/notifications.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { MAX_REGISTRY_IDS, MentionRegistryStore } from './collab-mentions-registry';
 import { WorkingStateStore } from './collab-working-state';
@@ -872,9 +872,24 @@ describe('CollabPersistenceService.notifyMentions', () => {
     expect(notifications.createMany).toHaveBeenCalledTimes(1);
     expect(notifications.createMany).toHaveBeenCalledWith(
       [20],
-      'Agent Test vous a mentionné dans le document « Contrat »',
+      {
+        key: '{actor} vous a mentionné dans le document « {document} »',
+        vars: { actor: 'Agent Test', document: 'Contrat' },
+      },
       { type: 'document', id: 1 },
     );
+    // Rendu dans la langue de chaque destinataire ; le français reste identique à l'ancien texte.
+    const message = (notifications.createMany.mock.calls as unknown as [unknown, NotifyText][])[0][1];
+    expect(resolveNotifyText('fr', message)).toBe(
+      'Agent Test vous a mentionné dans le document « Contrat »',
+    );
+    expect(resolveNotifyText('en', message)).toBe(
+      'Agent Test mentioned you in the document “Contrat”',
+    );
+    expect(resolveNotifyText('es', message)).toBe(
+      'Agent Test le ha mencionado en el documento «Contrat»',
+    );
+    expect(resolveNotifyText('ar', message)).toBe('ذكرك Agent Test في الوثيقة «Contrat»');
     // 30 (sans accès) n'est pas marqué : il pourra être notifié s'il obtient l'accès plus tard.
     expect(await notifiedIds()).toEqual([11, 20]);
   });

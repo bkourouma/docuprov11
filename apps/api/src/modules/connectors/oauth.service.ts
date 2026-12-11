@@ -37,6 +37,7 @@ import {
   type GedOAuthStartResponse,
 } from '@archivage/types';
 import { t } from '../../i18n';
+import { connectorErrorText } from './connector-error-text';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -101,7 +102,7 @@ export class OAuthService {
       getProviderConfig(oauth.provider, this.env);
     } catch (e) {
       // Le message d'`OAuthConfigError` ne contient que des NOMS de variables.
-      if (e instanceof OAuthConfigError) throw new ConflictException(e.message);
+      if (e instanceof OAuthConfigError) throw new ConflictException(connectorErrorText(e));
       throw e;
     }
 
@@ -110,7 +111,7 @@ export class OAuthService {
     try {
       assertRedirectUriAllowed(dto.redirectUri, allowList);
     } catch (e) {
-      if (e instanceof OAuthFlowError) throw new BadRequestException(e.message);
+      if (e instanceof OAuthFlowError) throw new BadRequestException(connectorErrorText(e));
       throw e;
     }
 
@@ -148,8 +149,8 @@ export class OAuthService {
     } catch (e) {
       // Rien n'a été présenté à l'utilisateur : l'enregistrement est retiré.
       await this.store.take(nonce);
-      if (e instanceof OAuthFlowError) throw new BadRequestException(e.message);
-      if (e instanceof OAuthConfigError) throw new ConflictException(e.message);
+      if (e instanceof OAuthFlowError) throw new BadRequestException(connectorErrorText(e));
+      if (e instanceof OAuthConfigError) throw new ConflictException(connectorErrorText(e));
       throw e;
     }
 
@@ -210,7 +211,7 @@ export class OAuthService {
         now: this.now,
       });
     } catch (e) {
-      if (e instanceof OAuthConfigError) throw new ConflictException(e.message);
+      if (e instanceof OAuthConfigError) throw new ConflictException(connectorErrorText(e));
       // Ni message ni détail fournisseur : seulement le code d'erreur interne.
       this.logger.warn(
         `Échange OAuth refusé (connecteur ${payload.cid}) : ${
@@ -282,7 +283,7 @@ export class OAuthService {
     try {
       return loadKeyRing(this.env);
     } catch (e) {
-      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(t(e.message));
+      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(connectorErrorText(e));
       throw e;
     }
   }
