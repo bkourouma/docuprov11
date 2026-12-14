@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GED_CONNECTOR_TYPE_REGEX, type GedSourceMode } from '@archivage/types';
+import { fillTemplate, type MessageVars } from './message-template';
 import { resolveLimits } from './limits';
 import { rightsConfigSchema, type RightsConfig } from './rights-config';
 import type {
@@ -16,10 +17,11 @@ export const CONNECTOR_TYPE_MAX_LENGTH = 40;
 /** Configuration refusée : message lisible (FR) et liste des problèmes, sans valeur secrète. */
 export class ConnectorConfigError extends Error {
   constructor(
-    message: string,
+    readonly template: string,
     readonly problems: string[] = [],
+    readonly vars?: MessageVars,
   ) {
-    super(message);
+    super(fillTemplate(template, vars));
     this.name = 'ConnectorConfigError';
   }
 }
@@ -40,12 +42,14 @@ export class ConnectorRegistry {
       !GED_CONNECTOR_TYPE_REGEX.test(type)
     ) {
       throw new Error(
-        `Type de connecteur invalide : « ${String(type).slice(0, 60)} » (minuscules, chiffres et _ ` +
-          `uniquement, ${CONNECTOR_TYPE_MAX_LENGTH} caractères au plus).`,
+        fillTemplate(
+          'Type de connecteur invalide : « {type} » (minuscules, chiffres et _ uniquement, {max} caractères au plus).',
+          { type: String(type).slice(0, 60), max: CONNECTOR_TYPE_MAX_LENGTH },
+        ),
       );
     }
     if (this.definitions.has(type)) {
-      throw new Error(`Le type de connecteur « ${type} » est déjà enregistré.`);
+      throw new Error(fillTemplate('Le type de connecteur « {type} » est déjà enregistré.', { type }));
     }
     this.definitions.set(type, def);
   }
@@ -128,14 +132,17 @@ export async function validateConnectorInput(
 ): Promise<ValidatedConnectorInput> {
   const def = registry.get(input.connectorType);
   if (!def) {
-    throw new ConnectorConfigError(`Type de connecteur inconnu : « ${input.connectorType} ».`, [
-      'connectorType : inconnu',
-    ]);
+    throw new ConnectorConfigError(
+      'Type de connecteur inconnu : « {type} ».',
+      ['connectorType : inconnu'],
+      { type: input.connectorType },
+    );
   }
   if (!def.supportedModes.includes(input.mode)) {
     throw new ConnectorConfigError(
-      `Le mode demandé n'est pas supporté par le connecteur « ${def.label} ».`,
+      "Le mode demandé n'est pas supporté par le connecteur « {nom} ».",
       ['mode : non supporté'],
+      { nom: def.label },
     );
   }
 
@@ -157,8 +164,9 @@ export async function validateConnectorInput(
 
   if (!settingsResult.success || !rightsResult.success || problems.length > 0) {
     throw new ConnectorConfigError(
-      `Configuration du connecteur « ${def.label} » invalide : ${problems.join(' ; ')}`,
+      'Configuration du connecteur « {nom} » invalide : {problemes}',
       problems,
+      { nom: def.label, problemes: problems.join(' ; ') },
     );
   }
 
@@ -166,7 +174,9 @@ export async function validateConnectorInput(
     await def.assertConfigSafe(settingsResult.data, deps);
   } catch (e) {
     const reason = e instanceof Error ? e.message : 'refusée';
-    throw new ConnectorConfigError(`Configuration refusée : ${reason}`, [reason]);
+    throw e instanceof Error
+      ? new ConnectorConfigError('Configuration refusée : {raison}', [reason], { raison: reason })
+      : new ConnectorConfigError('Configuration refusée : refusée', [reason]);
   }
 
   return {
@@ -197,23 +207,25 @@ export function buildConnector(
   options: BuildConnectorOptions,
 ): SourceConnector {
   const def = registry.get(type);
-  if (!def) throw new ConnectorConfigError(`Type de connecteur inconnu : « ${type} ».`, []);
+  if (!def) throw new ConnectorConfigError('Type de connecteur inconnu : « {type} ».', [], { type });
 
   const { settings } = splitStoredConfig(options.config);
   const settingsResult = def.configSchema.safeParse(settings);
   if (!settingsResult.success) {
     const problems = formatIssues('réglage', settingsResult.error);
     throw new ConnectorConfigError(
-      `Configuration du connecteur « ${def.label} » invalide : ${problems.join(' ; ')}`,
+      'Configuration du connecteur « {nom} » invalide : {problemes}',
       problems,
+      { nom: def.label, problemes: problems.join(' ; ') },
     );
   }
   const credsResult = def.credentialsSchema.safeParse(options.credentials ?? {});
   if (!credsResult.success) {
     const problems = formatCredentialIssues(credsResult.error);
     throw new ConnectorConfigError(
-      `Identifiants du connecteur « ${def.label} » invalides : ${problems.join(' ; ')}`,
+      'Identifiants du connecteur « {nom} » invalides : {problemes}',
       problems,
+      { nom: def.label, problemes: problems.join(' ; ') },
     );
   }
 

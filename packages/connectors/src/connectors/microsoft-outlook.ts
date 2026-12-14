@@ -193,11 +193,13 @@ class OutlookConnector extends GraphConnectorBase {
     if (!ref) throw new ConnectorItemRejectedError('Identifiant de pièce jointe invalide.');
     const ext = extensionOf(item.name);
     if (!this.allowed.has(ext)) {
-      throw new ConnectorItemRejectedError(`Type de fichier non autorisé (${ext || 'sans extension'}).`);
+      throw ext
+        ? new ConnectorItemRejectedError('Type de fichier non autorisé ({extension}).', { extension: ext })
+        : new ConnectorItemRejectedError('Type de fichier non autorisé (sans extension).');
     }
     const max = this.ctx.limits.maxFileBytes;
     if (typeof item.byteLength === 'number' && item.byteLength > max) {
-      throw new ConnectorItemRejectedError(`Pièce jointe trop volumineuse (limite ${max} octets).`);
+      throw new ConnectorItemRejectedError('Pièce jointe trop volumineuse (limite {max} octets).', { max });
     }
     try {
       const { bytes, contentType } = await this.oauth.getBytes(
@@ -205,7 +207,7 @@ class OutlookConnector extends GraphConnectorBase {
         { maxBytes: max },
       );
       if (bytes.length > max) {
-        throw new ConnectorItemRejectedError(`Pièce jointe trop volumineuse (limite ${max} octets).`);
+        throw new ConnectorItemRejectedError('Pièce jointe trop volumineuse (limite {max} octets).', { max });
       }
       return { bytes, name: item.name, mimeType: item.mimeType ?? contentType };
     } catch (e) {

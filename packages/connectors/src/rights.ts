@@ -16,6 +16,7 @@
 // lecture ; un droit d'écriture ou de propriété à la source ne se traduit pas en droit de
 // modification ici (il se décide dans « Sécurité Documentaire »). Et jamais le niveau 1 (`Denied`) :
 // c'est un refus opposable qui l'emporte même sur le passe-droit du créateur.
+import { fillTemplate, type MessageVars } from './message-template';
 import type { OriginAcl, OriginAclEntry } from './types';
 
 /** Niveau de permission DocuPro posé sur les documents créés : 2 = Consultation (cf. grant-permission.ts). */
@@ -203,8 +204,11 @@ export function mapOriginRights(input: RightsMappingInput): RightsMappingResult 
 
 /** Erreur levée quand un résultat de mapping ouvrirait le document plus qu'à la source. */
 export class RightsWideningError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(
+    readonly template: string,
+    readonly vars?: MessageVars,
+  ) {
+    super(fillTemplate(template, vars));
     this.name = 'RightsWideningError';
   }
 }

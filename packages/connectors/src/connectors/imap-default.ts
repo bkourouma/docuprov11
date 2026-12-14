@@ -1,4 +1,5 @@
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from 'imapflow';
+import { fillTemplate } from '../message-template';
 import { assertPublicHost } from '../ssrf';
 import {
   ConnectorItemRejectedError,
@@ -123,7 +124,7 @@ class ImapFlowSession implements ImapSession {
       total += buf.length;
       if (total > maxBytes) {
         dl.content.destroy();
-        throw new ConnectorItemRejectedError(`Pièce jointe trop volumineuse (limite ${maxBytes} octets).`);
+        throw new ConnectorItemRejectedError('Pièce jointe trop volumineuse (limite {max} octets).', { max: maxBytes });
       }
       chunks.push(buf);
     }
@@ -153,7 +154,7 @@ export function createDefaultImapClientFactory(options: DefaultImapFactoryOption
         0,
         MAX_ADDRESSES,
       );
-      if (addresses.length === 0) throw new Error(`Erreur IMAP : hôte « ${params.host} » sans adresse.`);
+      if (addresses.length === 0) throw new Error(fillTemplate('Erreur IMAP : hôte « {host} » sans adresse.', { host: params.host }));
 
       let lastError: unknown;
       for (const address of addresses) {

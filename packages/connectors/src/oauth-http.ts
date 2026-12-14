@@ -33,6 +33,7 @@ import {
   type OAuthProviderId,
 } from './oauth-contract';
 import { assertPublicHost, isBlockedAddress } from './ssrf';
+import { fillTemplate, type MessageVars } from './message-template';
 
 /** Délai global par défaut (connexion + redirections + lecture complète). */
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -66,10 +67,12 @@ const PROVIDER_LABEL: Record<OAuthProviderId, string> = { google: 'Google', micr
  */
 export class OAuthNetworkError extends Error {
   constructor(
-    message: string,
+    /** Modèle français avec variables {nom} (clé de traduction côté API). */
+    readonly template: string,
     readonly code?: string,
+    readonly vars?: MessageVars,
   ) {
-    super(message);
+    super(fillTemplate(template, vars));
     this.name = 'OAuthNetworkError';
   }
 }
@@ -100,20 +103,20 @@ function parseGuardedUrl(raw: unknown): URL {
     throw new OAuthHostError('URL d’API invalide.');
   }
   if (u.protocol !== 'https:') {
-    throw new OAuthHostError(`URL refusée pour ${hostLabel(u.hostname)} : https obligatoire.`);
+    throw new OAuthHostError('URL refusée pour {hote} : https obligatoire.', { hote: hostLabel(u.hostname) });
   }
   // `https://@hote/` donne un identifiant vide que le parseur efface : on regarde le texte brut.
   const authority = raw.slice(raw.indexOf('//') + 2).split(/[/?#]/)[0] ?? '';
   if (u.username !== '' || u.password !== '' || authority.includes('@')) {
-    throw new OAuthHostError(
-      `URL refusée pour ${hostLabel(u.hostname)} : identifiant interdit dans l’URL.`,
-    );
+    throw new OAuthHostError('URL refusée pour {hote} : identifiant interdit dans l’URL.', {
+      hote: hostLabel(u.hostname),
+    });
   }
   // Le parseur normalise `:443` en port vide pour https : tout autre port reste visible.
   if (u.port !== '') {
-    throw new OAuthHostError(
-      `URL refusée pour ${hostLabel(u.hostname)} : seul le port 443 est admis.`,
-    );
+    throw new OAuthHostError('URL refusée pour {hote} : seul le port 443 est admis.', {
+      hote: hostLabel(u.hostname),
+    });
   }
   const host = u.hostname.toLowerCase();
   const lastLabel = host.split('.').pop() ?? '';
@@ -132,9 +135,10 @@ export function assertOfficialApiUrl(url: string, provider: OAuthProviderId): UR
   }
   const u = parseGuardedUrl(url);
   if (!OAUTH_API_HOSTS[provider].includes(u.hostname.toLowerCase())) {
-    throw new OAuthHostError(
-      `Hôte non autorisé pour ${PROVIDER_LABEL[provider]} : ${hostLabel(u.hostname)}.`,
-    );
+    throw new OAuthHostError('Hôte non autorisé pour {fournisseur} : {hote}.', {
+      fournisseur: PROVIDER_LABEL[provider],
+      hote: hostLabel(u.hostname),
+    });
   }
   return u;
 }
@@ -144,7 +148,7 @@ function assertAnyOfficialApiUrl(url: string): URL {
   const u = parseGuardedUrl(url);
   const all = Object.values(OAUTH_API_HOSTS).flat();
   if (!all.includes(u.hostname.toLowerCase())) {
-    throw new OAuthHostError(`Hôte d’API non officiel refusé : ${hostLabel(u.hostname)}.`);
+    throw new OAuthHostError('Hôte d’API non officiel refusé : {hote}.', { hote: hostLabel(u.hostname) });
   }
   return u;
 }
@@ -164,7 +168,8 @@ function assertDownloadUrl(url: string): URL {
   });
   if (!ok) {
     throw new OAuthHostError(
-      `Redirection refusée vers un hôte qui n’est pas un hôte de téléchargement officiel : ${hostLabel(u.hostname)}.`,
+      'Redirection refusée vers un hôte qui n’est pas un hôte de téléchargement officiel : {hote}.',
+      { hote: hostLabel(u.hostname) },
     );
   }
   return u;
@@ -304,9 +309,10 @@ function safeCode(err: unknown): string | undefined {
 
 function tooLarge(host: string, maxBytes: number): OAuthApiError {
   return new OAuthApiError(
-    `Réponse de ${hostLabel(host)} trop volumineuse (plafond ${maxBytes} octets).`,
+    'Réponse de {hote} trop volumineuse (plafond {max} octets).',
     413,
     'response_too_large',
+    { hote: hostLabel(host), max: maxBytes },
   );
 }
 
@@ -335,14 +341,15 @@ export function createOfficialHttpClient(opts?: OfficialHttpClientOptions): OAut
       addresses = await assertPublicHost(host, { resolve: resolveOpt, allowInternal: [] });
     } catch {
       throw new OAuthHostError(
-        `Hôte ${hostLabel(host)} refusé : introuvable, ou résolu vers une adresse interne ou réservée.`,
+        'Hôte {hote} refusé : introuvable, ou résolu vers une adresse interne ou réservée.',
+        { hote: hostLabel(host) },
       );
     }
     // Ceinture et bretelles : chaque adresse est rejugée ici, sans aucune liste blanche.
     if (addresses.length === 0 || addresses.some((a) => isBlockedAddress(a))) {
-      throw new OAuthHostError(
-        `Hôte ${hostLabel(host)} refusé : résolu vers une adresse interne ou réservée.`,
-      );
+      throw new OAuthHostError('Hôte {hote} refusé : résolu vers une adresse interne ou réservée.', {
+        hote: hostLabel(host),
+      });
     }
     return addresses;
   }
@@ -422,26 +429,28 @@ export function createOfficialHttpClient(opts?: OfficialHttpClientOptions): OAut
         if (status >= 300 && status < 400) {
           res.abort();
           if (mode !== 'download') {
-            throw new OAuthHostError(
-              `Redirection refusée (réponse ${status} de ${hostLabel(url.hostname)}).`,
-            );
+            throw new OAuthHostError('Redirection refusée (réponse {statut} de {hote}).', {
+              statut: status,
+              hote: hostLabel(url.hostname),
+            });
           }
           if (hop >= OAUTH_MAX_DOWNLOAD_REDIRECTS) {
-            throw new OAuthHostError(
-              `Trop de redirections (plus de ${OAUTH_MAX_DOWNLOAD_REDIRECTS}) depuis ${hostLabel(url.hostname)}.`,
-            );
+            throw new OAuthHostError('Trop de redirections (plus de {max}) depuis {hote}.', {
+              max: OAUTH_MAX_DOWNLOAD_REDIRECTS,
+              hote: hostLabel(url.hostname),
+            });
           }
           const location = resHeaders.location;
           if (!location) {
-            throw new OAuthHostError(
-              `Redirection sans destination depuis ${hostLabel(url.hostname)}.`,
-            );
+            throw new OAuthHostError('Redirection sans destination depuis {hote}.', {
+              hote: hostLabel(url.hostname),
+            });
           }
           let next: string;
           try {
             next = new URL(location, url).href;
           } catch {
-            throw new OAuthHostError(`Redirection invalide depuis ${hostLabel(url.hostname)}.`);
+            throw new OAuthHostError('Redirection invalide depuis {hote}.', { hote: hostLabel(url.hostname) });
           }
           url = assertDownloadUrl(next);
           // Les identifiants ne suivent JAMAIS une redirection : l'URL de téléchargement est
@@ -481,10 +490,10 @@ export function createOfficialHttpClient(opts?: OfficialHttpClientOptions): OAut
       if (err instanceof OAuthHostError || err instanceof OAuthApiError) throw err;
       if (controller.signal.aborted) {
         if (timedOut) {
-          throw new OAuthNetworkError(
-            `Délai dépassé (${Math.ceil(timeoutMs / 1000)} s) pour ${hostLabel(currentHost)}.`,
-            'ETIMEDOUT',
-          );
+          throw new OAuthNetworkError('Délai dépassé ({secondes} s) pour {hote}.', 'ETIMEDOUT', {
+            secondes: Math.ceil(timeoutMs / 1000),
+            hote: hostLabel(currentHost),
+          });
         }
         throw new AbortedError();
       }
@@ -492,10 +501,14 @@ export function createOfficialHttpClient(opts?: OfficialHttpClientOptions): OAut
       // Erreur de transport : seul le code système filtré est recopié (le message natif peut citer
       // l'URL, donc un paramètre de requête).
       const code = safeCode(err);
-      throw new OAuthNetworkError(
-        `Échec de la connexion à ${hostLabel(currentHost)}${code ? ` (${code})` : ''}.`,
-        code,
-      );
+      throw code
+        ? new OAuthNetworkError('Échec de la connexion à {hote} ({code}).', code, {
+            hote: hostLabel(currentHost),
+            code,
+          })
+        : new OAuthNetworkError('Échec de la connexion à {hote}.', undefined, {
+            hote: hostLabel(currentHost),
+          });
     } finally {
       clearTimeout(timer);
       external?.removeEventListener('abort', onExternalAbort);
