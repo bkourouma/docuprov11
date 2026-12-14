@@ -2,6 +2,7 @@
 // contre ces types ; toute évolution se discute avec le chef de lot.
 import type { z } from 'zod';
 import type { GedSourceMode } from '@archivage/types';
+import { fillTemplate, type MessageVars } from './message-template';
 import type { OAuthApiClient, OAuthHttpClient, OAuthProviderId } from './oauth-contract';
 
 /** Identifiants déchiffrés d'une source (clé → valeur). Jamais journalisés, jamais renvoyés par l'API. */
@@ -9,29 +10,37 @@ export type ConnectorCredentials = Record<string, string>;
 
 /** Erreurs typées : le moteur de synchro en déduit le statut du connecteur et la reprise. */
 export class ConnectorAuthError extends Error {
-  /** `true` si l'autorisation a expiré (statut « autorisation expirée »), `false` si refusée. */
+  /**
+   * `template` : texte français, avec d'éventuelles variables {nom} remplies par `vars` ;
+   * `expired` : `true` si l'autorisation a expiré (statut « autorisation expirée »), `false` si refusée.
+   */
   constructor(
-    message: string,
+    readonly template: string,
     readonly expired = false,
+    readonly vars?: MessageVars,
   ) {
-    super(message);
+    super(fillTemplate(template, vars));
     this.name = 'ConnectorAuthError';
   }
 }
 /** Quota / limitation de débit de la source : la passe s'arrête proprement et reprend plus tard. */
 export class ConnectorQuotaError extends Error {
   constructor(
-    message: string,
+    readonly template: string,
     readonly retryAfterMs?: number,
+    readonly vars?: MessageVars,
   ) {
-    super(message);
+    super(fillTemplate(template, vars));
     this.name = 'ConnectorQuotaError';
   }
 }
 /** Fichier refusé par les bornes (taille, type) : l'élément passe « en erreur », la passe continue. */
 export class ConnectorItemRejectedError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(
+    readonly template: string,
+    readonly vars?: MessageVars,
+  ) {
+    super(fillTemplate(template, vars));
     this.name = 'ConnectorItemRejectedError';
   }
 }

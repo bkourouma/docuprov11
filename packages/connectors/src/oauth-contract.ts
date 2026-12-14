@@ -58,8 +58,12 @@ export const OAUTH_DOWNLOAD_HOST_SUFFIXES = ['.sharepoint.com', '.files.1drv.com
 
 /** Hôte / schéma / redirection refusé par la garde. Message sans jeton ni URL complète. */
 export class OAuthHostError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(
+    /** Modèle français avec variables {nom} (clé de traduction côté API). */
+    readonly template: string,
+    readonly vars?: MessageVars,
+  ) {
+    super(fillTemplate(template, vars));
     this.name = 'OAuthHostError';
   }
 }
@@ -99,11 +103,13 @@ export class OAuthFlowError extends Error {
 /** Réponse d'API non traitée par le client (404, 400, 403 hors quota…). Message sans jeton. */
 export class OAuthApiError extends Error {
   constructor(
-    message: string,
+    /** Modèle français avec variables {nom} (clé de traduction côté API). */
+    readonly template: string,
     readonly status: number,
     readonly reason?: string,
+    readonly vars?: MessageVars,
   ) {
-    super(message);
+    super(fillTemplate(template, vars));
     this.name = 'OAuthApiError';
   }
 }

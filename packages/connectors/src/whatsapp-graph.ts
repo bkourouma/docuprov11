@@ -18,6 +18,7 @@ import * as tls from 'node:tls';
 import { z } from 'zod';
 import { GED_CONNECTOR_LIMITS } from '@archivage/types';
 import { redactSecrets } from './crypto';
+import { fillTemplate } from './message-template';
 import { SsrfError, assertPublicHost } from './ssrf';
 import {
   ConnectorAuthError,
@@ -188,7 +189,9 @@ function attempt(
       const code = errorCode(e);
       finish(
         new WhatsappOwnError(
-          `Erreur réseau lors de l’appel à l’API WhatsApp${code ? ` (${code})` : ''}.`,
+          code
+            ? fillTemplate('Erreur réseau lors de l’appel à l’API WhatsApp ({code}).', { code })
+            : 'Erreur réseau lors de l’appel à l’API WhatsApp.',
           CONNECT_ERROR_CODES.has(code),
         ),
       );
@@ -542,7 +545,9 @@ export class WhatsappGraphClient {
       throw new Error('Message WhatsApp vide.');
     }
     if (body.length > WHATSAPP_MAX_TEXT_CHARS) {
-      throw new Error(`Message WhatsApp trop long (${WHATSAPP_MAX_TEXT_CHARS} caractères au plus).`);
+      throw new Error(
+        fillTemplate('Message WhatsApp trop long ({max} caractères au plus).', { max: WHATSAPP_MAX_TEXT_CHARS }),
+      );
     }
     const payload = JSON.stringify({
       messaging_product: 'whatsapp',
@@ -663,13 +668,19 @@ export class WhatsappGraphClient {
       return new ConnectorAuthError('Numéro WhatsApp Business introuvable pour ce jeton.', false);
     }
     if (status >= 500) {
-      return new WhatsappOwnError(`L’API WhatsApp est momentanément indisponible (statut ${status}).`);
+      return new WhatsappOwnError(
+        fillTemplate('L’API WhatsApp est momentanément indisponible (statut {statut}).', { statut: status }),
+      );
     }
     if (status >= 300 && status < 400) {
-      return new WhatsappOwnError(`Redirection inattendue de l’API WhatsApp (statut ${status}).`);
+      return new WhatsappOwnError(
+        fillTemplate('Redirection inattendue de l’API WhatsApp (statut {statut}).', { statut: status }),
+      );
     }
     return new WhatsappOwnError(
-      `Requête refusée par l’API WhatsApp (statut ${status}${code !== undefined ? `, code ${code}` : ''}).`,
+      code !== undefined
+        ? fillTemplate('Requête refusée par l’API WhatsApp (statut {statut}, code {code}).', { statut: status, code })
+        : fillTemplate('Requête refusée par l’API WhatsApp (statut {statut}).', { statut: status }),
     );
   }
 

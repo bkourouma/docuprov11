@@ -16,6 +16,7 @@
 // répondre une adresse publique à la vérification puis une adresse interne à la connexion (DNS
 // rebinding).
 import { promises as dnsPromises } from 'node:dns';
+import { fillTemplate, type MessageVars } from './message-template';
 
 /** Motif du refus, pour que l'API choisisse un statut et un libellé sans analyser le message. */
 export type SsrfErrorCode =
@@ -27,10 +28,11 @@ export type SsrfErrorCode =
 
 export class SsrfError extends Error {
   constructor(
-    message: string,
+    readonly template: string,
     readonly code: SsrfErrorCode = 'blocked_address',
+    readonly vars?: MessageVars,
   ) {
-    super(message);
+    super(fillTemplate(template, vars));
     this.name = 'SsrfError';
   }
 }

@@ -206,7 +206,9 @@ class ImapConnector implements SourceConnector {
     if (!ref) throw new ConnectorItemRejectedError('Identifiant de pièce jointe invalide.');
     const ext = extensionOf(item.name);
     if (!this.allowed.has(ext)) {
-      throw new ConnectorItemRejectedError(`Type de fichier non autorisé (${ext || 'sans extension'}).`);
+      throw ext
+        ? new ConnectorItemRejectedError('Type de fichier non autorisé ({extension}).', { extension: ext })
+        : new ConnectorItemRejectedError('Type de fichier non autorisé (sans extension).');
     }
     const max = this.ctx.limits.maxFileBytes;
 
@@ -218,7 +220,7 @@ class ImapConnector implements SourceConnector {
       }
       const bytes = await session.downloadAttachment(ref.uid, ref.partId, max);
       if (bytes.length > max) {
-        throw new ConnectorItemRejectedError(`Pièce jointe trop volumineuse (limite ${max} octets).`);
+        throw new ConnectorItemRejectedError('Pièce jointe trop volumineuse (limite {max} octets).', { max });
       }
       return { bytes, name: item.name, mimeType: item.mimeType };
     });

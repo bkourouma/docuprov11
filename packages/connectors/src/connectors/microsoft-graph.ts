@@ -92,15 +92,34 @@ export function isGraphUrl(url: unknown): url is string {
   return typeof url === 'string' && url.startsWith(`${GRAPH_BASE}/`);
 }
 
+/** Motifs connus d'un jeton de changement invalide. */
+export type InvalidTokenReason =
+  | 'illisible'
+  | 'adresse hors de Microsoft Graph'
+  | 'lien de page hors de Microsoft Graph'
+  | 'lien de suivi hors de Microsoft Graph';
+
+/** Un gabarit français statique par motif (aucun mot français n'est passé en variable). */
+const INVALID_TOKEN_MESSAGES: Record<InvalidTokenReason, string> = {
+  illisible: 'Jeton de changement invalide (illisible) : réinitialisez-le pour relister la source.',
+  'adresse hors de Microsoft Graph':
+    'Jeton de changement invalide (adresse hors de Microsoft Graph) : réinitialisez-le pour relister la source.',
+  'lien de page hors de Microsoft Graph':
+    'Jeton de changement invalide (lien de page hors de Microsoft Graph) : réinitialisez-le pour relister la source.',
+  'lien de suivi hors de Microsoft Graph':
+    'Jeton de changement invalide (lien de suivi hors de Microsoft Graph) : réinitialisez-le pour relister la source.',
+};
+
 /** Erreur de jeton de changement : message fixe, jamais l'URL. */
-function invalidToken(reason: string): Error {
-  return new Error(
-    `Jeton de changement invalide (${reason}) : réinitialisez-le pour relister la source.`,
-  );
+function invalidToken(reason: InvalidTokenReason): Error {
+  return new Error(INVALID_TOKEN_MESSAGES[reason]);
 }
 
 /** Lève si `url` n'est pas un appel Graph v1.0. Sans citer l'URL. */
-export function assertGraphUrl(url: unknown, reason = 'adresse hors de Microsoft Graph'): asserts url is string {
+export function assertGraphUrl(
+  url: unknown,
+  reason: InvalidTokenReason = 'adresse hors de Microsoft Graph',
+): asserts url is string {
   if (!isGraphUrl(url)) throw invalidToken(reason);
 }
 
@@ -580,11 +599,13 @@ export class DriveLibraryConnector extends GraphConnectorBase {
     if (!ref) throw new ConnectorItemRejectedError('Identifiant de fichier invalide.');
     const ext = extensionOf(item.name);
     if (!this.allowed.has(ext)) {
-      throw new ConnectorItemRejectedError(`Type de fichier non autorisé (${ext || 'sans extension'}).`);
+      throw ext
+        ? new ConnectorItemRejectedError('Type de fichier non autorisé ({extension}).', { extension: ext })
+        : new ConnectorItemRejectedError('Type de fichier non autorisé (sans extension).');
     }
     const max = this.ctx.limits.maxFileBytes;
     if (typeof item.byteLength === 'number' && item.byteLength > max) {
-      throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${max} octets).`);
+      throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max });
     }
     try {
       const { bytes, contentType } = await this.oauth.getBytes(
@@ -592,7 +613,7 @@ export class DriveLibraryConnector extends GraphConnectorBase {
         { maxBytes: max, followDownloadRedirect: true },
       );
       if (bytes.length > max) {
-        throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${max} octets).`);
+        throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max });
       }
       return { bytes, name: item.name, mimeType: item.mimeType ?? contentType };
     } catch (e) {

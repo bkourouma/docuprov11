@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GedSourceMode } from '@archivage/types';
+import { fillTemplate } from '../message-template';
 import { OAuthApiError, type OAuthApiClient } from '../oauth-contract';
 import type { ConnectorContext, ConnectorDefinition, SourceConnector } from '../types';
 import {
@@ -98,7 +99,9 @@ async function resolveLibrary(
     const next: unknown = body?.['@odata.nextLink'];
     url = isGraphUrl(next) ? next : undefined;
   }
-  throw new Error(`Bibliothèque « ${config.libraryName.slice(0, 100)} » introuvable sur le site SharePoint.`);
+  throw new Error(
+    fillTemplate('Bibliothèque « {nom} » introuvable sur le site SharePoint.', { nom: config.libraryName.slice(0, 100) }),
+  );
 }
 
 class SharePointConnector extends DriveLibraryConnector {
