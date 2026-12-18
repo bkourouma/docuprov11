@@ -43,3 +43,6 @@ pnpm-debug.log*
 Thumbs.db
 *.tmp
 *.swp
+
+# Rapports de l'outil de reprise (contiennent des identifiants)
+rapports-reprise/

@@ -10,7 +10,8 @@ const REPO_ROOT = join(__dirname, '..', '..', '..', '..', '..');
 const SCANNED_ROOTS = ['apps', 'packages'];
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', '.next', '.turbo', 'coverage', '.git']);
 
-const UNSCOPED = /\bunscoped\s*:\s*true\b/;
+// `unscoped: true`, `unscoped: <expression>`, `{ unscoped }` (raccourci) et `{ unscoped, ... }`.
+const UNSCOPED = /\bunscoped\s*:|[{,]\s*unscoped\s*[,}]/;
 const ENTER_CONTEXT = /\benterTenantContext\b/;
 
 function listTsFiles(dir: string, out: string[] = []): string[] {
@@ -34,9 +35,14 @@ const posix = (file: string): string => relative(REPO_ROOT, file).split(sep).joi
 const isPrivilegedZone = (path: string): boolean =>
   path.startsWith('packages/db/') || path.startsWith('apps/api/src/cli/reprise/');
 
-/** Tests qui montent des données sur plusieurs tenants, ou testent l'extension elle-même. */
+/**
+ * Tests qui montent des données sur plusieurs tenants, ou testent l'extension elle-même, plus
+ * `auth.service.spec.ts` : il vérifie seulement que le service ouvre un contexte plateforme
+ * `unscoped: false` (assertion, aucune ouverture d'accès sans filtre).
+ */
 const isTestException = (path: string): boolean =>
   path.endsWith('.integration.spec.ts') ||
+  path === 'apps/api/src/modules/auth/auth.service.spec.ts' ||
   path.startsWith('apps/api/src/common/tenant/') ||
   path.startsWith('apps/api/src/common/tenancy-campaign/');
 
@@ -79,6 +85,9 @@ describe('usage des accès privilégiés (unscoped, enterTenantContext)', () => 
   it('détecte bien une occurrence (le motif n’est pas vide)', () => {
     expect(UNSCOPED.test('runAsPlatform(fn, { unscoped: true })')).toBe(true);
     expect(UNSCOPED.test('runAsPlatform(fn, {unscoped:true, reason})')).toBe(true);
+    expect(UNSCOPED.test('runAsPlatform(fn, { unscoped })')).toBe(true);
+    expect(UNSCOPED.test('runAsPlatform(fn, { reason, unscoped })')).toBe(true);
+    expect(UNSCOPED.test('runAsPlatform(fn, { unscoped: flag })')).toBe(true);
     expect(UNSCOPED.test('runAsPlatform(fn)')).toBe(false);
     expect(ENTER_CONTEXT.test('enterTenantContext(1)')).toBe(true);
   });
