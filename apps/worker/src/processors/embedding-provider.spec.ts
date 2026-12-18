@@ -1,3 +1,4 @@
+import { runAsTenant } from '@archivage/db';
 import { GED_EMBEDDING_DIMENSION, GedAiMode } from '@archivage/types';
 import type { EffectiveAiConfig } from './ai-config';
 import { AiMaskingError } from './ai-masking';
@@ -197,26 +198,49 @@ describe('embedTexts', () => {
   });
 });
 
+const inTenant = <T>(fn: () => T, tenantId = 1): T => runAsTenant(tenantId, fn);
+
 describe('loadEmbeddingSetup', () => {
   const mk = (row: Record<string, unknown> | null) => ({
-    gedAiSetting: { findFirst: jest.fn().mockResolvedValue(row) },
+    // `findFirst` : lecture de la configuration (module ai-config) ; `findUnique` : réglage d'embedding du tenant.
+    gedAiSetting: {
+      findFirst: jest.fn().mockResolvedValue(row),
+      findUnique: jest.fn().mockResolvedValue(row),
+    },
     gedAiMaskingRule: { findMany: jest.fn().mockResolvedValue([]) },
   });
 
   it('désactivée : modèle vide, une seule lecture suffisante', async () => {
-    const s = await loadEmbeddingSetup(mk(null) as never, {});
+    const s = await inTenant(() => loadEmbeddingSetup(mk(null) as never, {}));
     expect(s.config.mode).toBe(GedAiMode.Desactivee);
     expect(s.model).toBe('');
   });
 
   it('cloud : modèle configuré, sinon défaut cloud ; local : défaut bge-m3', async () => {
     const base = { provider: 'openai', model: null, endpoint: null, apiKeyRef: null, maskingEnabled: true, autoApplyThreshold: null, timeoutSeconds: 30 };
-    const cloud = await loadEmbeddingSetup(mk({ ...base, mode: 2, embeddingModel: null, embeddingDimension: 1024 }) as never, { GED_AI_API_KEY: 'k' });
+    const cloud = await inTenant(() => loadEmbeddingSetup(mk({ ...base, mode: 2, embeddingModel: null, embeddingDimension: 1024 }) as never, { GED_AI_API_KEY: 'k' }));
     expect(cloud.model).toBe('text-embedding-3-large');
-    const custom = await loadEmbeddingSetup(mk({ ...base, mode: 2, embeddingModel: ' text-embedding-3-small ', embeddingDimension: 1024 }) as never, { GED_AI_API_KEY: 'k' });
+    const custom = await inTenant(() => loadEmbeddingSetup(mk({ ...base, mode: 2, embeddingModel: ' text-embedding-3-small ', embeddingDimension: 1024 }) as never, { GED_AI_API_KEY: 'k' }));
     expect(custom.model).toBe('text-embedding-3-small');
-    const local = await loadEmbeddingSetup(mk({ ...base, provider: 'ollama', mode: 1, embeddingModel: null, embeddingDimension: 1024 }) as never, {});
+    const local = await inTenant(() => loadEmbeddingSetup(mk({ ...base, provider: 'ollama', mode: 1, embeddingModel: null, embeddingDimension: 1024 }) as never, {}));
     expect(local.model).toBe('bge-m3');
     expect(local.dimension).toBe(1024);
+  });
+
+  it('réglage lu pour le tenant courant, sans cache partagé entre deux tenants', async () => {
+    const base = { provider: 'ollama', model: null, endpoint: null, apiKeyRef: null, maskingEnabled: true, autoApplyThreshold: null, timeoutSeconds: 30, mode: 1, embeddingDimension: 1024 };
+    const rowA = { ...base, embeddingModel: 'modele-a' };
+    const rowB = { ...base, embeddingModel: 'modele-b' };
+    const a = mk(rowA);
+    const b = mk(rowB);
+    const sa = await inTenant(() => loadEmbeddingSetup(a as never, {}), 1);
+    const sb = await inTenant(() => loadEmbeddingSetup(b as never, {}), 2);
+    expect(sa.model).toBe('modele-a');
+    expect(sb.model).toBe('modele-b');
+    expect(a.gedAiSetting.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: 1 } }));
+    expect(b.gedAiSetting.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: 2 } }));
+    // Relecture à chaque appel : un réglage modifié est pris en compte au job suivant.
+    a.gedAiSetting.findUnique.mockResolvedValue({ ...rowA, embeddingModel: 'modele-a2' });
+    expect((await inTenant(() => loadEmbeddingSetup(a as never, {}), 1)).model).toBe('modele-a2');
   });
 });

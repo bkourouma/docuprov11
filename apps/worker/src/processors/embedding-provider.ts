@@ -2,6 +2,7 @@
 // configuration IA (`loadAiConfig`) : il n'utilise pas les services NestJS de l'API.
 // Les messages d'erreur sont SÛRS : ni clé d'API, ni corps de réponse, ni texte de document.
 import type { PrismaClient } from '@prisma/client';
+import { currentTenantId } from '@archivage/db';
 import {
   GED_EMBEDDING_DIMENSION,
   normalizeEmbeddingModel,
@@ -79,7 +80,9 @@ export async function loadEmbeddingSetup(
   if (config.mode !== GedAiMode.Locale && config.mode !== GedAiMode.Cloud) {
     return { config, model: '', dimension: GED_EMBEDDING_DIMENSION };
   }
-  const row = await prisma.gedAiSetting.findFirst({
+  // Réglage du tenant courant (une ligne par tenant), relu à chaque job : aucun cache partagé.
+  const row = await prisma.gedAiSetting.findUnique({
+    where: { tenantId: currentTenantId() },
     select: { embeddingModel: true, embeddingDimension: true },
   });
   return {

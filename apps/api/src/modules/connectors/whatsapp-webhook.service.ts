@@ -17,6 +17,11 @@
 // signature fausse donnent EXACTEMENT la même réponse (401, corps générique), et le HMAC est calculé
 // dans tous les cas (secret leurre) pour ne pas distinguer ces cas au temps de réponse.
 //
+// Cloisonnement (FR-012, FR-062) : la route est publique, sans contexte. Le tenant du connecteur est
+// résolu par UNE lecture étroite (`resolveConnectorTenant`) ; toute la suite (connecteur, secrets,
+// signature, éléments, mise en file) s'exécute dans `runAsTenant`. Identifiant inconnu ou tenant
+// suspendu : même réponse qu'un connecteur inconnu, et rien n'est exécuté.
+//
 // Journaux : seulement l'identifiant du connecteur, le pseudonyme de l'expéditeur (HMAC tronqué),
 // l'identifiant de message, des compteurs et des décisions. JAMAIS le numéro, le corps, la
 // signature, un secret, une URL ou un nom de fichier. Les erreurs renvoyées sont génériques.
@@ -38,6 +43,7 @@ import {
 import type { Prisma } from '@prisma/client';
 import type { Queue } from 'bullmq';
 import { randomBytes } from 'node:crypto';
+import { runAsPlatform, runAsTenant } from '@archivage/db';
 import {
   decryptCredentials,
   hashPhone,
@@ -341,7 +347,16 @@ export class WhatsappWebhookService {
   ): Promise<string> {
     this.takeIpQuota(req);
     const connectorId = parseWebhookConnectorId(rawConnectorId);
-    const target = await this.loadTarget(connectorId);
+    const tenantId = await this.resolveConnectorTenant(connectorId);
+    return this.withinTenant(tenantId, () => this.verifyInTenant(connectorId, tenantId, query));
+  }
+
+  private async verifyInTenant(
+    connectorId: number,
+    tenantId: number | null,
+    query: WhatsappChallengeQuery,
+  ): Promise<string> {
+    const target = await this.loadTarget(connectorId, tenantId);
     const verifyToken = target.ok ? credentialString(target.credentials, 'verifyToken') : null;
     // Comparaison faite dans tous les cas (jeton leurre) : même coût quel que soit le connecteur.
     const result = verifyWhatsappChallenge(
@@ -375,12 +390,25 @@ export class WhatsappWebhookService {
     if (!Buffer.isBuffer(body) || body.length === 0) throw new BadRequestException();
     if (body.length > WHATSAPP_MAX_BODY_BYTES) throw new PayloadTooLargeException();
 
+    // (c) Tenant du connecteur, puis TOUT le reste dans son contexte.
+    const tenantId = await this.resolveConnectorTenant(connectorId);
+    return this.withinTenant(tenantId, () =>
+      this.receiveInTenant(connectorId, tenantId, body, input.signature),
+    );
+  }
+
+  private async receiveInTenant(
+    connectorId: number,
+    tenantId: number | null,
+    body: Buffer,
+    signature: unknown,
+  ): Promise<{ received: true }> {
     // (c) Connecteur (colonnes minimales) et identifiants déchiffrés.
-    const target = await this.loadTarget(connectorId);
+    const target = await this.loadTarget(connectorId, tenantId);
     const appSecret = target.ok ? credentialString(target.credentials, 'appSecret') : null;
 
     // (d) Signature sur les octets bruts. Calculée même en échec (secret leurre) : temps homogène.
-    const signed = verifyWhatsappSignature(body, input.signature, appSecret ?? this.decoySecret);
+    const signed = verifyWhatsappSignature(body, signature, appSecret ?? this.decoySecret);
     if (!target.ok || appSecret === null || !signed) {
       const reason: AuthFailure = !target.ok
         ? target.reason
@@ -477,10 +505,54 @@ export class WhatsappWebhookService {
   }
 
   /**
+   * SEULE lecture hors contexte tenant du module : tenant propriétaire d'un connecteur, pour une
+   * route publique qui n'a pas encore de contexte. Les identifiants de connecteurs sont des séries
+   * globales : la requête ne lit QUE `tenant_id` de la ligne visée (aucune autre colonne, aucune
+   * autre ligne), en contexte plateforme, puis l'état du tenant (modèle plateforme).
+   *
+   * Renvoie `null` pour un identifiant inconnu OU un tenant non actif (suspendu : FR-062, un message
+   * n'est pas traité) : l'appelant répond alors exactement comme pour un connecteur inconnu.
+   */
+  async resolveConnectorTenant(connectorId: number): Promise<number | null> {
+    try {
+      return await runAsPlatform(
+        async () => {
+          const rows = await this.prisma.$queryRaw<Array<{ tenant_id: unknown }>>`
+            SELECT c.tenant_id FROM ged_source_connector c
+            WHERE c.ged_source_connector_id = ${connectorId}`;
+          const raw = rows[0]?.tenant_id;
+          const tenantId = typeof raw === 'bigint' ? Number(raw) : raw;
+          if (typeof tenantId !== 'number' || !Number.isSafeInteger(tenantId) || tenantId <= 0) {
+            return null;
+          }
+          const tenant = await this.prisma.tenant.findUnique({
+            where: { tenantId },
+            select: { status: true },
+          });
+          return tenant?.status === 'active' ? tenantId : null;
+        },
+        { reason: 'webhook WhatsApp : tenant du connecteur' },
+      );
+    } catch (e) {
+      this.logger.error(
+        `whatsapp_webhook decision=connector_load_failed connector=${connectorId} error=${describeError(e)}`,
+      );
+      throw new InternalServerErrorException();
+    }
+  }
+
+  /** Exécute `fn` dans le tenant résolu ; sans tenant, `fn` ne lit rien (connecteur « inconnu »). */
+  private withinTenant<T>(tenantId: number | null, fn: () => Promise<T>): Promise<T> {
+    return tenantId === null ? fn() : runAsTenant(tenantId, fn);
+  }
+
+  /**
    * Chargement minimal : seules les colonnes utiles sont lues. Aucune différence de réponse entre
    * les cas d'échec (l'appelant répond la même erreur) ; le motif n'existe que dans le journal.
+   * Sans tenant résolu : connecteur inconnu, sans aucune lecture.
    */
-  private async loadTarget(connectorId: number): Promise<TargetLookup> {
+  private async loadTarget(connectorId: number, tenantId: number | null): Promise<TargetLookup> {
+    if (tenantId === null) return { ok: false, reason: 'unknown_connector' };
     let row: {
       connectorType: string;
       status: number;

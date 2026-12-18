@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import type { AuthUser } from '../auth/auth.types';
@@ -10,16 +10,22 @@ import { updateAiSettingsSchema } from './ai-settings.dto';
 
 const user: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 5 };
 
-function setup(enabled: boolean) {
+function setup(enabled: boolean, documentExists = true) {
   const ai = { status: jest.fn().mockResolvedValue({ enabled, mode: enabled ? 2 : 0 }) };
   const queue = { add: jest.fn().mockResolvedValue({ id: '1' }) };
+  const prisma = {
+    document: {
+      findUnique: jest.fn().mockResolvedValue(documentExists ? { documentId: 12 } : null),
+    },
+  };
   const controller = new AiController(
     { getView: jest.fn(), update: jest.fn(), listMaskingRules: jest.fn() } as never,
     { list: jest.fn(), get: jest.fn(), validate: jest.fn(), reject: jest.fn() } as never,
     ai as never,
     queue as never,
+    prisma as never,
   );
-  return { controller, ai, queue };
+  return { controller, ai, queue, prisma };
 }
 
 describe('AiController', () => {
@@ -62,6 +68,23 @@ describe('AiController', () => {
         'pipeline',
         { documentId: 12, requestedBy: 5 },
         expect.any(Object),
+      );
+    });
+  });
+
+  describe('analyze — document relu dans le contexte du tenant (R1)', () => {
+    it('document introuvable (ou d’un autre tenant) : 404 générique, rien en file', async () => {
+      const { controller, queue, ai } = setup(true, false);
+      await expect(controller.analyze(12, user)).rejects.toThrow(new NotFoundException('Document introuvable'));
+      expect(queue.add).not.toHaveBeenCalled();
+      expect(ai.status).not.toHaveBeenCalled();
+    });
+
+    it('relit le document par son identifiant avant la mise en file', async () => {
+      const { controller, prisma } = setup(true);
+      await controller.analyze(12, user);
+      expect(prisma.document.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { documentId: 12 } }),
       );
     });
   });

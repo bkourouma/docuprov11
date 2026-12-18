@@ -1,22 +1,32 @@
 import { updateAiSettingsSchema } from './ai-settings.dto';
 
-describe('updateAiSettingsSchema', () => {
+describe('updateAiSettingsSchema (part tenant, FR-057)', () => {
   it('accepte un corps partiel valide et un corps vide', () => {
     expect(updateAiSettingsSchema.safeParse({}).success).toBe(true);
     expect(
       updateAiSettingsSchema.safeParse({
         mode: 2,
-        provider: 'openai',
-        apiKeyRef: 'GED_AI_API_KEY',
+        maskingEnabled: true,
         autoApplyThreshold: 0.8,
         timeoutSeconds: 30,
-        embeddingDimension: 1024,
       }).success,
     ).toBe(true);
   });
 
-  it('refuse un champ inconnu (strict)', () => {
+  it('refuse un champ inconnu (liste blanche stricte)', () => {
     expect(updateAiSettingsSchema.safeParse({ mode: 1, extra: 1 }).success).toBe(false);
+  });
+
+  it.each([
+    ['provider', 'openai'],
+    ['model', 'un-modele'],
+    ['embeddingModel', 'un-modele'],
+    ['embeddingDimension', 1024],
+    ['endpoint', 'https://exemple.invalid/v1'],
+    ['apiKeyRef', 'GED_AI_API_KEY'],
+  ])('le champ réservé à l’exploitant « %s » est refusé', (field, value) => {
+    expect(updateAiSettingsSchema.safeParse({ mode: 1, [field]: value }).success).toBe(false);
+    expect(updateAiSettingsSchema.safeParse({ [field]: value }).success).toBe(false);
   });
 
   it.each([-0.01, 1.01])('autoApplyThreshold %p hors 0..1 refusé', (v) => {
@@ -42,32 +52,7 @@ describe('updateAiSettingsSchema', () => {
     expect(updateAiSettingsSchema.safeParse({ mode: v }).success).toBe(false);
   });
 
-  it('embeddingDimension doit être un entier', () => {
-    expect(updateAiSettingsSchema.safeParse({ embeddingDimension: 10.5 }).success).toBe(false);
-    expect(updateAiSettingsSchema.safeParse({ embeddingDimension: 768 }).success).toBe(true);
-  });
-
-  it('chaînes bornées par la longueur des colonnes', () => {
-    expect(updateAiSettingsSchema.safeParse({ provider: 'p'.repeat(51) }).success).toBe(false);
-    expect(updateAiSettingsSchema.safeParse({ provider: 'p'.repeat(50) }).success).toBe(true);
-    expect(updateAiSettingsSchema.safeParse({ model: 'm'.repeat(201) }).success).toBe(false);
-    expect(updateAiSettingsSchema.safeParse({ embeddingModel: 'm'.repeat(201) }).success).toBe(false);
-    expect(updateAiSettingsSchema.safeParse({ endpoint: 'e'.repeat(501) }).success).toBe(false);
-    expect(updateAiSettingsSchema.safeParse({ apiKeyRef: `GED_AI_${'A'.repeat(200)}` }).success).toBe(false);
-  });
-
-  it('une chaîne vide devient null', () => {
-    const r = updateAiSettingsSchema.parse({ provider: '  ', apiKeyRef: '' });
-    expect(r.provider).toBeNull();
-    expect(r.apiKeyRef).toBeNull();
-  });
-
-  it('apiKeyRef : refuse une valeur qui ressemble à une clé ou hors forme', () => {
-    for (const v of ['sk-abc123', 'ged_ai_x', 'PATH', 'GED_AI_', 'GED_AI_A B']) {
-      expect(updateAiSettingsSchema.safeParse({ apiKeyRef: v }).success).toBe(false);
-    }
-    for (const v of ['OPENAI_API_KEY', 'GED_AI_API_KEY', 'GED_AI_MA_CLE_2']) {
-      expect(updateAiSettingsSchema.safeParse({ apiKeyRef: v }).success).toBe(true);
-    }
+  it('maskingEnabled doit être un booléen', () => {
+    expect(updateAiSettingsSchema.safeParse({ maskingEnabled: 'oui' }).success).toBe(false);
   });
 });

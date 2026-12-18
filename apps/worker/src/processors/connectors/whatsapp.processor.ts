@@ -23,7 +23,12 @@
 //  - EXTENSIONS : `.html` / `.htm` refusés pour ce dépôt (contenu actif potentiel).
 //  - SECRETS : ni numéro, ni jeton, ni secret d'application, ni URL de média, ni nom de fichier
 //    dans les journaux ; messages stockés passés par `redactSecrets`.
+//  - CLOISONNEMENT : le job s'exécute dans le contexte de son tenant (`tenantProcessor`). Connecteur
+//    et élément sont lus filtrés sur ce tenant (un connecteur d'un autre tenant est
+//    « unknown_connector ») ; dossier cible et groupes relus dans le tenant ; fichiers écrits sous
+//    `ARCHIVES_PATH/<tenantId>`. Les appels Graph ne visent que l'hôte officiel (garde du paquet).
 import type { Job } from 'bullmq';
+import { currentTenantId } from '@archivage/db';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import {
@@ -52,7 +57,6 @@ import {
   type ConnectorCredentials,
   type WhatsappHttp,
 } from '@archivage/connectors';
-import type { DiskFileStore } from '@archivage/storage';
 import {
   GED_CONNECTOR_LIMITS,
   GED_WHATSAPP_CONNECTOR_TYPE,
@@ -64,10 +68,13 @@ import {
   type GedWhatsappRefuseJobData,
 } from '@archivage/types';
 import { logger } from '../../logger';
+import { tenantArchivesPath } from '../../tenant-jobs';
 import { ingestExternalFile } from '../ingestion';
 import { createAiEnqueuer, type AiQueueLike } from './ai-trigger';
 import { createPrismaSyncStore } from './prisma-store';
 import type { SyncLogger } from './sync-engine';
+import { defaultTenantFileStore, type TenantFileStoreFactory } from './sync.processor';
+import { findMissingTenantReference } from './tenant-references';
 import {
   WHATSAPP_OUTBOUND_LIMITS,
   createMemoryRateLimiter,
@@ -84,12 +91,19 @@ type WhatsappPrisma = Pick<
   | 'fileType'
   | 'document'
   | 'documentVersion'
+  | 'dossier'
+  | 'appUserGroup'
   | '$transaction'
 >;
 
 export interface WhatsappProcessorDeps {
   prisma: WhatsappPrisma;
-  fileStore: Pick<DiskFileStore, 'write'>;
+  /**
+   * Ouvre le coffre du tenant du job, appelé à chaque job avec
+   * `tenantArchivesPath(archivesPath, currentTenantId())`. Défaut : `DiskFileStore`.
+   */
+  createFileStore?: TenantFileStoreFactory;
+  /** Racine du coffre (`ARCHIVES_PATH`) : cachet. */
   archivesPath: string;
   /** File du pipeline IA ; `null` = pas de file (tests, ou IA non câblée). */
   aiQueue: AiQueueLike | null;
@@ -322,8 +336,10 @@ export async function runWhatsappInbound(
   if (!parsedData.success) throw new Error('données du job WhatsApp invalides');
   const { connectorId } = parsedData.data;
   const itemId = BigInt(parsedData.data.itemId);
+  // Contexte du job exigé (TenantContextMissingError sinon).
+  const tenantId = currentTenantId();
 
-  // 1. Connecteur puis élément.
+  // 1. Connecteur puis élément (lectures filtrées sur le tenant du job).
   const record = (await deps.prisma.gedSourceConnector.findUnique({
     where: { gedSourceConnectorId: connectorId },
   })) as ConnectorRecord | null;
@@ -461,6 +477,17 @@ export async function runWhatsappInbound(
     // 4. Droits d'abord : sans groupe applicable (RightsWideningError), aucun appel Graph ni
     // téléchargement, élément En erreur.
     const { grants } = resolveWhatsappGrants({ phone, rights });
+    // R1 : dossier cible et groupes de droits relus dans le tenant du job, avant tout téléchargement.
+    const missingReference = await findMissingTenantReference(
+      deps.prisma,
+      record.config,
+      record.targetDossierId,
+    );
+    if (missingReference) {
+      await markError(missingReference);
+      log.error(logBase(), 'WhatsApp : dossier cible ou groupe de droits introuvable dans le tenant');
+      return { outcome: 'setup_error' };
+    }
 
     // 5. Téléchargement et contrôle du contenu.
     const info = await client.getMediaInfo(meta.mediaId);
@@ -514,7 +541,10 @@ export async function runWhatsappInbound(
       grants,
       {
         prisma: deps.prisma,
-        fileStore: deps.fileStore,
+        // Fichiers du tenant : `ARCHIVES_PATH/<tenantId>/<fileId><ext>`.
+        fileStore: (deps.createFileStore ?? defaultTenantFileStore)(
+          tenantArchivesPath(deps.archivesPath, tenantId),
+        ),
         archivesPath: deps.archivesPath,
         now,
       },

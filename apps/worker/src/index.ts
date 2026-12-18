@@ -5,6 +5,13 @@ import { loadEnv } from './config/env';
 import { logger } from './logger';
 import { prisma } from './db';
 import {
+  enqueueForActiveTenants,
+  forEachActiveTenant,
+  readJobTenantId,
+  tenantProcessor,
+  withTenantStamp,
+} from './tenant-jobs';
+import {
   ACQUISITION_QUEUE,
   GED_AI_QUEUE,
   REMINDER_JOBS,
@@ -12,17 +19,18 @@ import {
   type AcquisitionJobData,
   createRedis,
 } from './queue';
-import { join } from 'node:path';
-import { createBrandLoader, createMailer, loadInlineLogo, type Mailer } from '@archivage/mailer';
+import { createMailer, type Mailer } from '@archivage/mailer';
 import type { GedAiPipelineJobData } from '@archivage/types';
 import { createAiPipelineProcessor } from './processors/ai-pipeline.processor';
 // --- Lot 2a : connecteurs ---
-import { DiskFileStore } from '@archivage/storage';
 import { GED_CONNECTOR_JOB, type GedConnectorSyncJobData } from '@archivage/types';
 import { GED_CONNECTOR_SYNC_QUEUE } from './queue';
-import { createConnectorSyncProcessor } from './processors/connectors/sync.processor';
+import {
+  createConnectorSyncProcessor,
+  type SyncJobResult,
+} from './processors/connectors/sync.processor';
 // --- fin Lot 2a ---
-import { processBatch } from './processors/acquisition.processor';
+import { processAcquisitionJob } from './processors/acquisition.processor';
 import {
   runDateButoireReminders,
   runInputationReminders,
@@ -32,7 +40,12 @@ import {
 import { GED_EMBEDDING_QUEUE } from './queue';
 import { GED_EMBEDDING_JOBS } from '@archivage/types';
 import type { GedEmbeddingJobData } from '@archivage/types';
-import { createEmbeddingProcessor } from './processors/embedding-processor';
+import {
+  createEmbeddingProcessor,
+  type EmbeddingFanOutResult,
+  type EmbeddingJobResult,
+} from './processors/embedding-processor';
+import type { SkippedTenantResult } from './tenant-jobs';
 // --- fin lot 3 ---
 // --- Lot 5 : nettoyage et gouvernance ---
 import { GED_GOVERNANCE_QUEUE } from './queue';
@@ -86,14 +99,19 @@ async function startReminders(
     REMINDERS_QUEUE,
     async (job: Job) => {
       const now = new Date();
-      const res =
-        job.name === REMINDER_JOBS.dateButoire
-          ? await runDateButoireReminders(prisma, now, mailer)
-          : await runInputationReminders(prisma, now, reminderEnv, mailer);
-      // Un tick qui ne notifie personne est le cas nominal : on ne le loggue qu'en debug.
-      if (res.notified > 0) logger.info({ job: job.name, ...res }, 'rappels envoyés');
-      else logger.debug({ job: job.name, ...res }, 'tick sans rappel');
-      return res;
+      // Un tour par tenant actif (non suspendu, FR-062) : le contexte, les destinataires et l'identité
+      // des e-mails sont ceux du tenant ; l'échec de l'un n'interrompt pas les autres (FR-018).
+      const perTenant = await forEachActiveTenant(async (tenantId) => {
+        const res =
+          job.name === REMINDER_JOBS.dateButoire
+            ? await runDateButoireReminders(prisma, now, mailer)
+            : await runInputationReminders(prisma, now, reminderEnv, mailer);
+        // Un tick qui ne notifie personne est le cas nominal : on ne le loggue qu'en debug.
+        if (res.notified > 0) logger.info({ job: job.name, tenantId, ...res }, 'rappels envoyés');
+        else logger.debug({ job: job.name, tenantId, ...res }, 'tick sans rappel');
+        return res;
+      });
+      return { tenants: perTenant.length, failed: perTenant.filter((r) => !r.ok).length };
     },
     { connection },
   );
@@ -111,16 +129,29 @@ async function startReminders(
  * `upsertJobScheduler` (idempotent, calque de `startReminders`) ; sans configuration IA il ne fait rien.
  */
 async function startEmbedding(connection: ConnectionOptions): Promise<void> {
-  const queue = new Queue(GED_EMBEDDING_QUEUE, { connection });
+  const queue = withTenantStamp(new Queue(GED_EMBEDDING_QUEUE, { connection }));
   await queue.upsertJobScheduler(
     'ged-embedding-sweep',
     { every: 10 * 60 * 1000 },
     { name: GED_EMBEDDING_JOBS.sweep },
   );
 
-  const worker = new Worker<GedEmbeddingJobData>(
-    GED_EMBEDDING_QUEUE,
+  // Le rattrapage planifié n'a pas de tenant : il est éclaté en un job par tenant actif (un gros
+  // tenant ne retarde pas les autres) ; chaque job s'exécute ensuite dans le contexte de son tenant.
+  const perTenant = tenantProcessor<GedEmbeddingJobData, EmbeddingJobResult>(
     createEmbeddingProcessor(prisma, { queue }),
+  );
+  const worker = new Worker<GedEmbeddingJobData, EmbeddingJobResult | EmbeddingFanOutResult | SkippedTenantResult>(
+    GED_EMBEDDING_QUEUE,
+    async (job) => {
+      if (job.name === GED_EMBEDDING_JOBS.sweep && readJobTenantId(job.data) === null) {
+        const ids = await enqueueForActiveTenants(queue, GED_EMBEDDING_JOBS.sweep, {
+          jobIdPrefix: 'ged-embedding-sweep',
+        });
+        return { fanOut: ids.length };
+      }
+      return perTenant(job);
+    },
     { connection, concurrency: 1 },
   );
   worker.on('ready', () => logger.info('ged-embedding worker ready'));
@@ -129,12 +160,22 @@ async function startEmbedding(connection: ConnectionOptions): Promise<void> {
       {
         jobId: job.id,
         job: job.name,
-        disabled: result.disabled,
-        ...(result.disabled
-          ? {}
-          : 'queued' in result
-            ? { queued: result.queued }
-            : { documentId: result.documentId, skipped: result.skipped, chunks: result.chunks }),
+        ...('fanOut' in result
+          ? { fanOut: result.fanOut }
+          : 'skippedTenant' in result
+            ? { skippedTenant: result.skippedTenant }
+            : {
+                disabled: result.disabled,
+                ...(result.disabled
+                  ? {}
+                  : 'queued' in result
+                    ? { queued: result.queued }
+                    : {
+                        documentId: result.documentId,
+                        skipped: result.skipped,
+                        chunks: result.chunks,
+                      }),
+              }),
       },
       'ged-embedding job completed',
     ),
@@ -150,10 +191,12 @@ async function startEmbedding(connection: ConnectionOptions): Promise<void> {
  * worker PROPOSE seulement (aucune application automatique). Journaux : compteurs et identifiants.
  */
 function startGovernance(connection: ConnectionOptions): void {
-  const queue = new Queue(GED_GOVERNANCE_QUEUE, { connection });
-  const worker = new Worker<GedGovernanceJobData, GovernanceJobResult>(
+  const queue = withTenantStamp(new Queue(GED_GOVERNANCE_QUEUE, { connection }));
+  const worker = new Worker<GedGovernanceJobData, GovernanceJobResult | SkippedTenantResult>(
     GED_GOVERNANCE_QUEUE,
-    createGovernanceProcessorFromPrisma(prisma, { queue }),
+    tenantProcessor<GedGovernanceJobData, GovernanceJobResult>(
+      createGovernanceProcessorFromPrisma(prisma, { queue }),
+    ),
     { connection, concurrency: 1 },
   );
   worker.on('ready', () => logger.info('ged-governance worker ready'));
@@ -162,7 +205,9 @@ function startGovernance(connection: ConnectionOptions): void {
       {
         jobId: job.id,
         job: job.name,
-        ...('batch' in result
+        ...('skippedTenant' in result
+          ? { skippedTenant: result.skippedTenant }
+          : 'batch' in result
           ? {
               scope: result.scope,
               processed: result.processed,
@@ -193,16 +238,21 @@ function startGovernance(connection: ConnectionOptions): void {
  * après chaque ingestion ; elle n'a pas de consommateur ici (c'est `aiWorker`).
  */
 function startConnectorSync(connection: ConnectionOptions, archivesPath: string): void {
-  const syncQueue = new Queue(GED_CONNECTOR_SYNC_QUEUE, { connection });
-  const aiQueue = new Queue(GED_AI_QUEUE, { connection });
-  const processor = createConnectorSyncProcessor({
+  const syncQueue = withTenantStamp(new Queue(GED_CONNECTOR_SYNC_QUEUE, { connection }));
+  const aiQueue = withTenantStamp(new Queue(GED_AI_QUEUE, { connection }));
+  const perTenantProcessor = createConnectorSyncProcessor({
     prisma,
-    fileStore: new DiskFileStore(archivesPath),
+    // Les fichiers d'un tenant vivent sous `ARCHIVES_PATH/<tenantId>` (voir tenantArchivesPath) :
+    // le processeur ouvre son coffre à chaque job, dans le contexte du tenant du job.
     archivesPath,
     aiQueue,
     syncQueue,
     env: process.env,
   });
+
+  // Le `tick` planifié n'a pas de tenant : un job `tick` par tenant actif ; il y trouve les
+  // connecteurs échus du tenant et enfile leurs synchronisations (portant son `tenantId`).
+  const processor = tenantProcessor<GedConnectorSyncJobData, SyncJobResult>(perTenantProcessor);
 
   void syncQueue
     .upsertJobScheduler(
@@ -214,10 +264,19 @@ function startConnectorSync(connection: ConnectionOptions, archivesPath: string)
       logger.error({ err: err.message }, 'planificateur des connecteurs impossible'),
     );
 
-  const syncWorker = new Worker<GedConnectorSyncJobData>(GED_CONNECTOR_SYNC_QUEUE, processor, {
-    connection,
-    concurrency: 2,
-  });
+  const syncWorker = new Worker<GedConnectorSyncJobData>(
+    GED_CONNECTOR_SYNC_QUEUE,
+    async (job) => {
+      if (job.name === GED_CONNECTOR_JOB.tick && readJobTenantId(job.data) === null) {
+        const ids = await enqueueForActiveTenants(syncQueue, GED_CONNECTOR_JOB.tick, {
+          jobIdPrefix: 'ged-connector-tick',
+        });
+        return { fanOut: ids.length };
+      }
+      return processor(job);
+    },
+    { connection, concurrency: 2 },
+  );
   syncWorker.on('ready', () => logger.info('ged-connector-sync worker ready'));
   syncWorker.on('completed', (job, result) => {
     // Le `tick` sans connecteur échu est le cas nominal : débogage seulement.
@@ -244,7 +303,7 @@ function startConnectorSync(connection: ConnectionOptions, archivesPath: string)
  * permet, sinon par un limiteur en mémoire.
  */
 function startWhatsappInbound(connection: ConnectionOptions, archivesPath: string): void {
-  const aiQueue = new Queue(GED_AI_QUEUE, { connection });
+  const aiQueue = withTenantStamp(new Queue(GED_AI_QUEUE, { connection }));
   const redis = connection as unknown as Partial<RedisCounterClient>;
   const rateLimiter =
     typeof redis.set === 'function' && typeof redis.incr === 'function'
@@ -252,7 +311,7 @@ function startWhatsappInbound(connection: ConnectionOptions, archivesPath: strin
       : createMemoryRateLimiter();
   const processor = createWhatsappProcessor({
     prisma,
-    fileStore: new DiskFileStore(archivesPath),
+    // Coffre du tenant du job : `ARCHIVES_PATH/<tenantId>`, ouvert par le processeur (contexte du job).
     archivesPath,
     aiQueue,
     rateLimiter,
@@ -261,7 +320,7 @@ function startWhatsappInbound(connection: ConnectionOptions, archivesPath: strin
 
   const whatsappWorker = new Worker<GedWhatsappInboundJobData | GedWhatsappRefuseJobData>(
     GED_WHATSAPP_QUEUE,
-    processor,
+    tenantProcessor(processor),
     { connection, concurrency: 2 },
   );
   whatsappWorker.on('ready', () => logger.info('ged-whatsapp worker ready'));
@@ -316,44 +375,18 @@ function main(): void {
       : 'SMTP_HOST absent : rappels en notification in-app seule.',
   );
 
-  // Identité (nom, coordonnées) + logo EMBARQUÉ, lus en base à chaque envoi avec un cache court — un
-  // rappel planifié doit porter la même marque qu'une notification d'enregistrement, y compris après
-  // une modification faite en cours de journée depuis l'écran de paramétrage. Le worker tourne des
-  // semaines d'affilée : figer l'identité au démarrage la rendrait durablement obsolète.
-  const brandingDir = join(env.ARCHIVES_PATH, '_branding');
-  const brandLoader = createBrandLoader(prisma.emailTemplateSetting, {
-    fallback: {
-      orgName: env.MAIL_ORG_NAME,
-      logoUrl: env.MAIL_LOGO_URL,
-      productName: 'DocuPro',
-    },
-    // Logo déposé sur le serveur : embarqué dans le message (CID), jamais référencé par URL — seul
-    // rendu fiable depuis une boîte mail.
-    loadInlineLogo: (row) => loadInlineLogo(brandingDir, row.logoFileName),
-  });
-  const brandedMailer: Mailer = {
-    enabled: mailer.enabled,
-    async send(input) {
-      // `input.brand`/`inlineLogo` d'abord écrasés par le paramétrage : aucun appelant du worker
-      // n'en fournit, et l'identité de l'organisation doit rester la référence.
-      const { brand, inlineLogo } = await brandLoader.load();
-      return mailer.send({ ...input, brand, ...(inlineLogo ? { inlineLogo } : {}) });
-    },
-    close: () => mailer.close(),
-  };
+  // L'identité des e-mails (nom, coordonnées, logo embarqué) est PROPRE À CHAQUE TENANT (FR-016) :
+  // elle est fournie par le traitement des rappels, tour par tour, depuis les réglages du tenant et
+  // son logo sous `ARCHIVES_PATH/<tenantId>/_branding`. Le canal d'envoi ne la remplace donc jamais
+  // par une identité globale (un cache commun mélangerait les marques de deux tenants).
 
   const worker = new Worker<AcquisitionJobData>(
     ACQUISITION_QUEUE,
-    async (job: Job<AcquisitionJobData>) => {
-      try {
-        await processBatch(job.data.batchId, acquisitionEnv);
-      } catch (err) {
-        await prisma.acquisitionBatch
-          .update({ where: { batchId: job.data.batchId }, data: { status: 2 } })
-          .catch(() => undefined);
-        throw err;
-      }
-    },
+    // Le job porte son `tenantId` (posé par l'API) : tout le traitement s'exécute dans ce tenant.
+    // `processAcquisitionJob` ouvre lui-même le contexte du tenant et marque le lot en échec dans ce contexte.
+    tenantProcessor<AcquisitionJobData, void>(async (job: Job<AcquisitionJobData>) => {
+      await processAcquisitionJob(job.data, acquisitionEnv);
+    }),
     { connection: connection as unknown as ConnectionOptions },
   );
 
@@ -367,7 +400,9 @@ function main(): void {
   // souvent mono-GPU). Sans configuration IA le job réussit immédiatement (« IA désactivée »).
   const aiWorker = new Worker<GedAiPipelineJobData>(
     GED_AI_QUEUE,
-    createAiPipelineProcessor(prisma),
+    tenantProcessor<GedAiPipelineJobData, Awaited<ReturnType<ReturnType<typeof createAiPipelineProcessor>>>>(
+      createAiPipelineProcessor(prisma),
+    ),
     { connection: connection as unknown as ConnectionOptions, concurrency: 1 },
   );
   aiWorker.on('ready', () => logger.info('ged-ai worker ready'));
@@ -376,8 +411,14 @@ function main(): void {
       {
         jobId: job.id,
         documentId: job.data.documentId,
-        disabled: result.disabled,
-        ...(result.disabled ? {} : { skipped: result.skipped, decisions: result.decisions.length }),
+        ...('skippedTenant' in result
+          ? { skippedTenant: result.skippedTenant }
+          : {
+              disabled: result.disabled,
+              ...(result.disabled
+                ? {}
+                : { skipped: result.skipped, decisions: result.decisions.length }),
+            }),
       },
       'ged-ai job completed',
     ),
@@ -423,7 +464,7 @@ function main(): void {
       delaisAlerteIntervalHours: env.DELAIS_ALERTE_INTERVAL_HOURS,
     },
     env.REMINDERS_TZ,
-    brandedMailer,
+    mailer,
   ).catch((err: Error) => logger.error({ err: err.message }, 'démarrage des rappels impossible'));
 
   logger.info(

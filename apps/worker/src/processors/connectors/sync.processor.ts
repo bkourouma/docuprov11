@@ -1,26 +1,35 @@
 // Lot 2a — câblage du moteur de synchronisation : processeur BullMQ de la file `ged-connector-sync`.
 //   job `sync` : une passe pour un connecteur ;
 //   job `tick` : planificateur (chaque minute) qui enfile les `sync` échus.
+//
+// Cloisonnement : le processeur s'exécute DANS le contexte du tenant du job (enveloppe
+// `tenantProcessor` de `index.ts`). Le `tick` arrive une fois par tenant actif et ne voit que les
+// connecteurs de ce tenant ; un `sync` dont le connecteur n'est pas du tenant du job est ignoré
+// (« unknown_connector »). Racines et hôtes autorisés sont ceux du tenant (`connector-roots.ts`),
+// les fichiers sont écrits sous `ARCHIVES_PATH/<tenantId>`.
 import type { Job } from 'bullmq';
 import type { PrismaClient } from '@prisma/client';
+import { currentTenantId } from '@archivage/db';
 import {
   buildConnector,
   createDefaultRegistry,
   decryptCredentials,
   encryptCredentials,
+  FILESYSTEM_CONNECTOR_TYPE,
   loadKeyRing,
   redactSecrets,
   resolveCredentialsRef,
   type ConnectorCredentials,
   type ConnectorRegistry,
 } from '@archivage/connectors';
-import type { DiskFileStore } from '@archivage/storage';
+import { DiskFileStore } from '@archivage/storage';
 import {
   GED_CONNECTOR_JOB,
   GedSourceConnectorStatus,
   type GedConnectorSyncJobData,
 } from '@archivage/types';
 import { logger } from '../../logger';
+import { tenantArchivesPath } from '../../tenant-jobs';
 import {
   addVersionFromSource,
   extractTextFromBytes,
@@ -28,7 +37,15 @@ import {
   TEXT_EXTRACTABLE_EXTENSIONS,
 } from '../ingestion';
 import { createAiEnqueuer, type AiQueueLike } from './ai-trigger';
+import {
+  buildTenantConnectorEnv,
+  createTenantImapFactory,
+  FOLDER_NOT_ALLOWED_MESSAGE,
+  overlapsForeignFolderRoot,
+  tenantAllowedHosts,
+} from './connector-roots';
 import { createPrismaSyncStore } from './prisma-store';
+import { findMissingTenantReference } from './tenant-references';
 import {
   runConnectorSync,
   type ConnectorRow,
@@ -46,8 +63,17 @@ type SyncPrisma = Pick<
   | 'fileType'
   | 'document'
   | 'documentVersion'
+  | 'connectorRoot'
+  | 'dossier'
+  | 'appUserGroup'
   | '$transaction'
 >;
+
+/** Coffre d'un tenant : écriture des fichiers ingérés sous sa racine. */
+export type TenantFileStoreFactory = (tenantRoot: string) => Pick<DiskFileStore, 'write'>;
+
+/** Défaut : un `DiskFileStore` ouvert sur `ARCHIVES_PATH/<tenantId>`. */
+export const defaultTenantFileStore: TenantFileStoreFactory = (root) => new DiskFileStore(root);
 
 /** Le strict nécessaire d'une `Queue` BullMQ pour enfiler des `sync`. */
 export interface SyncQueueLike {
@@ -60,27 +86,43 @@ export interface SyncQueueLike {
 
 export interface ConnectorSyncProcessorDeps {
   prisma: SyncPrisma;
-  fileStore: Pick<DiskFileStore, 'write'>;
+  /**
+   * Ouvre le coffre du tenant du job, appelé à chaque job avec
+   * `tenantArchivesPath(archivesPath, currentTenantId())`. Défaut : `DiskFileStore`.
+   */
+  createFileStore?: TenantFileStoreFactory;
+  /** Racine du coffre (`ARCHIVES_PATH`) : cachet, et exclusion du coffre comme source. */
   archivesPath: string;
   /** File du pipeline IA ; `null` = pas de file (tests, ou IA non câblée). */
   aiQueue: AiQueueLike | null;
   syncQueue: SyncQueueLike;
-  /** Défaut : `process.env`. Lu pour GED_CONNECTOR_* et les références d'identifiants. */
+  /**
+   * Défaut : `process.env`. Lu pour les clés, les références d'identifiants et les identifiants
+   * OAuth ; les racines et hôtes autorisés viennent du tenant (`connector_root`).
+   */
   env?: NodeJS.ProcessEnv;
   registry?: ConnectorRegistry;
   now?: () => Date;
   log?: SyncLogger;
 }
 
+/** Résultat d'un `tick` (un tenant) : nombre de `sync` enfilés. */
+export interface ConnectorTickResult {
+  enqueued: number;
+}
+
 export type SyncJobResult =
   | SyncOutcome
+  | ConnectorTickResult
   | { skipped: 'inactive' | 'unknown_connector' | 'setup_error'; message?: string };
 
-/** Variables transmises au connecteur : les trois dont il a besoin, rien d'autre (pas de JWT_SECRET…). */
-function connectorEnv(env: NodeJS.ProcessEnv, archivesPath: string): NodeJS.ProcessEnv {
+/**
+ * Variables transmises au connecteur, rien d'autre (pas de JWT_SECRET…). Les racines de dossiers et
+ * les hôtes internes autorisés n'en font pas partie : `buildTenantConnectorEnv` les pose pour le
+ * tenant du job (jamais les listes du processus).
+ */
+function connectorBaseEnv(env: NodeJS.ProcessEnv, archivesPath: string): NodeJS.ProcessEnv {
   return {
-    GED_CONNECTOR_FS_ROOTS: env.GED_CONNECTOR_FS_ROOTS,
-    GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS: env.GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS,
     ARCHIVES_PATH: archivesPath,
     // Lot 2b — identifiants d'application OAuth (jamais d'autre variable : pas de JWT_SECRET…).
     GED_GOOGLE_CLIENT_ID: env.GED_GOOGLE_CLIENT_ID,
@@ -130,10 +172,16 @@ export async function runSyncJob(
   if (!Number.isInteger(data?.connectorId) || data.connectorId <= 0) {
     throw new Error('connectorId invalide');
   }
+  // Contexte du job exigé (TenantContextMissingError sinon) : jamais de passe hors tenant.
+  const tenantId = currentTenantId();
+  // Lecture filtrée sur le tenant du job : un connecteur d'un autre tenant est introuvable.
   const record = (await deps.prisma.gedSourceConnector.findUnique({
     where: { gedSourceConnectorId: data.connectorId },
   })) as ConnectorRecord | null;
-  if (!record) throw new Error(`connecteur ${data.connectorId} introuvable`);
+  if (!record) {
+    log.warn({ connectorId: data.connectorId }, 'connecteur introuvable dans le tenant du job : job ignoré');
+    return { skipped: 'unknown_connector' };
+  }
 
   const reportSetupError = async (message: string): Promise<SyncJobResult> => {
     log.error({ connectorId: record.gedSourceConnectorId, message }, 'connecteur non démarrable');
@@ -156,6 +204,31 @@ export async function runSyncJob(
     return { skipped: 'unknown_connector', message: 'type de connecteur absent du registre' };
   }
 
+  // R1 : dossier cible et groupes de droits relus dans le tenant du job.
+  const missingReference = await findMissingTenantReference(
+    deps.prisma,
+    record.config,
+    record.targetDossierId,
+  );
+  if (missingReference) return reportSetupError(missingReference);
+
+  // Racines et hôtes autorisés du tenant ; une source qui recouvre la racine d'un autre tenant est
+  // refusée (les racines ont pu être réattribuées depuis l'enregistrement du connecteur).
+  const connectorEnv = await buildTenantConnectorEnv(
+    deps.prisma,
+    connectorBaseEnv(env, deps.archivesPath),
+    { archivesPath: deps.archivesPath, legacyEnv: env },
+  );
+  if (record.connectorType === FILESYSTEM_CONNECTOR_TYPE) {
+    const rootPath = (record.config as { rootPath?: unknown } | null)?.rootPath;
+    if (
+      typeof rootPath === 'string' &&
+      (await overlapsForeignFolderRoot(rootPath, deps.prisma, env))
+    ) {
+      return reportSetupError(FOLDER_NOT_ALLOWED_MESSAGE);
+    }
+  }
+
   let credentials: ConnectorCredentials = {};
   let connector;
   try {
@@ -164,7 +237,9 @@ export async function runSyncJob(
       config: record.config,
       credentials,
       deps: {
-        env: connectorEnv(env, deps.archivesPath),
+        env: connectorEnv,
+        // Serveurs IMAP : un hôte interne n'est joint que s'il est autorisé pour ce tenant.
+        imap: createTenantImapFactory(tenantAllowedHosts(connectorEnv)),
         now,
         // Lot 2b — Microsoft fait tourner le jeton de rafraîchissement : le nouveau est chiffré et
         // enregistré (garde optimiste : on n'écrase pas un chiffré modifié entre-temps).
@@ -213,7 +288,11 @@ export async function runSyncJob(
   };
   const ingestDeps = {
     prisma: deps.prisma,
-    fileStore: deps.fileStore,
+    // Fichiers du tenant : `ARCHIVES_PATH/<tenantId>/<fileId><ext>`.
+    fileStore: (deps.createFileStore ?? defaultTenantFileStore)(
+      tenantArchivesPath(deps.archivesPath, tenantId),
+    ),
+    // Racine du coffre : clé de scellement et dossiers techniques.
     archivesPath: deps.archivesPath,
     now,
   };
@@ -256,13 +335,16 @@ export async function runSyncJob(
 }
 
 /**
- * Planificateur : enfile un `sync` pour chaque connecteur actif, avec une cadence, dont la dernière
- * synchronisation + l'intervalle est dépassée (ou jamais synchronisé). `jobId` stable = pas de
- * doublon tant qu'un job du même connecteur existe encore.
+ * Planificateur d'UN tenant (un job `tick` par tenant actif) : enfile un `sync` pour chaque
+ * connecteur actif du tenant courant, avec une cadence, dont la dernière synchronisation +
+ * l'intervalle est dépassée (ou jamais synchronisé). `jobId` stable = pas de doublon tant qu'un job
+ * du même connecteur existe encore. Les `sync` portent le tenant du contexte (file estampillée).
  */
 export async function runConnectorTick(
   deps: Pick<ConnectorSyncProcessorDeps, 'prisma' | 'syncQueue' | 'now'>,
-): Promise<{ enqueued: number }> {
+): Promise<ConnectorTickResult> {
+  // Contexte du tenant exigé : un tick hors tenant ne lit rien (TenantContextMissingError).
+  currentTenantId();
   const now = (deps.now ?? (() => new Date()))();
   const candidates = await deps.prisma.gedSourceConnector.findMany({
     where: {
@@ -297,7 +379,7 @@ export async function runConnectorTick(
 /** Processeur BullMQ de la file `ged-connector-sync`. */
 export function createConnectorSyncProcessor(
   deps: ConnectorSyncProcessorDeps,
-): (job: Pick<Job<GedConnectorSyncJobData>, 'name' | 'data'>) => Promise<unknown> {
+): (job: Pick<Job<GedConnectorSyncJobData>, 'name' | 'data'>) => Promise<SyncJobResult> {
   return async (job) => {
     if (job.name === GED_CONNECTOR_JOB.tick) return runConnectorTick(deps);
     if (job.name === GED_CONNECTOR_JOB.sync) return runSyncJob(job.data, deps);

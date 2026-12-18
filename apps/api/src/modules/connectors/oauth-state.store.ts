@@ -8,9 +8,11 @@ export const GED_OAUTH_STATE_STORE = 'GED_OAUTH_STATE_STORE';
 
 /**
  * Enregistrement côté serveur d'une autorisation en cours. Le vérificateur PKCE n'y figure que
- * CHIFFRÉ (AES-GCM, trousseau des connecteurs) : jamais en clair dans Redis.
+ * CHIFFRÉ (AES-GCM, trousseau des connecteurs) : jamais en clair dans Redis. `tid` est le tenant
+ * de l'administrateur qui l'a demandée : le retour n'est accepté que dans ce même tenant.
  */
 export interface OAuthStateRecord {
+  tid: number;
   uid: number;
   cid: number;
   provider: OAuthProviderId;
@@ -33,6 +35,9 @@ function isRecord(v: unknown): v is OAuthStateRecord {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
   const o = v as Record<string, unknown>;
   return (
+    typeof o.tid === 'number' &&
+    Number.isSafeInteger(o.tid) &&
+    o.tid > 0 &&
     typeof o.uid === 'number' &&
     Number.isSafeInteger(o.uid) &&
     typeof o.cid === 'number' &&

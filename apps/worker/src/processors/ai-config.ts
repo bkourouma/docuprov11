@@ -1,7 +1,9 @@
-// Socle IA — configuration effective du pipeline `ged-ai` (lecture de `ged_ai_setting`, sans repli hérité).
+// Socle IA — configuration effective du pipeline `ged-ai` (lecture de `ged_ai_setting` du tenant du job,
+// sans repli hérité). Aucun cache : la configuration est relue à chaque job, dans le contexte du job.
 // La clé d'API n'est JAMAIS lue en base ni journalisée : `api_key_ref` n'est qu'un NOM de variable
 // d'environnement, accepté seulement s'il figure sur la liste blanche `GED_AI_API_KEY_REF_REGEX` (sinon erreur).
 import type { PrismaClient } from '@prisma/client';
+import { currentTenantId } from '@archivage/db';
 import {
   GED_AI_API_KEY_REF_REGEX,
   GED_AI_DEFAULT_CLOUD_ENDPOINT,
@@ -172,22 +174,57 @@ export function resolveEffectiveConfig(
   };
 }
 
-/** Lit la ligne unique de `ged_ai_setting` puis résout la configuration effective. */
+/**
+ * Part « exploitant » de la configuration IA (FR-057) : fournisseur, modèle, adresse du service,
+ * référence de clé. SEUL point de lecture de cette part : pour l'instant les colonnes de la ligne
+ * `ged_ai_setting` du tenant (écrites par l'exploitant) ; la source pourra changer ici seulement.
+ */
+export interface OperatorAiConfig {
+  provider: string | null;
+  model: string | null;
+  endpoint: string | null;
+  apiKeyRef: string | null;
+}
+
+export async function readOperatorAiConfig(
+  prisma: Pick<PrismaClient, 'gedAiSetting'>,
+  tenantId: number,
+): Promise<OperatorAiConfig | null> {
+  const row = await prisma.gedAiSetting.findUnique({
+    where: { tenantId },
+    select: { provider: true, model: true, endpoint: true, apiKeyRef: true },
+  });
+  return row ?? null;
+}
+
+/**
+ * Lit la ligne `ged_ai_setting` du tenant du job (part tenant) et la configuration exploitant, puis
+ * résout la configuration effective. Une ligne absente = IA désactivée.
+ */
 export async function loadAiConfig(
   prisma: Pick<PrismaClient, 'gedAiSetting'>,
   env: AiEnvSource,
+  tenantId: number = currentTenantId(),
 ): Promise<EffectiveAiConfig> {
-  const row = await prisma.gedAiSetting.findFirst({
+  const tenantRow = await prisma.gedAiSetting.findUnique({
+    where: { tenantId },
     select: {
       mode: true,
-      provider: true,
-      model: true,
-      endpoint: true,
-      apiKeyRef: true,
       maskingEnabled: true,
       autoApplyThreshold: true,
       timeoutSeconds: true,
     },
   });
-  return resolveEffectiveConfig(row, env);
+  if (!tenantRow) return resolveEffectiveConfig(null, env);
+  const operator = await readOperatorAiConfig(prisma, tenantId);
+  return resolveEffectiveConfig(
+    {
+      ...tenantRow,
+      provider: operator?.provider ?? null,
+      model: operator?.model ?? null,
+      endpoint: operator?.endpoint ?? null,
+      apiKeyRef: operator?.apiKeyRef ?? null,
+    },
+    env,
+  );
 }

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { GED_EMBEDDING_DIMENSION } from '@archivage/types';
 
 /**
@@ -46,6 +47,9 @@ export interface NearestChunksQueryInput {
  *
  * - Le filtre de DROITS est dans le WHERE de cette même requête, jamais appliqué après coup :
  *   un segment interdit n'est donc jamais lu par l'application.
+ * - Chaque table tenant de la requête (segments, documents, versions) est filtrée sur le tenant du
+ *   contexte courant (`sqlTenantFilter`) : à appeler dans le contexte d'une requête authentifiée.
+ *   Le filtre de droits vient EN PLUS du filtre tenant, jamais à sa place.
  * - Seuls les segments de la version COURANTE (`document_version.is_current`) remontent.
  * - Vecteur, modèle et limite sont des paramètres liés. Le vecteur apparaît deux fois (score et
  *   tri) : le tri doit rester `ORDER BY c.embedding <=> $vec` pour que l'index soit utilisable.
@@ -63,7 +67,10 @@ export function buildNearestChunksQuery(input: NearestChunksQueryInput): Prisma.
     JOIN document d ON d.document_id = c.document_id
     JOIN document_version dv ON dv.document_version_id = c.document_version_id
                           AND dv.document_id = c.document_id
-    WHERE c.embedding_model = ${input.embeddingModel}
+    WHERE ${sqlTenantFilter('c')}
+      AND ${sqlTenantFilter('d')}
+      AND ${sqlTenantFilter('dv')}
+      AND c.embedding_model = ${input.embeddingModel}
       AND c.document_id IS NOT NULL
       AND dv.is_current = true
       AND (${input.accessFilter})

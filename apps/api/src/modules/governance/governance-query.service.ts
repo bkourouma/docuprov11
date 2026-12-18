@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { currentTenantId, sqlTenantFilter } from '@archivage/db';
 import type { Queue } from 'bullmq';
 import {
   DocumentState,
@@ -151,7 +152,7 @@ export class GovernanceQueryService {
   // --- Lecture ---------------------------------------------------------------------------------
 
   /**
-   * Périmètre OBLIGATOIRE (propositions de gouvernance dans un statut affiché), VALIDITÉ de `output`
+   * Périmètre OBLIGATOIRE (tenant courant, propositions de gouvernance dans un statut affiché), VALIDITÉ de `output`
    * (voir `validityCondition`) ET visibilité de l'utilisateur (document concerné + original, via
    * `buildProposalVisibilityFilter`). Toute requête brute vers `ged_ai_decision` de ce service passe
    * par ici : le même WHERE sert à la liste, au COUNT, au détail et au tableau de bord, de sorte que
@@ -168,6 +169,8 @@ export class GovernanceQueryService {
   ): Prisma.Sql {
     const adminReview = opts.adminReview === true;
     const conditions: Prisma.Sql[] = [
+      // Cloisonnement : seules les propositions du tenant courant (contexte tenant requis).
+      sqlTenantFilter('a'),
       Prisma.sql`a.prompt_version = ${GED_GOVERNANCE_PROMPT_VERSION}`,
       Prisma.sql`a.task IN (${Prisma.join([...GOVERNANCE_TASKS])})`,
       Prisma.sql`a.status IN (${Prisma.join([...GOVERNANCE_STATUSES])})`,
@@ -315,12 +318,14 @@ export class GovernanceQueryService {
 
     if ('all' in request) {
       if (!user.isAdmin) throw new ForbiddenException('Réservé aux administrateurs');
+      // Périmètre « tous les documents » : uniquement ceux du tenant courant.
       const counted = await this.prisma.$queryRaw<{ total: number | bigint }[]>(Prisma.sql`
         SELECT COUNT(*)::int AS total
           FROM document d
-         WHERE d.is_archived = true AND d.document_state <> ${DocumentState.Epure}`);
+         WHERE ${sqlTenantFilter('d')} AND d.is_archived = true
+           AND d.document_state <> ${DocumentState.Epure}`);
       const data: GedGovernanceBatchJobData = { scope: 'all', requestedBy: user.userGroupId };
-      await this.enqueue(GED_GOVERNANCE_JOBS.analyzeBatch, data, 'governance-all');
+      await this.enqueue(GED_GOVERNANCE_JOBS.analyzeBatch, data, 'all');
       queued = toNumber(counted[0]?.total);
     } else if ('documentId' in request) {
       const id = request.documentId;
@@ -328,7 +333,7 @@ export class GovernanceQueryService {
       const retained = await this.analyzableIds([id], user, false);
       if (retained.length === 0) throw new NotFoundException(DOC_NOT_FOUND_MESSAGE);
       const data: GedGovernanceDocumentJobData = { documentId: id, requestedBy: user.userGroupId };
-      await this.enqueue(GED_GOVERNANCE_JOBS.analyzeDocument, data, `governance-doc-${id}`);
+      await this.enqueue(GED_GOVERNANCE_JOBS.analyzeDocument, data, `doc-${id}`);
       queued = 1;
     } else {
       const submitted = [...new Set(request.documentIds)];
@@ -342,7 +347,7 @@ export class GovernanceQueryService {
           requestedBy: user.userGroupId,
         };
         const digest = createHash('sha1').update(chunk.join(',')).digest('hex').slice(0, 16);
-        await this.enqueue(GED_GOVERNANCE_JOBS.analyzeBatch, data, `governance-batch-${digest}`);
+        await this.enqueue(GED_GOVERNANCE_JOBS.analyzeBatch, data, `batch-${digest}`);
       }
       queued = retained.length;
     }
@@ -364,6 +369,7 @@ export class GovernanceQueryService {
    */
   private async analyzableIds(ids: number[], user: AuthUser, withAccess: boolean): Promise<number[]> {
     const conditions: Prisma.Sql[] = [
+      sqlTenantFilter('d'),
       Prisma.sql`d.document_id IN (${Prisma.join(ids)})`,
       Prisma.sql`d.is_archived = true`,
       Prisma.sql`d.document_state <> ${DocumentState.Epure}`,
@@ -378,11 +384,17 @@ export class GovernanceQueryService {
   }
 
   /**
-   * `jobId` stable (sans ':') : une demande identique en cours n'est pas dupliquée. Les jobs
+   * `jobId` stable (sans ':') et propre au tenant : une demande identique du même tenant en cours
+   * n'est pas dupliquée, et deux tenants ne partagent jamais d'identifiant de job. Les jobs
    * terminés ou en échec sont supprimés aussitôt (sinon leur id bloquerait toute relance).
    */
   private enqueue(name: string, data: object, jobId: string): Promise<unknown> {
-    return this.queue.add(name, data, { jobId, removeOnComplete: true, removeOnFail: true });
+    // Le tenantId des données est posé automatiquement par la file (contexte tenant courant).
+    return this.queue.add(name, data, {
+      jobId: `governance-t${currentTenantId()}-${jobId}`,
+      removeOnComplete: true,
+      removeOnFail: true,
+    });
   }
 
   /** Les lignes dont `output` n'est pas une proposition valide sont ignorées. */

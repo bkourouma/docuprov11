@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -12,6 +13,7 @@ import { currentTenantId } from '@archivage/db';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import { DiskFileStore, type FileStore } from '@archivage/storage';
+import { join } from 'node:path';
 import {
   DocumentState,
   GED_COLLAB_SNAPSHOT_EXTENSION,
@@ -43,6 +45,13 @@ import { KeyedMutex } from './keyed-mutex';
 import { MAX_REGISTRY_IDS, MentionRegistryStore } from './collab-mentions-registry';
 import { WorkingStateStore, safeDocumentId } from './collab-working-state';
 import { WorkflowEventBus, documentDepositedEvent } from '../../workflow-triggers/bus';
+
+/**
+ * Jeton d'injection (facultatif) de la fabrique de coffre : `(tenantId) => FileStore`. Défaut :
+ * `DiskFileStore` sur `ARCHIVES_PATH/<tenantId>` (convention de stockage par tenant).
+ */
+export const COLLAB_CREATE_FILE_STORE = 'COLLAB_CREATE_FILE_STORE';
+export type CollabFileStoreFactory = (tenantId: number) => FileStore;
 
 /** Niveau de permission minimal pour créer une version (3 = Modification), comme doc-versions. */
 const MIN_WRITE_LEVEL = 3;
@@ -132,7 +141,7 @@ function sameJson(a: unknown, b: unknown): boolean {
  *
  * Un document texte est un document dont la version COURANTE porte une pièce `.ydoc` (état Yjs
  * binaire, sortOrder 0) accompagnée d'un instantané `.html` assaini (sortOrder 1). Entre deux
- * versions, l'autosave écrit un « état de travail » sous `ARCHIVES/collab` (hors base) ; il n'est
+ * versions, l'autosave écrit un « état de travail » sous `ARCHIVES/<tenantId>/collab` (hors base) ; il n'est
  * relu que s'il dérive de la version courante.
  *
  * DUPLICATION ASSUMÉE : `DocVersionsService.persistNewVersion` est privée ; la création de version
@@ -147,16 +156,19 @@ export class CollabPersistenceService implements CollabPersistencePort {
   private readonly logger = new Logger(CollabPersistenceService.name);
   private readonly versionLocks = new KeyedMutex();
   private readonly stateLocks = new KeyedMutex();
+  /** Types de fichier connus, par (tenant, extension) : un identifiant de type n'est jamais partagé entre tenants. */
   private readonly fileTypeIds = new Map<string, number>();
   private readonly mentionLocks = new KeyedMutex();
-  private workingStore: WorkingStateStore | null = null;
-  private mentionStore: MentionRegistryStore | null = null;
+  /** Coffres d'état par tenant : `ARCHIVES_PATH/<tenantId>/collab`. */
+  private readonly workingStores = new Map<number, WorkingStateStore>();
+  private readonly mentionStores = new Map<number, MentionRegistryStore>();
+  private readonly fileStores = new Map<number, FileStore>();
   /**
    * Versions créées depuis l'état vivant d'une salle : `from` = version de base connue de la salle,
    * `to` = dernière version créée. La salle ne connaît que `from` : sans ce relais, un autosave
    * postérieur à une version « idle » serait ignoré au rechargement (base périmée).
    */
-  private readonly rebased = new Map<number, { from: number; to: number }>();
+  private readonly rebased = new Map<string, { from: number; to: number }>();
   private readonly noAccessUntil = new Map<string, number>();
 
   constructor(
@@ -167,7 +179,21 @@ export class CollabPersistenceService implements CollabPersistencePort {
     private readonly notifications: NotificationsService,
     // Docu-Flow W3 : bus d'événements métier (facultatif).
     @Optional() private readonly wfEvents?: WorkflowEventBus,
+    // Fabrique de coffre par tenant (point d'injection ; défaut : disque sous ARCHIVES_PATH/<tenantId>).
+    @Optional()
+    @Inject(COLLAB_CREATE_FILE_STORE)
+    private readonly createFileStore?: CollabFileStoreFactory,
   ) {}
+
+  /** Racine des fichiers du tenant courant : `ARCHIVES_PATH/<tenantId>`. */
+  private tenantRoot(tenantId: number): string {
+    return join(this.config.getOrThrow<string>('ARCHIVES_PATH'), String(tenantId));
+  }
+
+  /** Clé de verrou ou de cache d'un document : toujours préfixée par le tenant courant. */
+  private scoped(documentId: number): string {
+    return `${currentTenantId()}:${documentId}`;
+  }
 
   /** Docu-Flow W3 : événement « document déposé », après commit, jamais bloquant (champs structurés seulement). */
   private emitDocumentDeposited(documentId: number, createdBy: number | null): void {
@@ -180,23 +206,37 @@ export class CollabPersistenceService implements CollabPersistencePort {
 
   /** Coffre disque ; point d'extension pour les tests. */
   protected getStore(): FileStore {
-    return new DiskFileStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    const tenantId = currentTenantId();
+    let store = this.fileStores.get(tenantId);
+    if (!store) {
+      store = this.createFileStore
+        ? this.createFileStore(tenantId)
+        : new DiskFileStore(this.tenantRoot(tenantId));
+      this.fileStores.set(tenantId, store);
+    }
+    return store;
   }
 
   /** État de travail sur disque ; point d'extension pour les tests. */
   protected getWorkingStore(): WorkingStateStore {
-    if (!this.workingStore) {
-      this.workingStore = new WorkingStateStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    const tenantId = currentTenantId();
+    let store = this.workingStores.get(tenantId);
+    if (!store) {
+      store = new WorkingStateStore(this.tenantRoot(tenantId));
+      this.workingStores.set(tenantId, store);
     }
-    return this.workingStore;
+    return store;
   }
 
   /** Registre serveur des mentions notifiées ; point d'extension pour les tests. */
   protected getMentionStore(): MentionRegistryStore {
-    if (!this.mentionStore) {
-      this.mentionStore = new MentionRegistryStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    const tenantId = currentTenantId();
+    let store = this.mentionStores.get(tenantId);
+    if (!store) {
+      store = new MentionRegistryStore(this.tenantRoot(tenantId));
+      this.mentionStores.set(tenantId, store);
     }
-    return this.mentionStore;
+    return store;
   }
 
   // ------------------------------------------------------------------------------- gardes
@@ -340,9 +380,9 @@ export class CollabPersistenceService implements CollabPersistencePort {
     safeDocumentId(documentId); // identifiant hors norme : refusé AVANT toute autre analyse
     // Défense en profondeur : un état bien formé pour Yjs mais invalide pour l'éditeur n'est pas persisté.
     if (!this.isPersistable(documentId, state)) return;
-    const relay = this.rebased.get(documentId);
+    const relay = this.rebased.get(this.scoped(documentId));
     const base = relay && relay.from === baseVersionId ? relay.to : baseVersionId;
-    await this.stateLocks.run(documentId, () =>
+    await this.stateLocks.run(this.scoped(documentId), () =>
       this.getWorkingStore().write(documentId, state, base),
     );
   }
@@ -366,8 +406,8 @@ export class CollabPersistenceService implements CollabPersistencePort {
   }
 
   async discardWorkingState(documentId: number): Promise<void> {
-    this.rebased.delete(documentId);
-    await this.stateLocks.run(documentId, () => this.getWorkingStore().remove(documentId));
+    this.rebased.delete(this.scoped(documentId));
+    await this.stateLocks.run(this.scoped(documentId), () => this.getWorkingStore().remove(documentId));
   }
 
   // ------------------------------------------------------------------------------- versions
@@ -384,7 +424,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
         this.logger.warn(`Version non créée : état invalide (document=${documentId})`);
         return null;
       }
-      return await this.versionLocks.run(documentId, () =>
+      return await this.versionLocks.run(this.scoped(documentId), () =>
         this.createVersionLocked(documentId, state, ydoc, user, opts),
       );
     } finally {
@@ -539,7 +579,8 @@ export class CollabPersistenceService implements CollabPersistencePort {
   // ---------------------------------------------------------------------- mécanique de version
 
   private async fileTypeId(extension: string): Promise<number> {
-    const cached = this.fileTypeIds.get(extension);
+    const cacheKey = `${currentTenantId()}:${extension}`;
+    const cached = this.fileTypeIds.get(cacheKey);
     if (cached != null) return cached;
     // Donnée de référence (pas un changement de schéma) : posée à la demande, mise en cache.
     let row: { fileTypeId: number };
@@ -557,7 +598,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
         select: { fileTypeId: true },
       });
     }
-    this.fileTypeIds.set(extension, row.fileTypeId);
+    this.fileTypeIds.set(cacheKey, row.fileTypeId);
     return row.fileTypeId;
   }
 
@@ -720,10 +761,11 @@ export class CollabPersistenceService implements CollabPersistencePort {
   }
 
   private rememberRebase(documentId: number, previous: number, created: number): void {
-    const existing = this.rebased.get(documentId);
+    const key = this.scoped(documentId);
+    const existing = this.rebased.get(key);
     const from = existing && existing.to === previous ? existing.from : previous;
     if (this.rebased.size >= REBASE_CACHE_MAX) this.rebased.clear();
-    this.rebased.set(documentId, { from, to: created });
+    this.rebased.set(key, { from, to: created });
   }
 
   private async auditVersionCreated(
@@ -750,7 +792,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
 
   /**
    * Notifie les NOUVELLES mentions. Le registre des ids déjà notifiés est un fichier d'état SERVEUR
-   * (`ARCHIVES/collab/<id>.mentions.json`), jamais le Y.Doc : un écrivain ne peut ni le réécrire
+   * (`ARCHIVES/<tenantId>/collab/<id>.mentions.json`), jamais le Y.Doc : un écrivain ne peut ni le réécrire
    * (re-notification) ni le vider/remplir (silence). Ce service ne lit ni n'écrit rien dans le ydoc.
    *
    * - `opts.mentionIds` fourni : seuls ces ids sont considérés, intersectés avec les mentions
@@ -773,7 +815,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
         mentioned = mentioned.filter((id) => allowed.has(id));
       }
       if (mentioned.length === 0) return;
-      await this.mentionLocks.run(documentId, () =>
+      await this.mentionLocks.run(this.scoped(documentId), () =>
         this.notifyMentionsLocked(documentId, mentioned, actor),
       );
     } catch (e) {
@@ -797,7 +839,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
     const now = Date.now();
     const candidates = mentioned
       .filter((id) => !notified.has(id))
-      .filter((id) => (this.noAccessUntil.get(`${documentId}:${id}`) ?? 0) <= now)
+      .filter((id) => (this.noAccessUntil.get(`${this.scoped(documentId)}:${id}`) ?? 0) <= now)
       .slice(0, MAX_MENTION_CANDIDATES);
     if (candidates.length === 0) return;
 
@@ -846,7 +888,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
 
   private rememberNoAccess(documentId: number, userGroupId: number): void {
     if (this.noAccessUntil.size >= NO_ACCESS_CACHE_MAX) this.noAccessUntil.clear();
-    this.noAccessUntil.set(`${documentId}:${userGroupId}`, Date.now() + NO_ACCESS_RECHECK_MS);
+    this.noAccessUntil.set(`${this.scoped(documentId)}:${userGroupId}`, Date.now() + NO_ACCESS_RECHECK_MS);
   }
 
   /** Tous les comptes-groupes de la PERSONNE qui écrit : se mentionner soi-même ne notifie personne. */
@@ -874,12 +916,16 @@ export class CollabPersistenceService implements CollabPersistencePort {
       },
     });
     if (!row || !row.user || row.user.isDisabled) return false;
+    // Destinataire relu dans le tenant courant : un compte d'un autre tenant est introuvable ici
+    // (aucune notification). Son identité porte le tenant de la salle.
     const recipient: AuthUser = {
       userId: row.userId,
       username: row.user.username,
       isAdmin: row.user.isAdmin,
       userGroupId,
       fullName: row.user.fullName ?? null,
+      tenantId: currentTenantId(),
+      tokenType: 'tenant',
     };
     return this.documents.canAccess(documentId, recipient);
   }

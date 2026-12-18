@@ -1,11 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { GedAiSetting } from '@prisma/client';
+import { currentTenantId } from '@archivage/db';
 import {
   GED_AI_API_KEY_REF_REGEX,
-  GED_AI_DEFAULT_CLOUD_EMBEDDING_MODEL,
   GED_AI_DEFAULT_CLOUD_ENDPOINT,
-  GED_AI_DEFAULT_CLOUD_MODEL,
   GED_AI_DEFAULT_CLOUD_PROVIDER,
   GED_EMBEDDING_DIMENSION,
   GedAiMode,
@@ -16,15 +15,28 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { AiEffectiveConfig } from './ai.types';
 import type { AiSettingsView, UpdateAiSettingsDto } from './ai-settings.dto';
 
-/** Identifiant constant de la ligne unique `ged_ai_setting` (CHECK SQL : id = 1). */
-const SETTING_ID = 1;
 const MIN_TIMEOUT_SECONDS = 1;
 const MAX_TIMEOUT_SECONDS = 600;
-/** Hôtes pour lesquels le HTTP en clair reste toléré, même en cloud (passerelle locale, tests). */
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
- * Paramétrage du socle IA : ligne unique `ged_ai_setting` (id = 1).
+ * Part « exploitant » du paramétrage IA (FR-057) : fournisseur, modèles, adresse du service et
+ * référence de clé. Le tenant ne la modifie jamais et ne reçoit ni l'adresse ni la référence.
+ */
+export interface OperatorAiConfig {
+  provider: string | null;
+  model: string | null;
+  embeddingModel: string | null;
+  embeddingDimension: number;
+  endpoint: string | null;
+  apiKeyRef: string | null;
+}
+
+/**
+ * Paramétrage du socle IA : une ligne `ged_ai_setting` PAR TENANT (clé = `tenantId`).
+ *
+ * Part tenant (écrite par l'administrateur du tenant) : mode, masquage, seuil d'application
+ * automatique, délai d'expiration. Part exploitant (fournisseur, modèles, endpoint, référence de
+ * clé) : lue par `readOperatorAiConfig`, seul point de lecture, jamais écrite ici.
  *
  * Les règles vérifiées ici sont le MIROIR des CHECK SQL, mais avec un message explicite : on refuse
  * avant l'écriture plutôt que de laisser remonter une erreur de contrainte opaque. La base reste le
@@ -38,9 +50,26 @@ export class AiSettingsService {
     private readonly config: ConfigService,
   ) {}
 
-  /** Ligne brute, ou `null` si elle n'a jamais été écrite (IA alors considérée désactivée). */
+  /** Ligne du tenant courant, ou `null` si elle n'a jamais été écrite (IA alors désactivée). */
   getRow(): Promise<GedAiSetting | null> {
-    return this.prisma.gedAiSetting.findUnique({ where: { gedAiSettingId: SETTING_ID } });
+    return this.prisma.gedAiSetting.findUnique({ where: { tenantId: currentTenantId() } });
+  }
+
+  /**
+   * Configuration exploitant du tenant. SEUL point de lecture de cette part : pour l'instant les
+   * colonnes de la ligne `ged_ai_setting` du tenant (écrites par l'exploitant) ; la source pourra
+   * changer ici sans toucher aux appelants.
+   */
+  async readOperatorAiConfig(tenantId: number): Promise<OperatorAiConfig> {
+    const row = await this.prisma.gedAiSetting.findUnique({ where: { tenantId } });
+    return {
+      provider: row?.provider ?? null,
+      model: row?.model ?? null,
+      embeddingModel: row?.embeddingModel ?? null,
+      embeddingDimension: row?.embeddingDimension ?? GED_EMBEDDING_DIMENSION,
+      endpoint: row?.endpoint ?? null,
+      apiKeyRef: row?.apiKeyRef ?? null,
+    };
   }
 
   /**
@@ -49,17 +78,18 @@ export class AiSettingsService {
    */
   async getEffective(): Promise<AiEffectiveConfig> {
     const row = await this.getRow();
+    const operator = await this.readOperatorAiConfig(currentTenantId());
     const mode = (row?.mode ?? GedAiMode.Desactivee) as GedAiMode;
 
     return {
       mode,
-      provider: row?.provider ?? null,
-      model: row?.model ?? null,
-      embeddingModel: row?.embeddingModel ?? null,
-      embeddingDimension: row?.embeddingDimension ?? GED_EMBEDDING_DIMENSION,
+      provider: operator.provider,
+      model: operator.model,
+      embeddingModel: operator.embeddingModel,
+      embeddingDimension: operator.embeddingDimension,
       endpoint:
-        row?.endpoint ?? (mode === GedAiMode.Locale ? this.envValue('GED_AI_LOCAL_ENDPOINT') : null),
-      apiKeyRef: row?.apiKeyRef ?? null,
+        operator.endpoint ?? (mode === GedAiMode.Locale ? this.envValue('GED_AI_LOCAL_ENDPOINT') : null),
+      apiKeyRef: operator.apiKeyRef,
       maskingEnabled: row?.maskingEnabled ?? true,
       autoApplyThreshold: this.thresholdOf(row, mode),
       timeoutSeconds: row?.timeoutSeconds ?? 60,
@@ -78,49 +108,50 @@ export class AiSettingsService {
    * ERREUR de configuration (=> false) ; sinon variable référencée présente, ou `GED_AI_API_KEY`, ou
    * `OPENAI_API_KEY` uniquement dans ce cloud OpenAI.
    */
-  private isApiKeyConfigured(row: GedAiSetting | null): boolean {
-    const apiKeyRef = row?.apiKeyRef ?? null;
+  private isApiKeyConfigured(mode: GedAiMode, operator: OperatorAiConfig): boolean {
+    const apiKeyRef = operator.apiKeyRef;
     if (apiKeyRef) {
       if (!GED_AI_API_KEY_REF_REGEX.test(apiKeyRef)) return false;
-      if (apiKeyRef === 'OPENAI_API_KEY' && !this.openAiKeyUsable(row)) return false;
+      if (apiKeyRef === 'OPENAI_API_KEY' && !this.openAiKeyUsable(mode, operator)) return false;
       if (this.envValue(apiKeyRef) !== null) return true;
     }
     if (this.envValue('GED_AI_API_KEY') !== null) return true;
-    return this.openAiKeyUsable(row) && this.envValue('OPENAI_API_KEY') !== null;
+    return this.openAiKeyUsable(mode, operator) && this.envValue('OPENAI_API_KEY') !== null;
   }
 
   /** Cloud + fournisseur `openai` + endpoint `https://api.openai.com` (valeurs par défaut comprises). */
-  private openAiKeyUsable(row: GedAiSetting | null): boolean {
-    if (!row || row.mode !== GedAiMode.Cloud) return false;
-    if ((row.provider ?? GED_AI_DEFAULT_CLOUD_PROVIDER) !== GED_AI_DEFAULT_CLOUD_PROVIDER) return false;
+  private openAiKeyUsable(mode: GedAiMode, operator: OperatorAiConfig): boolean {
+    if (mode !== GedAiMode.Cloud) return false;
+    if ((operator.provider ?? GED_AI_DEFAULT_CLOUD_PROVIDER) !== GED_AI_DEFAULT_CLOUD_PROVIDER) return false;
     try {
-      const url = new URL(row.endpoint ?? GED_AI_DEFAULT_CLOUD_ENDPOINT);
+      const url = new URL(operator.endpoint ?? GED_AI_DEFAULT_CLOUD_ENDPOINT);
       return url.protocol === 'https:' && url.hostname === 'api.openai.com';
     } catch {
       return false;
     }
   }
 
-  /** Vue pour l'administration : tous les champs, plus l'état de la clé — JAMAIS sa valeur. */
+  /**
+   * Vue pour l'administration du tenant : part tenant en écriture, fournisseur et modèles en lecture
+   * seule. Ni adresse du service ni référence de clé ; jamais la valeur d'une clé.
+   */
   async getView(): Promise<AiSettingsView> {
     const row = await this.getRow();
-    const apiKeyRef = row?.apiKeyRef ?? null;
-    const apiKeyConfigured = this.isApiKeyConfigured(row);
+    const operator = await this.readOperatorAiConfig(currentTenantId());
+    const mode = (row?.mode ?? GedAiMode.Desactivee) as GedAiMode;
     return {
-      mode: (row?.mode ?? GedAiMode.Desactivee) as 0 | 1 | 2,
-      provider: row?.provider ?? null,
-      model: row?.model ?? null,
-      embeddingModel: row?.embeddingModel ?? null,
-      embeddingDimension: row?.embeddingDimension ?? GED_EMBEDDING_DIMENSION,
-      endpoint: row?.endpoint ?? null,
-      apiKeyRef,
+      mode: mode as 0 | 1 | 2,
+      provider: operator.provider,
+      model: operator.model,
+      embeddingModel: operator.embeddingModel,
+      embeddingDimension: operator.embeddingDimension,
       maskingEnabled: row?.maskingEnabled ?? true,
       // La vue montre la valeur stockée (l'administrateur la modifie même IA coupée).
       autoApplyThreshold: row?.autoApplyThreshold ? row.autoApplyThreshold.toNumber() : null,
       timeoutSeconds: row?.timeoutSeconds ?? 60,
       updatedAt: row?.updatedAt ?? null,
       updatedBy: row?.updatedBy ?? null,
-      apiKeyConfigured,
+      apiKeyConfigured: this.isApiKeyConfigured(mode, operator),
     };
   }
 
@@ -131,37 +162,31 @@ export class AiSettingsService {
     });
   }
 
-  /** Mise à jour partielle, validée sur l'état résultant, puis écrite en upsert sur la ligne 1. */
+  /**
+   * Mise à jour partielle de la part tenant, validée sur l'état résultant, puis écrite en upsert sur
+   * la ligne du tenant. Les champs de la part exploitant ne sont jamais écrits.
+   */
   async update(dto: UpdateAiSettingsDto, actor: AuthUser): Promise<AiSettingsView> {
+    const tenantId = currentTenantId();
     const current = await this.getRow();
-    const data = this.buildData(dto, current);
+    const operator = await this.readOperatorAiConfig(tenantId);
+    const data = this.buildData(dto, current, operator);
     await this.prisma.gedAiSetting.upsert({
-      where: { gedAiSettingId: SETTING_ID },
-      create: { gedAiSettingId: SETTING_ID, ...data, updatedBy: actor.userGroupId },
+      where: { tenantId },
+      create: { tenantId, ...data, updatedBy: actor.userGroupId },
       update: { ...data, updatedBy: actor.userGroupId },
     });
     return this.getView();
   }
 
   /**
-   * Valide la requête contre l'état résultant et renvoie les seuls champs à écrire. Lève 400 sur
-   * la première règle violée.
+   * Valide la requête contre l'état résultant et renvoie les seuls champs à écrire (part tenant).
+   * Lève 400 sur la première règle violée.
    */
-  private buildData(dto: UpdateAiSettingsDto, current: GedAiSetting | null) {
-    const data: Partial<
-      Pick<
-        GedAiSetting,
-        | 'mode'
-        | 'provider'
-        | 'model'
-        | 'embeddingModel'
-        | 'embeddingDimension'
-        | 'endpoint'
-        | 'apiKeyRef'
-        | 'maskingEnabled'
-        | 'timeoutSeconds'
-      >
-    > & { autoApplyThreshold?: number | null } = {};
+  private buildData(dto: UpdateAiSettingsDto, current: GedAiSetting | null, operator: OperatorAiConfig) {
+    const data: Partial<Pick<GedAiSetting, 'mode' | 'maskingEnabled' | 'timeoutSeconds'>> & {
+      autoApplyThreshold?: number | null;
+    } = {};
 
     const mode = dto.mode ?? current?.mode ?? GedAiMode.Desactivee;
     const maskingEnabled = dto.maskingEnabled ?? current?.maskingEnabled ?? true;
@@ -176,26 +201,9 @@ export class AiSettingsService {
       );
     }
 
-    if (dto.apiKeyRef !== undefined) {
-      // Liste blanche : une référence libre permettrait d'exfiltrer `JWT_SECRET` ou `DATABASE_URL`.
-      if (dto.apiKeyRef !== null && !GED_AI_API_KEY_REF_REGEX.test(dto.apiKeyRef)) {
-        throw new BadRequestException(
-          'La référence de clé doit être le NOM d\'une variable d\'environnement (OPENAI_API_KEY ou GED_AI_*), jamais la clé elle-même.',
-        );
-      }
-      data.apiKeyRef = dto.apiKeyRef;
-    }
-
-    if (dto.embeddingDimension !== undefined) {
-      if (dto.embeddingDimension !== GED_EMBEDDING_DIMENSION) {
-        throw new BadRequestException(
-          t(
-            'La dimension des embeddings est fixée à {dimension} : la changer demande une migration, pas une configuration.',
-            { dimension: GED_EMBEDDING_DIMENSION },
-          ),
-        );
-      }
-      data.embeddingDimension = dto.embeddingDimension;
+    // Le mode local s'appuie sur l'adresse du modèle fixée par l'exploitant (ou l'adresse locale par défaut).
+    if (dto.mode === GedAiMode.Locale && !operator.endpoint && !this.envValue('GED_AI_LOCAL_ENDPOINT')) {
+      throw new BadRequestException('Le mode local exige l\'endpoint du modèle (URL http ou https).');
     }
 
     if (dto.autoApplyThreshold !== undefined) {
@@ -218,55 +226,7 @@ export class AiSettingsService {
       data.timeoutSeconds = dto.timeoutSeconds;
     }
 
-    for (const key of ['provider', 'model', 'embeddingModel'] as const) {
-      if (dto[key] !== undefined) data[key] = dto[key];
-    }
-
-    // Endpoint : validé s'il est fourni, ou s'il conditionne le mode résultant.
-    let endpoint = dto.endpoint !== undefined ? dto.endpoint : (current?.endpoint ?? null);
-    if (mode === GedAiMode.Cloud) {
-      // Valeurs par défaut du fournisseur cloud quand rien n'est renseigné.
-      if (!endpoint) endpoint = GED_AI_DEFAULT_CLOUD_ENDPOINT;
-      const provider = dto.provider !== undefined ? dto.provider : (current?.provider ?? null);
-      const model = dto.model !== undefined ? dto.model : (current?.model ?? null);
-      const embeddingModel =
-        dto.embeddingModel !== undefined ? dto.embeddingModel : (current?.embeddingModel ?? null);
-      if (!provider) data.provider = GED_AI_DEFAULT_CLOUD_PROVIDER;
-      if (!model) data.model = GED_AI_DEFAULT_CLOUD_MODEL;
-      if (!embeddingModel) data.embeddingModel = GED_AI_DEFAULT_CLOUD_EMBEDDING_MODEL;
-    }
-    if (mode === GedAiMode.Locale && !endpoint) {
-      throw new BadRequestException('Le mode local exige l\'endpoint du modèle (URL http ou https).');
-    }
-    if (endpoint) {
-      this.assertEndpoint(endpoint, mode === GedAiMode.Cloud);
-      if (dto.endpoint !== undefined || endpoint !== (current?.endpoint ?? null)) {
-        data.endpoint = endpoint;
-      }
-    } else if (dto.endpoint !== undefined) {
-      data.endpoint = null;
-    }
-
     return data;
-  }
-
-  /** URL http(s) valide ; en cloud, https obligatoire sauf boucle locale. */
-  private assertEndpoint(endpoint: string, cloud: boolean): void {
-    let url: URL;
-    try {
-      url = new URL(endpoint);
-    } catch {
-      throw new BadRequestException('L\'endpoint doit être une URL valide (http ou https).');
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      throw new BadRequestException('L\'endpoint doit être une URL http ou https.');
-    }
-    if (url.username || url.password) {
-      throw new BadRequestException("L'endpoint ne doit pas contenir d'identifiants (utilisez une référence de clé).");
-    }
-    if (cloud && url.protocol !== 'https:' && !LOOPBACK_HOSTS.has(url.hostname)) {
-      throw new BadRequestException('En mode cloud, l\'endpoint doit utiliser https.');
-    }
   }
 
   /** Valeur d'une variable d'environnement si elle existe et n'est pas vide, sinon `null`. */

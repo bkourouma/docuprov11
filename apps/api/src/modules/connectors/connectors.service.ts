@@ -18,6 +18,8 @@ import {
   CredentialsCryptoError,
   decryptCredentials,
   encryptCredentials,
+  FILESYSTEM_CONNECTOR_TYPE,
+  IMAP_CONNECTOR_TYPE,
   loadKeyRing,
   needsReencryption,
   redactSecrets,
@@ -44,6 +46,7 @@ import {
   type GedSourceSyncRunView,
   type GedSyncRunStatus,
 } from '@archivage/types';
+import { currentTenantId } from '@archivage/db';
 import { t } from '../../i18n';
 import {
   connectorErrorText,
@@ -63,6 +66,14 @@ import {
   type UpdateConnectorDto,
 } from './connectors.dto';
 import { GED_CONNECTOR_QUEUE_TOKEN } from './connectors-queue.provider';
+import {
+  buildTenantConnectorEnv,
+  createTenantImapFactory,
+  FOLDER_NOT_ALLOWED_MESSAGE,
+  overlapsForeignFolderRoot,
+  assertTenantHostAllowed,
+  tenantAllowedHosts,
+} from './connector-roots';
 
 /** Jeton d'injection du registre des types de connecteurs. */
 export const GED_CONNECTOR_REGISTRY = 'GED_CONNECTOR_REGISTRY';
@@ -70,7 +81,9 @@ export const GED_CONNECTOR_REGISTRY = 'GED_CONNECTOR_REGISTRY';
 export const GED_CONNECTORS_RUNTIME = 'GED_CONNECTORS_RUNTIME';
 
 export interface ConnectorsRuntime {
+  /** Environnement de base (clés, identifiants OAuth) ; les racines viennent du tenant (`connector_root`). */
   env?: NodeJS.ProcessEnv;
+  /** Dépendances des connecteurs (tests) ; `env` y est toujours remplacé par celui du tenant. */
   deps?: ConnectorDeps;
   /** Délai du test de connexion (défaut 20 s). */
   testTimeoutMs?: number;
@@ -141,13 +154,17 @@ const escapeLikePattern = (value: string): string => value.replace(/[\\%_]/g, (c
  *  - une vue est construite champ par champ (jamais `...row`), donc `credentialsEnc` ne peut pas fuiter
  *    par l'ajout d'une colonne ;
  *  - un connecteur ne s'enregistre jamais sans groupe de repli : dans DocuPro un document sans
- *    permission est visible de tous, il faut donc toujours un filet restrictif.
+ *    permission est visible de tous, il faut donc toujours un filet restrictif ;
+ *  - cloisonnement (FR-058) : tout s'exécute dans le contexte du tenant de la requête ; les racines
+ *    de dossiers et les hôtes internes autorisés sont ceux du tenant (`connector-roots.ts`), et une
+ *    source ne recouvre jamais la racine d'un autre tenant. Un connecteur d'un autre tenant est
+ *    « introuvable », exactement comme un connecteur inexistant.
  */
 @Injectable()
 export class ConnectorsService {
   private readonly logger = new Logger(ConnectorsService.name);
   private readonly env: NodeJS.ProcessEnv;
-  private readonly deps: ConnectorDeps;
+  private readonly runtimeDeps: ConnectorDeps;
   private readonly testTimeoutMs: number;
 
   constructor(
@@ -158,7 +175,7 @@ export class ConnectorsService {
     @Optional() @Inject(GED_CONNECTORS_RUNTIME) runtime?: ConnectorsRuntime,
   ) {
     this.env = runtime?.env ?? process.env;
-    this.deps = { env: this.env, ...runtime?.deps };
+    this.runtimeDeps = { ...runtime?.deps };
     this.testTimeoutMs = runtime?.testTimeoutMs ?? TEST_TIMEOUT_MS;
   }
 
@@ -367,10 +384,14 @@ export class ConnectorsService {
     let connector: SourceConnector | null = null;
     const controller = new AbortController();
     try {
+      const deps = await this.connectorDeps();
+      // Racines et hôtes RELUS pour le tenant : la configuration a pu être enregistrée avant un
+      // changement des racines attribuées par l'exploitant.
+      await this.assertTenantScopedSource(row.connectorType, row.config, deps);
       connector = buildConnector(this.registry, row.connectorType, {
         config: row.config,
         credentials,
-        deps: { ...this.deps, onCredentialsChanged: this.rotatedCredentialsWriter(row) },
+        deps: { ...deps, onCredentialsChanged: this.rotatedCredentialsWriter(row) },
       });
       const live = connector;
       await withTimeout(
@@ -495,17 +516,22 @@ export class ConnectorsService {
     const row = await this.prisma.gedSourceItem.findFirst({
       where: { gedSourceItemId: BigInt(itemId), connectorId: id },
       include: {
-        duplicateOf: { select: { gedSourceItemId: true, name: true, connectorId: true } },
+        duplicateOf: {
+          select: { gedSourceItemId: true, name: true, connectorId: true, tenantId: true },
+        },
       },
     });
     if (!row) throw new NotFoundException('Élément introuvable');
+    // Un `include` n'est pas filtré par le cloisonnement : l'original n'est montré que s'il est du tenant.
+    const duplicateOf =
+      row.duplicateOf && row.duplicateOf.tenantId === currentTenantId() ? row.duplicateOf : null;
     return {
       ...this.toItemView(row, connector.connectorType),
-      duplicateOf: row.duplicateOf
+      duplicateOf: duplicateOf
         ? {
-            id: Number(row.duplicateOf.gedSourceItemId),
-            name: row.duplicateOf.name,
-            connectorId: row.duplicateOf.connectorId,
+            id: Number(duplicateOf.gedSourceItemId),
+            name: duplicateOf.name,
+            connectorId: duplicateOf.connectorId,
           }
         : null,
     };
@@ -555,6 +581,7 @@ export class ConnectorsService {
   // Aides internes
   // -------------------------------------------------------------------------
 
+  /** Connecteur du tenant courant ; celui d'un autre tenant est introuvable (même réponse). */
   private async getRow(id: number): Promise<GedSourceConnector> {
     const row = await this.prisma.gedSourceConnector.findUnique({
       where: { gedSourceConnectorId: id },
@@ -673,13 +700,70 @@ export class ConnectorsService {
     },
     secrets: ConnectorCredentials | undefined,
   ): Promise<ValidatedConnectorInput> {
+    const deps = await this.connectorDeps();
     try {
-      return await validateConnectorInput(this.registry, input, this.deps);
+      const validated = await validateConnectorInput(this.registry, input, deps);
+      await this.assertTenantScopedSource(input.connectorType, validated.settings, deps);
+      return validated;
     } catch (e) {
       if (e instanceof ConnectorConfigError) {
         throw new BadRequestException(this.safeMessage(e, secrets ?? {}));
       }
       throw e;
+    }
+  }
+
+  /**
+   * Dépendances des connecteurs pour le tenant courant : env aux racines et hôtes du tenant (jamais
+   * les listes du processus), connexions IMAP gardées par les hôtes du tenant.
+   */
+  private async connectorDeps(): Promise<ConnectorDeps> {
+    const env = await buildTenantConnectorEnv(this.prisma, this.env);
+    return {
+      ...this.runtimeDeps,
+      env,
+      imap: createTenantImapFactory(tenantAllowedHosts(env), {
+        resolveHost: this.runtimeDeps.resolveHost,
+        inner: this.runtimeDeps.imap,
+      }),
+    };
+  }
+
+  /**
+   * Contrôles propres au tenant, en plus de ceux du paquet : un dossier partagé ne recouvre la racine
+   * d'aucun autre tenant ; un serveur IMAP interne n'est admis que s'il est autorisé pour ce tenant.
+   * Refus sous la forme d'une `ConnectorConfigError` de même texte que les refus du paquet (rien
+   * n'indique l'existence d'un autre tenant).
+   */
+  private async assertTenantScopedSource(
+    connectorType: string,
+    settings: unknown,
+    deps: ConnectorDeps,
+  ): Promise<void> {
+    if (!isPlainObject(settings)) return;
+    const refuse = (reason: string): never => {
+      throw new ConnectorConfigError('Configuration refusée : {raison}', [reason], { raison: reason });
+    };
+    if (connectorType === FILESYSTEM_CONNECTOR_TYPE && typeof settings.rootPath === 'string') {
+      const overlap = await overlapsForeignFolderRoot(
+        settings.rootPath,
+        this.prisma,
+        this.env,
+        this.runtimeDeps.fs,
+      );
+      if (overlap) refuse(FOLDER_NOT_ALLOWED_MESSAGE);
+    }
+    if (connectorType === IMAP_CONNECTOR_TYPE && typeof settings.host === 'string') {
+      try {
+        await assertTenantHostAllowed(
+          settings.host,
+          tenantAllowedHosts(deps.env ?? {}),
+          this.runtimeDeps.resolveHost,
+        );
+      } catch (e) {
+        if (e instanceof SsrfError) refuse(e.message);
+        throw e;
+      }
     }
   }
 

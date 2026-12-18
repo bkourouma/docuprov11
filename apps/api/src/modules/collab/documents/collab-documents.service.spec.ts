@@ -26,6 +26,22 @@ import {
 
 jest.mock('@archivage/editor/server', () => jest.requireActual('../persistence/editor-server.fake'));
 
+// Tenant « courant » de ces tests unitaires (aucun contexte ouvert) : le filtre SQL et les clés de
+// verrou le lisent. Les tests d'isolation le changent pour simuler un second tenant.
+let mockTenant = 1;
+jest.mock('@archivage/db', () => {
+  const actual = jest.requireActual<typeof import('@archivage/db')>('@archivage/db');
+  return {
+    ...actual,
+    currentTenantId: () => mockTenant,
+    sqlTenantFilter: (alias?: string) =>
+      actual.runAsTenant(mockTenant, () => actual.sqlTenantFilter(alias)),
+  };
+});
+afterEach(() => {
+  mockTenant = 1;
+});
+
 // --- Harnais -------------------------------------------------------------------------------------
 
 const user: AuthUser = {
@@ -686,6 +702,41 @@ describe('escapeLikePattern', () => {
   it('neutralise %, _ et \\', () => {
     expect(escapeLikePattern('100%_a\\b')).toBe('100\\%\\_a\\\\b');
     expect(escapeLikePattern('alice')).toBe('alice');
+  });
+});
+
+describe('mentionCandidates : cloisonnement par tenant', () => {
+  const sqlOf = (h: ReturnType<typeof setup>) =>
+    h.prisma.$queryRaw.mock.calls[0][0] as unknown as { values: unknown[]; sql: string };
+
+  it('la requête filtre chaque table tenant et passe le tenant en paramètre', async () => {
+    mockTenant = 2;
+    const h = setup();
+    await h.service.mentionCandidates(7, 'ali', user);
+    const sql = sqlOf(h);
+    expect(sql.sql).toContain('"ug"."tenant_id" = ');
+    expect(sql.sql).toContain('"u"."tenant_id" = ');
+    expect(sql.values.slice(0, 2)).toEqual([2, 2]);
+  });
+
+  it('chaque tenant interroge avec SON identifiant (pas de requête partagée)', async () => {
+    const h1 = setup();
+    await h1.service.mentionCandidates(7, 'ali', user);
+    mockTenant = 3;
+    const h2 = setup();
+    await h2.service.mentionCandidates(7, 'ali', user);
+    expect(sqlOf(h1).values.slice(0, 2)).toEqual([1, 1]);
+    expect(sqlOf(h2).values.slice(0, 2)).toEqual([3, 3]);
+  });
+
+  it('les candidats sont évalués avec une identité portant le tenant de l’appelant', async () => {
+    const h = setup();
+    h.prisma.$queryRaw.mockResolvedValueOnce([
+      { userGroupId: 101, userId: 1001, username: 'user1', fullName: 'U1', isAdmin: false },
+    ] as never);
+    await h.service.mentionCandidates(7, 'user', { ...user, tenantId: 1 });
+    const asked = h.documents.canAccess.mock.calls.map((c) => (c as unknown as [number, AuthUser])[1]);
+    expect(asked[asked.length - 1]).toMatchObject({ userId: 1001, tenantId: 1 });
   });
 });
 

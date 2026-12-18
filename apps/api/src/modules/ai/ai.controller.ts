@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   Inject,
+  NotFoundException,
   Param,
   Post,
   Put,
@@ -17,6 +18,7 @@ import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
+import { PrismaService } from '../prisma/prisma.service';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireAdmin } from '../auth/require-menu.decorator';
 import { AiService } from './ai.service';
@@ -51,6 +53,7 @@ export class AiController {
     private readonly decisions: AiDecisionService,
     private readonly ai: AiService,
     @Inject(GED_AI_QUEUE_TOKEN) private readonly queue: Queue,
+    private readonly prisma: PrismaService,
   ) {}
 
   @Get('settings')
@@ -98,13 +101,21 @@ export class AiController {
     return this.decisions.reject(id, user);
   }
 
-  /** Met un document en file d'analyse ; IA désactivée => réponse 200 explicite, rien en file. */
+  /** Met un document du tenant en file d'analyse (le job porte le tenant automatiquement) ; IA désactivée => réponse 200 explicite, rien en file. */
   @Post('documents/:documentId/analyze')
   @HttpCode(200)
   async analyze(
     @Param('documentId', documentIdPipe) documentId: number,
     @CurrentUser() user: AuthUser,
   ): Promise<{ disabled: true; message: string } | { queued: true }> {
+    // R1 : le document est relu dans le contexte du tenant avant toute mise en file ; réponse
+    // générique s'il est introuvable (ou appartient à un autre tenant).
+    const document = await this.prisma.document.findUnique({
+      where: { documentId },
+      select: { documentId: true },
+    });
+    if (!document) throw new NotFoundException('Document introuvable');
+
     const status = await this.ai.status();
     if (!status.enabled) return { disabled: true, message: t(GED_AI_DISABLED_MESSAGE) };
 

@@ -1,8 +1,12 @@
 // Lot 5 — implémentation Prisma / SQL réelle des dépendances du moteur de gouvernance.
 // Toutes les requêtes brutes sont paramétrées (`Prisma.sql` : jamais de concaténation de valeurs).
+// Cloisonnement par tenant (FR-021) : ces fonctions s'exécutent dans le contexte du job ; CHAQUE
+// table tenant d'une requête brute (jointures, sous-requêtes, CTE) porte `sqlTenantFilter`, de sorte
+// que ni empreintes, ni similarité, ni candidats ne sortent du tenant courant.
 // Mode IA coupé : le moteur n'appelle pas `findEmbeddingNeighbours`, donc AUCUNE requête sur
 // `ged_document_chunk` n'est émise.
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { GedAiDecisionStatus, GED_GOVERNANCE_PROMPT_VERSION } from '@archivage/types';
 import type {
   EmbeddingNeighbour,
@@ -97,6 +101,7 @@ export async function findExactDuplicates(
       FROM document_version v
       JOIN document_file f ON f.document_version_id = v.document_version_id
       WHERE v.document_id = ${documentId} AND v.is_current = true
+        AND ${sqlTenantFilter('v')} AND ${sqlTenantFilter('f')}
     ),
     cand AS (
       SELECT DISTINCT v.document_id
@@ -104,6 +109,7 @@ export async function findExactDuplicates(
       JOIN document_file f ON f.document_version_id = v.document_version_id
       WHERE v.is_current = true
         AND v.document_id <> ${documentId}
+        AND ${sqlTenantFilter('v')} AND ${sqlTenantFilter('f')}
         AND f.hash IN (SELECT unnest(m.hashes) FROM mine m)
     ),
     sets AS (
@@ -113,13 +119,14 @@ export async function findExactDuplicates(
       FROM document_version v
       JOIN document_file f ON f.document_version_id = v.document_version_id
       WHERE v.is_current = true AND v.document_id IN (SELECT document_id FROM cand)
+        AND ${sqlTenantFilter('v')} AND ${sqlTenantFilter('f')}
       GROUP BY v.document_id
     )
     SELECT d.document_id AS "documentId", d.created_at AS "createdAt"
     FROM sets s
     CROSS JOIN mine m
     JOIN document d ON d.document_id = s.document_id
-    WHERE ${ANALYZABLE}
+    WHERE ${ANALYZABLE} AND ${sqlTenantFilter('d')}
       AND m.complete AND s.complete
       AND m.hashes IS NOT NULL AND cardinality(m.hashes) > 0
       AND s.hashes = m.hashes
@@ -131,13 +138,14 @@ export async function findExactDuplicates(
                FILTER (WHERE i.content_hash IS NOT NULL) AS hashes,
              coalesce(bool_and(i.content_hash IS NOT NULL), false) AS complete
       FROM ged_source_item i
-      WHERE i.document_id = ${documentId}
+      WHERE i.document_id = ${documentId} AND ${sqlTenantFilter('i')}
     ),
     cand AS (
       SELECT DISTINCT i.document_id
       FROM ged_source_item i
       WHERE i.document_id IS NOT NULL
         AND i.document_id <> ${documentId}
+        AND ${sqlTenantFilter('i')}
         AND i.content_hash IN (SELECT unnest(m.hashes) FROM mine m)
     ),
     sets AS (
@@ -146,14 +154,14 @@ export async function findExactDuplicates(
                FILTER (WHERE i.content_hash IS NOT NULL) AS hashes,
              coalesce(bool_and(i.content_hash IS NOT NULL), false) AS complete
       FROM ged_source_item i
-      WHERE i.document_id IN (SELECT document_id FROM cand)
+      WHERE i.document_id IN (SELECT document_id FROM cand) AND ${sqlTenantFilter('i')}
       GROUP BY i.document_id
     )
     SELECT d.document_id AS "documentId", d.created_at AS "createdAt"
     FROM sets s
     CROSS JOIN mine m
     JOIN document d ON d.document_id = s.document_id
-    WHERE ${ANALYZABLE}
+    WHERE ${ANALYZABLE} AND ${sqlTenantFilter('d')}
       AND m.complete AND s.complete
       AND m.hashes IS NOT NULL AND cardinality(m.hashes) > 0
       AND s.hashes = m.hashes
@@ -192,7 +200,7 @@ export async function findEmbeddingNeighbours(
              row_number() OVER (ORDER BY chunk_index, ged_document_chunk_id) AS rn,
              count(*) OVER () AS cnt
       FROM ged_document_chunk
-      WHERE document_id = ${documentId}
+      WHERE document_id = ${documentId} AND ${sqlTenantFilter()}
     ) c
     WHERE c.rn IN (1, (c.cnt + 1) / 2, c.cnt)
     ORDER BY c.rn`);
@@ -210,12 +218,14 @@ export async function findEmbeddingNeighbours(
       SELECT c.document_id
       FROM ged_document_chunk c
       WHERE c.embedding_model = ${model}
+        AND ${sqlTenantFilter('c')}
         AND c.document_id IS NOT NULL
         AND c.document_id <> ${documentId}
       ORDER BY c.embedding <=> s.embedding
       LIMIT ${GOVERNANCE_NEIGHBOURS_PER_CHUNK}
     ) n
-    WHERE s.ged_document_chunk_id IN (${Prisma.join(chunkIds)})`;
+    WHERE s.ged_document_chunk_id IN (${Prisma.join(chunkIds)})
+      AND ${sqlTenantFilter('s')}`;
   // Avec l'index HNSW, le filtre (document_id <> self, embedding_model) est appliqué APRÈS le parcours
   // de l'index : sans balayage itératif (pgvector >= 0.8) on peut recevoir trop peu de voisins. Même
   // technique que la recherche sémantique : expression vector (charge la bibliothèque), lecture de
@@ -244,11 +254,13 @@ export async function findEmbeddingNeighbours(
       SELECT avg(embedding) AS centroid
       FROM ged_document_chunk
       WHERE document_id = ${documentId} AND embedding_model = ${model}
+        AND ${sqlTenantFilter()}
     ),
     cand AS (
       SELECT c.document_id, avg(c.embedding) AS centroid
       FROM ged_document_chunk c
       WHERE c.document_id IN (${Prisma.join(candidateIds)}) AND c.embedding_model = ${model}
+        AND ${sqlTenantFilter('c')}
       GROUP BY c.document_id
     )
     SELECT d.document_id AS "documentId",
@@ -257,7 +269,7 @@ export async function findEmbeddingNeighbours(
     FROM cand
     CROSS JOIN mine
     JOIN document d ON d.document_id = cand.document_id
-    WHERE ${ANALYZABLE}
+    WHERE ${ANALYZABLE} AND ${sqlTenantFilter('d')}
     ORDER BY "similarity" DESC, d.document_id`);
   return rows.map((r) => ({
     documentId: Number(r.documentId),
@@ -277,7 +289,7 @@ export async function findTitleCandidates(
     Prisma.sql`
     SELECT d.document_id AS "documentId", d.label AS "label", d.created_at AS "createdAt"
     FROM document d
-    WHERE ${ANALYZABLE}
+    WHERE ${ANALYZABLE} AND ${sqlTenantFilter('d')}
       AND d.document_id <> ${documentId}
       AND d.document_type_id = ${criteria.documentTypeId}
       AND d.document_date = ${criteria.documentDate}::date
