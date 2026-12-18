@@ -1,11 +1,20 @@
+import { runAsTenant } from '@archivage/db';
 import { DashboardService } from './dashboard.service';
 import type { AuthUser } from '../auth/auth.types';
 import type { MailScope } from './domain';
 import { dashboardFilterSchema } from './dashboard.dto';
+import { fakeSystemTypes } from './system-inputation-types.fake';
 
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };
 /** Filtre par défaut, tel que le pipe Zod le produirait pour un corps vide. */
 const filtreParDefaut = dashboardFilterSchema.parse({});
+
+/**
+ * Le service lit le tenant courant (filtre SQL) : chaque cas s'exécute dans le contexte du
+ * tenant 1. Le cloisonnement lui-même est couvert par `dashboard.service.tenant.spec.ts`.
+ */
+const it = (name: string, fn: () => Promise<void> | void): void =>
+  globalThis.it(name, () => runAsTenant(1, async () => fn()));
 
 describe('DashboardService', () => {
   let prisma: { $queryRaw: jest.Mock };
@@ -25,6 +34,7 @@ describe('DashboardService', () => {
     service = new DashboardService(
       prisma as unknown as ConstructorParameters<typeof DashboardService>[0],
       mails as unknown as ConstructorParameters<typeof DashboardService>[1],
+      fakeSystemTypes(),
     );
   });
 
