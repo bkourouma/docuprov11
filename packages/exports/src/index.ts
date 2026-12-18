@@ -304,3 +304,11 @@ export async function exportRows(
       };
   }
 }
+// Feuilles d'intercalaires en DejaVu (arabe et caractères hors Latin-1) ; voie fr/en/es : @archivage/pdf.
+export {
+  composeIntercalairesPdfUnicode,
+  hasRtlChars,
+  needsUnicodeFont,
+  type IntercalaireUnicodeSheet,
+  type IntercalairesUnicodeOptions,
+} from './intercalaires-pdf';

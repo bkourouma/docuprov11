@@ -1,4 +1,5 @@
 export * from './types';
+export * from './message-template';
 export * from './crypto';
 export * from './ssrf';
 export * from './rights';

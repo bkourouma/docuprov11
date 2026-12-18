@@ -273,6 +273,22 @@ export default {
     ar: 'لا يوجد عنصر صالح لهذه الفئة',
   },
 
+  'intercalaires': {
+    en: 'dividers',
+    es: 'separadores',
+    ar: 'الفواصل',
+  },
+  '(séparateur vierge)': {
+    en: '(blank divider)',
+    es: '(separador en blanco)',
+    ar: '(فاصل فارغ)',
+  },
+  'Séparateur vierge': {
+    en: 'Blank divider',
+    es: 'Separador en blanco',
+    ar: 'فاصل فارغ',
+  },
+
   // --- Acquisition -----------------------------------------------------------------------------
   'Fournir un dossier existant OU un nouveau dossier, pas les deux.': {
     en: 'Provide an existing folder OR a new folder, not both.',

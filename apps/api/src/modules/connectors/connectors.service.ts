@@ -45,6 +45,7 @@ import {
   type GedSyncRunStatus,
 } from '@archivage/types';
 import { t } from '../../i18n';
+import { connectorErrorText, isConnectorTemplateError } from './connector-error-text';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -617,7 +618,7 @@ export class ConnectorsService {
       return loadKeyRing(this.env);
     } catch (e) {
       // Clé présente mais invalide : le message de la bibliothèque ne cite jamais la clé.
-      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(t(e.message));
+      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(connectorErrorText(e));
       throw e;
     }
   }
@@ -626,7 +627,7 @@ export class ConnectorsService {
     try {
       return resolveCredentialsRef(ref, this.env);
     } catch (e) {
-      if (e instanceof CredentialsCryptoError) throw new BadRequestException(e.message);
+      if (e instanceof CredentialsCryptoError) throw new BadRequestException(connectorErrorText(e));
       throw e;
     }
   }
@@ -716,7 +717,11 @@ export class ConnectorsService {
   }
 
   private safeMessage(e: unknown, creds: ConnectorCredentials): string {
-    const raw = e instanceof Error ? e.message : t('erreur inconnue');
+    const raw = isConnectorTemplateError(e)
+      ? connectorErrorText(e)
+      : e instanceof Error
+        ? e.message
+        : t('erreur inconnue');
     return redactSecrets(raw, creds).slice(0, MESSAGE_MAX);
   }
 

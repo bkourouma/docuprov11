@@ -5,6 +5,13 @@ export default {
   // Titre par défaut de l'e-mail quand l'appelant n'en fournit pas.
   'Notification': { en: 'Notification', es: 'Notificación', ar: 'إشعار' },
 
+  // --- Éditeur collaboratif : mentions ----------------------------------------------------------
+  '{actor} vous a mentionné dans le document « {document} »': {
+    en: '{actor} mentioned you in the document “{document}”',
+    es: '{actor} le ha mencionado en el documento «{document}»',
+    ar: 'ذكرك {actor} في الوثيقة «{document}»',
+  },
+
   // --- Courrier : enregistrement ---------------------------------------------------------------
   'Nouveau courrier enregistré : {titre}': {
     en: 'New mail registered: {titre}',
