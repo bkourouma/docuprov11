@@ -269,7 +269,19 @@ function lazyPrismaPromise<T>(run: () => Promise<T>): Promise<T> {
  * puis par l'exécuteur en mémoire. `client.$queryRaw()` simule une opération brute.
  */
 export function createFakeClient(db: InMemoryDb, datamodel: DmmfDatamodelLike) {
-  const handler = createTenantQueryHandler({ dmmf: datamodel });
+  // Existence des clés étrangères : lecture des lignes du tenant dans la base en mémoire.
+  const handler = createTenantQueryHandler({
+    dmmf: datamodel,
+    foreignKeys: ({ model, field, values }, tenantId) =>
+      Promise.resolve(
+        new Set(
+          db
+            .rows(model)
+            .filter((row) => row.tenantId === tenantId && values.includes(row[field] as number))
+            .map((row) => String(row[field])),
+        ),
+      ),
+  });
   const lower = (name: string) => name.charAt(0).toLowerCase() + name.slice(1);
   const client: Record<string, FakeDelegate> & { $queryRaw: () => Promise<unknown> } = {
     $queryRaw: () =>

@@ -375,8 +375,8 @@ model GedSpace {
   description     String?   @db.Text
   kind            Int       @db.SmallInt // CHECK raw SQL : 0..3
   ownerUserGroupId Int      @map("owner_user_group_id")
-  /// Identifiant public d'une publication (URL stable). Unique ; `null` hors publication.
-  publicationSlug String?   @unique @map("publication_slug") @db.VarChar(120)
+  /// Identifiant public d'une publication (URL stable). Unique PAR tenant ; `null` hors publication.
+  publicationSlug String?   @map("publication_slug") @db.VarChar(120)
   publishedAt     DateTime? @map("published_at") @db.Timestamptz(0)
   isActive        Boolean   @default(true) @map("is_active")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(0)
@@ -392,6 +392,8 @@ model GedSpace {
   @@index([ownerUserGroupId])
   @@index([kind, isActive])
   @@index([tenantId])
+  // Slug de publication unique PAR tenant (NULL multiples permis). Libellé actif unique : SQL de migration.
+  @@unique([tenantId, publicationSlug])
   @@map("ged_space")
 }
 

@@ -30,6 +30,8 @@ function build(global: Over | null = {}, extra: [number, Over][] = [], mode = 1)
   f.addDefinition(T1, 5);
   f.addDefinition(T1, 6);
   f.addDefinition(T2, 50);
+  // Groupes des acteurs (clé étrangère de l'audit) : un par tenant concerné.
+  f.db.rows('AppUserGroup').push({ userGroupId: 10, tenantId: T1 }, { userGroupId: 20, tenantId: T2 });
   const ai = { getEffectiveConfig: jest.fn(() => Promise.resolve({ mode })) };
   const audit = new AuditService(f.prisma as never);
   const dataChange = jest.spyOn(audit, 'dataChange');

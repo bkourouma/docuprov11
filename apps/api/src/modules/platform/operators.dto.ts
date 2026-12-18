@@ -26,3 +26,16 @@ export const createOperatorSchema = z
   .strict();
 
 export type CreateOperatorDto = z.infer<typeof createOperatorSchema>;
+
+/**
+ * Changement de mot de passe de l'exploitant connecté : mot de passe actuel et nouveau mot de passe
+ * (mêmes bornes que la création, 12 à 72 caractères).
+ */
+export const changeOperatorPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(OPERATOR_PASSWORD_MAX),
+    newPassword: z.string().min(OPERATOR_PASSWORD_MIN).max(OPERATOR_PASSWORD_MAX),
+  })
+  .strict();
+
+export type ChangeOperatorPasswordDto = z.infer<typeof changeOperatorPasswordSchema>;

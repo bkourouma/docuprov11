@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runAsTenant } from '@archivage/db';
+import { Prisma } from '@prisma/client';
 import {
   LEGACY_TENANT_ID,
   TenantFileStore,
@@ -13,6 +14,7 @@ import { logger } from '../logger';
 import { buildPageStream, type IncomingFile, type RejectedQr } from './page-source';
 import type { OpeningCategory } from './segment';
 import { segmentPages } from './segment';
+import { buildQrReport } from './batch-qr-report';
 import { persistDocument, persistMergedDocument } from './ingestion';
 
 export interface AcquisitionEnv {
@@ -212,7 +214,13 @@ async function processBatchInTenant(
   // Total connu dès le départ ; compteurs de progression remis à zéro.
   await prisma.acquisitionBatch.update({
     where: { batchId },
-    data: { fileCount: names.length, documentCount: 0, processedFiles: 0, status: 0 },
+    data: {
+      fileCount: names.length,
+      documentCount: 0,
+      processedFiles: 0,
+      status: 0,
+      qrReport: Prisma.DbNull,
+    },
   });
 
   const setProcessed = async (n: number): Promise<void> => {
@@ -233,6 +241,9 @@ async function processBatchInTenant(
     batch.confidentialiteId,
   );
 
+  // Rapport de QR : null sans incident ; réécrit en entier à chaque traitement (rejeu idempotent).
+  let qrReport: ReturnType<typeof buildQrReport> = null;
+
   if (batch.useIntercalaires) {
     // --- Ancien système : QR + OCR → plusieurs documents ---
     const files: IncomingFile[] = await Promise.all(
@@ -246,6 +257,7 @@ async function processBatchInTenant(
       { targetExists: targetExistsInTenant },
     );
     report.rejectedQr = rejectedQr;
+    qrReport = buildQrReport(rejectedQr);
     const plans = segmentPages(classifications, defaultDossierId);
     let seq = 0;
     for (const plan of plans) {
@@ -271,7 +283,11 @@ async function processBatchInTenant(
     }
     await prisma.acquisitionBatch.update({
       where: { batchId },
-      data: { processedFiles: names.length, status: 1 },
+      data: {
+        processedFiles: names.length,
+        status: 1,
+        qrReport: qrReport ?? Prisma.DbNull,
+      },
     });
     logger.info(
       { batchId, files: files.length, documents: plans.length, rejectedQr: rejectedQr.length },
@@ -302,7 +318,12 @@ async function processBatchInTenant(
     });
     await prisma.acquisitionBatch.update({
       where: { batchId },
-      data: { documentCount: 1, processedFiles: names.length, status: 1 },
+      data: {
+        documentCount: 1,
+        processedFiles: names.length,
+        status: 1,
+        qrReport: Prisma.DbNull,
+      },
     });
     logger.info(
       { batchId, files: names.length },

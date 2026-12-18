@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { requireTenantContext, runAsTenant } from '@archivage/db';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { AcquisitionService } from './acquisition.service';
+import { AcquisitionService, readQrReport } from './acquisition.service';
 
 type Row = Record<string, unknown>;
 
@@ -129,6 +129,43 @@ describe('AcquisitionService : cloisonnement par tenant', () => {
       tenantId: 1,
       reprocess: true,
     });
+  });
+
+  it('getStatus expose le rapport de QR rejetés du lot du tenant, sans identifiant de cible', async () => {
+    const withReport = fake.seed('acquisitionBatch', 1, {
+      status: 1,
+      qrReport: {
+        version: 1,
+        rejectedQr: [
+          { file: 1, page: 3, reason: 'target_not_found', targetKind: 'DOSSIER', recordedAt: '2026-12-18T10:00:00.000Z', targetId: 42 },
+        ],
+      },
+    });
+    const res = await runAsTenant(1, () => service.getStatus(withReport.batchId as number));
+    expect(res.qrIncidentCount).toBe(1);
+    expect(res.qrReport.rejectedQr).toEqual([
+      { file: 1, page: 3, reason: 'target_not_found', targetKind: 'DOSSIER', recordedAt: '2026-12-18T10:00:00.000Z' },
+    ]);
+    expect(JSON.stringify(res)).not.toContain('42');
+    // Sans rapport (null/absent) : zéro incident.
+    const none = await runAsTenant(1, () => service.getStatus(batchA.batchId as number));
+    expect(none.qrIncidentCount).toBe(0);
+    expect(none.qrReport.rejectedQr).toEqual([]);
+  });
+
+  it('le rapport de QR d un lot n est pas lisible depuis un autre tenant', async () => {
+    const other = fake.seed('acquisitionBatch', 2, {
+      status: 1,
+      qrReport: { version: 1, rejectedQr: [{ file: 1, page: 2, reason: 'target_not_found', targetKind: 'DOSSIER', recordedAt: 'x' }] },
+    });
+    await runAsTenant(1, () => ghost(() => service.getStatus(other.batchId as number)));
+    const own = await runAsTenant(2, () => service.getStatus(other.batchId as number));
+    expect(own.qrIncidentCount).toBe(1);
+  });
+
+  it('un rapport de forme inattendue est lu comme vide', () => {
+    expect(readQrReport('x').rejectedQr).toEqual([]);
+    expect(readQrReport({ rejectedQr: [null, { file: 'a' }, 3] }).rejectedQr).toEqual([]);
   });
 
   it('getStatus et listBatchDocuments répondent pour le lot du tenant', async () => {

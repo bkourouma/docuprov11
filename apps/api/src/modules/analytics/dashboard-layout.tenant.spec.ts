@@ -31,7 +31,8 @@ describe('DashboardLayoutService — cloisonnement par tenant', () => {
   beforeEach(() => {
     db = new InMemoryDb(DATAMODEL);
     db.rows('Tenant').push({ tenantId: A }, { tenantId: B });
-    db.rows('AppUser').push({ userId: 7, tenantId: A, isAdmin: true });
+    // Le même identifiant d'utilisateur existe dans les deux tenants (clé étrangère du réglage).
+    db.rows('AppUser').push({ userId: 7, tenantId: A, isAdmin: true }, { userId: 7, tenantId: B, isAdmin: true });
     const client = createFakeClient(db, DATAMODEL);
     service = new DashboardLayoutService(new AgencementService(client as never));
   });

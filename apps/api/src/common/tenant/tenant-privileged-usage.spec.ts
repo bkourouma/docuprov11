@@ -26,12 +26,19 @@ function listTsFiles(dir: string, out: string[] = []): string[] {
 
 const posix = (file: string): string => relative(REPO_ROOT, file).split(sep).join('/');
 
-/** Fichiers autorisés à employer ces accès : `packages/db` (seeds et reprise compris). */
-const isPrivilegedZone = (path: string): boolean => path.startsWith('packages/db/');
+/**
+ * Fichiers autorisés à employer ces accès : `packages/db` (seeds compris) et l'outil de reprise de
+ * données en ligne de commande (`apps/api/src/cli/reprise/`), qui s'exécute hors de l'API et du
+ * worker, avec une raison tracée à chaque ouverture du contexte.
+ */
+const isPrivilegedZone = (path: string): boolean =>
+  path.startsWith('packages/db/') || path.startsWith('apps/api/src/cli/reprise/');
 
 /** Tests qui montent des données sur plusieurs tenants, ou testent l'extension elle-même. */
 const isTestException = (path: string): boolean =>
-  path.endsWith('.integration.spec.ts') || path.startsWith('apps/api/src/common/tenant/');
+  path.endsWith('.integration.spec.ts') ||
+  path.startsWith('apps/api/src/common/tenant/') ||
+  path.startsWith('apps/api/src/common/tenancy-campaign/');
 
 describe('usage des accès privilégiés (unscoped, enterTenantContext)', () => {
   const files = SCANNED_ROOTS.flatMap((root) => listTsFiles(join(REPO_ROOT, root))).map((file) => ({

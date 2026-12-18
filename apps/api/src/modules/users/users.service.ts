@@ -194,6 +194,8 @@ export class UsersService {
         role: { select: { roleId: true, name: true } },
         confidentialiteId: true,
         confidentialite: { select: { confidentialiteId: true, label: true, rank: true } },
+        // Groupes de l'appartenance (un seul bloc de lecture : avis « aucun groupe affecté »).
+        userGroups: { select: { groupId: true }, orderBy: { groupId: 'asc' } },
         account: {
           select: {
             login: true,
@@ -207,8 +209,9 @@ export class UsersService {
       },
       orderBy: { username: 'asc' },
     });
-    return rows.map(({ account, ...m }) => ({
+    return rows.map(({ account, userGroups, ...m }) => ({
       ...m,
+      groupIds: (userGroups ?? []).map((g) => g.groupId),
       username: account?.login ?? m.username,
       firstName: account?.firstName ?? m.firstName,
       lastName: account?.lastName ?? m.lastName,
