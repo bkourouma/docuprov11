@@ -6,7 +6,7 @@ import {
   CATALOG_TOOL_KEYS,
   EffectRefusedError,
   IMPUTATION_RECIPIENTS_MAX,
-  MAIL_INPUTATION_TYPE_IDS,
+  MAIL_INPUTATION_SYSTEM_CODES,
   WF_IMPUTABLE_ACTORS,
   imputationBaseArgsSchema,
   imputationCourrierArgsSchema,
@@ -32,8 +32,8 @@ import { lockMailRow } from './row-locks';
  *  - type d'imputation = ligne ACTIVE de `mail_inputation_type` ; pas de doublon (acteur + type) dans l'action ;
  *  - une imputation identique encore ouverte (même courrier, acteur, type, `dateTreated` nul) n'est pas
  *    dupliquée (effet `already_present`) ;
- *  - échéance = maintenant + `delayDays` jours ; par défaut +2 jours pour les validations DG (5) et Direction
- *    (14), comme `createValidation` (+48 h), sinon aucune ;
+ *  - échéance = maintenant + `delayDays` jours ; par défaut +2 jours pour les types système de validation
+ *    DG (code 5) et Direction (code 14), reconnus par `systemCode` dans le tenant (jamais par identifiant), comme `createValidation` (+48 h), sinon aucune ;
  *  - écritures par `ctx.tx` seulement : `mail_inputation` (auteur = VALIDEUR) puis notification IN-APP
  *    « Courrier imputé : <objet> ». JAMAIS d'e-mail (le service de notifications envoie des e-mails hors
  *    transaction : il n'est pas appelé).
@@ -44,9 +44,10 @@ import { lockMailRow } from './row-locks';
 
 const DAY_MS = 24 * 3600 * 1000;
 const VALIDATION_DEFAULT_DELAY_DAYS = 2;
-const VALIDATION_TYPES: ReadonlySet<number> = new Set([
-  MAIL_INPUTATION_TYPE_IDS.validationDG,
-  MAIL_INPUTATION_TYPE_IDS.validationDirection,
+/** Codes système (`system_code`) des types de validation. */
+const VALIDATION_SYSTEM_CODES: ReadonlySet<number> = new Set([
+  MAIL_INPUTATION_SYSTEM_CODES.validationDG,
+  MAIL_INPUTATION_SYSTEM_CODES.validationDirection,
 ]);
 
 /** Clé `scratch` : imputations créées par le lot en cours (identifiants). */
@@ -126,9 +127,14 @@ export async function applyImputation(
   const typeIds = [...new Set(args.recipients.map((r) => r.mailInputationTypeId))];
   const activeTypes = await tx.mailInputationType.findMany({
     where: { mailInputationTypeId: { in: typeIds }, isActive: true },
-    select: { mailInputationTypeId: true },
+    select: { mailInputationTypeId: true, systemCode: true },
   });
   const active = new Set(activeTypes.map((row) => row.mailInputationTypeId));
+  const validationTypeIds = new Set(
+    activeTypes
+      .filter((row) => row.systemCode !== null && VALIDATION_SYSTEM_CODES.has(row.systemCode))
+      .map((row) => row.mailInputationTypeId),
+  );
   for (const id of typeIds) {
     if (!active.has(id)) {
       throw new EffectRefusedError(
@@ -157,7 +163,7 @@ export async function applyImputation(
       continue;
     }
     const delayDays =
-      r.delayDays ?? (VALIDATION_TYPES.has(r.mailInputationTypeId) ? VALIDATION_DEFAULT_DELAY_DAYS : undefined);
+      r.delayDays ?? (validationTypeIds.has(r.mailInputationTypeId) ? VALIDATION_DEFAULT_DELAY_DAYS : undefined);
     const row = await tx.mailInputation.create({
       data: {
         mailId: mail.mailId,
@@ -223,7 +229,7 @@ export class ImputationCourrierApplier implements ActionApplier<ImputationCourri
 /**
  * `proposer_imputation` (outil de base W2) : un seul destinataire. Seul `target.kind = 'user'` est appliqué ;
  * `imputationType` (libellé libre) est rapproché, sans tenir compte de la casse, des types ACTIFS du
- * référentiel, sinon type 10 « Pour Suivi ». Mêmes règles que l'applicateur principal.
+ * référentiel, sinon le type système « Pour Suivi » (code 10) du tenant. Mêmes règles que l'applicateur principal.
  */
 @Injectable()
 export class ImputationBaseApplier implements ActionApplier<ImputationBaseArgs> {
@@ -253,16 +259,26 @@ export class ImputationBaseApplier implements ActionApplier<ImputationBaseArgs> 
   }
 }
 
-/** Type actif de même libellé (casse et espaces ignorés), sinon « Pour Suivi » (10). */
+/**
+ * Type actif de même libellé (casse et espaces ignorés), sinon le type système « Pour Suivi » (code 10) du
+ * tenant courant. Aucun repli sur un identifiant figé : tenant non amorcé => refus explicite.
+ */
 async function resolveTypeByLabel(ctx: ApplierContext, label: string | undefined): Promise<number> {
   const wanted = normalizeLabel(label);
-  if (!wanted) return MAIL_INPUTATION_TYPE_IDS.pourSuivi;
   const types = await ctx.tx.mailInputationType.findMany({
     where: { isActive: true },
-    select: { mailInputationTypeId: true, label: true },
+    select: { mailInputationTypeId: true, label: true, systemCode: true },
     orderBy: { mailInputationTypeId: 'asc' },
   });
-  return types.find((row) => normalizeLabel(row.label) === wanted)?.mailInputationTypeId ?? MAIL_INPUTATION_TYPE_IDS.pourSuivi;
+  const byLabel = wanted ? types.find((row) => normalizeLabel(row.label) === wanted) : undefined;
+  const found = byLabel ?? types.find((row) => row.systemCode === MAIL_INPUTATION_SYSTEM_CODES.pourSuivi);
+  if (!found) {
+    throw new EffectRefusedError(
+      t("Type d'imputation par défaut introuvable : aucune imputation n'a été appliquée."),
+      'inputation_type_invalid',
+    );
+  }
+  return found.mailInputationTypeId;
 }
 
 function normalizeLabel(label: string | undefined | null): string {

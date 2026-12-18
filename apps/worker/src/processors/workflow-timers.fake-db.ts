@@ -1,9 +1,14 @@
 // Docu-Flow W1 — PrismaClient SIMULÉ en mémoire, pour les tests des minuteries (aucune base requise).
 // Il imite juste ce que le processeur utilise : réclamation par bail, verrou d'instance, CAS, transaction
 // avec annulation (instantané restauré si la fonction lève). Fichier d'aide de test uniquement.
+// Multi-tenant : chaque ligne porte `tenantId` (défaut 1) ; le double ne voit et n'écrit que les lignes du tenant du
+// contexte courant (`currentTenantId()`), comme le client Prisma étendu, et refuse toute requête hors contexte.
+import { currentTenantId } from '@archivage/db';
 import type { PrismaClient } from '@prisma/client';
 
 export interface FakeTimer {
+  /** Tenant propriétaire (défaut 1). */
+  tenantId?: number;
   wfTimerId: bigint;
   instanceId: bigint;
   taskId: bigint | null;
@@ -18,6 +23,8 @@ export interface FakeTimer {
   lockedUntil: Date | null;
 }
 export interface FakeInstance {
+  /** Tenant propriétaire (défaut 1). */
+  tenantId?: number;
   wfInstanceId: bigint;
   status: number;
   definitionVersionId: number;
@@ -25,6 +32,8 @@ export interface FakeInstance {
   rowVersion: number;
 }
 export interface FakeTask {
+  /** Tenant propriétaire (défaut 1). */
+  tenantId?: number;
   wfTaskId: bigint;
   instanceId: bigint;
   stepKey: string;
@@ -37,6 +46,8 @@ export interface FakeTask {
   assigneeRoleId: number | null;
 }
 export interface FakeInbox {
+  /** Tenant propriétaire (défaut 1). */
+  tenantId?: number;
   taskId: bigint;
   kind: number;
   status: number;
@@ -48,6 +59,8 @@ export interface FakeInbox {
   claimedAt: Date | null;
 }
 export interface FakeEvent {
+  /** Tenant propriétaire (défaut 1). */
+  tenantId?: number;
   instanceId: bigint;
   taskId: bigint | null;
   stepKey: string | null;
@@ -58,6 +71,8 @@ export interface FakeEvent {
   occurredAt: Date;
 }
 export interface FakeMember {
+  /** Tenant propriétaire (défaut 1). */
+  tenantId?: number;
   userGroupId: number;
   userId: number;
   groupId: number;
@@ -65,6 +80,18 @@ export interface FakeMember {
   isDisabled: boolean;
   /** Langue du compte (`app_user.locale`) ; défaut `fr`. */
   locale?: string;
+  /** Administrateur du tenant (`app_user.is_admin`). */
+  isAdmin?: boolean;
+}
+
+export interface FakeTenant {
+  tenantId: number;
+  status: string;
+}
+export interface FakeSuspension {
+  tenantId: number;
+  action: string;
+  createdAt: Date;
 }
 
 export interface FakeStore {
@@ -76,6 +103,10 @@ export interface FakeStore {
   graphs: Record<number, unknown>;
   members: FakeMember[];
   notifications: object[];
+  /** Tenants de la plateforme ; défaut : le tenant 1, actif. */
+  tenants: FakeTenant[];
+  /** Historique de suspension (`tenant_suspension`). */
+  suspensions: FakeSuspension[];
   /** Appelé juste après la réclamation (simule une course avec un autre worker, une suspension…). */
   afterClaim?: (store: FakeStore) => void;
   /** Fait échouer l'écriture du journal pour ce type d'événement (simule une panne en cours de transaction). */
@@ -107,6 +138,8 @@ export function emptyStore(): FakeStore {
     graphs: {},
     members: [],
     notifications: [],
+    tenants: [{ tenantId: 1, status: 'active' }],
+    suspensions: [],
     sqlLog: [],
     memberQueries: [],
     localeQueries: [],
@@ -116,7 +149,11 @@ export function emptyStore(): FakeStore {
 
 type Row = Record<string, unknown>;
 
+/** Ligne visible du tenant du contexte courant (lève hors contexte tenant, comme le client étendu). */
+const own = (row: object): boolean => ((row as { tenantId?: number }).tenantId ?? 1) === currentTenantId();
+
 function matches(row: Row, where: Row | undefined): boolean {
+  if (!own(row)) return false;
   if (!where) return true;
   return Object.entries(where).every(([key, cond]) => {
     if (cond === undefined) return true;
@@ -167,19 +204,54 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
   const db = {
     $queryRaw: async (query: { sql: string; values: unknown[] }) => {
       store.sqlLog.push({ sql: query.sql, values: query.values });
+      if (query.sql.includes('UPDATE "wf_timer"') && query.sql.includes('overdueDuringSuspension')) {
+        // Marquage « échue pendant la suspension » : valeurs = horodatage ISO, tenant(s), puis les bornes (Date) par paire.
+        const marker = query.values[0] as string;
+        const dates = query.values.filter((v): v is Date => v instanceof Date);
+        const windows: Array<[Date, Date]> = [];
+        for (let k = 0; k + 1 < dates.length; k += 2) windows.push([dates[k]!, dates[k + 1]!]);
+        const hit = store.timers.filter((t) => {
+          const inst = store.instances.find((i) => i.wfInstanceId === t.instanceId);
+          const payload = (t.payload ?? {}) as Row;
+          return (
+            own(t) &&
+            t.status === 0 &&
+            windows.some(([from, to]) => t.fireAt >= from && t.fireAt < to) &&
+            payload.overdueDuringSuspension !== true &&
+            inst !== undefined &&
+            own(inst) &&
+            (inst.status === 0 || inst.status === 1)
+          );
+        });
+        hit.forEach((t) => {
+          t.payload = {
+            ...((typeof t.payload === 'object' && t.payload !== null ? t.payload : {}) as Row),
+            overdueDuringSuspension: true,
+            overdueMarkedAt: marker,
+          };
+        });
+        return hit.map((t) => ({ wf_timer_id: t.wfTimerId }));
+      }
       if (query.sql.includes('UPDATE "wf_timer"')) {
-        // values : worker, bail, now (x2), lot — on lit les paramètres par position.
-        const [workerId, leaseUntil, now, , batchSize] = query.values as [
-          string,
-          Date,
-          Date,
-          Date,
-          number,
-        ];
+        // Valeurs lues par position du marqueur `?` dans le texte : worker, bail, tenants, now (x2), lot.
+        const at = (marker: string): unknown => {
+          const idx = query.sql.indexOf(marker);
+          if (idx < 0) return undefined;
+          const rank = (query.sql.slice(0, idx).match(/\?/g) ?? []).length;
+          return query.values[rank];
+        };
+        const workerId = query.values[0] as string;
+        const leaseUntil = query.values[1] as Date;
+        const now = at('"fire_at" <= ') as Date;
+        const batchSize = at('LIMIT ') as number;
         const due = store.timers
           .filter((t) => {
             const inst = store.instances.find((i) => i.wfInstanceId === t.instanceId);
             return (
+              own(t) &&
+              inst !== undefined &&
+              own(inst) &&
+              (t.payload as Row | null)?.heldForValidation !== true &&
               t.status === 0 &&
               t.fireAt <= now &&
               (t.lockedUntil === null || t.lockedUntil < now) &&
@@ -208,7 +280,7 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
       }
       if (query.sql.includes('FROM "wf_instance"') && query.sql.includes('FOR UPDATE')) {
         const id = query.values[0] as bigint;
-        const inst = store.instances.find((i) => i.wfInstanceId === id);
+        const inst = store.instances.find((i) => i.wfInstanceId === id && own(i));
         return inst
           ? [
               {
@@ -227,6 +299,7 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
       create: async ({ data }: { data: Row }) => {
         const clash = store.timers.some(
           (t) =>
+            own(t) &&
             t.status === 0 &&
             t.instanceId === data.instanceId &&
             t.stepKey === data.stepKey &&
@@ -234,6 +307,7 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
         );
         if (clash) throw new Error('ux_wf_timer_active');
         const row: FakeTimer = {
+          tenantId: currentTenantId(),
           wfTimerId: BigInt(store.nextId++),
           instanceId: data.instanceId as bigint,
           taskId: (data.taskId as bigint | null) ?? null,
@@ -253,9 +327,9 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
     },
     wfTask: {
       findUnique: async ({ where }: { where: { wfTaskId: bigint } }) =>
-        store.tasks.find((t) => t.wfTaskId === where.wfTaskId) ?? null,
+        store.tasks.find((t) => t.wfTaskId === where.wfTaskId && own(t)) ?? null,
       update: async ({ where, data }: { where: { wfTaskId: bigint }; data: Row }) => {
-        const row = store.tasks.find((t) => t.wfTaskId === where.wfTaskId);
+        const row = store.tasks.find((t) => t.wfTaskId === where.wfTaskId && own(t));
         if (!row) throw new Error('tâche introuvable');
         applyData(row as unknown as Row, data);
         return row;
@@ -268,7 +342,7 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
         if (store.failEventType && data.eventType === store.failEventType) {
           throw new Error('panne simulée du journal');
         }
-        store.events.push(data as unknown as FakeEvent);
+        store.events.push({ tenantId: currentTenantId(), ...data } as unknown as FakeEvent);
         return data;
       },
       count: async ({ where }: { where: Row }) =>
@@ -289,9 +363,19 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
         where: {
           groupId?: number;
           userGroupId?: { in: number[] };
-          user: { roleId?: number; isDisabled: boolean };
+          user: { roleId?: number; isDisabled: boolean; isAdmin?: boolean };
         };
       }) => {
+        if (args.where.user?.isAdmin === true) {
+          // Responsables du tenant : administrateurs actifs, une ligne par personne.
+          store.memberQueries.push(args as unknown as Row);
+          const seenAdmins = new Set<number>();
+          return store.members
+            .filter((m) => own(m) && m.isAdmin === true && !m.isDisabled)
+            .filter((m) => (seenAdmins.has(m.userId) ? false : (seenAdmins.add(m.userId), true)))
+            .map((m) => ({ userGroupId: m.userGroupId, user: { locale: m.locale ?? 'fr' } }));
+        }
+        currentTenantId();
         if (args.where.userGroupId) {
           // Lecture de la langue des destinataires (`app_user.locale`).
           store.localeQueries.push(args as unknown as Row);
@@ -313,6 +397,7 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
         return store.members
           .filter(
             (m) =>
+              own(m) &&
               (groupId === undefined || m.groupId === groupId) &&
               (user.roleId === undefined || m.roleId === user.roleId) &&
               m.isDisabled === user.isDisabled,
@@ -335,9 +420,25 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
     },
     notification: {
       createMany: async ({ data }: { data: Array<Record<string, unknown>> }) => {
-        store.notifications.push(...data);
+        const tenantId = currentTenantId();
+        store.notifications.push(...data.map((d) => ({ ...d, tenantId })));
         return { count: data.length };
       },
+    },
+    tenant: {
+      findMany: async ({ where }: { where: { status: string } }) =>
+        store.tenants.filter((t) => t.status === where.status).map((t) => ({ tenantId: t.tenantId })),
+      findFirst: async ({ where }: { where: { tenantId: number; status: string } }) =>
+        store.tenants
+          .filter((t) => t.tenantId === where.tenantId && t.status === where.status)
+          .map((t) => ({ tenantId: t.tenantId }))[0] ?? null,
+    },
+    tenantSuspension: {
+      findMany: async ({ where }: { where: { tenantId: number } }) =>
+        store.suspensions
+          .filter((x) => x.tenantId === where.tenantId)
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+          .map((x) => ({ action: x.action, createdAt: x.createdAt })),
     },
     $transaction: async <T>(fn: (tx: unknown) => Promise<T>) => {
       const snapshot = structuredClone({

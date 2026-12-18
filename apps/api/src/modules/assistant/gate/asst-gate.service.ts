@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { currentTenantId, sqlTenantFilter, withTenantId } from '@archivage/db';
 import { ASST_GATE_DEFINITION_ID } from '@archivage/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -40,6 +41,7 @@ const UNAVAILABLE = 'L’assistant est momentanément indisponible.';
 const EXCEEDED = 'Votre plafond d’utilisation de l’assistant pour aujourd’hui est atteint.';
 
 interface Tracked {
+  tenantId: number;
   day: string;
   userId: number;
   reserved: AgentUsage;
@@ -122,17 +124,20 @@ export class AsstGateService implements AsstGatePort {
       const capAmount = envCap('ASST_USER_DAILY_CAP_AMOUNT', DEFAULT_CAP_AMOUNT);
       const capTokens = envCap('ASST_USER_DAILY_CAP_TOKENS', DEFAULT_CAP_TOKENS);
       const capAmountSql = capAmount === null ? null : capAmount.toFixed(4);
-      await this.prisma.$executeRaw`
-        INSERT INTO "asst_user_budget" ("user_id", "day", "cap_amount", "cap_tokens")
-        VALUES (${userId}, ${day}::date, ${capAmountSql}::numeric, ${capTokens}::bigint)
-        ON CONFLICT ("user_id", "day") DO NOTHING`;
+      // La clé d'unicité (user_id, day) reste valide : l'identifiant d'utilisateur est unique sur la plateforme.
+      await withTenantId(
+        (tenantId) => this.prisma.$executeRaw`
+        INSERT INTO "asst_user_budget" ("tenant_id", "user_id", "day", "cap_amount", "cap_tokens")
+        VALUES (${tenantId}, ${userId}, ${day}::date, ${capAmountSql}::numeric, ${capTokens}::bigint)
+        ON CONFLICT ("user_id", "day") DO NOTHING`,
+      );
       const rows = await this.prisma.$queryRaw<{ asst_user_budget_id: number }[]>`
         UPDATE "asst_user_budget"
            SET "consumed_amount" = "consumed_amount" + ${cost}::numeric,
                "consumed_tokens" = "consumed_tokens" + ${tokens}::bigint,
                "call_count" = "call_count" + 1,
                "updated_at" = now()
-         WHERE "user_id" = ${userId} AND "day" = ${day}::date
+         WHERE ${sqlTenantFilter()} AND "user_id" = ${userId} AND "day" = ${day}::date
            AND ("cap_amount" IS NULL OR "consumed_amount" + ${cost}::numeric <= "cap_amount")
            AND ("cap_tokens" IS NULL OR "consumed_tokens" + ${tokens}::bigint <= "cap_tokens")
         RETURNING "asst_user_budget_id"`;
@@ -163,6 +168,7 @@ export class AsstGateService implements AsstGatePort {
       globalReservationId: globalReservation.id,
     };
     this.remember(reservation.id, {
+      tenantId: currentTenantId(),
       day,
       userId,
       reserved: { ...estimate },
@@ -217,7 +223,7 @@ export class AsstGateService implements AsstGatePort {
       SELECT "cap_amount"::float8 AS "cap_amount", "cap_tokens"::float8 AS "cap_tokens",
              "consumed_amount"::float8 AS "consumed_amount", "consumed_tokens"::float8 AS "consumed_tokens"
         FROM "asst_user_budget"
-       WHERE "user_id" = ${userId} AND "day" = ${day}::date`;
+       WHERE ${sqlTenantFilter()} AND "user_id" = ${userId} AND "day" = ${day}::date`;
     const row = rows[0];
     if (!row) {
       return {
@@ -253,7 +259,7 @@ export class AsstGateService implements AsstGatePort {
                "consumed_tokens" = GREATEST(0, "consumed_tokens" + ${deltaTokens}::bigint),
                "call_count" = GREATEST(0, "call_count" + ${calls}::int),
                "updated_at" = now()
-         WHERE "user_id" = ${userId} AND "day" = ${day}::date`;
+         WHERE ${sqlTenantFilter()} AND "user_id" = ${userId} AND "day" = ${day}::date`;
     } catch (err) {
       this.logFailure('adjust', err);
     }
@@ -278,7 +284,11 @@ export class AsstGateService implements AsstGatePort {
   /** Retire la réservation de la mémoire et la marque soldée ; `null` si déjà soldée (idempotence). */
   private take(r: AsstReservation): Tracked | null {
     if (this.done.has(r.id)) return null;
-    const tracked: Tracked = this.open.get(r.id) ?? {
+    const known = this.open.get(r.id);
+    // Réservation d'un autre tenant : traitée comme inconnue (rien n'est ajusté, rien n'est consommé).
+    if (known && known.tenantId !== currentTenantId()) return null;
+    const tracked: Tracked = known ?? {
+      tenantId: currentTenantId(),
       day: utcDay(this.now()),
       userId: r.userId,
       reserved: r.reserved,

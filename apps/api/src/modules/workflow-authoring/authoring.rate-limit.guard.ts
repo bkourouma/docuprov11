@@ -6,7 +6,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { t } from '../../i18n';
-import type { AuthUser } from '../auth/auth.types';
+import { requireTenantId, type AuthUser } from '../auth/auth.types';
 
 /** Générations autorisées par utilisateur et par fenêtre. */
 export const AUTHORING_RATE_LIMIT_PER_MINUTE = 5;
@@ -16,8 +16,10 @@ export const AUTHORING_RATE_WINDOW_MS = 60_000;
 export const AUTHORING_RATE_MAX_KEYS = 20_000;
 
 /**
- * Limite de débit de la génération de workflows : `AUTHORING_RATE_LIMIT_PER_MINUTE` par utilisateur
- * (`user.userId`), fenêtre glissante. Même principe que `DraftingRateLimitGuard`.
+ * Limite de débit de la génération de workflows : `AUTHORING_RATE_LIMIT_PER_MINUTE` par appartenance
+ * (`user.userId`, utilisateur du tenant) ET par tenant, fenêtre glissante : la clé de comptage est le couple
+ * (tenant, appartenance), jamais le compte seul ni l'appartenance seule (deux tenants ne partagent aucun
+ * compteur ; un même compte dans deux tenants a deux compteurs). Même principe que `DraftingRateLimitGuard`.
  *
  * LIMITE ASSUMÉE : état en mémoire du processus (non partagé entre instances, perdu au redémarrage).
  * Le budget IA (garde W2) reste la borne de coût ; ce garde freine seulement les rafales.
@@ -27,7 +29,7 @@ export class AuthoringRateLimitGuard implements CanActivate {
   /** Horloge (ms) ; remplaçable en test. */
   clock: () => number = () => Date.now();
 
-  private readonly hits = new Map<number, number[]>();
+  private readonly hits = new Map<string, number[]>();
   private lastPurge = 0;
 
   canActivate(context: ExecutionContext): boolean {
@@ -36,14 +38,16 @@ export class AuthoringRateLimitGuard implements CanActivate {
     // Non authentifié : les gardes d'authentification refusent déjà ; rien à compter ici.
     if (!user) return true;
 
+    // Clé (tenant, appartenance) ; une identité sans tenant est refusée (401), jamais comptée à part.
+    const key = `${requireTenantId(user)}:${user.userId}`;
     const now = this.clock();
     this.purge(now);
 
     const limit = AUTHORING_RATE_LIMIT_PER_MINUTE;
-    const recent = (this.hits.get(user.userId) ?? []).filter((hit) => hit > now - AUTHORING_RATE_WINDOW_MS);
+    const recent = (this.hits.get(key) ?? []).filter((hit) => hit > now - AUTHORING_RATE_WINDOW_MS);
 
     if (recent.length >= limit) {
-      this.hits.set(user.userId, recent);
+      this.hits.set(key, recent);
       const retryAfter = Math.max(1, Math.ceil((recent[0] + AUTHORING_RATE_WINDOW_MS - now) / 1000));
       const res = http.getResponse<{ setHeader?: (name: string, value: string) => void }>();
       res.setHeader?.('Retry-After', String(retryAfter));
@@ -58,8 +62,8 @@ export class AuthoringRateLimitGuard implements CanActivate {
 
     recent.push(now);
     // Réinsertion : l'ordre d'insertion de la Map suit l'activité (éviction du plus ancien).
-    this.hits.delete(user.userId);
-    this.hits.set(user.userId, recent);
+    this.hits.delete(key);
+    this.hits.set(key, recent);
     while (this.hits.size > AUTHORING_RATE_MAX_KEYS) {
       const oldest = this.hits.keys().next();
       if (oldest.done) break;

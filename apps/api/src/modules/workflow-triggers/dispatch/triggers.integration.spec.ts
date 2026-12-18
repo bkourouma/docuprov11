@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient, runAsPlatform, runAsTenant, type ExtendedPrismaClient } from '@archivage/db';
 import { validateWorkflowGraph } from '@archivage/types';
 import type { AuditService } from '../../audit/audit.service';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -7,6 +7,7 @@ import { SubjectAccessRegistry } from '../../workflows/extension/subject-access'
 import { WorkflowTriggerStarterService } from '../../workflows/extension/trigger-starter';
 import { WorkflowEventsPublisher } from '../../workflows/extension/workflow-events';
 import { PrincipalService } from '../../workflows/principal.service';
+import { assertDisposableDatabase, createItTenant } from '../../workflows/engine/wf-it-fixtures.fake';
 import { WorkflowEventBus } from '../bus/workflow-event-bus';
 import type { WfDomainEvent } from '../domain/contracts';
 import { mailArrivedEvent } from '../domain/events';
@@ -17,9 +18,11 @@ import { WorkflowTriggerDispatcher } from './triggers.dispatcher';
 // Intégration du répartiteur de déclencheurs sur une VRAIE base PostgreSQL JETABLE : vrai moteur, vrai
 // PrincipalService, vrai démarreur de déclencheurs. Ne s'exécute que si WF_TEST_DATABASE_URL est définie (base
 // migrée jusqu'à 20261121120000_add_workflow_foundations) ; refuse la base de développement (DATABASE_URL).
-// Chaque test crée ses propres définitions, déclencheurs, utilisateurs et courriers factices ; en fin de suite, les
-// déclencheurs créés sont supprimés (les instances gardent trigger_id NULL). Jamais de DELETE sur wf_event_log
-// (journal en ajout seul) ; si la suppression est impossible, les déclencheurs sont désactivés.
+// Client ÉTENDU (cloisonnement actif) comme en production ; un tenant NEUF est créé pour la suite et chaque test
+// s'exécute dans son contexte (le répartiteur ouvre lui-même le contexte du tenant de l'événement). Chaque test crée
+// ses propres définitions, déclencheurs et courriers factices ; en fin de suite, les déclencheurs créés sont supprimés
+// (les instances gardent trigger_id NULL). Jamais de DELETE sur wf_event_log (journal en ajout seul) ; si la
+// suppression est impossible, les déclencheurs sont désactivés.
 
 const url = process.env.WF_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -31,7 +34,11 @@ const title = url
 const RUN = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
 
 suite(title, () => {
-  let prisma: PrismaClient;
+  let prisma: ExtendedPrismaClient;
+  let TENANT = 0; // tenant neuf de la suite
+  const itT = (name: string, fn: () => Promise<void>): void => {
+    it(name, () => runAsTenant(TENANT, fn));
+  };
   let engine: WorkflowEngine;
   let principals: PrincipalService;
   let events: WorkflowEventsPublisher;
@@ -48,29 +55,32 @@ suite(title, () => {
   const deniedMails = new Set<string>();
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error('WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.');
-    }
-    prisma = new PrismaClient({ datasourceUrl: url });
+    assertDisposableDatabase(url);
+    prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
+    TENANT = await createItTenant(prisma, 'declencheurs');
     principals = new PrincipalService(prisma as unknown as PrismaService);
     events = new WorkflowEventsPublisher();
-    engine = new WorkflowEngine(prisma, { directory: principals });
+    engine = new WorkflowEngine(prisma as never, { directory: principals });
 
-    const group = await prisma.appGroup.create({ data: { name: `wf-trg-${RUN}` } });
-    groupId = group.groupId;
-    activeAdmin = await createUserGroup(`wf-trg-admin-${RUN}`, false);
-    disabledAdmin = await createUserGroup(`wf-trg-off-${RUN}`, true);
+    await runAsTenant(TENANT, async () => {
+      const group = await prisma.appGroup.create({ data: { name: `wf-trg-${RUN}` } });
+      groupId = group.groupId;
+      activeAdmin = await createUserGroup(`wf-trg-admin-${RUN}`, false);
+      disabledAdmin = await createUserGroup(`wf-trg-off-${RUN}`, true);
+    });
   });
 
   afterAll(async () => {
     await engine?.whenIdle();
     if (prisma && createdTriggers.length > 0) {
-      try {
-        await prisma.wfTrigger.deleteMany({ where: { wfTriggerId: { in: createdTriggers } } });
-      } catch {
-        await prisma.wfTrigger.updateMany({ where: { wfTriggerId: { in: createdTriggers } }, data: { isActive: false } });
-      }
+      await runAsTenant(TENANT, async () => {
+        try {
+          await prisma.wfTrigger.deleteMany({ where: { wfTriggerId: { in: createdTriggers } } });
+        } catch {
+          await prisma.wfTrigger.updateMany({ where: { wfTriggerId: { in: createdTriggers } }, data: { isActive: false } });
+        }
+      });
     }
     await prisma?.$disconnect();
   });
@@ -166,17 +176,19 @@ suite(title, () => {
   }
 
   const nextMail = (): number => RUN + 100_000 + (seq += 1);
-  const mailEvent = (mailId: number): WfDomainEvent =>
-    mailArrivedEvent(
+  const mailEvent = (mailId: number): WfDomainEvent => ({
+    tenantId: TENANT,
+    ...mailArrivedEvent(
       { mailId, mailType: 0, status: 1, mailNatureId: 3, confidentialiteId: 2 },
       { hasDocument: true, now: new Date() },
-    );
+    ),
+  });
   const mailEventForTrigger = (mailId: number): WfDomainEvent => ({ ...mailEvent(mailId), triggerId: currentTrigger });
   const instancesOf = (definitionId: number) => prisma.wfInstance.findMany({ where: { definitionId } });
 
   // -------------------------------------------------------------------------
 
-  it('mail.arrived : instance créée avec lanceur, déclencheur, clé trg:, objet lié et contexte structuré', async () => {
+  itT('mail.arrived : instance créée avec lanceur, déclencheur, clé trg:, objet lié et contexte structuré', async () => {
     const definitionId = await publish();
     const triggerId = await createTrigger(definitionId, activeAdmin);
     const { dispatcher } = makeDispatcher();
@@ -204,7 +216,7 @@ suite(title, () => {
     expect(trigger.lastFiredAt).not.toBeNull();
   });
 
-  it('même événement rejoué : toujours UNE seule instance', async () => {
+  itT('même événement rejoué : toujours UNE seule instance', async () => {
     const definitionId = await publish();
     await createTrigger(definitionId, activeAdmin);
     const { dispatcher } = makeDispatcher();
@@ -215,7 +227,7 @@ suite(title, () => {
     expect(await instancesOf(definitionId)).toHaveLength(1);
   });
 
-  it('deux événements concurrents identiques : une seule instance', async () => {
+  itT('deux événements concurrents identiques : une seule instance', async () => {
     const definitionId = await publish();
     await createTrigger(definitionId, activeAdmin);
     const a = makeDispatcher().dispatcher;
@@ -227,7 +239,7 @@ suite(title, () => {
     expect(await instancesOf(definitionId)).toHaveLength(1);
   });
 
-  it('lanceur désactivé : aucune instance', async () => {
+  itT('lanceur désactivé : aucune instance', async () => {
     const definitionId = await publish();
     const triggerId = await createTrigger(definitionId, disabledAdmin);
     const { dispatcher, audits } = makeDispatcher();
@@ -240,7 +252,7 @@ suite(title, () => {
     expect(audits[0]).toMatchObject({ objectRef: `wf_trigger:${triggerId}`, oldValue: 'launcher_inactive' });
   });
 
-  it('plafond (maxLaunches = 2) : le troisième événement est refusé', async () => {
+  itT('plafond (maxLaunches = 2) : le troisième événement est refusé', async () => {
     const definitionId = await publish();
     await createTrigger(definitionId, activeAdmin, { limits: { maxLaunches: 2, windowMinutes: 60 } });
     const { dispatcher } = makeDispatcher();
@@ -250,7 +262,7 @@ suite(title, () => {
     expect(await instancesOf(definitionId)).toHaveLength(2);
   });
 
-  it('objet refusé par le contrôleur : aucune instance', async () => {
+  itT('objet refusé par le contrôleur : aucune instance', async () => {
     const definitionId = await publish();
     const triggerId = await createTrigger(definitionId, activeAdmin);
     const { dispatcher } = makeDispatcher();
@@ -264,7 +276,7 @@ suite(title, () => {
     expect(t.isActive).toBe(true);
   });
 
-  it("arrêt d'urgence (wf_budget.emergency_stop) : aucune instance, puis reprise une fois levé", async () => {
+  itT("arrêt d'urgence (wf_budget.emergency_stop) : aucune instance, puis reprise une fois levé", async () => {
     const definitionId = await publish();
     await createTrigger(definitionId, activeAdmin);
     const { dispatcher } = makeDispatcher();
@@ -280,7 +292,7 @@ suite(title, () => {
     expect(await instancesOf(definitionId)).toHaveLength(1);
   });
 
-  it('réactivation après désactivation automatique (instances_en_echec) : compteur neuf', async () => {
+  itT('réactivation après désactivation automatique (instances_en_echec) : compteur neuf', async () => {
     const definitionId = await publish();
     const triggerId = await createTrigger(definitionId, activeAdmin);
     const version = await prisma.wfDefinitionVersion.findFirstOrThrow({ where: { definitionId } });
@@ -308,7 +320,7 @@ suite(title, () => {
     expect((await dispatcher.handle(mailEventForTrigger(nextMail())))[0]!.status).toBe('started');
   });
 
-  it('un lancement ne réécrit pas updated_at : une modification humaine concurrente est conservée', async () => {
+  itT('un lancement ne réécrit pas updated_at : une modification humaine concurrente est conservée', async () => {
     const definitionId = await publish();
     const triggerId = await createTrigger(definitionId, activeAdmin);
     await new Promise((r) => setTimeout(r, 1100)); // horodatages à la seconde
@@ -328,5 +340,24 @@ suite(title, () => {
     expect(after.updatedAt.getTime()).toBe((humanUpdatedAt as unknown as Date).getTime());
     expect(after.name).toBe('modifié par un humain');
     expect(after.lastFiredAt).not.toBeNull();
+  });
+  itT('isolation : l’événement d’un autre tenant ne déclenche rien ici ; un tenant suspendu n’est pas traité', async () => {
+    const definitionId = await publish();
+    await createTrigger(definitionId, activeAdmin);
+    const { dispatcher } = makeDispatcher();
+    const other = await createItTenant(prisma, 'declencheurs-iso');
+    const mailId = nextMail();
+    // Même déclencheur visé, mais l'événement appartient à un autre tenant : introuvable côté tenant de l'événement.
+    const foreign = await dispatcher.handle({ ...mailEventForTrigger(mailId), tenantId: other });
+    expect(foreign).toEqual([]);
+    expect(await instancesOf(definitionId)).toHaveLength(0);
+
+    const suspended = await runAsPlatform(() =>
+      prisma.tenant.create({ data: { name: `Essai suspendu ${RUN}`, slug: `essai-suspendu-${RUN}-${seq}`, status: 'suspended' } }),
+    );
+    expect(await dispatcher.handle({ ...mailEventForTrigger(nextMail()), tenantId: suspended.tenantId })).toEqual([]);
+    expect(await instancesOf(definitionId)).toHaveLength(0);
+    // Le tenant propriétaire, lui, traite normalement.
+    expect((await dispatcher.handle(mailEventForTrigger(nextMail())))[0]!.status).toBe('started');
   });
 });

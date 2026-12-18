@@ -7,6 +7,9 @@
 //
 // L'émission est « tire et oublie » : elle ne lève jamais et ne bloque jamais le traitement appelant. Tant que
 // l'émetteur n'est pas initialisé (tests, scripts), `emitWorkflowEvent` ne fait rien et n'ouvre aucune connexion.
+// Multi-tenant : chaque job porte `tenantId` (entier), pris du contexte tenant COURANT au moment de l'émission ;
+// une émission hors contexte tenant échoue explicitement (`TenantContextMissingError`) au lieu d'être envoyée sans tenant.
+import { currentTenantId } from '@archivage/db';
 
 /** Valeur d'un champ d'événement : scalaire uniquement. */
 export type WfFieldValue = string | number | boolean | null;
@@ -26,7 +29,15 @@ export interface WfEventPayload {
   occurrenceKey?: string;
   /** Si présent, seul ce déclencheur est évalué côté API. */
   triggerId?: number;
+  /**
+   * Clé de premier niveau (hors `fields`, le catalogue de l'API étant fermé) : l'échéance est arrivée à terme PENDANT
+   * une suspension du tenant. Posée à `true` seulement ; absente sinon.
+   */
+  duringSuspension?: true;
 }
+
+/** Donnée réelle d'un job de la file `wf-events` : l'événement + le tenant émetteur (requis côté API). */
+export type WfEventJobData = WfEventPayload & { tenantId: number };
 
 export interface WfEventsQueueLike {
   add(name: string, data: unknown, opts?: object): Promise<unknown>;
@@ -60,9 +71,10 @@ export function initWorkflowEventEmitter(queue: WfEventsQueueLike | null, log?: 
  * Identifiant de job déterministe (dédoublonnage par BullMQ tant que le job est conservé). BullMQ refuse le
  * caractère ':' dans un identifiant : remplacé par '_'.
  */
-export function workflowEventJobId(event: WfEventPayload): string {
+export function workflowEventJobId(event: WfEventPayload, tenantId: number): string {
   const raw = [
     'wfe',
+    `n${tenantId}`,
     event.type,
     event.subjectType,
     event.subjectId,
@@ -72,14 +84,19 @@ export function workflowEventJobId(event: WfEventPayload): string {
   return raw.replace(/:/g, '_');
 }
 
-/** Émet un événement. Ne lève JAMAIS, ne bloque jamais ; sans émetteur initialisé, ne fait rien. */
+/**
+ * Émet un événement pour le tenant COURANT. Ne bloque jamais ni ne lève pour une panne de file ; sans émetteur
+ * initialisé, ne fait rien. Hors contexte tenant (émetteur initialisé), lève `TenantContextMissingError`.
+ */
 export function emitWorkflowEvent(event: WfEventPayload): void {
   const queue = emitterQueue;
   if (!queue) return;
+  const tenantId = currentTenantId();
   try {
-    const pending = queue.add(WF_EVENT_JOB_NAME, event, {
+    const data: WfEventJobData = { ...event, tenantId };
+    const pending = queue.add(WF_EVENT_JOB_NAME, data, {
       ...WF_EVENT_JOB_OPTIONS,
-      jobId: workflowEventJobId(event),
+      jobId: workflowEventJobId(event, tenantId),
     });
     void Promise.resolve(pending).catch((err: unknown) => logFailure(event, err));
   } catch (err) {
@@ -182,7 +199,12 @@ export interface MailDeadlineRow {
 const HOUR_MS = 3_600_000;
 
 /** Catalogue `deadline.reached`. `occurrenceKey` = date UTC (AAAA-MM-JJ) de la date butoir. */
-export function mailDeadlinePayload(row: MailDeadlineRow, now: Date, triggerId: number): WfEventPayload {
+export function mailDeadlinePayload(
+  row: MailDeadlineRow,
+  now: Date,
+  triggerId: number,
+  opts: { duringSuspension?: boolean } = {},
+): WfEventPayload {
   const due = row.dateButoire;
   return {
     type: 'deadline.reached',
@@ -191,6 +213,7 @@ export function mailDeadlinePayload(row: MailDeadlineRow, now: Date, triggerId: 
     occurredAt: now.toISOString(),
     occurrenceKey: due.toISOString().slice(0, 10),
     triggerId,
+    ...(opts.duringSuspension ? { duringSuspension: true as const } : {}),
     fields: {
       mailType: intOrNull(row.mailType),
       status: intOrNull(row.status),

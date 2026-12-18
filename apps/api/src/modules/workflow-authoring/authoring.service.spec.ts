@@ -1,3 +1,4 @@
+import { itT } from '../workflow-agents/tenant-test';
 import {
   BadGatewayException,
   ConflictException,
@@ -144,7 +145,7 @@ beforeEach(() => {
 });
 
 describe('AuthoringService.generate', () => {
-  it('refuse une identité machine ou sans groupe (403), sans rien écrire', async () => {
+  itT('refuse une identité machine ou sans groupe (403), sans rien écrire', async () => {
     const r = rig();
     await expect(r.service.generate({ description: DESCRIPTION }, machine)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
@@ -155,7 +156,7 @@ describe('AuthoringService.generate', () => {
   });
 
   describe('IA désactivée', () => {
-    it('mode désactivé : 409, aucune garde, aucun appel, aucune création, audit écrit', async () => {
+    itT('mode désactivé : 409, aucune garde, aucun appel, aucune création, audit écrit', async () => {
       const r = rig({ mode: GedAiMode.Desactivee });
       const err = await r.service.generate({ description: DESCRIPTION }, actor).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ConflictException);
@@ -167,7 +168,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.parse(auditPayloads(r)[0].newValue as string).outcome).toBe('ai_disabled');
     });
 
-    it('run renvoie { disabled: true } : 409, réservation libérée, aucune création', async () => {
+    itT('run renvoie { disabled: true } : 409, réservation libérée, aucune création', async () => {
       const r = rig();
       r.ai.run.mockResolvedValueOnce({ disabled: true, message: 'x' });
       await expect(r.service.generate({ description: DESCRIPTION }, actor)).rejects.toBeInstanceOf(ConflictException);
@@ -177,7 +178,7 @@ describe('AuthoringService.generate', () => {
       expect(r.prisma.wfDefinition.create).not.toHaveBeenCalled();
     });
 
-    it('la garde répond ai_disabled : 409', async () => {
+    itT('la garde répond ai_disabled : 409', async () => {
       const r = rig();
       r.gate.assertRunnable.mockRejectedValueOnce(new AgentBlockedError('ai_disabled', 'x'));
       const err = await r.service.generate({ description: DESCRIPTION }, actor).catch((e: unknown) => e);
@@ -194,7 +195,7 @@ describe('AuthoringService.generate', () => {
       ['budget_exceeded_workflow', 429, 'Budget IA atteint : génération refusée.'],
       ['budget_unavailable', 503, 'Budget IA illisible : la génération est suspendue par prudence.'],
     ];
-    it.each(cases)('%s => %i, aucun appel modèle, aucune création, audit écrit', async (reason, status, message) => {
+    itT.each(cases)('%s => %i, aucun appel modèle, aucune création, audit écrit', async (reason, status, message) => {
       for (const stage of ['assertRunnable', 'reserve'] as const) {
         const r = rig();
         r.gate[stage].mockRejectedValueOnce(new AgentBlockedError(reason, 'x'));
@@ -208,7 +209,7 @@ describe('AuthoringService.generate', () => {
       }
     });
 
-    it('erreur non typée de la garde : échec fermé en 503', async () => {
+    itT('erreur non typée de la garde : échec fermé en 503', async () => {
       const r = rig();
       r.gate.assertRunnable.mockRejectedValueOnce(new Error('db down'));
       await expect(r.service.generate({ description: DESCRIPTION }, actor)).rejects.toBeInstanceOf(
@@ -217,7 +218,7 @@ describe('AuthoringService.generate', () => {
       expect(r.ai.run).not.toHaveBeenCalled();
     });
 
-    it('coût illisible : 503, aucun appel', async () => {
+    itT('coût illisible : 503, aucun appel', async () => {
       const r = rig();
       r.gate.costOf.mockReturnValue(Number.NaN);
       await expect(r.service.generate({ description: DESCRIPTION }, actor)).rejects.toBeInstanceOf(
@@ -227,7 +228,7 @@ describe('AuthoringService.generate', () => {
       expect(r.gate.reserve).not.toHaveBeenCalled();
     });
 
-    it('réserve avant l’appel avec une estimation prudente (definitionId 0) puis règle les jetons réels', async () => {
+    itT('réserve avant l’appel avec une estimation prudente (definitionId 0) puis règle les jetons réels', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       const order: string[] = [];
@@ -253,7 +254,7 @@ describe('AuthoringService.generate', () => {
       expect(r.gate.release).not.toHaveBeenCalled();
     });
 
-    it('règle l’estimation quand le fournisseur ne renvoie pas de jetons', async () => {
+    itT('règle l’estimation quand le fournisseur ne renvoie pas de jetons', async () => {
       const r = rig();
       r.ai.run.mockResolvedValueOnce({ disabled: false, data: output(goodGraph), promptTokens: null, completionTokens: null });
       await r.service.generate({ description: DESCRIPTION }, actor);
@@ -262,7 +263,7 @@ describe('AuthoringService.generate', () => {
   });
 
   describe('appel au modèle', () => {
-    it('envoie la requête champ par champ, sans pièce jointe', async () => {
+    itT('envoie la requête champ par champ, sans pièce jointe', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       await r.service.generate({ description: DESCRIPTION }, actor);
@@ -283,7 +284,7 @@ describe('AuthoringService.generate', () => {
       expect(opts).not.toHaveProperty('allowLocalAttachments');
     });
 
-    it('construit le prompt avec le catalogue actif et un jeton propre à chaque appel', async () => {
+    itT('construit le prompt avec le catalogue actif et un jeton propre à chaque appel', async () => {
       const r = rig();
       r.outputs.push(output(semanticBadGraph), output(goodGraph));
       await r.service.generate({ description: DESCRIPTION, triggerHint: 'mail.arrived' }, actor);
@@ -295,7 +296,7 @@ describe('AuthoringService.generate', () => {
       expect((applyGuardrails as jest.Mock).mock.calls[0][1].allowedTools).toEqual(new Set(['search_documents']));
     });
 
-    it('masquage refusé : 409, réservation libérée, rien de créé', async () => {
+    itT('masquage refusé : 409, réservation libérée, rien de créé', async () => {
       const r = rig();
       r.outputs.push(new AiMaskingRequiredError('x'));
       const err = (await r.service.generate({ description: DESCRIPTION }, actor).catch((e: unknown) => e)) as HttpException;
@@ -307,7 +308,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.parse(auditPayloads(r)[0].newValue as string).outcome).toBe('masking_required');
     });
 
-    it('fournisseur en erreur : 502 sans fuite du message, estimation réglée, audit écrit', async () => {
+    itT('fournisseur en erreur : 502 sans fuite du message, estimation réglée, audit écrit', async () => {
       const r = rig();
       r.outputs.push(new AiProviderError('clé sk-123 invalide'));
       const err = (await r.service.generate({ description: DESCRIPTION }, actor).catch((e: unknown) => e)) as HttpException;
@@ -319,7 +320,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.parse(auditPayloads(r)[0].newValue as string).outcome).toBe('provider_error');
     });
 
-    it('configuration IA inexploitable (avant tout appel) : 502, réservation LIBÉRÉE et non soldée', async () => {
+    itT('configuration IA inexploitable (avant tout appel) : 502, réservation LIBÉRÉE et non soldée', async () => {
       const r = rig();
       r.outputs.push(new AiConfigurationError('endpoint absent'));
       const err = (await r.service.generate({ description: DESCRIPTION }, actor).catch((e: unknown) => e)) as HttpException;
@@ -329,7 +330,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.parse(auditPayloads(r)[0].newValue as string).outcome).toBe('provider_error');
     });
 
-    it('erreur inattendue du modèle : 502', async () => {
+    itT('erreur inattendue du modèle : 502', async () => {
       const r = rig();
       r.outputs.push(new TypeError('boom'));
       await expect(r.service.generate({ description: DESCRIPTION }, actor)).rejects.toBeInstanceOf(BadGatewayException);
@@ -337,7 +338,7 @@ describe('AuthoringService.generate', () => {
   });
 
   describe('création du brouillon', () => {
-    it('sortie valide : brouillon créé (langage naturel, brouillon, v1, pas de faible risque)', async () => {
+    itT('sortie valide : brouillon créé (langage naturel, brouillon, v1, pas de faible risque)', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       const res = await r.service.generate({ description: DESCRIPTION }, actor);
@@ -369,7 +370,7 @@ describe('AuthoringService.generate', () => {
       expect(res.triggerSuggestion).toBeNull();
     });
 
-    it('source_prompt assaini et tronqué, nom et description assainis', async () => {
+    itT('source_prompt assaini et tronqué, nom et description assainis', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph, { name: `  <b>Nom</b>\n\u0000sur\nplusieurs lignes ${'x'.repeat(300)}`, description: '<i>d</i>' }));
       const long = `<script>alert(1)</script>${'y'.repeat(3900)}`;
@@ -385,7 +386,7 @@ describe('AuthoringService.generate', () => {
       expect(data.description).not.toMatch(/[<>]/);
     });
 
-    it('nom vide : repli daté en UTC', async () => {
+    itT('nom vide : repli daté en UTC', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph, { name: '   ', description: '' }));
       const res = await r.service.generate({ description: DESCRIPTION }, actor);
@@ -393,7 +394,7 @@ describe('AuthoringService.generate', () => {
       expect((r.prisma.wfDefinition.create.mock.calls[0][0] as { data: CreateData }).data.description).toBeNull();
     });
 
-    it('collision de nom : suffixe (2), (3)…', async () => {
+    itT('collision de nom : suffixe (2), (3)…', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       r.prisma.wfDefinition.create
@@ -405,7 +406,7 @@ describe('AuthoringService.generate', () => {
       expect(r.ai.run).toHaveBeenCalledTimes(1);
     });
 
-    it('collisions répétées : 409 après 5 réessais, rien d’autre n’est créé', async () => {
+    itT('collisions répétées : 409 après 5 réessais, rien d’autre n’est créé', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       r.prisma.wfDefinition.create.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
@@ -414,7 +415,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.parse(auditPayloads(r)[0].newValue as string).outcome).toBe('name_taken');
     });
 
-    it('autre erreur de base : propagée, audit « error »', async () => {
+    itT('autre erreur de base : propagée, audit « error »', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       r.prisma.wfDefinition.create.mockRejectedValueOnce(new Error('db'));
@@ -422,7 +423,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.parse(auditPayloads(r)[0].newValue as string).outcome).toBe('error');
     });
 
-    it('la suggestion de déclencheur est renvoyée, jamais créée', async () => {
+    itT('la suggestion de déclencheur est renvoyée, jamais créée', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph, { trigger: { eventType: 'mail.arrived' } }));
       const suggestion = { eventType: 'mail.arrived', label: 'Courrier', conditions: {}, reason: 'r', incomplete: [] };
@@ -438,7 +439,7 @@ describe('AuthoringService.generate', () => {
   });
 
   describe('réparation (une seule passe)', () => {
-    it('sortie invalide puis réparée : exactement 2 appels, 2 gardes, 2 règlements', async () => {
+    itT('sortie invalide puis réparée : exactement 2 appels, 2 gardes, 2 règlements', async () => {
       const r = rig();
       r.outputs.push(output(semanticBadGraph), output(goodGraph));
       const res = await r.service.generate({ description: DESCRIPTION }, actor);
@@ -456,7 +457,7 @@ describe('AuthoringService.generate', () => {
       expect(payload).toMatchObject({ outcome: 'created', repairUsed: true, promptTokens: 200, completionTokens: 100 });
     });
 
-    it('jamais plus de 2 appels, même si tout reste invalide', async () => {
+    itT('jamais plus de 2 appels, même si tout reste invalide', async () => {
       const r = rig();
       r.outputs.push(output(shapeBadGraph), output(shapeBadGraph), output(goodGraph));
       await expect(r.service.generate({ description: DESCRIPTION }, actor)).rejects.toBeInstanceOf(
@@ -465,7 +466,7 @@ describe('AuthoringService.generate', () => {
       expect(r.ai.run).toHaveBeenCalledTimes(2);
     });
 
-    it('sémantique invalide après réparation : brouillon créé et problèmes renvoyés', async () => {
+    itT('sémantique invalide après réparation : brouillon créé et problèmes renvoyés', async () => {
       const r = rig();
       r.outputs.push(output(semanticBadGraph), output(semanticBadGraph));
       const res = await r.service.generate({ description: DESCRIPTION }, actor);
@@ -475,7 +476,7 @@ describe('AuthoringService.generate', () => {
       expect(res.definitionId).toBe(42);
     });
 
-    it('forme invalide après réparation : 422 AUTHORING_INVALID, rien n’est créé', async () => {
+    itT('forme invalide après réparation : 422 AUTHORING_INVALID, rien n’est créé', async () => {
       const r = rig();
       r.outputs.push(output(semanticBadGraph), output(shapeBadGraph));
       const err = (await r.service.generate({ description: DESCRIPTION }, actor).catch((e: unknown) => e)) as UnprocessableEntityException;
@@ -486,7 +487,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.parse(auditPayloads(r)[0].newValue as string).outcome).toBe('invalid_output');
     });
 
-    it('sortie illisible deux fois : 422 sans création ; illisible puis valide : créé', async () => {
+    itT('sortie illisible deux fois : 422 sans création ; illisible puis valide : créé', async () => {
       const r1 = rig();
       r1.outputs.push(new AuthoringOutputError('x'), new AuthoringOutputError('x'));
       await expect(r1.service.generate({ description: DESCRIPTION }, actor)).rejects.toBeInstanceOf(
@@ -502,7 +503,7 @@ describe('AuthoringService.generate', () => {
       expect((buildAuthoringPrompt as jest.Mock).mock.calls[1][0].repair.previousGraph).toBeNull();
     });
 
-    it('le refus de la garde au second appel interrompt la réparation', async () => {
+    itT('le refus de la garde au second appel interrompt la réparation', async () => {
       const r = rig();
       r.outputs.push(output(semanticBadGraph));
       r.gate.reserve
@@ -516,7 +517,7 @@ describe('AuthoringService.generate', () => {
   });
 
   describe('audit', () => {
-    it('succès : objet wf_authoring:definition:<id>, compteurs, aucun texte de description ni de graphe', async () => {
+    itT('succès : objet wf_authoring:definition:<id>, compteurs, aucun texte de description ni de graphe', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       await r.service.generate({ description: DESCRIPTION }, actor);
@@ -541,7 +542,7 @@ describe('AuthoringService.generate', () => {
       expect(JSON.stringify(entry)).not.toContain('Saisie');
     });
 
-    it('échecs : objet wf_authoring:generate, sans texte, nom d’acteur de repli sur l’identifiant', async () => {
+    itT('échecs : objet wf_authoring:generate, sans texte, nom d’acteur de repli sur l’identifiant', async () => {
       const r = rig();
       r.outputs.push(new AiProviderError(`détail ${SECRET}`));
       await r.service.generate({ description: DESCRIPTION }, { ...actor, fullName: null }).catch(() => undefined);
@@ -551,14 +552,14 @@ describe('AuthoringService.generate', () => {
       expect(JSON.stringify(entry)).not.toContain(SECRET);
     });
 
-    it('un audit en échec ne bloque jamais la génération', async () => {
+    itT('un audit en échec ne bloque jamais la génération', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       r.audit.dataChange.mockRejectedValue(new Error('audit down'));
       await expect(r.service.generate({ description: DESCRIPTION }, actor)).resolves.toMatchObject({ definitionId: 42 });
     });
 
-    it('un échec de règlement du budget ne fait pas échouer la génération', async () => {
+    itT('un échec de règlement du budget ne fait pas échouer la génération', async () => {
       const r = rig();
       r.outputs.push(output(goodGraph));
       r.gate.settle.mockRejectedValue(new Error('x'));
@@ -568,12 +569,12 @@ describe('AuthoringService.generate', () => {
 });
 
 describe('AuthoringService.explain', () => {
-  it('refuse l’identité machine', async () => {
+  itT('refuse l’identité machine', async () => {
     const r = rig();
     await expect(r.service.explain(1, machine)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('404 si la définition est absente ou sans version', async () => {
+  itT('404 si la définition est absente ou sans version', async () => {
     const r = rig();
     r.prisma.wfDefinition.findUnique.mockResolvedValue(null);
     const err = (await r.service.explain(9, actor).catch((e: unknown) => e)) as NotFoundException;
@@ -585,7 +586,7 @@ describe('AuthoringService.explain', () => {
     await expect(r.service.explain(9, actor)).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('choisit le brouillon sinon la version la plus récente, et explique', async () => {
+  itT('choisit le brouillon sinon la version la plus récente, et explique', async () => {
     const r = rig();
     r.prisma.wfDefinition.findUnique.mockResolvedValue({ wfDefinitionId: 9, name: 'W' });
     (explainGraph as jest.Mock).mockReturnValue({ definitionId: 9, versionNumber: 2 });
@@ -606,7 +607,7 @@ describe('AuthoringService.explain', () => {
     expect(r.ai.run).not.toHaveBeenCalled();
   });
 
-  it('422 si le graphe stocké est invalide', async () => {
+  itT('422 si le graphe stocké est invalide', async () => {
     const r = rig();
     r.prisma.wfDefinition.findUnique.mockResolvedValue({ wfDefinitionId: 9, name: 'W' });
     r.prisma.wfDefinitionVersion.findMany.mockResolvedValue([{ versionNumber: 1, status: 0, graph: shapeBadGraph }]);

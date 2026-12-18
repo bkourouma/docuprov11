@@ -1,3 +1,4 @@
+import { itT } from '../tenant-test';
 import type { WfExecutorContext } from '../../workflows/engine/engine.types';
 import {
   AgentBlockedError,
@@ -89,7 +90,7 @@ function make(over: {
 }
 
 describe('AgentTaskExecutor', () => {
-  it('niveau 1 : propose (jamais complete), avec audit et sources', async () => {
+  itT('niveau 1 : propose (jamais complete), avec audit et sources', async () => {
     const { executor, runner } = make();
     const out = await executor.execute(ctx);
     expect(out.kind).toBe('propose');
@@ -103,7 +104,16 @@ describe('AgentTaskExecutor', () => {
     );
   });
 
-  it('niveau 0 : proposition de suggestion, actions seulement suggérées', async () => {
+  it('hors contexte tenant : retour à l’humain (erreur), ni garde, ni identité, ni appel modèle', async () => {
+    const { executor, runner, identity } = make({});
+    const out = await executor.execute(ctx);
+    expect(out.kind).toBe('wait');
+    if (out.kind === 'wait') expect(out.escalation?.reason).toBe('error');
+    expect(identity.resolve).not.toHaveBeenCalled();
+    expect(runner.run).not.toHaveBeenCalled();
+  });
+
+  itT('niveau 0 : proposition de suggestion, actions seulement suggérées', async () => {
     const action = { tool: 'proposer_imputation', arguments: {}, sideEffect: 1 as const, requiresValidation: true, preview: 'x' };
     const { executor } = make({ config: config({ autonomy: 0 }), run: run({ preparedActions: [action] }) });
     const out = await executor.execute(ctx);
@@ -114,7 +124,7 @@ describe('AgentTaskExecutor', () => {
     expect(p.preparedActions).toBeUndefined();
   });
 
-  it('autonome éligible sans action : complete ; non éligible : propose', async () => {
+  itT('autonome éligible sans action : complete ; non éligible : propose', async () => {
     const eligible = make({ config: config({ autonomy: 2 }), eligible: true });
     expect((await eligible.executor.execute(ctx)).kind).toBe('complete');
     expect(eligible.eligibility.check).toHaveBeenCalledWith(70, 'trier');
@@ -122,14 +132,14 @@ describe('AgentTaskExecutor', () => {
     expect((await notEligible.executor.execute(ctx)).kind).toBe('propose');
   });
 
-  it('sous le seuil de confiance : retour à l’humain, jamais d’action seule, quel que soit le niveau', async () => {
+  itT('sous le seuil de confiance : retour à l’humain, jamais d’action seule, quel que soit le niveau', async () => {
     const { executor } = make({ config: config({ autonomy: 2 }), run: run({ confidence: 0.5 }), eligible: true });
     const out = await executor.execute(ctx);
     expect(out.kind).toBe('wait');
     if (out.kind === 'wait') expect(out.escalation?.reason).toBe('low_confidence');
   });
 
-  it('suspicion d’injection : proposition signalée, jamais complete', async () => {
+  itT('suspicion d’injection : proposition signalée, jamais complete', async () => {
     const { executor } = make({
       config: config({ autonomy: 2 }),
       run: run({ suspicionInjection: true, suspicionReasons: ['entree:ignorer_consignes'] }),
@@ -140,7 +150,7 @@ describe('AgentTaskExecutor', () => {
     expect((out.proposal as { suspicion_injection: boolean }).suspicion_injection).toBe(true);
   });
 
-  it.each(['ai_disabled', 'emergency_stop_global', 'emergency_stop_workflow', 'budget_exceeded_global', 'budget_unavailable'] as const)(
+  itT.each(['ai_disabled', 'emergency_stop_global', 'emergency_stop_workflow', 'budget_exceeded_global', 'budget_unavailable'] as const)(
     'garde « %s » : retour à l’humain sans appel modèle ni lecture d’identité',
     async (reason) => {
       const { executor, runner, identity } = make({ gate: () => Promise.reject(new AgentBlockedError(reason, 'x')) });
@@ -152,7 +162,7 @@ describe('AgentTaskExecutor', () => {
     },
   );
 
-  it('lanceur désactivé ou sans droit : l’agent s’arrête et la tâche retourne à l’humain', async () => {
+  itT('lanceur désactivé ou sans droit : l’agent s’arrête et la tâche retourne à l’humain', async () => {
     const { executor, runner } = make({ identity: () => Promise.reject(new AgentIdentityError('disabled', 'x')) });
     const out = await executor.execute(ctx);
     expect(out.kind).toBe('wait');
@@ -160,7 +170,7 @@ describe('AgentTaskExecutor', () => {
     expect(runner.run).not.toHaveBeenCalled();
   });
 
-  it('arrêt du runner (budget en cours de route) : retour à l’humain avec la raison', async () => {
+  itT('arrêt du runner (budget en cours de route) : retour à l’humain avec la raison', async () => {
     const stopped = run({ outcome: 'stopped', stopReason: 'emergency_stop_global', result: null, confidence: null });
     const { executor } = make({ run: stopped });
     const out = await executor.execute(ctx);
@@ -169,7 +179,7 @@ describe('AgentTaskExecutor', () => {
     expect(out.escalation?.audit?.costAmount).toBe(1.5);
   });
 
-  it("arrêt d'urgence posé PENDANT le dernier appel modèle : un niveau 2 éligible n'agit pas seul, retour à l'humain", async () => {
+  itT("arrêt d'urgence posé PENDANT le dernier appel modèle : un niveau 2 éligible n'agit pas seul, retour à l'humain", async () => {
     let calls = 0;
     const { executor } = make({
       config: config({ autonomy: 2 }),
@@ -185,7 +195,7 @@ describe('AgentTaskExecutor', () => {
     expect(calls).toBe(2);
   });
 
-  it("arrêt d'urgence pendant le dernier appel : une proposition (niveau 1) n'est pas déposée non plus", async () => {
+  itT("arrêt d'urgence pendant le dernier appel : une proposition (niveau 1) n'est pas déposée non plus", async () => {
     let calls = 0;
     const { executor } = make({
       gate: () => (++calls === 1 ? Promise.resolve() : Promise.reject(new AgentBlockedError('emergency_stop_workflow', 'x'))),
@@ -194,7 +204,7 @@ describe('AgentTaskExecutor', () => {
     expect(out.kind).toBe('wait');
   });
 
-  it('lanceur désactivé PENDANT le dernier appel modèle : jamais complete, retour à l’humain', async () => {
+  itT('lanceur désactivé PENDANT le dernier appel modèle : jamais complete, retour à l’humain', async () => {
     let calls = 0;
     const { executor, identity } = make({
       config: config({ autonomy: 2 }),
@@ -210,21 +220,21 @@ describe('AgentTaskExecutor', () => {
     expect(identity.resolve).toHaveBeenCalledTimes(2);
   });
 
-  it("outils écartés à l'exécution : signalés dans la décision de l'audit", async () => {
+  itT("outils écartés à l'exécution : signalés dans la décision de l'audit", async () => {
     const { executor } = make({ config: config({ rejectedToolKeys: ['envoyer_courrier'] }) });
     const out = await executor.execute(ctx);
     if (out.kind !== 'propose') throw new Error('proposition attendue');
     expect((out.audit?.decision as { rejectedTools?: string[] }).rejectedTools).toEqual(['envoyer_courrier']);
   });
 
-  it('configuration absente ou erreur inattendue : retour à l’humain, ne lève jamais', async () => {
+  itT('configuration absente ou erreur inattendue : retour à l’humain, ne lève jamais', async () => {
     expect((await make({ config: null }).executor.execute(ctx)).kind).toBe('wait');
     const boom = make();
     boom.runner.run = jest.fn().mockRejectedValue(new Error('x'));
     expect((await boom.executor.execute(ctx)).kind).toBe('wait');
   });
 
-  it('les blocs de données reprennent le contexte et l’objet lié, jamais comme consignes', () => {
+  itT('les blocs de données reprennent le contexte et l’objet lié, jamais comme consignes', () => {
     const blocks = buildUntrustedBlocks(ctx);
     expect(blocks.every((b) => b.origin === 'context')).toBe(true);
     expect(blocks.map((b) => b.label)).toEqual(expect.arrayContaining(['Données de lancement', 'Objet lié']));

@@ -9,6 +9,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { Prisma, WfEvalCase, WfEvalRun, WfEvalSet } from '@prisma/client';
+import { requireTenantContext, runAsPlatform, runAsTenant, sqlTenantFilter, type TenantContext } from '@archivage/db';
 import {
   WF_EVAL_ACCURACY_FLOOR,
   WfEvalRunStatus,
@@ -152,6 +153,8 @@ export interface EvalCaseOutcome {
 }
 
 interface RunContext {
+  /** Contexte du tenant capturé à la création du run : l'exécution en arrière-plan s'y déroule. */
+  tenant: TenantContext;
   run: WfEvalRun;
   config: LoadedAgentConfig;
   identity: AgentIdentity;
@@ -177,10 +180,13 @@ export class EvalService implements OnApplicationBootstrap {
     private readonly eligibility: AutonomyEligibilityService,
   ) {}
 
-  /** Au démarrage : clôture les runs restés « en cours » (processus arrêté). Ne bloque ni ne fait échouer le démarrage. */
+  /**
+   * Au démarrage : clôture les runs restés « en cours » (processus arrêté), tenant par tenant (aucun contexte
+   * au démarrage). Ne bloque ni ne fait échouer le démarrage.
+   */
   onApplicationBootstrap(): void {
     this.track(
-      this.failStaleRuns().then(
+      this.failStaleRunsForActiveTenants().then(
         () => undefined,
         (err: unknown) => this.logger.error(`failStaleRuns en échec (${errName(err)})`),
       ),
@@ -434,6 +440,7 @@ export class EvalService implements OnApplicationBootstrap {
       throw err;
     }
 
+    const tenant = requireTenantContext();
     const requiredAccuracy = round3(Math.max(Number(set.minAccuracy), WF_EVAL_ACCURACY_FLOOR));
     const run = await this.prisma.wfEvalRun.create({
       data: {
@@ -454,7 +461,7 @@ export class EvalService implements OnApplicationBootstrap {
       requiredAccuracy,
     });
 
-    this.track(this.execute({ run, config, identity, cases, actor, actorId, requiredAccuracy }));
+    this.track(this.execute({ tenant, run, config, identity, cases, actor, actorId, requiredAccuracy }));
     return toEvalRunDto(run);
   }
 
@@ -476,7 +483,26 @@ export class EvalService implements OnApplicationBootstrap {
     return toEvalRunDto(row);
   }
 
-  /** Passe en erreur (statut 2) les runs « en cours » depuis plus d'une heure. Renvoie leur nombre. */
+  /**
+   * Balayage hors requête : liste les tenants ACTIFS (non suspendus) puis traite chacun dans son propre
+   * contexte. L'échec d'un tenant n'interrompt pas les autres. Renvoie le nombre total de runs clôturés.
+   */
+  async failStaleRunsForActiveTenants(): Promise<number> {
+    const tenants = await runAsPlatform(() =>
+      this.prisma.tenant.findMany({ where: { status: 'active' }, select: { tenantId: true } }),
+    );
+    let total = 0;
+    for (const { tenantId } of tenants) {
+      try {
+        total += await runAsTenant(tenantId, () => this.failStaleRuns());
+      } catch (err) {
+        this.logger.error(`failStaleRuns en échec pour le tenant ${tenantId} (${errName(err)})`);
+      }
+    }
+    return total;
+  }
+
+  /** Passe en erreur (statut 2) les runs « en cours » depuis plus d'une heure du tenant courant. Renvoie leur nombre. */
   async failStaleRuns(): Promise<number> {
     const cutoff = new Date(Date.now() - STALE_RUN_MS);
     const res = await this.prisma.wfEvalRun.updateMany({
@@ -503,7 +529,12 @@ export class EvalService implements OnApplicationBootstrap {
     this.inflight.add(tracked);
   }
 
-  private async execute(ctx: RunContext): Promise<void> {
+  /** Exécution en arrière-plan : toujours dans le contexte du tenant capturé à la création du run. */
+  private execute(ctx: RunContext): Promise<void> {
+    return runAsTenant(ctx.tenant, () => this.executeInTenant(ctx));
+  }
+
+  private async executeInTenant(ctx: RunContext): Promise<void> {
     const runId = ctx.run.wfEvalRunId;
     try {
       await this.executeCases(ctx);
@@ -719,7 +750,7 @@ export class EvalService implements OnApplicationBootstrap {
 
   /** Verrou de ligne sur le jeu : sérialise l'ajout / la réactivation de cas (plafond de 500 cas actifs). */
   private async lockSet(tx: Tx, setId: number): Promise<void> {
-    await tx.$queryRaw`SELECT "wf_eval_set_id" FROM "wf_eval_set" WHERE "wf_eval_set_id" = ${setId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "wf_eval_set_id" FROM "wf_eval_set" WHERE "wf_eval_set_id" = ${setId} AND ${sqlTenantFilter()} FOR UPDATE`;
   }
 
   /** L'étape doit être une étape agent d'au moins une version du workflow. */

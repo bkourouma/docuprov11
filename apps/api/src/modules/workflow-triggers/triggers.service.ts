@@ -273,12 +273,16 @@ export class WorkflowTriggersService {
    * compte de la MÊME personne), puis compte actif possédant le menu Lancer.
    */
   private async checkRunAs(user: AuthUser, runAsUserGroupId: number): Promise<void> {
+    // Identifiant venu du client : relu dans le tenant courant. Un compte d'un autre tenant est indiscernable d'un
+    // compte inexistant (même refus que pour un compte inexistant).
+    const target = await this.prisma.appUserGroup.findUnique({
+      where: { userGroupId: runAsUserGroupId },
+      select: { userId: true },
+    });
     if (!user.isAdmin) {
-      const target = await this.prisma.appUserGroup.findUnique({
-        where: { userGroupId: runAsUserGroupId },
-        select: { userId: true },
-      });
       if (!target || target.userId !== user.userId) throw new ForbiddenException(ELEVATION_REFUSED);
+    } else if (!target) {
+      throw new UnprocessableEntityException(INVALID_RUN_AS);
     }
     await this.assertCanLaunch(runAsUserGroupId);
   }

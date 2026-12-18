@@ -1,4 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { forEachActiveTenant } from '../tenant-sweep';
 import { AsstExecutorService } from './asst-executor.service';
 
 const DEFAULT_SWEEP_MS = 60_000;
@@ -11,6 +13,8 @@ const BATCH = 200;
  * accès aux services Nest). Multi-instance sûr : chaque transition d'état est un CAS sur `rowVersion`, donc
  * deux balayeurs concurrents ne peuvent pas traiter deux fois la même proposition.
  *
+ * Chaque passage parcourt les tenants actifs non suspendus, un contexte par tenant (FR-018, FR-062).
+ *
  * Période : `ASST_EXPIRY_SWEEP_MS` (défaut 60 000 ms) ; désactivé si la valeur est 0/invalide
  * ou si `NODE_ENV === 'test'`.
  */
@@ -20,7 +24,10 @@ export class AsstExpirySweeper implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
-  constructor(private readonly executor: AsstExecutorService) {}
+  constructor(
+    private readonly executor: AsstExecutorService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   onModuleInit(): void {
     if (process.env.NODE_ENV === 'test') return;
@@ -38,23 +45,28 @@ export class AsstExpirySweeper implements OnModuleInit, OnModuleDestroy {
     this.timer = null;
   }
 
-  /** Un passage ; ignoré (0/0) si le précédent n'est pas terminé. Chaque étape est isolée. */
+  /**
+   * Un passage ; ignoré (0/0) si le précédent n'est pas terminé. La liste des tenants actifs (non suspendus) est
+   * relue à chaque passage ; chaque tenant est traité dans son propre contexte, chaque étape est isolée.
+   */
   async tick(): Promise<{ expired: number; interrupted: number }> {
     if (this.running) return { expired: 0, interrupted: 0 };
     this.running = true;
     let expired = 0;
     let interrupted = 0;
     try {
-      try {
-        expired = await this.executor.expireDue(new Date(), BATCH);
-      } catch (e) {
-        this.logger.warn(`Expiration des propositions en échec : ${e instanceof Error ? e.name : 'erreur'}`);
-      }
-      try {
-        interrupted = await this.executor.recoverInterrupted(new Date(), BATCH);
-      } catch (e) {
-        this.logger.warn(`Reprise des propositions interrompues en échec : ${e instanceof Error ? e.name : 'erreur'}`);
-      }
+      await forEachActiveTenant(this.prisma, this.logger, async () => {
+        try {
+          expired += await this.executor.expireDue(new Date(), BATCH);
+        } catch (e) {
+          this.logger.warn(`Expiration des propositions en échec : ${e instanceof Error ? e.name : 'erreur'}`);
+        }
+        try {
+          interrupted += await this.executor.recoverInterrupted(new Date(), BATCH);
+        } catch (e) {
+          this.logger.warn(`Reprise des propositions interrompues en échec : ${e instanceof Error ? e.name : 'erreur'}`);
+        }
+      });
     } finally {
       this.running = false;
     }

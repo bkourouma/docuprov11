@@ -9,12 +9,23 @@
 //  - UNE transaction par minuterie : CAS sur la minuterie (0 -> 1 avec `locked_by` = ce worker), puis
 //    l'effet ET le journal `wf_event_log` dans la même transaction => exactement une fois, aucun effet partiel ;
 //  - seules les instances actives (statut 0 ou 1) sont traitées ;
-//  - la notification est écrite APRÈS le commit et ne fait jamais échouer le traitement.
+//  - la notification est écrite APRÈS le commit et ne fait jamais échouer le traitement ;
+//  - multi-tenant : un tick traite UN tenant à la fois, dans `runAsTenant` (tick global : chaque tenant actif, un
+//    contexte chacun) ; tout SQL brut filtre `tenant_id` (`sqlTenantFilter`) ; un tenant suspendu n'est jamais traité ;
+//  - minuteries échues PENDANT une suspension : marquées (`overdueDuringSuspension`), responsables notifiés une fois,
+//    effets réversibles exécutés UNE fois, effets irréversibles retenus (`heldForValidation`) jusqu'à validation humaine.
 // Journalisation : compteurs et identifiants uniquement, jamais de donnée métier.
 import { hostname } from 'node:os';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { wfEscalationConfigSchema, type WfEscalationConfig } from '@archivage/types';
+import { sqlTenantFilter } from '@archivage/db';
 import { workerTranslator } from '../i18n';
+import {
+  adminNotificationRows,
+  loadSuspensionWindows,
+  runTickForTenants,
+  type SuspensionWindow,
+} from './workflow-suspension';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -130,6 +141,7 @@ export type TimerOutcome =
   | 'lost'
   | 'skipped'
   | 'abandoned'
+  | 'held'
   | 'failed';
 
 export interface RunDueTimersOptions {
@@ -155,8 +167,19 @@ export interface RunDueTimersResult {
   lost: number;
   skipped: number;
   abandoned: number;
+  /** Minuteries échues pendant une suspension et retenues (effet irréversible, validation humaine requise). */
+  held: number;
   failed: number;
   notified: number;
+}
+
+/** Résultat d'un tick : compteurs agrégés sur les tenants traités. */
+export interface WorkflowTimersTickResult extends RunDueTimersResult {
+  /** Minuteries marquées « échues pendant la suspension » pendant ce tick. */
+  markedOverdue: number;
+  tenants: number;
+  tenantsSkipped: number;
+  tenantsFailed: number;
 }
 
 interface TimerEffect {
@@ -322,7 +345,8 @@ function resolveTaskId(column: bigint | number | null, payload: unknown): bigint
 /**
  * Réclame un lot de minuteries échues : SQL paramétré (aucune interpolation de chaîne). `FOR UPDATE OF t
  * SKIP LOCKED` : un autre worker en train de réclamer les mêmes lignes ne bloque pas celui-ci ; la jointure
- * sur l'instance écarte les instances non actives (suspendues, terminées, annulées).
+ * sur l'instance écarte les instances non actives (suspendues, terminées, annulées). Tenant courant obligatoire
+ * (`sqlTenantFilter` sur chaque table) ; une minuterie retenue pour validation humaine n'est jamais réclamée.
  */
 export async function claimDueTimers(
   prisma: Pick<PrismaClient, '$queryRaw'>,
@@ -338,14 +362,18 @@ export async function claimDueTimers(
        SELECT t."wf_timer_id"
          FROM "wf_timer" t
          JOIN "wf_instance" i ON i."wf_instance_id" = t."instance_id"
-        WHERE t."status" = 0
+        WHERE ${sqlTenantFilter('t')}
+          AND ${sqlTenantFilter('i')}
+          AND t."status" = 0
           AND t."fire_at" <= ${opts.now}::timestamptz
           AND (t."locked_until" IS NULL OR t."locked_until" < ${opts.now}::timestamptz)
           AND i."status" IN (0, 1)
+          AND COALESCE(t."payload"->>'heldForValidation', '') <> 'true'
         ORDER BY t."fire_at", t."wf_timer_id"
         LIMIT ${opts.batchSize}
         FOR UPDATE OF t SKIP LOCKED
      )
+       AND ${sqlTenantFilter('u')}
     RETURNING u."wf_timer_id", u."instance_id", u."task_id", u."step_key", u."kind", u."attempts", u."payload"
   `);
   return rows.map((r) => ({
@@ -382,6 +410,7 @@ async function processInTransaction(
     SELECT "wf_instance_id", "status", "definition_version_id", "started_by"
       FROM "wf_instance"
      WHERE "wf_instance_id" = ${timer.instanceId}
+       AND ${sqlTenantFilter()}
        FOR UPDATE
   `);
   const row = rows[0];
@@ -400,6 +429,12 @@ async function processInTransaction(
     startedBy: Number(row.started_by),
   };
 
+  // 1 bis. Échue PENDANT une suspension : un effet irréversible n'est jamais exécuté seul (validation humaine).
+  const overdue = isOverdueMarked(timer.payload);
+  if (overdue && (await mustHoldForValidation(tx, timer, instance))) {
+    return holdTimer(tx, timer, now, workerId);
+  }
+
   // 2. CAS sur la minuterie : encore active ET toujours à nous.
   const cas = await tx.wfTimer.updateMany({
     where: { wfTimerId: timer.timerId, status: 0, lockedBy: workerId },
@@ -408,6 +443,20 @@ async function processInTransaction(
   if (cas.count !== 1) return { outcome: 'lost', notifications: [] };
 
   // 3. Effet selon la nature.
+  const effect = await applyEffect(tx, timer, instance, now, ctx.handlers);
+  if (overdue && (effect.outcome === 'reminded' || effect.outcome === 'escalated')) {
+    await logEvent(tx, timer, now, 'timer.overdue_executed', { kind: timer.kind, executedOnce: true });
+  }
+  return effect;
+}
+
+async function applyEffect(
+  tx: WorkflowTx,
+  timer: ClaimedTimer,
+  instance: TimerInstance,
+  now: Date,
+  handlers: Partial<Record<number, WorkflowTimerHandler>>,
+): Promise<TimerEffect> {
   if (timer.kind === WF_TIMER_KIND.reminder || timer.kind === WF_TIMER_KIND.deadline) {
     return timer.kind === WF_TIMER_KIND.reminder
       ? applyReminder(tx, timer, instance, now)
@@ -415,7 +464,7 @@ async function processInTransaction(
   }
   // Natures 0 / 3 : événement + point d'extension, aucun effet par défaut.
   await logEvent(tx, timer, now, 'timer.fired', { kind: timer.kind });
-  const handler = ctx.handlers[timer.kind] ?? registry.get(timer.kind);
+  const handler = handlers[timer.kind] ?? registry.get(timer.kind);
   if (handler) await handler({ tx, timer, instance, now });
   return { outcome: 'handled', notifications: [] };
 }
@@ -532,6 +581,95 @@ async function isEscalationTargetActive(
   );
 }
 
+interface DeadlinePlan {
+  escalationInvalid: boolean;
+  escalation: WfEscalationConfig | undefined;
+  previous: number;
+  maxEscalations: number;
+  targetOk: boolean;
+  /** Escalade possible (réversible) ; sinon expiration + suspension de l'instance (irréversible). */
+  willEscalate: boolean;
+}
+
+async function planDeadline(
+  tx: WorkflowTx,
+  instance: TimerInstance,
+  timer: ClaimedTimer,
+  task: TaskRow,
+): Promise<DeadlinePlan> {
+  const params = await loadStepParams(tx, instance, timer.stepKey);
+  const escalationInvalid = params.escalation === null;
+  const escalation = params.escalation ?? undefined;
+  const previous = escalation
+    ? await tx.wfEventLog.count({ where: { taskId: task.wfTaskId, eventType: 'task.escalated' } })
+    : 0;
+  const maxEscalations = escalation?.maxEscalations ?? 1;
+  // Cible vérifiée à l'exécution : compte actif / groupe actif / rôle actif, sinon repli sur l'expiration.
+  const targetOk = escalation ? await isEscalationTargetActive(tx, escalation.assignee) : false;
+  return {
+    escalationInvalid,
+    escalation,
+    previous,
+    maxEscalations,
+    targetOk,
+    willEscalate: escalation !== undefined && previous < maxEscalations && targetOk,
+  };
+}
+
+/**
+ * Minuterie échue pendant une suspension : faut-il la retenir ? Classement (justifié dans le rapport du lot) :
+ *  - nature 1 (relance) : réversible (notification + ré-armement) -> exécutée une fois ;
+ *  - nature 2 (échéance) : escalade par ré-affectation = réversible -> exécutée une fois ; expiration de la tâche +
+ *    suspension de l'instance = irréversible -> retenue ; sans tâche ouverte : aucun effet -> exécutée (noop) ;
+ *  - natures 0 (attente) et 3 (reprise) : l'effet est porté par un gestionnaire externe dont la réversibilité n'est
+ *    pas connue -> traité comme irréversible (option prudente), retenue.
+ */
+async function mustHoldForValidation(
+  tx: WorkflowTx,
+  timer: ClaimedTimer,
+  instance: TimerInstance,
+): Promise<boolean> {
+  if (timer.kind === WF_TIMER_KIND.reminder) return false;
+  if (timer.kind === WF_TIMER_KIND.deadline) {
+    const task = await loadOpenTask(tx, timer);
+    if (!task) return false;
+    return !(await planDeadline(tx, instance, timer, task)).willEscalate;
+  }
+  return true;
+}
+
+/** Minuterie retenue : reste en attente (statut 0), exclue des baux tant que `heldForValidation` est posé. */
+async function holdTimer(
+  tx: WorkflowTx,
+  timer: ClaimedTimer,
+  now: Date,
+  workerId: string,
+): Promise<TimerEffect> {
+  const base = isRecord(timer.payload) ? timer.payload : {};
+  const res = await tx.wfTimer.updateMany({
+    where: { wfTimerId: timer.timerId, status: 0, lockedBy: workerId },
+    data: {
+      lockedBy: null,
+      lockedUntil: null,
+      payload: { ...base, heldForValidation: true, heldAt: now.toISOString() } as Prisma.InputJsonValue,
+    },
+  });
+  if (res.count !== 1) return { outcome: 'lost', notifications: [] };
+  await logEvent(tx, timer, now, 'timer.held', {
+    kind: timer.kind,
+    reason: 'overdue_during_suspension',
+  });
+  return { outcome: 'held', notifications: [] };
+}
+
+function isOverdueMarked(payload: unknown): boolean {
+  return (
+    isRecord(payload) &&
+    payload.overdueDuringSuspension === true &&
+    payload.heldForValidation !== true
+  );
+}
+
 /** Nature 2 : échéance dépassée => escalade par ré-affectation, sinon expiration + suspension. */
 async function applyDeadline(
   tx: WorkflowTx,
@@ -546,17 +684,10 @@ async function applyDeadline(
     return { outcome: 'noop', notifications: [] };
   }
 
-  const params = await loadStepParams(tx, instance, timer.stepKey);
-  const escalationInvalid = params.escalation === null;
-  const escalation = params.escalation ?? undefined;
-  const previous = escalation
-    ? await tx.wfEventLog.count({ where: { taskId: task.wfTaskId, eventType: 'task.escalated' } })
-    : 0;
-  const maxEscalations = escalation?.maxEscalations ?? 1;
-  // Cible vérifiée à l'exécution : compte actif / groupe actif / rôle actif, sinon repli sur l'expiration.
-  const targetOk = escalation ? await isEscalationTargetActive(tx, escalation.assignee) : false;
+  const { escalationInvalid, escalation, previous, maxEscalations, targetOk, willEscalate } =
+    await planDeadline(tx, instance, timer, task);
 
-  if (escalation && previous < maxEscalations && targetOk) {
+  if (escalation && willEscalate) {
     const target = exclusiveAssignee(escalation.assignee);
     const newDue = addHours(now, escalation.dueInHours);
     await tx.wfTask.update({
@@ -780,6 +911,7 @@ const EMPTY_RESULT = (): RunDueTimersResult => ({
   lost: 0,
   skipped: 0,
   abandoned: 0,
+  held: 0,
   failed: 0,
   notified: 0,
 });
@@ -860,7 +992,7 @@ export async function runDueTimers(
 }
 
 // ---------------------------------------------------------------------------
-// Processeur (un tick)
+// Dépendances du processeur
 // ---------------------------------------------------------------------------
 
 export interface WorkflowTimersDeps {
@@ -880,31 +1012,116 @@ export function defaultWorkerId(): string {
   return `${hostname()}:${process.pid}`;
 }
 
-/** Un tick : enchaîne les lots tant qu'un lot est plein (plafonné), et additionne les compteurs. */
+// ---------------------------------------------------------------------------
+// Minuteries échues pendant une suspension
+// ---------------------------------------------------------------------------
+
+/**
+ * Marque (une seule fois, atomiquement) les minuteries ACTIVES du tenant courant dont `fire_at` tombe dans une période
+ * de suspension terminée : `payload.overdueDuringSuspension = true` + `overdueMarkedAt` (aucun changement de schéma).
+ * Retourne le nombre de minuteries nouvellement marquées ; déjà marquées, elles ne sont pas recomptées.
+ */
+export async function markTimersOverdueDuringSuspension(
+  prisma: Pick<PrismaClient, '$queryRaw'>,
+  windows: readonly SuspensionWindow[],
+  now: Date,
+): Promise<number> {
+  if (windows.length === 0) return 0;
+  const inWindows = Prisma.join(
+    windows.map(
+      (w) =>
+        Prisma.sql`(t."fire_at" >= ${w.from}::timestamptz AND t."fire_at" < ${w.to}::timestamptz)`,
+    ),
+    ' OR ',
+  );
+  const rows = await prisma.$queryRaw<Array<{ wf_timer_id: bigint | number }>>(Prisma.sql`
+    UPDATE "wf_timer" AS t
+       SET "payload" = (CASE WHEN jsonb_typeof(t."payload") = 'object' THEN t."payload" ELSE '{}'::jsonb END)
+                       || jsonb_build_object('overdueDuringSuspension', true, 'overdueMarkedAt', ${now.toISOString()}::text)
+     WHERE ${sqlTenantFilter('t')}
+       AND t."status" = 0
+       AND (${inWindows})
+       AND COALESCE(t."payload"->>'overdueDuringSuspension', '') <> 'true'
+       AND EXISTS (
+         SELECT 1 FROM "wf_instance" i
+          WHERE i."wf_instance_id" = t."instance_id"
+            AND ${sqlTenantFilter('i')}
+            AND i."status" IN (0, 1)
+       )
+    RETURNING t."wf_timer_id"
+  `);
+  return rows.length;
+}
+
+// ---------------------------------------------------------------------------
+// Processeur (un tick)
+// ---------------------------------------------------------------------------
+
+/**
+ * Un tick. Donnée du job : `{ tenantId }` -> ce tenant seulement (ignoré s'il n'est plus actif) ; vide -> chaque
+ * tenant actif, séquentiellement, dans son propre contexte (un échec n'arrête pas les autres). Pour chaque tenant :
+ * marquage des minuteries échues pendant une suspension passée, notification groupée des responsables (une fois),
+ * puis lots enchaînés tant qu'un lot est plein (plafonné), compteurs additionnés.
+ */
 export function createWorkflowTimersProcessor(
   prisma: PrismaClient,
   deps: WorkflowTimersDeps = {},
-): () => Promise<RunDueTimersResult> {
+): (data?: unknown) => Promise<WorkflowTimersTickResult> {
   const workerId = deps.workerId ?? defaultWorkerId();
   const batchSize = deps.batchSize ?? WF_TIMERS_DEFAULTS.batchSize;
   const rounds = deps.maxRoundsPerTick ?? WF_TIMERS_DEFAULTS.maxRoundsPerTick;
   const clock = deps.clock ?? (() => new Date());
-  return async () => {
+  const log = deps.log ?? silentLog;
+  const notify = deps.notify ?? defaultNotify(prisma);
+
+  const tickOneTenant = async (): Promise<{ total: RunDueTimersResult; marked: number }> => {
     const total = EMPTY_RESULT();
+    // Rattrapage de suspension : marquage atomique, puis UNE notification groupée pour ce tenant.
+    const marked = await markTimersOverdueDuringSuspension(
+      prisma,
+      await loadSuspensionWindows(prisma),
+      clock(),
+    );
+    if (marked > 0) {
+      try {
+        const rows = await adminNotificationRows(prisma, marked);
+        await notify(rows);
+        total.notified += rows.length;
+      } catch (err) {
+        log.warn({ marked, err: errorLabel(err) }, 'notification de rattrapage de suspension non écrite');
+      }
+    }
     for (let i = 0; i < rounds; i += 1) {
       const res = await runDueTimers(prisma, {
         now: clock(),
         workerId,
         batchSize,
+        notify,
         ...(deps.leaseSeconds !== undefined ? { leaseSeconds: deps.leaseSeconds } : {}),
         ...(deps.maxAttempts !== undefined ? { maxAttempts: deps.maxAttempts } : {}),
-        ...(deps.notify ? { notify: deps.notify } : {}),
         ...(deps.handlers ? { handlers: deps.handlers } : {}),
         ...(deps.log ? { log: deps.log } : {}),
       });
       for (const key of Object.keys(total) as (keyof RunDueTimersResult)[]) total[key] += res[key];
       if (res.claimed < batchSize) break;
     }
-    return total;
+    return { total, marked };
+  };
+
+  return async (data?: unknown) => {
+    const { results, summary } = await runTickForTenants(prisma, data, tickOneTenant, log);
+    const total = EMPTY_RESULT();
+    let markedOverdue = 0;
+    for (const r of results) {
+      for (const key of Object.keys(total) as (keyof RunDueTimersResult)[]) total[key] += r.total[key];
+      markedOverdue += r.marked;
+    }
+    return {
+      ...total,
+      markedOverdue,
+      tenants: summary.tenants,
+      tenantsSkipped: summary.skipped,
+      tenantsFailed: summary.failed,
+    };
   };
 }

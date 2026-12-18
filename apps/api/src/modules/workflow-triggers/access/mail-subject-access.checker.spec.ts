@@ -1,22 +1,37 @@
 import { MailStatus, MailType } from '@archivage/types';
+import { runAsPlatform, runAsTenant } from '@archivage/db';
 import type { MailsService } from '../../courriers/mails.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { MailSubjectAccessChecker } from './mail-subject-access.checker';
 
 const ACTOR = { userGroupId: 50, userId: 5 };
 
+/** Compte-groupe puis utilisateur : deux lectures cloisonnées (la ligne `user` du jeu d'essai devient la 2e). */
+function actorDoubles(row: { userId: number; user: unknown } | null) {
+  return {
+    appUserGroup: { findUnique: jest.fn().mockResolvedValue(row ? { userId: row.userId } : null) },
+    appUser: { findUnique: jest.fn().mockResolvedValue(row ? row.user : null) },
+  };
+}
+
+/** Exécute le contrôleur dans le contexte du tenant (tenant 1 par défaut). */
+function inTenant<C extends MailSubjectAccessChecker>(checker: C, tenantId = 1): C {
+  const wrapped = Object.create(checker) as C;
+  wrapped.canAccess = (actor, id) => runAsTenant(tenantId, () => checker.canAccess(actor, id));
+  wrapped.resolveOwner = (id) => runAsTenant(tenantId, () => checker.resolveOwner(id));
+  return wrapped;
+}
+
 function makeCtx(overrides: { actor?: unknown; mail?: unknown; scope?: string; imputations?: number } = {}) {
   const prisma = {
-    appUserGroup: {
-      findUnique: jest.fn().mockResolvedValue(
-        'actor' in overrides
-          ? overrides.actor
-          : {
-              userId: 5,
-              user: { userId: 5, username: 'u', isAdmin: false, isDisabled: false, roleId: 9, role: { isActive: true } },
-            },
-      ),
-    },
+    ...actorDoubles(
+      ('actor' in overrides
+        ? overrides.actor
+        : {
+            userId: 5,
+            user: { userId: 5, username: 'u', isAdmin: false, isDisabled: false, roleId: 9, role: { isActive: true } },
+          }) as { userId: number; user: unknown } | null,
+    ),
     mail: {
       findUnique: jest.fn().mockResolvedValue(
         'mail' in overrides
@@ -34,11 +49,8 @@ function makeCtx(overrides: { actor?: unknown; mail?: unknown; scope?: string; i
     mailInputation: { count: jest.fn().mockResolvedValue(overrides.imputations ?? 0) },
   };
   const mails = { mailScope: jest.fn().mockResolvedValue(overrides.scope ?? 'none') };
-  const checker = new MailSubjectAccessChecker(
-    prisma as unknown as PrismaService,
-    mails as unknown as MailsService,
-  );
-  return { prisma, mails, checker };
+  const raw = new MailSubjectAccessChecker(prisma as unknown as PrismaService, mails as unknown as MailsService);
+  return { prisma, mails, checker: inTenant(raw), raw };
 }
 
 const actorRow = (user: Record<string, unknown> = {}) => ({
@@ -174,7 +186,9 @@ describe('MailSubjectAccessChecker.canAccess', () => {
 describe('MailSubjectAccessChecker.resolveOwner', () => {
   function withOwnerCtx(mail: unknown, ownerRow: unknown) {
     const ctx = makeCtx({ mail });
-    ctx.prisma.appUserGroup.findUnique.mockResolvedValue(ownerRow);
+    const row = ownerRow as { user: unknown } | null;
+    ctx.prisma.appUserGroup.findUnique.mockResolvedValue(row ? { userId: 1 } : null);
+    ctx.prisma.appUser.findUnique.mockResolvedValue(row ? row.user : null);
     return ctx;
   }
   const active = { user: { isDisabled: false } };
@@ -212,5 +226,38 @@ describe('MailSubjectAccessChecker.resolveOwner', () => {
     prisma.mail.findUnique.mockRejectedValue(new Error('boom'));
     jest.spyOn(checker['logger'], 'warn').mockImplementation(() => undefined);
     await expect(checker.resolveOwner('10')).resolves.toBeNull();
+  });
+});
+
+describe('MailSubjectAccessChecker : cloisonnement par tenant', () => {
+  it('hors contexte tenant (y compris plateforme) : refus, aucune lecture', async () => {
+    const { raw, prisma } = makeCtx({ scope: 'all' });
+    jest.spyOn(raw['logger'], 'warn').mockImplementation(() => undefined);
+    await expect(raw.canAccess(ACTOR, '10')).resolves.toBe(false);
+    await expect(runAsPlatform(() => raw.canAccess(ACTOR, '10'))).resolves.toBe(false);
+    await expect(raw.resolveOwner('10')).resolves.toBeNull();
+    expect(prisma.appUserGroup.findUnique).not.toHaveBeenCalled();
+    expect(prisma.mail.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("un courrier d'un autre tenant (introuvable dans le tenant courant) est refusé comme inexistant", async () => {
+    const { raw, prisma } = makeCtx({ scope: 'all', mail: null });
+    const out = await runAsTenant(1, () => raw.canAccess(ACTOR, '10'));
+    expect(out).toBe(false);
+    expect(prisma.mail.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { mailId: 10 } }));
+    await expect(runAsTenant(1, () => raw.resolveOwner('10'))).resolves.toBeNull();
+  });
+
+  it("un acteur d'un autre tenant (introuvable dans le tenant courant) est refusé, même administrateur", async () => {
+    const { raw, prisma } = makeCtx({ actor: null, scope: 'all' });
+    await expect(runAsTenant(1, () => raw.canAccess(ACTOR, '10'))).resolves.toBe(false);
+    expect(prisma.mail.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("l'utilisateur lié au compte-groupe est relu par une requête distincte", async () => {
+    const { raw, prisma } = makeCtx({ scope: 'all' });
+    await runAsTenant(1, () => raw.canAccess(ACTOR, '10'));
+    expect(prisma.appUserGroup.findUnique).toHaveBeenCalledWith({ where: { userGroupId: 50 }, select: { userId: true } });
+    expect(prisma.appUser.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 5 } }));
   });
 });

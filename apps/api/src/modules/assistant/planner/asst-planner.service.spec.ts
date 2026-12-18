@@ -104,7 +104,7 @@ describe('AsstPlannerService — « impute ce courrier à la DAF sous 3 jours »
     expect(result.actions).toEqual([expected]);
     expect(result.actions[0]?.args).toEqual({
       mailId: 4321,
-      recipients: [{ userGroupId: 31, mailInputationTypeId: 10, delayDays: 3 }],
+      recipients: [{ userGroupId: 31, mailInputationTypeId: 110, delayDays: 3 }],
       rationale: "Demande de l'utilisateur (assistant) : « impute ce courrier à la DAF sous 3 jours »",
     });
     expect(result.summary).toBe(DAF_SUMMARY);
@@ -139,7 +139,7 @@ describe('AsstPlannerService — « impute ce courrier à la DAF sous 3 jours »
 
   it('le type et le délai du modèle sont ignorés : le code impose ceux du message', async () => {
     const h = createPlannerHarness({
-      steps: [SEARCH_DAF, T.propose([{ tool: IMP, args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 5, delayDays: 1 }] } }])],
+      steps: [SEARCH_DAF, T.propose([{ tool: IMP, args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 105, delayDays: 1 }] } }])],
     });
     const result = await h.service.plan(h.input(DAF_MSG));
     expect(result.actions).toEqual([expectedImputation(4321, 31, DAF_MSG, { delayDays: 3 })]);

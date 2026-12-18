@@ -6,9 +6,15 @@ import { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../auth/auth.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { UpdateWfBudgetInput, WfAgentBudgetOverviewDto, WfAgentStatusDto } from './agent-admin.dto';
+import { ensureTenantGlobalBudgetRow } from './wf-budget-global-row';
 
 // Docu-Flow — administration des budgets et de l'arrêt d'urgence des agents. Toute modification est
 // journalisée (`AuditService.dataChange`). L'acteur doit être un utilisateur identifié (jamais l'identité machine).
+//
+// PAR TENANT : tout se fait dans le contexte tenant de la requête (plafond, devise, seuil, arrêt d'urgence
+// global ou par workflow : ceux du tenant seulement). Les lectures et écritures Prisma sont filtrées par
+// l'extension ; le workflow désigné par le client est relu dans le tenant avant toute création de ligne ;
+// la ligne globale absente est créée pour le tenant courant ; le journal d'audit est écrit dans ce tenant.
 
 type Tx = Prisma.TransactionClient;
 
@@ -148,21 +154,26 @@ export class AgentAdminService {
   }
 
   /**
-   * Renvoie la ligne, la créant si besoin (globale : défauts de la migration ; workflow : la définition doit
-   * exister, 404 sinon). `skipDuplicates` (ON CONFLICT DO NOTHING) évite d'avorter la transaction en cas de
-   * création concurrente.
+   * Renvoie la ligne du tenant courant, la créant si besoin (globale : défauts de la table ; workflow : la
+   * définition doit exister DANS le tenant, 404 sinon, comme une définition inexistante). La création ne fait
+   * rien si la ligne existe déjà (création concurrente) : `ON CONFLICT DO NOTHING`, la transaction continue.
    */
-  private async ensureRow(tx: Pick<Tx, 'wfBudget' | 'wfDefinition'>, definitionId: number | null): Promise<WfBudget> {
+  private async ensureRow(
+    tx: Pick<Tx, 'wfBudget' | 'wfDefinition' | '$executeRaw'>,
+    definitionId: number | null,
+  ): Promise<WfBudget> {
     const found = await this.findRow(tx, definitionId);
     if (found) return found;
-    if (definitionId !== null) {
+    if (definitionId === null) {
+      await ensureTenantGlobalBudgetRow(tx);
+    } else {
       const def = await tx.wfDefinition.findUnique({
         where: { wfDefinitionId: definitionId },
         select: { wfDefinitionId: true },
       });
       if (!def) throw new NotFoundException('Workflow introuvable.');
+      await tx.wfBudget.createMany({ data: [{ definitionId }], skipDuplicates: true });
     }
-    await tx.wfBudget.createMany({ data: [{ definitionId }], skipDuplicates: true });
     const created = await this.findRow(tx, definitionId);
     if (!created) throw new ConflictException('Création du budget impossible, réessayez.');
     return created;

@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient } from '@prisma/client';
+import { createPrismaClient, type ExtendedPrismaClient } from '@archivage/db';
 import {
   ASST_RETENTION_DAYS,
   AsstActionTool,
@@ -8,13 +8,15 @@ import {
   type AsstProposedAction,
 } from '@archivage/types';
 import { AsstError } from '../assistant.contracts';
+import { assertDisposableDatabase, createIntegrationTenant, dropIntegrationTenant, inTenant } from '../testing/integration-tenant';
 import { asstArgsHash } from './asst-proposal-hash';
 import { AsstProposalStoreService } from './asst-proposal-store.service';
 import { AsstPurgeService } from './asst-purge.service';
 
 // Intégration du magasin Prisma de l'assistant et de la purge sur une VRAIE base PostgreSQL JETABLE (déclencheurs et
-// CHECK réels). Ne s'exécute que si WF_TEST_DATABASE_URL est définie (JAMAIS la base de développement). À lancer
-// avec `--runInBand`. Utilisateurs de test : 9 200 001 à 9 200 999, nettoyés au début et à la fin.
+// CHECK réels), avec le client Prisma ÉTENDU (cloisonnement actif). Ne s'exécute que si WF_TEST_DATABASE_URL est
+// définie (JAMAIS la base de développement). À lancer avec `--runInBand`. Un tenant NEUF (et un second pour les
+// contrôles d'isolation) est créé pour la suite, chaque test s'exécute dans son contexte, tout est supprimé à la fin.
 // NB : les déclencheurs comparent à l'horloge de la BASE (`now()`) ; les dates de test sont donc ancrées sur l'horloge
 // réelle (échéance simulée = création dans le passé).
 
@@ -24,8 +26,10 @@ const title = url
   ? 'Magasin de l’assistant — intégration PostgreSQL'
   : 'Magasin de l’assistant — intégration PostgreSQL (IGNORÉ : définir WF_TEST_DATABASE_URL)';
 
+/** Client transactionnel du client étendu. */
+type Tx = Parameters<Extract<Parameters<ExtendedPrismaClient['$transaction']>[0], (...a: never[]) => unknown>>[0];
+
 const USER_BASE = 9_200_001;
-const USER_MAX = 9_200_999;
 const TAG = 'asst1t';
 
 const actions: AsstProposedAction[] = [
@@ -38,7 +42,13 @@ const actions: AsstProposedAction[] = [
 suite(title, () => {
   jest.setTimeout(120_000);
 
-  let prisma: PrismaClient;
+  let prisma: ExtendedPrismaClient;
+  let TENANT = 0;
+  let OTHER = 0;
+  /** Test exécuté dans le contexte du tenant de la suite. */
+  const tit = (name: string, fn: () => Promise<void>): void => {
+    it(name, () => inTenant(TENANT, fn));
+  };
   let store: AsstProposalStoreService;
   let purge: AsstPurgeService;
   let seq = 0;
@@ -48,17 +58,6 @@ suite(title, () => {
   const T0 = new Date(Math.floor(Date.now() / 1000) * 1000 - 5_000);
   const at = (ms: number): Date => new Date(T0.getTime() + ms);
   const MIN = 60_000;
-
-  const cleanup = async (): Promise<void> => {
-    // 1->5 pour lever la garde « confirmée » ; purge_at ramenée à la création (<= now()) pour permettre la suppression.
-    await prisma.$executeRaw`
-      UPDATE "asst_proposal" SET "status" = 5, "finished_at" = now(), "error_code" = 'cleanup', "row_version" = "row_version" + 1
-      WHERE "status" = 1 AND "user_id" BETWEEN ${USER_BASE} AND ${USER_MAX}`;
-    await prisma.$executeRaw`
-      UPDATE "asst_conversation" SET "purge_at" = "created_at"
-      WHERE "user_id" BETWEEN ${USER_BASE} AND ${USER_MAX}`;
-    await prisma.asstConversation.deleteMany({ where: { userId: { gte: USER_BASE, lte: USER_MAX } } });
-  };
 
   const newConversation = async (userId: number, now: Date = T0) =>
     store.createConversation({ userId, userGroupId: group(userId), title: `${TAG} échange`, now });
@@ -98,32 +97,24 @@ suite(title, () => {
   });
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error('WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.');
-    }
-    prisma = new PrismaClient({ datasourceUrl: url });
+    assertDisposableDatabase(url);
+    prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
+    TENANT = await createIntegrationTenant(prisma, 'asst-store');
+    OTHER = await createIntegrationTenant(prisma, 'asst-store-b');
     store = new AsstProposalStoreService(prisma as never);
-    // La purge réelle est BORNÉE aux utilisateurs de test : elle ne touche jamais les échanges d'autres suites.
-    const scoped = {
-      asstConversation: {
-        findMany: (args: { where: Record<string, unknown> }) =>
-          prisma.asstConversation.findMany({ ...args, where: { ...args.where, userId: { gte: USER_BASE, lte: USER_MAX } } } as never),
-        deleteMany: (args: never) => prisma.asstConversation.deleteMany(args),
-      },
-    };
-    purge = new AsstPurgeService(scoped as never);
-    await cleanup();
+    // La purge s'exécute dans le contexte du tenant courant : elle ne touche jamais un autre tenant.
+    purge = new AsstPurgeService(prisma as never);
   });
 
   afterAll(async () => {
-    if (prisma) {
-      await cleanup();
-      await prisma.$disconnect();
-    }
+    if (!prisma) return;
+    await dropIntegrationTenant(prisma, TENANT);
+    await dropIntegrationTenant(prisma, OTHER);
+    await prisma.$disconnect();
   });
 
-  it('cycle complet : conversation, messages concurrents, proposition, 0->1->2', async () => {
+  tit('cycle complet : conversation, messages concurrents, proposition, 0->1->2', async () => {
     const userId = nextUser();
     const conv = await store.createConversation({
       userId,
@@ -206,7 +197,7 @@ suite(title, () => {
     ).rejects.toThrow(/illégale/);
   });
 
-  it('0->3 (refus), 0->4 (échéance simulée), 1->5 (échec)', async () => {
+  tit('0->3 (refus), 0->4 (échéance simulée), 1->5 (échec)', async () => {
     const userId = nextUser();
     const refused = (await seed(userId)).proposal;
     const r = await store.transitionProposal(tr(refused, AsstProposalStatus.Refused, at(1000)));
@@ -227,7 +218,7 @@ suite(title, () => {
     expect(f).toMatchObject({ status: 5, rowVersion: 2, errorCode: 'effect_failed', errorMessage: 'Échec de l’effet.', result: null });
   });
 
-  it('les erreurs de déclencheur sont levées telles quelles (confirmer après échéance, expirer avant l’heure)', async () => {
+  tit('les erreurs de déclencheur sont levées telles quelles (confirmer après échéance, expirer avant l’heure)', async () => {
     const userId = nextUser();
     const expired = (await seed(userId, { createdAt: at(-60 * MIN) })).proposal;
     await expect(store.transitionProposal(tr(expired, AsstProposalStatus.Confirmed, T0))).rejects.toThrow(/expir/i);
@@ -239,7 +230,7 @@ suite(title, () => {
     expect(await store.getProposal(userId, active.proposalId)).toMatchObject({ status: 0, rowVersion: 0 });
   });
 
-  it('createProposal : une violation de déclencheur (acteur différent de la conversation) remonte telle quelle', async () => {
+  tit('createProposal : une violation de déclencheur (acteur différent de la conversation) remonte telle quelle', async () => {
     const userId = nextUser();
     const { conv, msg } = await seed(userId);
     await expect(
@@ -259,7 +250,7 @@ suite(title, () => {
     ).rejects.toThrow();
   });
 
-  it('compare-and-set concurrent : une seule transition gagne', async () => {
+  tit('compare-and-set concurrent : une seule transition gagne', async () => {
     const userId = nextUser();
     const { proposal } = await seed(userId);
     const outcomes = await Promise.all([
@@ -272,7 +263,7 @@ suite(title, () => {
     expect(final?.rowVersion).toBe(1);
   });
 
-  it('1->5 puis relecture : listStaleConfirmedProposals et listExpirableProposals (bornés, triés)', async () => {
+  tit('1->5 puis relecture : listStaleConfirmedProposals et listExpirableProposals (bornés, triés)', async () => {
     const userId = nextUser();
     const a = (await seed(userId)).proposal;
     const b = (await seed(userId)).proposal;
@@ -297,7 +288,7 @@ suite(title, () => {
     expect(expirable).not.toContain(ca.proposalId);
   });
 
-  it('échange d’un autre utilisateur : null/false partout ; getProposalActor ne répond qu’au propriétaire', async () => {
+  tit('échange d’un autre utilisateur : null/false partout ; getProposalActor ne répond qu’au propriétaire', async () => {
     const owner = nextUser();
     const other = nextUser();
     const { conv, proposal } = await seed(owner);
@@ -318,7 +309,7 @@ suite(title, () => {
     expect(await store.getProposal(owner, '99999999999999999999')).toBeNull();
   });
 
-  it('masquage : introuvable, absent de la liste, proposition invisible, double suppression refusée', async () => {
+  tit('masquage : introuvable, absent de la liste, proposition invisible, double suppression refusée', async () => {
     const userId = nextUser();
     const { conv, proposal } = await seed(userId);
     expect((await store.listConversations(userId, { limit: 50, offset: 0 })).total).toBe(1);
@@ -337,7 +328,7 @@ suite(title, () => {
     expect(row?.purgeAt.getTime()).toBe(at(1000).getTime());
   });
 
-  it('listConversations : tri par mise à jour décroissante, pagination, messageCount', async () => {
+  tit('listConversations : tri par mise à jour décroissante, pagination, messageCount', async () => {
     const userId = nextUser();
     const c1 = await newConversation(userId, at(-3000));
     const c2 = await newConversation(userId, at(-2000));
@@ -353,7 +344,7 @@ suite(title, () => {
     expect(page.total).toBe(3);
   });
 
-  it('transition dans une transaction fournie (t.db) : annulée si la transaction échoue, validée sinon', async () => {
+  tit('transition dans une transaction fournie (t.db) : annulée si la transaction échoue, validée sinon', async () => {
     const userId = nextUser();
     const { proposal } = await seed(userId);
     await expect(
@@ -372,7 +363,7 @@ suite(title, () => {
     expect(await store.getProposal(userId, proposal.proposalId)).toMatchObject({ status: 1, rowVersion: 1 });
   });
 
-  it('purge réelle : supprime en cascade une conversation masquée, refuse (skipped) avec une proposition confirmée', async () => {
+  tit('purge réelle : supprime en cascade une conversation masquée, refuse (skipped) avec une proposition confirmée', async () => {
     const userId = nextUser();
     // P1 : masquée, avec message et proposition « proposée » -> purgée en cascade.
     const p1 = await seed(userId);
@@ -430,7 +421,7 @@ suite(title, () => {
       : store.transitionProposal(tr(c, to, at(2000), { errorCode: 'effect_failed', errorMessage: 'Échec de l’effet.' }));
   }
 
-  it('masquage sans trace d’exécution (proposée, refusée, expirée) : purge_at = now, purgé par purgeDue', async () => {
+  tit('masquage sans trace d’exécution (proposée, refusée, expirée) : purge_at = now, purgé par purgeDue', async () => {
     const userId = nextUser();
     const proposed = await seed(userId);
     const refused = await seed(userId);
@@ -457,7 +448,7 @@ suite(title, () => {
     ['en échec (statut 5)', AsstProposalStatus.Failed],
   ] as const)(
     'trace %s : masquage sans abaisser purge_at, conservée jusqu’à l’échéance puis purgée en cascade',
-    async (_label, finalStatus) => {
+    (_label, finalStatus) => inTenant(TENANT, async () => {
       const userId = nextUser();
       const { conv, proposal } = await seed(userId);
       const done = await applyOrFail(proposal, finalStatus);
@@ -492,10 +483,10 @@ suite(title, () => {
       expect(await existsConv(conv.conversationId)).toBe(false);
       expect(await prisma.asstMessage.count({ where: { conversationId: BigInt(conv.conversationId) } })).toBe(0);
       expect(await prisma.asstProposal.count({ where: { conversationId: BigInt(conv.conversationId) } })).toBe(0);
-    },
+    }),
   );
 
-  it('purgeDue(now + 91 jours) sélectionne une trace non échue mais le déclencheur (horloge base) la refuse : comptée différée, intacte', async () => {
+  tit('purgeDue(now + 91 jours) sélectionne une trace non échue mais le déclencheur (horloge base) la refuse : comptée différée, intacte', async () => {
     const userId = nextUser();
     const { conv, proposal } = await seed(userId);
     await applyOrFail(proposal, AsstProposalStatus.Applied);
@@ -506,7 +497,7 @@ suite(title, () => {
     expect((await rowOf(conv.conversationId))?.purgeAt.getTime()).toBe(T0.getTime() + ASST_RETENTION_DAYS * DAY);
   });
 
-  it('deleteMessage : supprime un message sans proposition ; conserve celui qui en porte ; refuse autrui, échange masqué, id mal formé', async () => {
+  tit('deleteMessage : supprime un message sans proposition ; conserve celui qui en porte ; refuse autrui, échange masqué, id mal formé', async () => {
     const owner = nextUser();
     const other = nextUser();
     const { conv, msg, proposal } = await seed(owner);
@@ -549,7 +540,7 @@ suite(title, () => {
     expect(await store.deleteMessage(owner, elsewhere.conversationId, free2.messageId)).toBe(false);
   });
 
-  it('course purge : échange masqué entre getProposal et la confirmation -> CAS perdu (null), statut 0 conservé', async () => {
+  tit('course purge : échange masqué entre getProposal et la confirmation -> CAS perdu (null), statut 0 conservé', async () => {
     const userId = nextUser();
     const { conv, proposal } = await seed(userId);
     // Lecture réussie (échange encore visible), puis suppression, puis tentative de confirmation avec la lecture périmée.
@@ -571,7 +562,7 @@ suite(title, () => {
     });
   });
 
-  it('course purge concurrente : jamais « échange masqué ET proposition confirmée avec purge_at abaissée »', async () => {
+  tit('course purge concurrente : jamais « échange masqué ET proposition confirmée avec purge_at abaissée »', async () => {
     const userId = nextUser();
     const expectedPurge = T0.getTime() + ASST_RETENTION_DAYS * 86_400_000;
     const deleteAt = at(3000);
@@ -602,7 +593,7 @@ suite(title, () => {
     expect(confirmedWins + deleteWins).toBe(15);
   });
 
-  it('masquage d’une proposition confirmée (1) : purge_at conservée, 1 -> 2 réussit ensuite, purgeDue ne supprime pas avant l’échéance', async () => {
+  tit('masquage d’une proposition confirmée (1) : purge_at conservée, 1 -> 2 réussit ensuite, purgeDue ne supprime pas avant l’échéance', async () => {
     const userId = nextUser();
     const { conv, proposal } = await seed(userId);
     const confirmed = (await store.transitionProposal(tr(proposal, AsstProposalStatus.Confirmed, at(1000)))) as AsstProposalDto;
@@ -630,6 +621,27 @@ suite(title, () => {
   // Verrous (comportemental, vraie base) : le verrou partagé du CAS 0 -> 1 et le verrou exclusif du masquage.
   // Ces tests ÉCHOUENT si le `FOR SHARE` est retiré du CAS (aucune attente, masquage non vu).
   // ---------------------------------------------------------------------------
+  tit('isolation : un autre tenant ne voit ni ne modifie l’échange, même avec le même utilisateur et des identifiants valides', async () => {
+    const userId = nextUser();
+    const { conv, msg, proposal } = await seed(userId);
+    await inTenant(OTHER, async () => {
+      expect(await store.getConversation(userId, conv.conversationId)).toBeNull();
+      expect((await store.listConversations(userId, { limit: 50, offset: 0 })).items).toEqual([]);
+      expect(await store.getProposal(userId, proposal.proposalId)).toBeNull();
+      expect(await store.getProposalActor(userId, proposal.proposalId)).toBeNull();
+      expect(
+        await store.appendMessage(userId, { conversationId: conv.conversationId, role: AsstMessageRole.User, content: 'x' }, T0),
+      ).toBeNull();
+      expect(await store.deleteConversation(userId, conv.conversationId, T0)).toBe(false);
+      expect(await store.deleteMessage(userId, conv.conversationId, msg.messageId)).toBe(false);
+      expect(await store.transitionProposal(tr(proposal, AsstProposalStatus.Confirmed, at(1000)))).toBeNull();
+      // La purge du tenant voisin ne touche jamais cet échange (même échu).
+      expect((await purge.purgeDue(new Date('2100-01-01T00:00:00Z'), 1000)).purged).toBe(0);
+    });
+    expect(await store.getProposal(userId, proposal.proposalId)).toMatchObject({ status: AsstProposalStatus.Proposed });
+    expect(await store.getConversation(userId, conv.conversationId)).not.toBeNull();
+  });
+
   describe('verrous de ligne (FOR SHARE du CAS 0->1, FOR UPDATE et lock_timeout du masquage)', () => {
     const HOLD_MS = 1_200;
     const WAITED_MS = 900; // marge sous HOLD_MS (le verrou est pris avant le lancement de l'appel mesuré)
@@ -639,13 +651,13 @@ suite(title, () => {
      * Ouvre une transaction qui verrouille l'échange (`FOR UPDATE`), signale `locked`, le tient `holdMs`, exécute
      * `before` (ex. masquage en vol) puis valide. `done` se résout à la validation.
      */
-    function holdConversationLock(conversationId: string, holdMs: number, before?: (tx: Prisma.TransactionClient) => Promise<void>) {
+    function holdConversationLock(conversationId: string, holdMs: number, before?: (tx: Tx) => Promise<void>) {
       let signal!: () => void;
       const locked = new Promise<void>((resolve) => {
         signal = resolve;
       });
       const done = prisma.$transaction(
-        async (tx: Prisma.TransactionClient) => {
+        async (tx) => {
           await tx.$queryRaw`
             SELECT "asst_conversation_id" FROM "asst_conversation"
             WHERE "asst_conversation_id" = ${BigInt(conversationId)} FOR UPDATE`;
@@ -664,7 +676,7 @@ suite(title, () => {
       return { value, ms: Date.now() - start };
     };
 
-    it('CAS 0->1 : attend le verrou exclusif tenu sur l’échange, puis renvoie null si l’échange a été masqué entre-temps', async () => {
+    tit('CAS 0->1 : attend le verrou exclusif tenu sur l’échange, puis renvoie null si l’échange a été masqué entre-temps', async () => {
       const userId = nextUser();
       const { conv, proposal } = await seed(userId);
       const holder = holdConversationLock(conv.conversationId, HOLD_MS, async (tx) => {
@@ -682,7 +694,7 @@ suite(title, () => {
       expect(row).toMatchObject({ status: 0, rowVersion: 0, confirmedAt: null });
     });
 
-    it('CAS 0->1 : attend le verrou exclusif puis réussit si l’échange n’a pas été masqué', async () => {
+    tit('CAS 0->1 : attend le verrou exclusif puis réussit si l’échange n’a pas été masqué', async () => {
       const userId = nextUser();
       const { conv, proposal } = await seed(userId);
       const holder = holdConversationLock(conv.conversationId, HOLD_MS);
@@ -695,7 +707,7 @@ suite(title, () => {
       expect(value).toMatchObject({ status: 1, rowVersion: 1 });
     });
 
-    it('masquage : attend la transaction de confirmation (FOR SHARE tenu dans t.db), voit le statut 1 et NE baisse PAS purge_at', async () => {
+    tit('masquage : attend la transaction de confirmation (FOR SHARE tenu dans t.db), voit le statut 1 et NE baisse PAS purge_at', async () => {
       const userId = nextUser();
       const { conv, proposal } = await seed(userId);
       const expectedPurge = T0.getTime() + ASST_RETENTION_DAYS * 86_400_000;
@@ -704,7 +716,7 @@ suite(title, () => {
         signal = resolve;
       });
       const confirmation = prisma.$transaction(
-        async (tx: Prisma.TransactionClient) => {
+        async (tx) => {
           const out = await store.transitionProposal({
             ...tr(proposal, AsstProposalStatus.Confirmed, at(1000)),
             db: tx,
@@ -728,7 +740,7 @@ suite(title, () => {
       });
     });
 
-    it('masquage : lock_timeout dépassé -> conflict 409, échange NON masqué et ligne inchangée', async () => {
+    tit('masquage : lock_timeout dépassé -> conflict 409, échange NON masqué et ligne inchangée', async () => {
       const userId = nextUser();
       const { conv } = await seed(userId);
       const before = await rowOf(conv.conversationId);

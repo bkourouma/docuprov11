@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { MailStatus, MailType } from '@archivage/types';
+import { requireTenantContext } from '@archivage/db';
 import { MailsService } from '../../courriers/mails.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { SubjectAccessChecker, SubjectActor } from '../../workflows/extension/subject-access';
@@ -21,6 +22,8 @@ export class MailSubjectAccessChecker implements SubjectAccessChecker {
 
   async canAccess(actor: SubjectActor, subjectId: string): Promise<boolean> {
     try {
+      // Refus par défaut hors contexte tenant ; le sujet et l'acteur sont relus dans le tenant courant.
+      requireTenantContext();
       const mailId = parseSubjectId(subjectId);
       if (mailId == null) return false;
       const loaded = await loadActor(this.prisma, actor);
@@ -60,6 +63,8 @@ export class MailSubjectAccessChecker implements SubjectAccessChecker {
    */
   async resolveOwner(subjectId: string): Promise<number | null> {
     try {
+      // Refus par défaut hors contexte tenant ; le sujet et l'acteur sont relus dans le tenant courant.
+      requireTenantContext();
       const mailId = parseSubjectId(subjectId);
       if (mailId == null) return null;
       const mail = await this.prisma.mail.findUnique({

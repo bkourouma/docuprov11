@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { requireTenantContext } from '@archivage/db';
 import type {
   WfAgentAudit,
   WfExecutorContext,
@@ -76,6 +77,8 @@ export class AgentTaskExecutor implements WfTaskExecutor {
   }
 
   private async run(ctx: WfExecutorContext): Promise<WfExecutorOutcome> {
+    // Tout se déroule dans le contexte du tenant de l'instance (posé par le moteur) : sans lui, retour à l'humain.
+    requireTenantContext();
     const config = await this.loader.load(ctx.definitionVersionId, ctx.step.key);
     if (!config) return escalate('config_missing');
 

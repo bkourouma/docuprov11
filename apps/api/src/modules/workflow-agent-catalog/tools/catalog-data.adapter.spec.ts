@@ -9,6 +9,7 @@ import { AgentBlockedError, type WfAgentGate } from '../../workflow-agents/agent
 import type { AgentDataAdapter } from '../../workflow-agents/tools/agent-data.adapter';
 import type { ImputableActorsPort } from '../catalog.contracts';
 import { CatalogDataAdapter, buildSimilarityQuery, delayInDays } from './catalog-data.adapter';
+import { itT } from '../test-support/tenant-it';
 
 // DraftingService tire l'éditeur collaboratif (ESM) : inutile ici, le service est entièrement simulé.
 jest.mock('../../drafting/drafting.service', () => ({ DraftingService: class DraftingService {} }));
@@ -68,7 +69,7 @@ function build() {
 }
 
 describe('CatalogDataAdapter.findSimilarMails', () => {
-  it('filtre CHAQUE résultat par la règle de droits du lanceur et exclut le courrier source', async () => {
+  itT('filtre CHAQUE résultat par la règle de droits du lanceur et exclut le courrier source', async () => {
     const { adapter, mailSearch, mails, agentData } = build();
     mailSearch.search.mockResolvedValue({
       total: 3, page: 1, pageSize: 15,
@@ -90,13 +91,13 @@ describe('CatalogDataAdapter.findSimilarMails', () => {
     expect(JSON.stringify(out)).not.toContain('SECRET'); // instructions libres jamais renvoyées
   });
 
-  it('source illisible : null, sans lancer de recherche', async () => {
+  itT('source illisible : null, sans lancer de recherche', async () => {
     const { adapter, mailSearch } = build();
     expect(await adapter.findSimilarMails(user, 404, 5)).toBeNull();
     expect(mailSearch.search).not.toHaveBeenCalled();
   });
 
-  it('borne le nombre de résultats au limit', async () => {
+  itT('borne le nombre de résultats au limit', async () => {
     const { adapter, mailSearch, mails } = build();
     mailSearch.search.mockResolvedValue({ total: 2, page: 1, pageSize: 6, rows: [{ mailId: 201 }, { mailId: 201 }] });
     mails.getById.mockResolvedValue({ inputations: [] });
@@ -104,20 +105,20 @@ describe('CatalogDataAdapter.findSimilarMails', () => {
     expect(out).toHaveLength(1);
   });
 
-  it('requête de similarité : mots significatifs seulement, bornés', () => {
+  itT('requête de similarité : mots significatifs seulement, bornés', () => {
     expect(buildSimilarityQuery('Demande de subvention annuelle 2026 pour la mairie')).toBe('subvention or annuelle or mairie');
     expect(buildSimilarityQuery('de la')).toBeNull();
     expect(buildSimilarityQuery(null)).toBeNull();
   });
 
-  it('délai en jours : échéance - création, arrondi au jour supérieur', () => {
+  itT('délai en jours : échéance - création, arrondi au jour supérieur', () => {
     expect(delayInDays(new Date('2026-01-01T00:00:00Z'), new Date('2026-01-06T10:00:00Z'))).toBe(6);
     expect(delayInDays(new Date('2026-01-01T00:00:00Z'), null)).toBeNull();
   });
 });
 
 describe('CatalogDataAdapter : relances et imputations', () => {
-  it('countRelances : plafond par destinataire (notification) et par instance (journal), instance nulle = 0', async () => {
+  itT('countRelances : plafond par destinataire (notification) et par instance (journal), instance nulle = 0', async () => {
     const { adapter, prisma } = build();
     prisma.notification.count.mockResolvedValue(1);
     prisma.$queryRaw.mockResolvedValue([{ n: 3n }]);
@@ -130,7 +131,7 @@ describe('CatalogDataAdapter : relances et imputations', () => {
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it('readInputation : null si courrier illisible ; imputation d’un autre courrier ignorée', async () => {
+  itT('readInputation : null si courrier illisible ; imputation d’un autre courrier ignorée', async () => {
     const { adapter, mails, prisma } = build();
     mails.getById.mockResolvedValue({
       inputations: [{ mailInputationId: 300, userId: 7, type: { label: 'Pour Suivi' }, deadline: null, dateTreated: null, createdBy: 10 }],
@@ -142,7 +143,7 @@ describe('CatalogDataAdapter : relances et imputations', () => {
     expect(ok).toMatchObject({ mailInputationId: 300, userGroupId: 7, actorLabel: 'Awa Diallo', actorActive: true, createdBy: 10 });
   });
 
-  it('resolveImputableActor : droit d’imputer, imputable, compte actif ; tout échec = null', async () => {
+  itT('resolveImputableActor : droit d’imputer, imputable, compte actif ; tout échec = null', async () => {
     const { adapter, prisma, imputables } = build();
     prisma.appUserGroup.findUnique.mockResolvedValue({ user: { fullName: 'Awa Diallo', username: 'awa', isDisabled: false } });
     expect(await adapter.resolveImputableActor(user, 7)).toEqual({ userGroupId: 7, label: 'Awa Diallo' });
@@ -157,7 +158,7 @@ describe('CatalogDataAdapter : relances et imputations', () => {
     expect(await adapter.resolveImputableActor(user, -1)).toBeNull();
   });
 
-  it('readImputables : aucun champ de connexion, types actifs seulement', async () => {
+  itT('readImputables : aucun champ de connexion, types actifs seulement', async () => {
     const { adapter, prisma, imputables } = build();
     prisma.mailInputationType.findMany.mockResolvedValue([{ mailInputationTypeId: 10, label: 'Pour Suivi', suivi: true }]);
     imputables.list.mockResolvedValue([
@@ -172,7 +173,7 @@ describe('CatalogDataAdapter : relances et imputations', () => {
 });
 
 describe('CatalogDataAdapter : pièces', () => {
-  it('readPieceFields : seules les pièces accessibles sont lues (les autres omises)', async () => {
+  itT('readPieceFields : seules les pièces accessibles sont lues (les autres omises)', async () => {
     const { adapter, prisma, documents } = build();
     prisma.document.findMany.mockResolvedValue([
       { documentId: 1, label: 'Facture', documentDate: new Date('2026-03-12T00:00:00Z'), cote: null, documentType: null, versions: [] },
@@ -196,20 +197,20 @@ describe('CatalogDataAdapter : pièces', () => {
     ]);
   });
 
-  it('readPieceFields : compte machine ou aucun accès : liste vide, sans requête', async () => {
+  itT('readPieceFields : compte machine ou aucun accès : liste vide, sans requête', async () => {
     const { adapter, prisma } = build();
     expect(await adapter.readPieceFields({ ...user, isScanAgent: true }, [1])).toEqual([]);
     expect(await adapter.readPieceFields(user, [2, 3])).toEqual([]);
     expect(prisma.document.findMany).not.toHaveBeenCalled();
   });
 
-  it('listPieces : courrier illisible ou document interdit : null', async () => {
+  itT('listPieces : courrier illisible ou document interdit : null', async () => {
     const { adapter } = build();
     expect(await adapter.listPieces(user, { mailId: 404 }, 30)).toBeNull();
     expect(await adapter.listPieces(user, { documentId: 2 }, 30)).toBeNull();
   });
 
-  it('listPieces (dossier) : filtre par canAccess ; aucun accessible : null', async () => {
+  itT('listPieces (dossier) : filtre par canAccess ; aucun accessible : null', async () => {
     const { adapter, prisma } = build();
     prisma.document.findMany
       .mockResolvedValueOnce([{ documentId: 1 }, { documentId: 2 }])
@@ -237,7 +238,7 @@ describe('CatalogDataAdapter.readDeclaredDelegates', () => {
     },
   });
 
-  it('lit step.config.delegates de l’étape courante, schéma strict', async () => {
+  itT('lit step.config.delegates de l’étape courante, schéma strict', async () => {
     const { adapter, prisma } = build();
     prisma.wfInstance.findUnique.mockResolvedValue(graph({ delegates: [{ userGroupId: 8, forUserGroupId: 7 }] }));
     const out = await adapter.readDeclaredDelegates('9', 'agent1');
@@ -245,7 +246,7 @@ describe('CatalogDataAdapter.readDeclaredDelegates', () => {
     expect(prisma.wfInstance.findUnique.mock.calls[0][0].where).toEqual({ wfInstanceId: 9n });
   });
 
-  it('invalide, absent, étape inconnue ou identifiant illisible : aucun délégataire', async () => {
+  itT('invalide, absent, étape inconnue ou identifiant illisible : aucun délégataire', async () => {
     const { adapter, prisma } = build();
     prisma.wfInstance.findUnique.mockResolvedValue(graph({ delegates: [{ userGroupId: 8, autre: 1 }] }));
     expect(await adapter.readDeclaredDelegates('9', 'agent1')).toEqual([]);
@@ -262,7 +263,7 @@ describe('CatalogDataAdapter.readDeclaredDelegates', () => {
 describe('CatalogDataAdapter.generateDraft (budget)', () => {
   const request = { templateId: 'lettre-reponse', instruction: 'Rédige' };
 
-  it('réserve avant, règle après, avec l’utilisateur lanceur', async () => {
+  itT('réserve avant, règle après, avec l’utilisateur lanceur', async () => {
     const { adapter, prisma, drafting, gate } = build();
     prisma.wfInstance.findUnique.mockResolvedValue({ definitionId: 3 });
     drafting.generate.mockResolvedValue({ disabled: false, draftHtml: '<p>x</p>', draftText: 'x', decisionId: '55', contextDocumentCount: 1 });
@@ -274,7 +275,7 @@ describe('CatalogDataAdapter.generateDraft (budget)', () => {
     expect(gate.release).not.toHaveBeenCalled();
   });
 
-  it('IA désactivée : réservation libérée, statut disabled', async () => {
+  itT('IA désactivée : réservation libérée, statut disabled', async () => {
     const { adapter, prisma, drafting, gate } = build();
     prisma.wfInstance.findUnique.mockResolvedValue({ definitionId: 3 });
     drafting.generate.mockResolvedValue({ disabled: true, message: 'IA désactivée' });
@@ -283,7 +284,7 @@ describe('CatalogDataAdapter.generateDraft (budget)', () => {
     expect(gate.settle).not.toHaveBeenCalled();
   });
 
-  it('échec de génération : réservation libérée ; erreur HTTP = refus en français, autre erreur remontée', async () => {
+  itT('échec de génération : réservation libérée ; erreur HTTP = refus en français, autre erreur remontée', async () => {
     const { adapter, prisma, drafting, gate } = build();
     prisma.wfInstance.findUnique.mockResolvedValue({ definitionId: 3 });
     drafting.generate.mockRejectedValueOnce(new BadRequestException('La consigne est vide.'));
@@ -294,7 +295,7 @@ describe('CatalogDataAdapter.generateDraft (budget)', () => {
     expect(gate.release).toHaveBeenCalledTimes(2);
   });
 
-  it('budget dépassé ou IA désactivée côté garde : aucun appel de génération', async () => {
+  itT('budget dépassé ou IA désactivée côté garde : aucun appel de génération', async () => {
     const { adapter, prisma, drafting, gate } = build();
     prisma.wfInstance.findUnique.mockResolvedValue({ definitionId: 3 });
     gate.reserve.mockRejectedValueOnce(new AgentBlockedError('budget_exceeded_workflow', 'Plafond de budget atteint.'));
@@ -304,7 +305,7 @@ describe('CatalogDataAdapter.generateDraft (budget)', () => {
     expect(drafting.generate).not.toHaveBeenCalled();
   });
 
-  it('instance inconnue ou nulle : refus, aucune réservation', async () => {
+  itT('instance inconnue ou nulle : refus, aucune réservation', async () => {
     const { adapter, prisma, gate } = build();
     expect((await adapter.generateDraft(user, request, null)).status).toBe('refused');
     prisma.wfInstance.findUnique.mockResolvedValue(null);
@@ -312,7 +313,7 @@ describe('CatalogDataAdapter.generateDraft (budget)', () => {
     expect(gate.reserve).not.toHaveBeenCalled();
   });
 
-  it('le modèle est cherché dans le catalogue statique (8 modèles), inconnu : null', async () => {
+  itT('le modèle est cherché dans le catalogue statique (8 modèles), inconnu : null', async () => {
     const { adapter } = build();
     expect((await adapter.getDraftTemplate('lettre-reponse'))?.id).toBe('lettre-reponse');
     expect(await adapter.getDraftTemplate('inconnu')).toBeNull();

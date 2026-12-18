@@ -1,3 +1,4 @@
+import { runAsTenant } from '@archivage/db';
 import {
   createWorkflowTimersProcessor,
   expandRecipients,
@@ -99,7 +100,9 @@ function setup(step: Record<string, unknown> = {}): FakeStore {
 }
 
 function run(store: FakeStore, over: Partial<RunDueTimersOptions> = {}) {
-  return runDueTimers(makeFakePrisma(store), { now: NOW, workerId: WORKER, ...over });
+  return runAsTenant(1, () =>
+    runDueTimers(makeFakePrisma(store), { now: NOW, workerId: WORKER, ...over }),
+  );
 }
 
 const eventTypes = (store: FakeStore) => store.events.map((e) => e.eventType);
@@ -512,7 +515,7 @@ describe('runDueTimers — bail, concurrence et reprise', () => {
       batchSize: 2,
       clock: () => NOW,
     });
-    const res = await tick();
+    const res = await tick({ tenantId: 1 });
     expect(res).toMatchObject({ claimed: 3, noop: 3 });
     expect(store.timers.every((t) => t.status === 1)).toBe(true);
   });
@@ -557,9 +560,11 @@ describe('runDueTimers — notifications', () => {
       { userGroupId: 2, userId: 1, groupId: 2, roleId: 3, isDisabled: false }, // même personne
       { userGroupId: 3, userId: 2, groupId: 1, roleId: 3, isDisabled: false },
     );
-    const rows = await expandRecipients(makeFakePrisma(store), [
+    const rows = await runAsTenant(1, () =>
+      expandRecipients(makeFakePrisma(store), [
       { beneficiary: { roleId: 3 }, message: 'm', taskId: 10n },
-    ]);
+    ]),
+    );
     expect(rows.map((r) => r.recipientUserGroupId)).toEqual([1, 3]);
     expect(store.memberQueries[0]).toMatchObject({ take: 200, distinct: ['userId'] });
     expect(store.memberQueries[0]?.where).toEqual({ user: { roleId: 3, isDisabled: false } });
@@ -567,11 +572,13 @@ describe('runDueTimers — notifications', () => {
 
   it('targetId : identifiant de la tâche s’il tient dans un entier 32 bits, sinon null', async () => {
     const store = emptyStore();
-    const rows = await expandRecipients(makeFakePrisma(store), [
+    const rows = await runAsTenant(1, () =>
+      expandRecipients(makeFakePrisma(store), [
       { beneficiary: { userGroupId: 1 }, message: 'a', taskId: 2147483647n },
       { beneficiary: { userGroupId: 1 }, message: 'b', taskId: 2147483648n },
       { beneficiary: {}, message: 'personne', taskId: 1n },
-    ]);
+    ]),
+    );
     expect(rows.map((r) => r.targetId)).toEqual([2147483647, null]);
     expect(rows.every((r) => r.targetType === 'workflow_task')).toBe(true);
   });
@@ -762,9 +769,11 @@ describe('runDueTimers — langue du destinataire', () => {
 
   it('un message déjà en texte final ne déclenche aucune lecture de langue', async () => {
     const store = emptyStore();
-    const rows = await expandRecipients(makeFakePrisma(store), [
+    const rows = await runAsTenant(1, () =>
+      expandRecipients(makeFakePrisma(store), [
       { beneficiary: { userGroupId: 1 }, message: 'texte', taskId: 1n },
-    ]);
+    ]),
+    );
     expect(rows[0]?.message).toBe('texte');
     expect(store.localeQueries).toHaveLength(0);
   });

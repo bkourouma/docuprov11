@@ -57,7 +57,7 @@ function fakePort(over: Partial<AsstPlannerDataPort> = {}): AsstPlannerDataPort 
     listActors: track('listActors', [
       { userGroupId: 22, label: 'Awa Diallo — DAF', roleName: 'Directrice', organigrammeLabel: 'Finances' },
     ]),
-    listInputationTypes: track('listInputationTypes', [{ id: 3, label: 'Pour traitement', suivi: true }]),
+    listInputationTypes: track('listInputationTypes', [{ id: 3, label: 'Pour traitement', suivi: true, systemCode: null }]),
     listInputations: track('listInputations', [INPUTATION] as PlannerInputationView[] | null),
     canImpute: track('canImpute', true),
     resolveImputableActor: track('resolveImputableActor', null),

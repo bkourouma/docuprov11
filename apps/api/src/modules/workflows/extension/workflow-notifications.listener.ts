@@ -1,4 +1,5 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { getTenantContext, runAsTenant } from '@archivage/db';
 import { type Locale, localeOfUserRecord, tFor } from '../../../i18n';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -45,6 +46,16 @@ export class WorkflowNotificationsListener implements OnModuleInit {
   }
 
   async handle(events: readonly WfEngineEvent[]): Promise<void> {
+    // Écouteur exécuté dans le contexte du tenant de l'événement ; sans contexte, rien n'est notifié.
+    const tenant = getTenantContext();
+    if (!tenant) {
+      this.logger.error('notifications workflow ignorées : aucun contexte tenant');
+      return;
+    }
+    await runAsTenant(tenant, () => this.handleAll(events));
+  }
+
+  private async handleAll(events: readonly WfEngineEvent[]): Promise<void> {
     for (const event of events) {
       try {
         await this.handleOne(event);
@@ -83,20 +94,19 @@ export class WorkflowNotificationsListener implements OnModuleInit {
     }
   }
 
-  /** Langue de chaque destinataire (`user_group_id` -> `app_user.locale`) ; repli français. */
+  /**
+   * Destinataires du tenant courant et leur langue (`user_group_id` -> `app_user.locale`). Un identifiant
+   * absent du tenant n'est pas retourné : il n'est jamais notifié. Une erreur de lecture remonte (rien n'est envoyé).
+   */
   private async localesOf(recipients: readonly number[]): Promise<Map<number, Locale>> {
     const locales = new Map<number, Locale>();
     if (recipients.length === 0) return locales;
-    try {
-      const rows = await this.prisma.appUserGroup.findMany({
-        where: { userGroupId: { in: [...recipients] } },
-        select: { userGroupId: true, user: { select: { locale: true } } },
-      });
-      for (const row of Array.isArray(rows) ? rows : []) {
-        locales.set(row.userGroupId, localeOfUserRecord(row.user));
-      }
-    } catch {
-      // Langue inconnue : français.
+    const rows = await this.prisma.appUserGroup.findMany({
+      where: { userGroupId: { in: [...recipients] } },
+      select: { userGroupId: true, user: { select: { locale: true } } },
+    });
+    for (const row of Array.isArray(rows) ? rows : []) {
+      locales.set(row.userGroupId, localeOfUserRecord(row.user));
     }
     return locales;
   }
@@ -131,10 +141,11 @@ export class WorkflowNotificationsListener implements OnModuleInit {
     taskId: string | undefined,
   ): Promise<void> {
     const locales = await this.localesOf(recipients);
+    const members = recipients.filter((id) => locales.has(id));
     const parsed = taskId !== undefined && /^\d{1,18}$/.test(taskId) ? Number(taskId) : null;
     const targetId = parsed !== null && parsed <= INT32_MAX ? parsed : null;
     const results = await Promise.allSettled(
-      recipients.map((recipientUserGroupId) =>
+      members.map((recipientUserGroupId) =>
         this.notifications.create({
           recipientUserGroupId,
           message: message(locales.get(recipientUserGroupId) ?? 'fr'),
