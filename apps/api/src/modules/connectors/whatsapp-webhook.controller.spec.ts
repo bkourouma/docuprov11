@@ -55,7 +55,7 @@ describe('WhatsappWebhookController', () => {
     });
 
     it('le garde JWT global laisse passer ses deux routes sans jeton', () => {
-      const guard = new JwtAuthGuard(new Reflector(), { get: () => undefined } as never);
+      const guard = new JwtAuthGuard(new Reflector());
       for (const name of handlerNames) {
         expect(guard.canActivate(contextFor(WhatsappWebhookController, proto[name]!))).toBe(true);
       }
@@ -77,7 +77,7 @@ describe('WhatsappWebhookController', () => {
     });
 
     it('le garde JWT global n’ouvre pas ConnectorsController (délègue à passport)', () => {
-      const guard = new JwtAuthGuard(new Reflector(), { get: () => undefined } as never);
+      const guard = new JwtAuthGuard(new Reflector());
       const parent = Object.getPrototypeOf(JwtAuthGuard.prototype) as { canActivate: () => unknown };
       const delegated = jest.spyOn(parent, 'canActivate').mockReturnValue(false);
       const adminProto = ConnectorsController.prototype as unknown as Record<string, object>;

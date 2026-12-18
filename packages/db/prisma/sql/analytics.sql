@@ -4,6 +4,11 @@
 -- Appliquer après `prisma db push` :
 --   prisma db execute --file prisma/sql/analytics.sql --schema prisma
 -- Convention de nommage du repo : index uniques partiels ux_*, CHECK ck_*, index ix_*.
+--
+-- SOCLE MULTI-TENANT (2026-12-18) : ce fichier décrit l'état COURANT. Les unicités, les lignes par
+-- défaut et les garde-fous qui comparent des lignes entre elles sont désormais propres à chaque
+-- tenant ; la migration 20261218120000_multi_tenant a fait la conversion d'une base existante (ce
+-- fichier n'était repris par aucune migration). À exécuter APRÈS prisma/sql/platform.sql.
 -- ============================================================================
 
 -- 1) Index additifs sur tables existantes (perf des dashboards à l'échelle).
@@ -30,13 +35,14 @@ DO $$ BEGIN
   ALTER TABLE "analytics_target" ADD CONSTRAINT "ck_target_value_positive" CHECK ("target_value" >= 0);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
--- 3) Unicité du périmètre GLOBAL (scope_ref_id NULL non couvert par l'unique composite).
+-- 3) Unicité du périmètre GLOBAL d'un tenant (scope_ref_id NULL non couvert par l'unique composite).
 CREATE UNIQUE INDEX IF NOT EXISTS "ux_target_global_period"
-  ON "analytics_target" ("period_kind", "period_start", "metric")
+  ON "analytics_target" ("tenant_id", "period_kind", "period_start", "metric")
   WHERE "scope" = 'global';
 
--- 4) Cible globale par défaut (mois courant) — uniquement si la table est vide.
-INSERT INTO "analytics_target" ("scope","scope_ref_id","period_kind","period_start","metric","target_value","note")
-SELECT 'global', NULL, 'month', date_trunc('month', now())::date, 'documents', 500,
+-- 4) Cible globale par défaut (mois courant) — pour chaque tenant qui n'a encore aucune cible.
+INSERT INTO "analytics_target" ("tenant_id","scope","scope_ref_id","period_kind","period_start","metric","target_value","note")
+SELECT t."tenant_id", 'global', NULL, 'month', date_trunc('month', now())::date, 'documents', 500,
        'Cible mensuelle par défaut (modifiable dans Admin › Objectifs)'
-WHERE NOT EXISTS (SELECT 1 FROM "analytics_target");
+  FROM "tenant" t
+ WHERE NOT EXISTS (SELECT 1 FROM "analytics_target" a WHERE a."tenant_id" = t."tenant_id");

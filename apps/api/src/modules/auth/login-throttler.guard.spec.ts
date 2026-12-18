@@ -15,7 +15,12 @@ import { LOGIN_THROTTLED_MESSAGE } from './login-throttle';
 @Module({ providers: [{ provide: PrismaService, useValue: {} }], exports: [PrismaService] })
 class FakePrismaModule {}
 
-const OK: LoginResult = { accessToken: 'jeton', mustChangePwd: false, isAdmin: false };
+const OK: LoginResult = {
+  accessToken: 'jeton',
+  mustChangePwd: false,
+  isAdmin: false,
+  tenant: { tenantId: 1, name: 'Organisation', slug: 'organisation' },
+};
 
 /** Horloge du compteur (`Date.now`), avancée à la main : aucun test n'attend réellement. */
 let now = 0;

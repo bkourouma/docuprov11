@@ -25,6 +25,12 @@ import { MAX_REGISTRY_IDS, MentionRegistryStore } from './collab-mentions-regist
 import { WorkingStateStore } from './collab-working-state';
 import { CollabPersistenceService, InvalidCollabStateException } from './collab-persistence.service';
 
+// Les types de fichier sont lus par (tenant, extension) : ces tests unitaires n'ouvrent pas de contexte tenant.
+jest.mock('@archivage/db', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
+  currentTenantId: () => 1,
+}));
+
 jest.mock('@archivage/editor/server', () => jest.requireActual('./editor-server.fake'));
 
 // --- Faux Prisma en mémoire ----------------------------------------------------------------------
@@ -270,16 +276,16 @@ class FakeDb {
         ),
       },
       fileType: {
-        upsert: jest.fn(async (args: { where: { extension: string } }) => {
-          let id = self.fileTypes.get(args.where.extension);
+        upsert: jest.fn(async (args: { where: { tenantId_extension: { extension: string } } }) => {
+          let id = self.fileTypes.get(args.where.tenantId_extension.extension);
           if (id == null) {
             id = self.nextFileTypeId++;
-            self.fileTypes.set(args.where.extension, id);
+            self.fileTypes.set(args.where.tenantId_extension.extension, id);
           }
           return { fileTypeId: id };
         }),
-        findUniqueOrThrow: jest.fn(async (args: { where: { extension: string } }) => ({
-          fileTypeId: self.fileTypes.get(args.where.extension)!,
+        findUniqueOrThrow: jest.fn(async (args: { where: { tenantId_extension: { extension: string } } }) => ({
+          fileTypeId: self.fileTypes.get(args.where.tenantId_extension.extension)!,
         })),
       },
       appUserGroup: {

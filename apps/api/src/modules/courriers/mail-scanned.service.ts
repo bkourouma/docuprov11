@@ -1,3 +1,4 @@
+import { currentTenantId } from '@archivage/db';
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
@@ -211,7 +212,7 @@ export class MailScannedDocumentsService {
 
     const rawExt = extname(scan.filePath).toLowerCase();
     const ext = ACCEPTED_EXTENSIONS[rawExt] ?? rawExt;
-    const fileType = await this.prisma.fileType.findUnique({ where: { extension: ext } });
+    const fileType = await this.prisma.fileType.findUnique({ where: { tenantId_extension: { tenantId: currentTenantId(), extension: ext } } });
     if (!fileType) throw new BadRequestException(t('Type de fichier inconnu pour l’extension {ext}', { ext }));
 
     const buffer = await readFile(scan.filePath);

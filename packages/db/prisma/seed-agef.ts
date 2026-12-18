@@ -26,9 +26,9 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 /** Miroir de `MetaDataType` (@archivage/types) — pas d'import, pour garder le script autonome. */
 const DataType: Record<string, number> = {

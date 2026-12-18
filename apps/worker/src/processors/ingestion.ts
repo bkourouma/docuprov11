@@ -1,3 +1,4 @@
+import { currentTenantId } from '@archivage/db';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
@@ -38,7 +39,7 @@ async function resolveFileTypeWith(
   extension: string,
 ): Promise<{ fileTypeId: number }> {
   return db.fileType.upsert({
-    where: { extension },
+    where: { tenantId_extension: { tenantId: currentTenantId(), extension } },
     update: {},
     create: { extension, friendlyName: extension.replace('.', '').toUpperCase() || 'FILE' },
     select: { fileTypeId: true },
@@ -47,7 +48,7 @@ async function resolveFileTypeWith(
 
 async function resolveFileType(extension: string): Promise<{ fileTypeId: number }> {
   return prisma.fileType.upsert({
-    where: { extension },
+    where: { tenantId_extension: { tenantId: currentTenantId(), extension } },
     update: {},
     create: { extension, friendlyName: extension.replace('.', '').toUpperCase() || 'FILE' },
     select: { fileTypeId: true },

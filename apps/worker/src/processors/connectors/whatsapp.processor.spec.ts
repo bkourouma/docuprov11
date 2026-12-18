@@ -23,6 +23,12 @@ import {
 } from './whatsapp.processor';
 import { createMemoryRateLimiter, createRedisRateLimiter } from './whatsapp-rate-limit';
 
+// Les types de fichier sont lus par (tenant, extension) : ces tests unitaires n'ouvrent pas de contexte tenant.
+jest.mock('@archivage/db', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
+  currentTenantId: () => 1,
+}));
+
 const NOW = new Date('2026-11-20T12:00:00Z');
 const TOKEN = 'EAAGtestTOKEN0123456789abcdefSECRET';
 const APP_SECRET = 'appsecret-0123456789abcdef';

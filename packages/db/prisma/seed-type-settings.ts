@@ -16,9 +16,9 @@
  * Idempotent : upsert sur `document_type_id` (unique), donc relançable — un rattachement modifié
  * à la main sera cependant ramené à la valeur d'origine.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 /** type de document → [code du dossier, cote de la rubrique du plan]. */
 const RATTACHEMENTS: Array<{ type: string; dossier: string; plan: string }> = [

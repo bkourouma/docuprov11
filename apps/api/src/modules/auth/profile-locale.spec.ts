@@ -31,7 +31,7 @@ function setup(row: Record<string, unknown> | null) {
   const update = jest.fn(async (args: { where?: unknown; data: { locale: string } }) => ({ locale: args.data.locale }));
   const prisma = { appUser: { findUnique, update } } as unknown as PrismaService;
   const auth = new AuthService(prisma, {} as JwtService);
-  const controller = new AuthController(auth, prisma);
+  const controller = new AuthController(auth);
   return { findUnique, update, auth, controller };
 }
 

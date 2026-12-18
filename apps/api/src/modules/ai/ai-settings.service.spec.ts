@@ -9,6 +9,7 @@ const actor: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroup
 function row(partial: Partial<GedAiSetting> = {}): GedAiSetting {
   return {
     gedAiSettingId: 1,
+    tenantId: 1,
     mode: 0,
     provider: null,
     model: null,

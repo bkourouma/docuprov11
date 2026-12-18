@@ -8,6 +8,7 @@ import {
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { currentTenantId } from '@archivage/db';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import { DiskFileStore, type FileStore } from '@archivage/storage';
@@ -544,7 +545,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
     let row: { fileTypeId: number };
     try {
       row = await this.prisma.fileType.upsert({
-        where: { extension },
+        where: { tenantId_extension: { tenantId: currentTenantId(), extension } },
         create: { extension, friendlyName: FILE_TYPE_NAMES[extension] ?? extension },
         update: {},
         select: { fileTypeId: true },
@@ -552,7 +553,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
     } catch (e) {
       if (!isUniqueViolation(e)) throw e;
       row = await this.prisma.fileType.findUniqueOrThrow({
-        where: { extension },
+        where: { tenantId_extension: { tenantId: currentTenantId(), extension } },
         select: { fileTypeId: true },
       });
     }

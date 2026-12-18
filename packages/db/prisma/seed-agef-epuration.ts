@@ -23,9 +23,10 @@
  * À lancer APRÈS `db:seed:agef:acquisition` et `db:seed:agef:prets`.
  * Idempotent par remplacement : relancer ramène d'abord tout le fonds à son état non épuré.
  */
-import { PrismaClient } from '@prisma/client';
+import { sqlTenantFilter } from '../src';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 /** document_state : 0 NonArchivé, 1 Archivé, 2 Restreint, 3 Épuré, 4 Vidéo-codage. */
 const ETAT_ARCHIVE = 1;
@@ -65,20 +66,22 @@ async function main(): Promise<void> {
    * recalculée EN SQL avec `make_interval`, comme le fait `ArchivesComplianceService`, plutôt que
    * réimplémentée ici — deux arithmétiques divergeraient tôt ou tard.
    */
-  const candidats = await prisma.$queryRawUnsafe<Candidat[]>(`
+  const candidats = await prisma.$queryRaw<Candidat[]>`
     SELECT d.document_id, d.label, d.cote, ff.label AS final_fate,
            EXISTS (
              SELECT 1 FROM lending_document_detail ldd
-             WHERE ldd.document_id = d.document_id AND ldd.returned_date IS NULL
+             WHERE ${sqlTenantFilter('ldd')}
+               AND ldd.document_id = d.document_id AND ldd.returned_date IS NULL
            ) AS prete
     FROM document d
     JOIN document_type_life_cycle l ON l.document_type_id = d.document_type_id
     LEFT JOIN final_fate ff ON ff.final_fate_id = l.final_fate_id
-    WHERE d.document_state <> ${ETAT_EPURE}
+    WHERE ${sqlTenantFilter('d')} AND ${sqlTenantFilter('l')}
+      AND d.document_state <> ${ETAT_EPURE}
       AND (COALESCE(d.document_date, d.created_at::date)
            + make_interval(months => l.usefulness_lifespan))::date <= CURRENT_DATE
     ORDER BY d.document_id
-  `);
+  `;
 
   if (!candidats.length) {
     throw new Error(
@@ -110,13 +113,14 @@ async function main(): Promise<void> {
     parSort.set(k, (parSort.get(k) ?? 0) + 1);
   });
 
-  const restants = await prisma.$queryRawUnsafe<{ n: number }[]>(`
+  const restants = await prisma.$queryRaw<{ n: number }[]>`
     SELECT count(*)::int AS n FROM document d
     JOIN document_type_life_cycle l ON l.document_type_id = d.document_type_id
-    WHERE d.document_state <> ${ETAT_EPURE}
+    WHERE ${sqlTenantFilter('d')} AND ${sqlTenantFilter('l')}
+      AND d.document_state <> ${ETAT_EPURE}
       AND (COALESCE(d.document_date, d.created_at::date)
            + make_interval(months => l.usefulness_lifespan))::date <= CURRENT_DATE
-  `);
+  `;
 
   console.log('\n  CAMPAGNE D’ÉPURATION AGEF :');
   console.log(`    ${candidats.length} document(s) à DUA échue au départ`);

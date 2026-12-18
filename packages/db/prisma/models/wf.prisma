@@ -5,8 +5,9 @@
 // interface) n'ajoutent aucun modèle Prisma.
 //
 // Conventions reprises de ged.prisma :
-//  - Mono-tenant : une installation = un client. Pas de colonne TenantId. Le « plafond de coût par
-//    client » est donc la ligne de `wf_budget` SANS `definition_id` (portée globale).
+//  - Multi-tenant (socle, 2026-12-18) : chaque table porte `tenant_id` (cf. platform.prisma), sauf
+//    le registre d'outils `wf_tool`, livré par le code et commun à tous. Le « plafond de coût par
+//    client » est la ligne de `wf_budget` SANS `definition_id`, une par tenant.
 //  - Pas d'énumération Prisma : états en `Int @db.SmallInt` + CHECK `ck_*` (SQL brut, dans la
 //    migration). Miroir TypeScript : packages/types/src/wf-*.ts. Les familles OUVERTES (type
 //    d'événement, type d'objet lié, clé d'outil) sont des chaînes `[a-z0-9_.]+` + CHECK, comme
@@ -44,6 +45,9 @@
 /// étape agent autonome existe.
 model WfDefinition {
   wfDefinitionId  Int       @id @default(autoincrement()) @map("wf_definition_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   name            String    @db.VarChar(200)
   description     String?   @db.Text
   status          Int       @default(0) @db.SmallInt // 0=brouillon,1=publié,2=archivé (CHECK raw SQL)
@@ -62,7 +66,10 @@ model WfDefinition {
   budget     WfBudget?
   evalSets   WfEvalSet[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([status])
+  @@index([tenantId])
   @@map("wf_definition")
 }
 
@@ -75,6 +82,9 @@ model WfDefinition {
 /// canonique, pour détecter une dérive. `sourcePrompt` : description en langage naturel d'origine.
 model WfDefinitionVersion {
   wfDefinitionVersionId Int       @id @default(autoincrement()) @map("wf_definition_version_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   definitionId          Int       @map("definition_id")
   versionNumber         Int       @map("version_number")
   status                Int       @default(0) @db.SmallInt // 0=brouillon,1=publiée,2=archivée (CHECK raw SQL)
@@ -92,7 +102,10 @@ model WfDefinitionVersion {
   agentConfigs WfAgentConfig[]
   evalRuns     WfEvalRun[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([definitionId, versionNumber])
+  @@index([tenantId])
   @@map("wf_definition_version")
 }
 
@@ -112,6 +125,9 @@ model WfDefinitionVersion {
 /// définition). `rowVersion` : verrou optimiste du moteur.
 model WfInstance {
   wfInstanceId        BigInt    @id @default(autoincrement()) @map("wf_instance_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   definitionId        Int       @map("definition_id")
   definitionVersionId Int       @map("definition_version_id")
   status              Int       @default(0) @db.SmallInt // 0=en cours,1=en attente,2=terminée,3=échouée,4=annulée,5=suspendue (CHECK raw SQL)
@@ -140,6 +156,8 @@ model WfInstance {
   events     WfEventLog[]
   inboxItems WfInboxItem[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([status, dueAt])
   @@index([startedBy, status])
   @@index([subjectType, subjectId])
@@ -147,6 +165,9 @@ model WfInstance {
   @@index([definitionVersionId])
   @@index([triggerId])
   @@index([parentInstanceId])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, status, dueAt], map: "ix_wf_instance_tenant_status_due_at")
   @@map("wf_instance")
 }
 
@@ -160,6 +181,9 @@ model WfInstance {
 /// (instance, étape, passage). `result` : saisie / décision / sortie produite.
 model WfTask {
   wfTaskId            BigInt    @id @default(autoincrement()) @map("wf_task_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   instanceId          BigInt    @map("instance_id")
   stepKey             String    @map("step_key") @db.VarChar(100)
   taskType            Int       @map("task_type") @db.SmallInt // 0..6 (CHECK raw SQL)
@@ -185,12 +209,17 @@ model WfTask {
   events     WfEventLog[]
   inboxItems WfInboxItem[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([instanceId, stepKey, attempt])
   @@index([status, dueAt])
   @@index([assigneeUserGroupId, status])
   @@index([assigneeGroupId, status])
   @@index([assigneeRoleId, status])
   @@index([instanceId, status])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, status, dueAt], map: "ix_wf_task_tenant_status_due_at")
   @@map("wf_task")
 }
 
@@ -204,6 +233,9 @@ model WfTask {
 /// worker meurt avant d'avoir fini).
 model WfTimer {
   wfTimerId   BigInt    @id @default(autoincrement()) @map("wf_timer_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   instanceId  BigInt    @map("instance_id")
   taskId      BigInt?   @map("task_id")
   stepKey     String    @map("step_key") @db.VarChar(100)
@@ -220,9 +252,12 @@ model WfTimer {
   instance WfInstance @relation(fields: [instanceId], references: [wfInstanceId], onDelete: Restrict)
   task     WfTask?    @relation(fields: [taskId], references: [wfTaskId], onDelete: Restrict)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([status, fireAt])
   @@index([instanceId, status])
   @@index([taskId])
+  @@index([tenantId])
   @@map("wf_timer")
 }
 
@@ -246,6 +281,9 @@ model WfTimer {
 /// Cohérence de validation : `validatedBy` renseigné ⇒ `validatedAt` renseigné (CHECK).
 model WfEventLog {
   wfEventLogId     BigInt    @id @default(autoincrement()) @map("wf_event_log_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   instanceId       BigInt    @map("instance_id")
   taskId           BigInt?   @map("task_id")
   stepKey          String?   @map("step_key") @db.VarChar(100)
@@ -276,10 +314,13 @@ model WfEventLog {
   instance WfInstance @relation(fields: [instanceId], references: [wfInstanceId], onDelete: Restrict)
   task     WfTask?    @relation(fields: [taskId], references: [wfTaskId], onDelete: Restrict)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([instanceId, occurredAt])
   @@index([taskId])
   @@index([eventType, occurredAt])
   @@index([occurredAt])
+  @@index([tenantId])
   @@map("wf_event_log")
 }
 
@@ -295,6 +336,9 @@ model WfEventLog {
 /// s'appliquent aux instances créées (jamais « tout-puissant » par défaut).
 model WfTrigger {
   wfTriggerId      Int       @id @default(autoincrement()) @map("wf_trigger_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   definitionId     Int       @map("definition_id")
   name             String    @db.VarChar(200)
   eventType        String    @map("event_type") @db.VarChar(80)
@@ -309,8 +353,11 @@ model WfTrigger {
   definition WfDefinition @relation(fields: [definitionId], references: [wfDefinitionId], onDelete: Restrict)
   instances  WfInstance[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([eventType, isActive])
   @@index([definitionId])
+  @@index([tenantId])
   @@map("wf_trigger")
 }
 
@@ -344,6 +391,9 @@ model WfTool {
 /// `maxCallsPerInstance` : plafond d'appels par instance (null = illimité dans le budget).
 model WfToolGrant {
   wfToolGrantId       Int      @id @default(autoincrement()) @map("wf_tool_grant_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   definitionId        Int      @map("definition_id")
   toolId              Int      @map("tool_id")
   maxCallsPerInstance Int?     @map("max_calls_per_instance")
@@ -353,8 +403,11 @@ model WfToolGrant {
   definition WfDefinition @relation(fields: [definitionId], references: [wfDefinitionId], onDelete: Restrict)
   tool       WfTool       @relation(fields: [toolId], references: [wfToolId], onDelete: Restrict)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([definitionId, toolId])
   @@index([toolId])
+  @@index([tenantId])
   @@map("wf_tool_grant")
 }
 
@@ -369,6 +422,9 @@ model WfToolGrant {
 /// d'une exécution de l'étape.
 model WfAgentConfig {
   wfAgentConfigId     Int      @id @default(autoincrement()) @map("wf_agent_config_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   definitionVersionId Int      @map("definition_version_id")
   stepKey             String   @map("step_key") @db.VarChar(100)
   objective           String   @db.Text
@@ -386,8 +442,11 @@ model WfAgentConfig {
   evalSet           WfEvalSet?          @relation(fields: [evalSetId], references: [wfEvalSetId], onDelete: SetNull)
   tools             WfAgentConfigTool[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([definitionVersionId, stepKey])
   @@index([evalSetId])
+  @@index([tenantId])
   @@map("wf_agent_config")
 }
 
@@ -395,13 +454,19 @@ model WfAgentConfig {
 /// cohérence est vérifiée par l'application à la publication).
 model WfAgentConfigTool {
   agentConfigId Int @map("agent_config_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   toolId        Int @map("tool_id")
 
   agentConfig WfAgentConfig @relation(fields: [agentConfigId], references: [wfAgentConfigId], onDelete: Cascade)
   tool        WfTool        @relation(fields: [toolId], references: [wfToolId], onDelete: Restrict)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@id([agentConfigId, toolId])
   @@index([toolId])
+  @@index([tenantId])
   @@map("wf_agent_config_tool")
 }
 
@@ -409,8 +474,8 @@ model WfAgentConfigTool {
 // 6. Budget et arrêt d'urgence
 // ===========================================================================
 
-/// Plafond de coût et arrêt d'urgence. UNE ligne GLOBALE (`definitionId` NULL = plafond du client,
-/// unique partiel) et au plus une ligne par workflow (`definitionId` unique).
+/// Plafond de coût et arrêt d'urgence. UNE ligne GLOBALE PAR TENANT (`definitionId` NULL = plafond du
+/// tenant, unique partiel sur `tenant_id`) et au plus une ligne par workflow (`definitionId` unique).
 ///
 /// `periodKind` : 0 mensuel, 1 journalier, 2 cumulé (sans remise à zéro). `consumedAmount` est remis à
 /// zéro par le moteur quand `periodStart` change ; l'historique fin est dans `wf_event_log.cost_amount`.
@@ -419,6 +484,9 @@ model WfAgentConfigTool {
 /// Devise : un code ISO 4217 ; une seule devise cohérente par installation.
 model WfBudget {
   wfBudgetId          Int       @id @default(autoincrement()) @map("wf_budget_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   definitionId        Int?      @unique @map("definition_id")
   periodKind          Int       @default(0) @map("period_kind") @db.SmallInt // 0=mensuel,1=journalier,2=cumulé (CHECK raw SQL)
   periodStart         DateTime  @default(now()) @map("period_start") @db.Date
@@ -436,6 +504,9 @@ model WfBudget {
 
   definition WfDefinition? @relation(fields: [definitionId], references: [wfDefinitionId], onDelete: Restrict)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("wf_budget")
 }
 
@@ -447,6 +518,9 @@ model WfBudget {
 /// `minAccuracy` : précision minimale (0..1) pour qu'un run soit « réussi ».
 model WfEvalSet {
   wfEvalSetId  Int      @id @default(autoincrement()) @map("wf_eval_set_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   definitionId Int      @map("definition_id")
   stepKey      String?  @map("step_key") @db.VarChar(100)
   name         String   @db.VarChar(200)
@@ -462,13 +536,19 @@ model WfEvalSet {
   runs         WfEvalRun[]
   agentConfigs WfAgentConfig[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([definitionId])
+  @@index([tenantId])
   @@map("wf_eval_set")
 }
 
 /// Cas de test : entrée + sortie attendue. `weight` est indicatif (affichage, priorité) : la précision d'un run est `passed_cases / total_cases`, non pondérée.
 model WfEvalCase {
   wfEvalCaseId Int     @id @default(autoincrement()) @map("wf_eval_case_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   evalSetId    Int     @map("eval_set_id")
   label        String  @db.VarChar(300)
   input        Json    @db.JsonB
@@ -479,7 +559,10 @@ model WfEvalCase {
 
   evalSet WfEvalSet @relation(fields: [evalSetId], references: [wfEvalSetId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([evalSetId, sortOrder])
+  @@index([tenantId])
   @@map("wf_eval_case")
 }
 
@@ -490,6 +573,9 @@ model WfEvalCase {
 /// moment du run. Seul un run `passed` sur la version concernée autorise l'autonomie 'autonome'.
 model WfEvalRun {
   wfEvalRunId         BigInt    @id @default(autoincrement()) @map("wf_eval_run_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   evalSetId           Int       @map("eval_set_id")
   definitionVersionId Int       @map("definition_version_id")
   status              Int       @default(0) @db.SmallInt // 0=en cours,1=terminé,2=en erreur (CHECK raw SQL)
@@ -509,8 +595,11 @@ model WfEvalRun {
   evalSet           WfEvalSet           @relation(fields: [evalSetId], references: [wfEvalSetId], onDelete: Restrict)
   definitionVersion WfDefinitionVersion @relation(fields: [definitionVersionId], references: [wfDefinitionVersionId], onDelete: Restrict)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([evalSetId, definitionVersionId, passed])
   @@index([definitionVersionId])
+  @@index([tenantId])
   @@map("wf_eval_run")
 }
 
@@ -528,6 +617,9 @@ model WfEvalRun {
 /// `agentEventId` : événement `agent.proposed` du journal à l'origine de la demande (sans FK).
 model WfInboxItem {
   wfInboxItemId       BigInt    @id @default(autoincrement()) @map("wf_inbox_item_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   taskId              BigInt    @map("task_id")
   instanceId          BigInt    @map("instance_id")
   kind                Int       @default(0) @db.SmallInt // 0=tâche humaine,1=validation agent (CHECK raw SQL)
@@ -556,11 +648,14 @@ model WfInboxItem {
   task     WfTask     @relation(fields: [taskId], references: [wfTaskId], onDelete: Restrict)
   instance WfInstance @relation(fields: [instanceId], references: [wfInstanceId], onDelete: Restrict)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([status, dueAt])
   @@index([assigneeUserGroupId, status])
   @@index([assigneeGroupId, status])
   @@index([assigneeRoleId, status])
   @@index([taskId])
   @@index([instanceId])
+  @@index([tenantId])
   @@map("wf_inbox_item")
 }
