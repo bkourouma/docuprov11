@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { currentTenantId, runAsTenant, TenantContextMissingError } from '@archivage/db';
+import { createTranslator } from '../../../i18n';
 import type { AuditService } from '../../audit/audit.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SubjectAccessRegistry } from '../../workflows/extension/subject-access';
@@ -41,6 +42,19 @@ function makeHarness() {
   const triggers: FakeTrigger[] = [];
   const instances: FakeInstance[] = [];
   const audits: Array<Record<string, unknown>> = [];
+  const auditTenants: number[] = [];
+  const tenants = new Map<number, string>([
+    [1, 'active'],
+    [2, 'active'],
+    [3, 'active'],
+  ]);
+  const admins: Array<{ tenantId: number; userGroupId: number; locale: string }> = [
+    { tenantId: 1, userGroupId: 11, locale: 'fr' },
+    { tenantId: 1, userGroupId: 12, locale: 'en' },
+    { tenantId: 2, userGroupId: 21, locale: 'fr' },
+  ];
+  const notifications: Array<Record<string, unknown> & { tenantId: number }> = [];
+  const platformReads: number[] = [];
   const starts: WfTriggerStartInput[] = [];
   const rawQueries: Array<{ sql: string; values: unknown[] }> = [];
   const startTenants: number[] = [];
@@ -63,6 +77,38 @@ function makeHarness() {
   };
 
   const prisma = {
+    tenant: {
+      findUnique: jest.fn(({ where }: { where: { tenantId: number } }) => {
+        platformReads.push(where.tenantId);
+        const status = tenants.get(where.tenantId);
+        return Promise.resolve(status === undefined ? null : { status });
+      }),
+    },
+    dataChangeAudit: {
+      findFirst: jest.fn(({ where }: { where: { objectRef: string; oldValue: string } }) =>
+        Promise.resolve(
+          audits.some((a, i) => auditTenants[i] === currentTenantId() && a.objectRef === where.objectRef && a.oldValue === where.oldValue)
+            ? { dataChangeAuditId: 1n }
+            : null,
+        ),
+      ),
+    },
+    appUserGroup: {
+      findMany: jest.fn(({ take }: { take: number }) =>
+        Promise.resolve(
+          admins
+            .filter((a) => a.tenantId === currentTenantId())
+            .slice(0, take)
+            .map((a) => ({ userGroupId: a.userGroupId, user: { locale: a.locale } })),
+        ),
+      ),
+    },
+    notification: {
+      createMany: jest.fn(({ data }: { data: Array<Record<string, unknown>> }) => {
+        for (const d of data) notifications.push({ ...d, tenantId: currentTenantId() });
+        return Promise.resolve({ count: data.length });
+      }),
+    },
     wfTrigger: {
       findMany: jest.fn(({ where, take }: { where: { isActive: boolean; eventType: string; wfTriggerId?: number }; take: number }) =>
         Promise.resolve(
@@ -130,6 +176,7 @@ function makeHarness() {
   const audit = {
     dataChange: jest.fn((entry: Record<string, unknown>) => {
       audits.push(entry);
+      auditTenants.push(currentTenantId());
       return Promise.resolve();
     }),
   };
@@ -165,11 +212,27 @@ function makeHarness() {
     tracker,
     () => now,
   );
+  const newDispatcher = (): WorkflowTriggerDispatcher =>
+    new WorkflowTriggerDispatcher(
+      prisma as unknown as PrismaService,
+      new WorkflowEventBus(),
+      principals as unknown as PrincipalService,
+      subjects as unknown as SubjectAccessRegistry,
+      starter as never,
+      gate as WfEmergencyStopGate,
+      audit as unknown as AuditService,
+      new TriggerFailureTracker(),
+      () => now,
+    );
 
   return {
     triggers,
     instances,
     audits,
+    tenants,
+    admins,
+    notifications,
+    platformReads,
     starts,
     startTenants,
     rawQueries,
@@ -183,6 +246,7 @@ function makeHarness() {
     tracker,
     bus,
     dispatcher,
+    newDispatcher,
     advance: (ms: number) => {
       now += ms;
     },
@@ -725,6 +789,11 @@ describe('WorkflowTriggerDispatcher', () => {
   });
 
   describe('événement arrivé à terme pendant une suspension (duringSuspension)', () => {
+    const noticeFr = createTranslator('fr').t(
+      'Des échéances de workflow ({count}) sont arrivées à terme pendant la suspension de votre espace : les relances ont été traitées une seule fois, les actions irréversibles (expiration) attendent votre validation.',
+      { count: 1 },
+    );
+
     it("ne démarre aucune instance, n'évalue aucun déclencheur et journalise une seule fois sans donnée métier", async () => {
       const h = makeHarness();
       h.addTrigger();
@@ -734,22 +803,122 @@ describe('WorkflowTriggerDispatcher', () => {
       expect(h.prisma.wfTrigger.findMany).not.toHaveBeenCalled();
       expect(h.starter.start).not.toHaveBeenCalled();
       expect(h.audits).toHaveLength(1);
-      expect(h.audits[0]).toMatchObject({ objectRef: 'wf_event:mail.arrived:mail:42', oldValue: 'held_during_suspension' });
+      expect(h.audits[0]).toMatchObject({ oldValue: 'held_during_suspension' });
+      expect(String(h.audits[0]!.objectRef)).toMatch(/^wf_event:mail\.arrived:mail:42:[0-9a-f]{16}$/);
       expect(JSON.stringify(h.audits)).not.toContain('SECRET-OCC');
     });
 
-    it('un autre objet est journalisé à part ; un tenant différent aussi', async () => {
+    it('notifie une fois chaque administrateur actif du tenant, dans sa langue, sans autre tenant', async () => {
+      const h = makeHarness();
+      await h.dispatcher.handle(h.event({ duringSuspension: true }));
+      expect(h.notifications).toHaveLength(2);
+      expect(h.notifications.map((n) => n.recipientUserGroupId)).toEqual([11, 12]);
+      expect(h.notifications.every((n) => n.tenantId === 1 && n.targetType === 'workflow_suspension_catchup' && n.targetId === null)).toBe(true);
+      expect(h.notifications[0]!.message).toBe(noticeFr);
+      expect(h.notifications[1]!.message).toMatch(/^Workflow deadlines \(1\) fell due/);
+      const where = (h.prisma.appUserGroup.findMany.mock.calls[0]![0] as { where: unknown; take: number });
+      expect(where.where).toEqual({ user: { isAdmin: true, isDisabled: false } });
+      expect(where.take).toBe(50);
+    });
+
+    it('déduplication durable : un second événement identique ne renotifie pas, même avec un répartiteur à état mémoire vide', async () => {
+      const h = makeHarness();
+      const ev = h.event({ duringSuspension: true, occurrenceKey: '2026-11-21' });
+      await h.dispatcher.handle(ev);
+      await h.dispatcher.handle(ev);
+      const restarted = h.newDispatcher();
+      await restarted.handle(ev);
+      expect(h.audits).toHaveLength(1);
+      expect(h.notifications).toHaveLength(2);
+      // Une autre occurrence du même objet est un autre fait.
+      await restarted.handle(h.event({ duringSuspension: true, occurrenceKey: '2026-11-22' }));
+      expect(h.audits).toHaveLength(2);
+      expect(h.notifications).toHaveLength(4);
+    });
+
+    it('un autre objet est journalisé à part ; un tenant différent aussi (marqueur cloisonné par tenant)', async () => {
       const h = makeHarness();
       await h.dispatcher.handle(h.event({ duringSuspension: true }, 1));
       await h.dispatcher.handle(h.event({ duringSuspension: true }, 2));
       await h.dispatcher.handle(h.event({ duringSuspension: true, tenantId: 2 }, 2));
       expect(h.audits).toHaveLength(3);
+      expect(h.notifications.filter((n) => n.tenantId === 2).map((n) => n.recipientUserGroupId)).toEqual([21]);
+    });
+
+    it("sans administrateur actif : journalisé, aucune notification, sans lever", async () => {
+      const h = makeHarness();
+      h.admins.length = 0;
+      await expect(h.dispatcher.handle(h.event({ duringSuspension: true }))).resolves.toEqual([]);
+      expect(h.audits).toHaveLength(1);
+      expect(h.prisma.notification.createMany).not.toHaveBeenCalled();
+    });
+
+    it("échec de la notification : journalisé, ne lève pas, le marqueur reste", async () => {
+      const h = makeHarness();
+      h.prisma.notification.createMany.mockRejectedValueOnce(new Error('panne'));
+      await expect(h.dispatcher.handle(h.event({ duringSuspension: true }))).resolves.toEqual([]);
+      expect(h.audits).toHaveLength(1);
+    });
+
+    it("marqueur illisible : ni audit ni notification", async () => {
+      const h = makeHarness();
+      h.prisma.dataChangeAudit.findFirst.mockRejectedValueOnce(new Error('panne'));
+      await expect(h.dispatcher.handle(h.event({ duringSuspension: true }))).resolves.toEqual([]);
+      expect(h.audits).toHaveLength(0);
+      expect(h.notifications).toHaveLength(0);
+    });
+
+    it("écriture du journal en échec : aucune notification", async () => {
+      const h = makeHarness();
+      h.audit.dataChange.mockRejectedValueOnce(new Error('panne'));
+      await h.dispatcher.handle(h.event({ duringSuspension: true }));
+      expect(h.notifications).toHaveLength(0);
     });
 
     it('duringSuspension: false se comporte comme un événement normal', async () => {
       const h = makeHarness();
       h.addTrigger();
       expect((await h.dispatcher.handle(h.event({ duringSuspension: false })))[0]!.status).toBe('started');
+      expect(h.notifications).toHaveLength(0);
+    });
+  });
+
+  describe('état du tenant relu à chaque événement (FR-006)', () => {
+    it('tenant actif : traité ; relu à chaque événement', async () => {
+      const h = makeHarness();
+      h.addTrigger();
+      await h.dispatcher.handle(h.event({}, 1));
+      await h.dispatcher.handle(h.event({}, 2));
+      expect(h.platformReads).toEqual([1, 1]);
+    });
+
+    it('tenant suspendu entre deux événements : le second est abandonné, aucun déclenchement', async () => {
+      const h = makeHarness();
+      h.addTrigger();
+      expect((await h.dispatcher.handle(h.event({}, 1)))[0]!.status).toBe('started');
+      h.tenants.set(1, 'suspended');
+      await expect(h.dispatcher.handle(h.event({}, 2))).resolves.toEqual([]);
+      expect(h.starts).toHaveLength(1);
+      expect(h.prisma.wfTrigger.findMany).toHaveBeenCalledTimes(1);
+      h.tenants.set(1, 'active');
+      expect((await h.dispatcher.handle(h.event({}, 3)))[0]!.status).toBe('started');
+    });
+
+    it('tenant inconnu ou suspendu : même un événement duringSuspension est abandonné (ni audit ni notification)', async () => {
+      const h = makeHarness();
+      h.tenants.set(2, 'suspended');
+      await h.dispatcher.handle(h.event({ duringSuspension: true, tenantId: 2 }));
+      await h.dispatcher.handle(h.event({ duringSuspension: true, tenantId: 99 }));
+      expect(h.audits).toHaveLength(0);
+      expect(h.notifications).toHaveLength(0);
+    });
+
+    it("lecture de l'état en échec : événement abandonné sans lever", async () => {
+      const h = makeHarness();
+      h.addTrigger();
+      h.prisma.tenant.findUnique.mockRejectedValueOnce(new Error('panne'));
+      await expect(h.dispatcher.handle(h.event())).resolves.toEqual([]);
+      expect(h.starter.start).not.toHaveBeenCalled();
     });
   });
 });

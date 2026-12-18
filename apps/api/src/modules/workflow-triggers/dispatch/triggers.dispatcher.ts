@@ -8,8 +8,10 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { Prisma, runAsTenant, sqlTenantFilter } from '@archivage/db';
+import { createHash } from 'node:crypto';
+import { Prisma, runAsPlatform, runAsTenant, sqlTenantFilter } from '@archivage/db';
 import { AuditService } from '../../audit/audit.service';
+import { createTranslator, normalizeLocale } from '../../../i18n';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SubjectAccessRegistry } from '../../workflows/extension/subject-access';
 import type { WfTriggerStarter } from '../../workflows/extension/trigger-starter';
@@ -21,6 +23,7 @@ import { WF_TRIGGER_MAX_CONSECUTIVE_FAILURES, type WfDomainEvent } from '../doma
 import { buildInstanceInput, triggerIdempotencyKey } from '../domain/events';
 import { WF_EMERGENCY_STOP_GATE, type WfEmergencyStopGate } from './emergency-stop';
 import { TriggerFailureTracker } from './trigger-failure-tracker';
+import { WF_SUSPENSION_HELD_KEY, WF_SUSPENSION_HELD_MESSAGES } from './triggers.suspension.messages';
 
 /** Jeton de l'horloge (millisecondes epoch), remplaçable dans les tests. */
 export const WF_TRIGGER_CLOCK = 'WF_TRIGGER_CLOCK';
@@ -50,6 +53,10 @@ const MAX_TRIGGERS_PER_EVENT = 200;
 const JOURNAL_WINDOW_MS = 5 * 60_000;
 const JOURNAL_MAX_KEYS = 10_000;
 const ACTOR_NAME = 'Déclencheur workflow';
+/** Responsables notifiés au plus (même plafond que le worker). */
+const MAX_ADMIN_RECIPIENTS = 50;
+const HELD_KIND = 'held_during_suspension';
+const HELD_TARGET_TYPE = 'workflow_suspension_catchup';
 
 interface TriggerRow {
   wfTriggerId: number;
@@ -113,8 +120,28 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
     }
   }
 
+  /** Le tenant est-il actif ? Relu à chaque événement (aucun cache : une suspension prend effet aussitôt). */
+  private async isTenantActive(tenantId: number): Promise<boolean> {
+    const row = await runAsPlatform(() =>
+      this.prisma.tenant.findUnique({ where: { tenantId }, select: { status: true } }),
+    );
+    return row?.status === 'active';
+  }
+
   private async handleInTenant(event: WfDomainEvent): Promise<DispatchOutcome[]> {
     const outcomes: DispatchOutcome[] = [];
+    // FR-006 : tenant non actif (suspendu, supprimé) ou inconnu : événement abandonné, rien n'est déclenché.
+    let active: boolean;
+    try {
+      active = await this.isTenantActive(event.tenantId);
+    } catch (err) {
+      this.logger.error(`événement ${event.type} abandonné : état du tenant ${event.tenantId} illisible (${errMessage(err)})`);
+      return outcomes;
+    }
+    if (!active) {
+      this.logger.warn(`événement ${event.type} abandonné : tenant ${event.tenantId} non actif ou inconnu`);
+      return outcomes;
+    }
     if (event.duringSuspension === true) {
       await this.holdForDecision(event);
       return outcomes;
@@ -158,20 +185,61 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
 
   /**
    * Échéance arrivée à terme PENDANT une suspension du tenant : AUCUNE instance n'est démarrée automatiquement.
-   * L'événement est journalisé une fois (identifiants seulement, aucune donnée métier) dans le journal d'audit du
-   * tenant, que ses administrateurs consultent, pour décision humaine. Option la plus prudente et réversible : rien
+   * L'événement est inscrit UNE fois au journal d'audit du tenant (identifiants seulement, aucune donnée métier) et
+   * les administrateurs actifs sont notifiés, pour décision humaine. Option la plus prudente et réversible : rien
    * n'est lancé, rien n'est perdu, l'administrateur relance s'il le souhaite.
+   *
+   * Marqueur DURABLE : la ligne d'audit `wf_event:<type>:<objet>[:<empreinte de l'occurrence>]` / `held_during_suspension`
+   * du tenant. Elle est cherchée avant d'écrire et de notifier : un second événement identique (y compris après un
+   * redémarrage du processus) ne renotifie pas. Aucune clé unique n'existe en base sur cette table : entre la
+   * vérification et l'écriture, deux traitements strictement simultanés du même événement pourraient notifier deux
+   * fois (au pire un doublon, jamais une perte). Le marqueur est écrit AVANT la notification : si celle-ci échoue,
+   * l'entrée d'audit reste consultable par les administrateurs.
    */
   private async holdForDecision(event: WfDomainEvent): Promise<void> {
     const ref = `${event.type}:${event.subjectType}:${event.subjectId}`;
-    const key = `${event.tenantId}:suspension:${ref}:${event.occurrenceKey ?? ''}`;
-    const now = this.clock();
-    if (this.journalSeen.has(key)) return;
-    if (this.journalSeen.size >= JOURNAL_MAX_KEYS) this.journalSeen.clear();
-    this.journalSeen.set(key, now);
+    const objectRef = heldMarkerRef(ref, event.occurrenceKey);
+    try {
+      const seen = await this.prisma.dataChangeAudit.findFirst({
+        where: { objectRef, oldValue: HELD_KIND },
+        select: { dataChangeAuditId: true },
+      });
+      if (seen) return;
+    } catch (err) {
+      // Marqueur illisible : on n'écrit rien (ni audit ni notification) plutôt que de risquer des doublons répétés.
+      this.logger.error(`marqueur de suspension illisible (${event.type}) : ${errMessage(err)}`);
+      return;
+    }
     const message = `Événement ${event.type} (${event.subjectType} n° ${event.subjectId}) arrivé à terme pendant la suspension du tenant : aucun workflow lancé automatiquement, décision d'un administrateur requise.`;
     this.logger.warn(message);
-    await this.writeAuditRef(`wf_event:${ref}`, 'held_during_suspension', message);
+    if (!(await this.writeAuditRef(objectRef, HELD_KIND, message))) return;
+    await this.notifyAdmins(event.tenantId);
+  }
+
+  /** Une notification par administrateur actif du tenant courant (50 max), dans sa langue. Ne lève jamais. */
+  private async notifyAdmins(tenantId: number): Promise<void> {
+    try {
+      const admins = await this.prisma.appUserGroup.findMany({
+        where: { user: { isAdmin: true, isDisabled: false } },
+        select: { userGroupId: true, user: { select: { locale: true } } },
+        distinct: ['userId'],
+        orderBy: { userGroupId: 'asc' },
+        take: MAX_ADMIN_RECIPIENTS,
+      });
+      if (admins.length === 0) return;
+      await this.prisma.notification.createMany({
+        data: admins.map((a) => ({
+          recipientUserGroupId: a.userGroupId,
+          message: createTranslator(normalizeLocale(a.user.locale), WF_SUSPENSION_HELD_MESSAGES).t(WF_SUSPENSION_HELD_KEY, {
+            count: 1,
+          }),
+          targetType: HELD_TARGET_TYPE,
+          targetId: null,
+        })),
+      });
+    } catch (err) {
+      this.logger.error(`notification des administrateurs impossible (tenant ${tenantId}) : ${errMessage(err)}`);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -365,7 +433,7 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
   }
 
   /** Écrit au journal du tenant COURANT (contexte posé par `handle`). */
-  private async writeAuditRef(objectRef: string, kind: string, message: string): Promise<void> {
+  private async writeAuditRef(objectRef: string, kind: string, message: string): Promise<boolean> {
     try {
       await this.audit.dataChange({
         userGroupId: null,
@@ -374,10 +442,18 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
         oldValue: kind,
         newValue: message,
       });
+      return true;
     } catch (err) {
       this.logger.error(`journal d'audit ${objectRef} impossible : ${errMessage(err)}`);
+      return false;
     }
   }
+}
+
+/** Clé stable du marqueur : l'occurrence n'y figure que par son empreinte (jamais de texte venu de l'événement). */
+function heldMarkerRef(ref: string, occurrenceKey: string | undefined): string {
+  if (!occurrenceKey) return `wf_event:${ref}`;
+  return `wf_event:${ref}:${createHash('sha256').update(occurrenceKey).digest('hex').slice(0, 16)}`;
 }
 
 function errMessage(err: unknown): string {

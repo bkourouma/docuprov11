@@ -1,11 +1,11 @@
 import {
   createPrismaClient,
-  runAsPlatform,
   runAsTenant,
   type ExtendedPrismaClient,
 } from '@archivage/db';
 import type { WfGraph } from '@archivage/types';
 import { WorkflowEngine } from '../workflows/engine/engine';
+import { assertDisposableDatabase, createItMembers, createItTenant } from '../workflows/engine/wf-it-fixtures.fake';
 import type { WfDirectory, WfPrincipal } from '../workflows/engine/engine.types';
 import { WfExecutorRegistry } from '../workflows/engine/executor-registry';
 import {
@@ -23,7 +23,7 @@ import { AgentTaskExecutor } from './executor/agent-executor';
 // Test d'intégration de BOUT EN BOUT sur une base PostgreSQL JETABLE : vrai moteur, vrai exécuteur d'agent,
 // vrai garde (budget, arrêt d'urgence), vraie boîte et vrai journal ; seuls le runner (donc le modèle),
 // l'identité et l'éligibilité sont simulés. Ne s'exécute que si WF_TEST_DATABASE_URL est définie (JAMAIS la
-// base de développement). À lancer avec `--runInBand` : la ligne budgétaire globale est partagée avec
+// base de développement). Tenant NEUF par exécution (ligne budgétaire globale propre) : aucun partage d'état avec
 // budget.integration.spec.ts.
 
 const url = process.env.WF_TEST_DATABASE_URL;
@@ -32,7 +32,6 @@ const title = url
   ? 'Agent de workflow — intégration de bout en bout PostgreSQL'
   : 'Agent de workflow — intégration de bout en bout PostgreSQL (IGNORÉ : définir WF_TEST_DATABASE_URL)';
 
-const HUMAN: WfPrincipal = { userGroupId: 20, userId: 20, groupIds: [], roleId: null };
 
 const output = (over: Partial<AgentRunOutput> = {}): AgentRunOutput => ({
   outcome: 'final',
@@ -62,6 +61,9 @@ suite(title, () => {
   let prisma: ExtendedPrismaClient;
   /** Tenant NEUF de la suite : tout le test se déroule dans son contexte (client étendu, cloisonnement actif). */
   let tenantId = 0;
+  /** Lanceur et personne humaine (bénéficiaire des étapes), membres du tenant de la suite. */
+  let LAUNCHER = 0;
+  let HUMAN: WfPrincipal = { userGroupId: 0, userId: 0, groupIds: [], roleId: null };
   let engine: WorkflowEngine;
   let next: () => AgentRunOutput = () => output();
   let identityFails: AgentIdentityError | null = null;
@@ -72,20 +74,13 @@ suite(title, () => {
   const directory: WfDirectory = { isUserGroupActive: () => Promise.resolve(true) };
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error(
-        'WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.',
-      );
-    }
+    assertDisposableDatabase(url);
     prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
-    const stamp = Date.now().toString(36);
-    const tenant = await runAsPlatform(() =>
-      prisma.tenant.create({
-        data: { name: `Essai agents ${stamp}`, slug: `essai-agents-${stamp}` },
-      }),
-    );
-    tenantId = tenant.tenantId;
+    tenantId = await createItTenant(prisma, 'agents');
+    const [launcher, human] = await createItMembers(prisma, tenantId, 'agents', [null, null]);
+    LAUNCHER = launcher!.userGroupId;
+    HUMAN = { userGroupId: human!.userGroupId, userId: human!.userGroupId, groupIds: [], roleId: null };
     // Ligne globale de budget du tenant, créée à la demande (une par tenant).
     await runAsTenant(tenantId, () => ensureTenantGlobalBudgetRow(prisma));
 
@@ -106,7 +101,7 @@ suite(title, () => {
             ? Promise.reject(identityFails)
             : Promise.resolve({
                 principal: HUMAN,
-                user: { userId: 10, username: 'u', isAdmin: false, userGroupId: 10 },
+                user: { userId: LAUNCHER, username: 'u', isAdmin: false, userGroupId: LAUNCHER },
               }),
       },
       runner,
@@ -161,7 +156,7 @@ suite(title, () => {
           key: 'trier',
           name: 'Trier le courrier',
           type: 'agent',
-          assignee: { kind: 'user', id: 20 },
+          assignee: { kind: 'user', id: HUMAN.userGroupId },
           agent: { objective: 'Trier le courrier', tools: [], confidenceThreshold: 0.8, autonomy },
           next: [{ to: 'fin' }],
         },
@@ -169,7 +164,7 @@ suite(title, () => {
           key: 'fin',
           name: 'Fin',
           type: 'checklist',
-          assignee: { kind: 'user', id: 20 },
+          assignee: { kind: 'user', id: HUMAN.userGroupId },
           config: { items: [{ key: 'ok' }] },
           next: [],
         },
@@ -194,7 +189,7 @@ suite(title, () => {
   async function start(definitionId: number) {
     const res = await engine.startInstance({
       definitionId,
-      startedBy: 10,
+      startedBy: LAUNCHER,
       context: { courrier: 5 },
       subjectType: 'mail',
       subjectId: '5',
@@ -235,7 +230,7 @@ suite(title, () => {
       expect(proposed.sources).toEqual([{ kind: 'mail', id: 5, label: 'Courrier 5' }]);
       expect(runInputs[0]).toMatchObject({
         mode: 'live',
-        requestedBy: 10,
+        requestedBy: LAUNCHER,
         scope: { subject: { type: 'mail', id: '5' } },
       });
 
@@ -247,7 +242,7 @@ suite(title, () => {
       await engine.whenIdle();
       expect(res.openedTasks).toHaveLength(1);
       const accepted = (await events(id)).find((e) => e.eventType === 'validation.accepted')!;
-      expect(accepted.validatedBy).toBe(20);
+      expect(accepted.validatedBy).toBe(HUMAN.userGroupId);
       expect(accepted.validatedAt).not.toBeNull();
     },
   );
@@ -362,7 +357,7 @@ suite(title, () => {
       const offline = new WorkflowEngine(prisma as never, { registry, directory });
       const res = await offline.startInstance({
         definitionId: await publish('autonome'),
-        startedBy: 10,
+        startedBy: LAUNCHER,
       });
       await offline.whenIdle();
       const [item] = await items(res.instance.wfInstanceId);

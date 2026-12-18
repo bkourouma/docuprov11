@@ -136,6 +136,14 @@ describe('AsstIdentityService : appartenance au tenant courant', () => {
     });
   });
 
+  it('l’identité reconstruite porte le tenant du jeton (les lectures en aval reconnaissent l’acteur)', async () => {
+    const { prisma, svc } = build();
+    prisma.appUserGroup.findUnique.mockResolvedValue(actorRow());
+    prisma.appUserGroup.findMany.mockResolvedValue([{ groupId: 1 }]);
+    const identity = await runAsTenant(1, () => svc.resolve({ ...user, tenantId: 1 }));
+    expect(identity.user.tenantId).toBe(1);
+  });
+
   it('appartenance introuvable dans le tenant (identifiant d’un autre tenant) : même refus qu’un identifiant inconnu', async () => {
     const { prisma, svc } = build();
     prisma.appUserGroup.findUnique.mockResolvedValue(null);

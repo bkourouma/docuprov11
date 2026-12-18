@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient, type ExtendedPrismaClient } from '@archivage/db';
 import {
   AsstActionTool,
   AsstMessageRole,
@@ -20,6 +20,7 @@ import type { ActionApplier } from '../../workflow-agent-catalog/catalog.contrac
 import { AgentDataAdapter } from '../../workflow-agents/tools/agent-data.adapter';
 import { AsstError, type AsstIdentity } from '../assistant.contracts';
 import { AsstIdentityService } from '../identity/asst-identity.service';
+import { assertDisposableDatabase, createIntegrationTenant, dropIntegrationTenant, inTenant } from '../testing/integration-tenant';
 import { AsstEffectRunner, type AsstRunOutcome } from './asst-effect-runner';
 import { asstActionsHash } from './asst-actions-hash';
 import { AsstConfirmLimiter } from './asst-confirm-limiter';
@@ -31,11 +32,10 @@ import { PrismaTestProposalStore } from './testing/prisma-test-proposal-store';
 // identité (relue en base), vrais droits (menus, lecture du courrier). Seul l'applicateur de brouillon est factice
 // (aucun brouillon réel n'existe dans ce lot) ; le magasin est un magasin Prisma MINIMAL réservé aux tests.
 //
-// Ne s'exécute que si WF_TEST_DATABASE_URL est définie (JAMAIS la base de développement : refus si elle est égale à
-// DATABASE_URL). Données de test préfixées TAG ; courriers, imputations, notifications, conversations et propositions
-// sont supprimés en fin de suite, ainsi que les utilisateurs, groupes et rôles de test (une proposition restée
-// « confirmée » est d'abord close en échec par la transition légale ; une erreur de nettoyage fait échouer la suite).
-// Le journal d'audit est en ajout seul : ses lignes restent (leur `user_group_id` passe à NULL), accepté.
+// Client Prisma ÉTENDU (cloisonnement actif) comme en production. Ne s'exécute que si WF_TEST_DATABASE_URL est
+// définie (JAMAIS la base de développement : refus si elle est égale à DATABASE_URL). Un tenant NEUF est créé pour la
+// suite (les acteurs, groupes, rôles, courriers et types d'imputation y sont créés) ; chaque test s'exécute dans son
+// contexte. En fin de suite, toutes les données du tenant (journal d'audit compris) sont supprimées avec lui.
 // À lancer en série (`-i`), cf. docs/workflow-moteur.md §8.2.
 
 const url = process.env.WF_TEST_DATABASE_URL;
@@ -59,7 +59,14 @@ interface Actor {
 suite(title, () => {
   jest.setTimeout(120_000);
 
-  let prisma: PrismaClient;
+  let prisma: ExtendedPrismaClient;
+  let TENANT = 0;
+  let OTHER = 0;
+  let suiviTypeId = 0; // type d'imputation « Pour Suivi » du tenant de la suite
+  /** Test exécuté dans le contexte du tenant de la suite. */
+  const tit = (name: string, fn: () => Promise<void>): void => {
+    it(name, () => inTenant(TENANT, fn));
+  };
   let store: PrismaTestProposalStore;
   let registry: ActionApplierRegistry;
   let rights: ApplierRightsService;
@@ -91,22 +98,26 @@ suite(title, () => {
   };
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error('WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.');
-    }
-    prisma = new PrismaClient({ datasourceUrl: url });
+    assertDisposableDatabase(url);
+    prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
+    TENANT = await createIntegrationTenant(prisma, 'asst-exec');
+    OTHER = await createIntegrationTenant(prisma, 'asst-exec-b');
 
-    // Référentiel des types d'imputation (valeurs figées du seed), créé seulement s'il manque.
-    await prisma.mailInputationType.createMany({
-      data: [
-        { mailInputationTypeId: 5, label: 'Validation DG', suivi: false },
-        { mailInputationTypeId: 10, label: 'Pour Suivi', suivi: true },
-        { mailInputationTypeId: 14, label: 'Validation Direction', suivi: false },
-        { mailInputationTypeId: 17, label: 'En copie', suivi: true },
-      ],
-      skipDuplicates: true,
-    });
+    await inTenant(TENANT, () => setup());
+  });
+
+  async function setup(): Promise<void> {
+    // Référentiel des types d'imputation du tenant (identifiants attribués par la base).
+    for (const t of [
+      { label: 'Validation DG', suivi: false },
+      { label: 'Pour Suivi', suivi: true },
+      { label: 'Validation Direction', suivi: false },
+      { label: 'En copie', suivi: true },
+    ]) {
+      const row = await prisma.mailInputationType.create({ data: t });
+      if (t.label === 'Pour Suivi') suiviTypeId = row.mailInputationTypeId;
+    }
 
     recipient = await makeActor('destinataire', ['/courriers/suivi-dc']);
     outsider = await makeActor('sans-courrier', ['/ged/recherche']);
@@ -121,53 +132,15 @@ suite(title, () => {
     const adapter = new AgentDataAdapter(prisma as never, {} as never, {} as never, mails, new DocumentsService(prisma as never, {} as never, {} as never));
     rights = new ApplierRightsService(adapter);
     identities = new AsstIdentityService(prisma as unknown as PrismaService);
-    store = new PrismaTestProposalStore(prisma);
-  });
+    store = new PrismaTestProposalStore(prisma as never);
+  }
 
   afterAll(async () => {
     if (!prisma) return;
     try {
-      const users = await prisma.appUser.findMany({ where: { username: { startsWith: TAG } }, select: { userId: true } });
-      const userIds = users.map((u) => u.userId);
-      const userGroupIds = (await prisma.appUserGroup.findMany({ where: { userId: { in: userIds } }, select: { userGroupId: true } })).map((g) => g.userGroupId);
-
-      // Une proposition restée « confirmée » (1) ne peut pas être supprimée (déclencheur SQL) : on la clôt d'abord en
-      // échec (1 -> 5) par la transition légale du magasin, comme le balayage de reprise le ferait.
-      const stuck = await prisma.asstProposal.findMany({ where: { userId: { in: userIds }, status: AsstProposalStatus.Confirmed } });
-      for (const p of stuck) {
-        const closed = await store.transitionProposal({
-          proposalId: String(p.asstProposalId),
-          expectedRowVersion: p.rowVersion,
-          expectedStatus: AsstProposalStatus.Confirmed,
-          to: AsstProposalStatus.Failed,
-          errorCode: 'execution_interrupted',
-          errorMessage: 'Nettoyage de la suite de tests.',
-          now: new Date(),
-        });
-        if (!closed) throw new Error(`nettoyage ${TAG} : proposition ${p.asstProposalId} non clôturable`);
-      }
-
-      await prisma.notification.deleteMany({
-        where: {
-          OR: [
-            { message: { startsWith: TAG } },
-            { targetType: 'mail', targetId: { in: mailIds } },
-            { recipientUserGroupId: { in: userGroupIds } },
-          ],
-        },
-      });
-      await prisma.mail.deleteMany({ where: { mailId: { in: mailIds } } }); // supprime aussi les imputations (cascade)
-      // Conversations de test : la garde SQL exige purge_at échue pour une trace d'exécution (statuts 2 et 5).
-      // `purge_at` ne peut précéder `created_at` (CHECK) : on l'y ramène ; `timestamptz(0)` arrondit, d'où la courte attente.
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-      await prisma.$executeRaw`UPDATE asst_conversation SET purge_at = created_at WHERE user_id = ANY(${userIds}::int[])`;
-      await prisma.asstConversation.deleteMany({ where: { userId: { in: userIds } } }); // cascade : messages, propositions
-      // Utilisateurs (cascade : liens utilisateur-groupe ; les lignes d'audit passent à user_group_id NULL), puis groupes et rôles.
-      await prisma.appUser.deleteMany({ where: { userId: { in: userIds } } });
-      await prisma.appGroup.deleteMany({ where: { name: { startsWith: TAG } } });
-      await prisma.role.deleteMany({ where: { name: { startsWith: TAG } } }); // cascade : menus du rôle
+      await dropIntegrationTenant(prisma, TENANT);
+      await dropIntegrationTenant(prisma, OTHER);
     } finally {
-      // Un nettoyage en échec FAIT ÉCHOUER la suite (l'erreur remonte) ; la connexion est fermée dans tous les cas.
       await prisma.$disconnect();
     }
   });
@@ -191,7 +164,7 @@ suite(title, () => {
       data: { username: `${TAG}-${key}-${seq}`, firstName: 'Test', lastName: `${TAG} ${key}`, roleId: role.roleId },
     });
     const ug = await prisma.appUserGroup.create({ data: { userId: user.userId, groupId: group.groupId } });
-    const auth: AuthUser = { userId: user.userId, username: user.username, isAdmin: false, userGroupId: ug.userGroupId, fullName: null };
+    const auth: AuthUser = { tenantId: TENANT, userId: user.userId, username: user.username, isAdmin: false, userGroupId: ug.userGroupId, fullName: null };
     return {
       userId: user.userId,
       userGroupId: ug.userGroupId,
@@ -227,7 +200,7 @@ suite(title, () => {
 
   const imputation = (mailId: number, userGroupId: number): AsstProposedAction => ({
     tool: AsstActionTool.ImputationCourrier,
-    args: { mailId, recipients: [{ userGroupId, mailInputationTypeId: 10, instructions: 'Pour traitement' }], rationale: 'Compétence RH' },
+    args: { mailId, recipients: [{ userGroupId, mailInputationTypeId: suiviTypeId, instructions: 'Pour traitement' }], rationale: 'Compétence RH' },
   });
 
   const draft = (mailId?: number): AsstProposedAction => ({
@@ -310,7 +283,7 @@ suite(title, () => {
   // 1. Succès
   // ---------------------------------------------------------------------------
 
-  it('succès : imputation confirmée => statut 2, imputation et notification en base, audit « via assistant »', async () => {
+  tit('succès : imputation confirmée => statut 2, imputation et notification en base, audit « via assistant »', async () => {
     const a = await makeImputer();
     const mailId = await newMail(a);
     const p = await newProposal(a, [imputation(mailId, recipient.userGroupId)]);
@@ -327,7 +300,7 @@ suite(title, () => {
 
     const rows = await imputationsOf(mailId);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ userId: recipient.userGroupId, mailInputationTypeId: 10, createdBy: a.userGroupId, dateTreated: null });
+    expect(rows[0]).toMatchObject({ userId: recipient.userGroupId, mailInputationTypeId: suiviTypeId, createdBy: a.userGroupId, dateTreated: null });
     expect(await mailNotes(mailId)).toBe(1);
 
     const audit = await auditOf(p);
@@ -341,7 +314,7 @@ suite(title, () => {
   // 2. Atomicité d'un lot
   // ---------------------------------------------------------------------------
 
-  it('atomicité : la 2e action est refusée => rien de la 1re, statut 5 avec code et message', async () => {
+  tit('atomicité : la 2e action est refusée => rien de la 1re, statut 5 avec code et message', async () => {
     const a = await makeImputer();
     const mailId = await newMail(a);
     const p = await newProposal(a, [imputation(mailId, recipient.userGroupId), imputation(mailId, outsider.userGroupId)]);
@@ -360,7 +333,7 @@ suite(title, () => {
     expect(await auditOf(p)).toHaveLength(0);
   });
 
-  it('atomicité : un brouillon qui précède est compensé (une fois), sans notification ni imputation restantes', async () => {
+  tit('atomicité : un brouillon qui précède est compensé (une fois), sans notification ni imputation restantes', async () => {
     const a = await makeImputer();
     const mailId = await newMail(a);
     const p = await newProposal(a, [draft(mailId), imputation(mailId, recipient.userGroupId), imputation(mailId, outsider.userGroupId)]);
@@ -379,7 +352,7 @@ suite(title, () => {
   // 3. Concurrence
   // ---------------------------------------------------------------------------
 
-  it('concurrence : deux confirmations de la MÊME proposition => une seule réussit, une seule imputation', async () => {
+  tit('concurrence : deux confirmations de la MÊME proposition => une seule réussit, une seule imputation', async () => {
     const a = await makeImputer();
     const mailId = await newMail(a);
     const p = await newProposal(a, [imputation(mailId, recipient.userGroupId)]);
@@ -400,7 +373,7 @@ suite(title, () => {
     expect(await mailNotes(mailId)).toBe(1);
   });
 
-  it('concurrence : deux propositions distinctes sur le même courrier et destinataire => une seule imputation ouverte, sans interblocage', async () => {
+  tit('concurrence : deux propositions distinctes sur le même courrier et destinataire => une seule imputation ouverte, sans interblocage', async () => {
     const a = await makeImputer();
     const mailId = await newMail(a);
     const p1 = await newProposal(a, [imputation(mailId, recipient.userGroupId)]);
@@ -429,7 +402,7 @@ suite(title, () => {
   describe('transitions illégales refusées par le déclencheur', () => {
     const status = async (p: { proposalId: string }) => (await dbProposal(p)).status;
 
-    it('0 -> 2 et 0 -> 5 : refusées', async () => {
+    tit('0 -> 2 et 0 -> 5 : refusées', async () => {
       const a = await makeImputer();
       const p = await newProposal(a, [draft()]);
       const id = BigInt(p.proposalId);
@@ -438,7 +411,7 @@ suite(title, () => {
       expect(await status(p)).toBe(0);
     });
 
-    it('1 -> 3 : refusée', async () => {
+    tit('1 -> 3 : refusée', async () => {
       const a = await makeImputer();
       const p = await advanceTo(await newProposal(a, [draft()]), AsstProposalStatus.Confirmed);
       await expect(
@@ -447,7 +420,7 @@ suite(title, () => {
       expect(await status(p)).toBe(1);
     });
 
-    it('2 -> 1 et modification d’une proposition terminée : refusées (ligne figée)', async () => {
+    tit('2 -> 1 et modification d’une proposition terminée : refusées (ligne figée)', async () => {
       const a = await makeImputer();
       const p = await advanceTo(await newProposal(a, [draft()]), AsstProposalStatus.Applied);
       const id = BigInt(p.proposalId);
@@ -459,7 +432,7 @@ suite(title, () => {
       expect(row.summary).toBe(`${TAG} résumé`);
     });
 
-    it('confirmer une proposition échue en base : `proposal_expired`, proposition close en statut 4', async () => {
+    tit('confirmer une proposition échue en base : `proposal_expired`, proposition close en statut 4', async () => {
       const a = await makeImputer();
       const now = Date.now();
       const p = await newProposal(a, [draft()], { createdAt: new Date(now - 2 * 60 * MIN), expiresAt: new Date(now - 60 * MIN) });
@@ -473,7 +446,7 @@ suite(title, () => {
   // 5. Atomicité de la transition finale
   // ---------------------------------------------------------------------------
 
-  it('applicateur qui écrit puis lève : proposition en statut 5 (jamais 2), rien d’écrit', async () => {
+  tit('applicateur qui écrit puis lève : proposition en statut 5 (jamais 2), rien d’écrit', async () => {
     brouillonMode = 'writes_then_throws';
     const a = await makeImputer();
     const mailId = await newMail(a);
@@ -496,7 +469,7 @@ suite(title, () => {
   // 6. Droits et identité relus au moment de la confirmation
   // ---------------------------------------------------------------------------
 
-  it('menu d’imputation retiré du rôle entre-temps : `effect_forbidden`, statut 5, rien d’écrit', async () => {
+  tit('menu d’imputation retiré du rôle entre-temps : `effect_forbidden`, statut 5, rien d’écrit', async () => {
     const a = await makeImputer();
     const mailId = await newMail(a);
     const p = await newProposal(a, [imputation(mailId, recipient.userGroupId)]);
@@ -513,7 +486,7 @@ suite(title, () => {
     expect(await auditOf(p)).toHaveLength(0);
   });
 
-  it('compte désactivé entre-temps : `identity_refused`, proposition toujours en statut 0', async () => {
+  tit('compte désactivé entre-temps : `identity_refused`, proposition toujours en statut 0', async () => {
     const a = await makeImputer();
     const mailId = await newMail(a);
     const p = await newProposal(a, [imputation(mailId, recipient.userGroupId)]);
@@ -532,7 +505,7 @@ suite(title, () => {
   // 7. Reprise des exécutions interrompues
   // ---------------------------------------------------------------------------
 
-  it('recoverInterrupted : proposition restée en statut 1 depuis longtemps => clôturée en 5 `execution_interrupted`', async () => {
+  tit('recoverInterrupted : proposition restée en statut 1 depuis longtemps => clôturée en 5 `execution_interrupted`', async () => {
     const a = await makeImputer();
     const p = await newProposal(a, [draft()]);
     // Transition légale 0 -> 1 avec une date de confirmation ancienne (10 minutes).
@@ -556,13 +529,33 @@ suite(title, () => {
   });
 
   // ---------------------------------------------------------------------------
+  // Isolation entre tenants
+  // ---------------------------------------------------------------------------
+
+  tit('isolation : un autre tenant ne peut ni confirmer ni lire la proposition ; rien n’est écrit', async () => {
+    const a = await makeImputer();
+    const mailId = await newMail(a);
+    const p = await newProposal(a, [imputation(mailId, recipient.userGroupId)]);
+    await inTenant(OTHER, async () => {
+      // Jeton du premier tenant présenté dans l'autre : identité refusée.
+      expect((await rejection(makeExecutor().confirm(a.identity, p.proposalId, body(p)))).errorCode).toBe('identity_refused');
+      // Même sans jeton de tenant : l'appartenance et la proposition sont introuvables dans ce tenant.
+      const bare = { ...a.identity, user: { ...a.identity.user, tenantId: undefined } };
+      expect(['identity_refused', 'not_found']).toContain((await rejection(makeExecutor().confirm(bare, p.proposalId, body(p)))).errorCode);
+      expect(await prisma.asstProposal.count()).toBe(0);
+    });
+    expect((await dbProposal(p)).status).toBe(AsstProposalStatus.Proposed);
+    expect(await imputationsOf(mailId)).toHaveLength(0);
+  });
+
+  // ---------------------------------------------------------------------------
   // 8. Issue ambiguë : relecture du statut SOUS VERROU DE LIGNE (transaction concurrente encore en vol)
   // ---------------------------------------------------------------------------
 
   describe('issue ambiguë : relecture sous verrou de ligne', () => {
-    let other: PrismaClient;
+    let other: ExtendedPrismaClient;
     beforeAll(async () => {
-      other = new PrismaClient({ datasourceUrl: url });
+      other = createPrismaClient({ datasourceUrl: url });
       await other.$connect();
     });
     afterAll(async () => {
@@ -588,7 +581,7 @@ suite(title, () => {
               to: AsstProposalStatus.Applied,
               result: { effects: [] },
               now: new Date(),
-              db: tx,
+              db: tx as never,
             });
             if (!done) throw new Error('transition en vol refusée');
             written();
@@ -616,7 +609,7 @@ suite(title, () => {
       return { outcome, compensate };
     }
 
-    it('(a) transaction en vol non terminée et lock_timeout épuisé => uncertain, compensation NON appelée', async () => {
+    tit('(a) transaction en vol non terminée et lock_timeout épuisé => uncertain, compensation NON appelée', async () => {
       const a = await makeImputer();
       const p = await advanceTo(await newProposal(a, [draft()]), AsstProposalStatus.Confirmed);
       const holder = await holdApplied(p);
@@ -632,7 +625,7 @@ suite(title, () => {
       expect((await dbProposal(p)).status).toBe(AsstProposalStatus.Applied);
     });
 
-    it('(b) transaction en vol VALIDÉE pendant l’attente => Appliquée, succès, AUCUNE compensation', async () => {
+    tit('(b) transaction en vol VALIDÉE pendant l’attente => Appliquée, succès, AUCUNE compensation', async () => {
       const a = await makeImputer();
       const p = await advanceTo(await newProposal(a, [draft()]), AsstProposalStatus.Confirmed);
       const holder = await holdApplied(p);
@@ -647,7 +640,7 @@ suite(title, () => {
       expect(compensate).not.toHaveBeenCalled();
     });
 
-    it('(c) transaction en vol ANNULÉE pendant l’attente => Confirmée relue, compensation appelée une fois, échec normal', async () => {
+    tit('(c) transaction en vol ANNULÉE pendant l’attente => Confirmée relue, compensation appelée une fois, échec normal', async () => {
       const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const a = await makeImputer();
       const p = await advanceTo(await newProposal(a, [draft()]), AsstProposalStatus.Confirmed);
@@ -664,7 +657,7 @@ suite(title, () => {
       errorLog.mockRestore();
     });
 
-    it('sans transaction en vol : Confirmée lue sous verrou => compensation (annulation certaine)', async () => {
+    tit('sans transaction en vol : Confirmée lue sous verrou => compensation (annulation certaine)', async () => {
       const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const a = await makeImputer();
       const p = await advanceTo(await newProposal(a, [draft()]), AsstProposalStatus.Confirmed);

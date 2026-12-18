@@ -189,9 +189,9 @@ export class AgentDataAdapter implements WfAgentDataPort {
 
 function hasActor(user: AuthUser | null | undefined): user is AuthUser {
   if (!user || user.isScanAgent || user.userGroupId == null) return false;
-  // Échec fermé hors contexte tenant ; une identité d'un autre tenant que le contexte n'a aucun accès.
+  // Échec fermé hors contexte tenant ; une identité sans tenant ou d'un autre tenant que le contexte n'a aucun accès.
   const { tenantId } = requireTenantContext();
-  return user.tenantId === undefined || user.tenantId === tenantId;
+  return user.tenantId === tenantId;
 }
 
 /** Tronque par points de code (jamais au milieu d'un caractère). */

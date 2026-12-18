@@ -89,7 +89,7 @@ describe('EffectDispatcher', () => {
     expect(out.compensate).toBeUndefined();
     expect(identity.resolve).toHaveBeenCalledWith(10);
     const [validator, launcher] = rightsFactory.create.mock.calls[0];
-    expect(validator).toMatchObject({ userId: 21, userGroupId: 20, isAdmin: true });
+    expect(validator).toMatchObject({ userId: 21, userGroupId: 20, isAdmin: true, tenantId: 1 }); // identité du tenant courant
     expect(launcher).toBe(launcherUser);
     // Le même contexte (donc le même scratch) pour toutes les actions du lot.
     expect(a.apply.mock.calls[0][0]).toBe(b.apply.mock.calls[0][0]);

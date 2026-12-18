@@ -55,6 +55,9 @@ export class AsstIdentityService implements AsstIdentityPort {
         isAdmin: actor.user.isAdmin === true,
         userGroupId: user.userGroupId,
         fullName: actor.user.fullName ?? null,
+        // Tenant du jeton (déjà confronté au contexte courant ci-dessus) : les services en aval l'exigent pour
+        // reconnaître l'acteur (lecture de courrier, droits).
+        ...(user.tenantId !== undefined ? { tenantId: user.tenantId } : {}),
       },
       principal: {
         userGroupId: user.userGroupId,

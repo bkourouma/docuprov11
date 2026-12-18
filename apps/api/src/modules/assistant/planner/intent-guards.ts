@@ -1457,6 +1457,28 @@ const TYPE_ALIASES: ReadonlyArray<{ typeId: number; phrase: string; strong: bool
   { typeId: MAIL_INPUTATION_TYPE_IDS.validationDirection, phrase: 'validation', strong: false },
 ];
 
+/** Libellé normalisé des types figés du référentiel (même sens dans tous les tenants, identifiants propres à chacun). */
+const CANONICAL_TYPE_LABELS: ReadonlyArray<{ canonicalId: number; label: string }> = [
+  { canonicalId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, label: 'pour suivi' },
+  { canonicalId: MAIL_INPUTATION_TYPE_IDS.validationDG, label: 'validation dg' },
+  { canonicalId: MAIL_INPUTATION_TYPE_IDS.validationDirection, label: 'validation direction' },
+  { canonicalId: MAIL_INPUTATION_TYPE_IDS.enCopie, label: 'en copie' },
+];
+
+/**
+ * Identifiant, DANS LE TENANT COURANT, du type figé `canonicalId` : les identifiants de la table des types sont
+ * attribués par tenant (seul le tenant d'origine porte 5/10/14/17). On retient le type ACTIF de même libellé, à
+ * défaut celui qui porte l'identifiant figé ; sinon l'identifiant figé (type absent ou inactif : cas « ambigu »).
+ */
+export function tenantTypeId(canonicalId: number, activeTypes: readonly PlannerInputationTypeView[]): number {
+  const wanted = CANONICAL_TYPE_LABELS.find((c) => c.canonicalId === canonicalId)?.label;
+  if (wanted) {
+    const byLabel = activeTypes.find((t) => normalizeWords(t.label, 400) === wanted);
+    if (byLabel) return byLabel.id;
+  }
+  return canonicalId;
+}
+
 export interface TypeMentions {
   /** Types désignés sans ambiguïté (libellé actif ou alias fort). */
   strong: number[];
@@ -1470,7 +1492,10 @@ export interface TypeMentions {
  * de la direction »). Les libellés des types ACTIFS (`activeTypes`) sont des désignations fortes.
  */
 export function detectTypeMentions(text: string, activeTypes: readonly PlannerInputationTypeView[]): TypeMentions {
-  const phrases: Array<{ typeId: number; phrase: string; strong: boolean }> = [...TYPE_ALIASES];
+  const phrases: Array<{ typeId: number; phrase: string; strong: boolean }> = TYPE_ALIASES.map((a) => ({
+    ...a,
+    typeId: tenantTypeId(a.typeId, activeTypes),
+  }));
   for (const t of activeTypes) {
     const phrase = normalizeWords(t.label, 400);
     if (phrase.length >= 3 && isSignificant(phrase)) phrases.push({ typeId: t.id, phrase, strong: true });
@@ -1538,9 +1563,8 @@ export function decideInputationType(
   };
   const decided = evaluate([current]) ?? evaluate(previous);
   if (decided) return decided;
-  if (activeIds.has(MAIL_INPUTATION_TYPE_IDS.pourSuivi)) {
-    return { status: 'default', typeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi };
-  }
+  const defaultId = tenantTypeId(MAIL_INPUTATION_TYPE_IDS.pourSuivi, activeTypes);
+  if (activeIds.has(defaultId)) return { status: 'default', typeId: defaultId };
   return { status: 'unavailable' };
 }
 

@@ -255,6 +255,20 @@ describe('type d’imputation', () => {
     expect(detectTypeMentions('impute au DG', TYPES)).toEqual({ strong: [], weak: [5] });
   });
 
+  it('tenant aux identifiants différents du tenant d’origine : alias et défaut résolus par le libellé du tenant', () => {
+    const other = [
+      { id: 301, label: 'Validation DG', suivi: false },
+      { id: 302, label: 'Pour Suivi', suivi: true },
+      { id: 303, label: 'Validation Direction', suivi: false },
+      { id: 304, label: 'En Copie', suivi: false },
+    ] as unknown as typeof TYPES;
+    expect(detectTypeMentions('impute en suivi', other)).toEqual({ strong: [302], weak: [] });
+    expect(detectTypeMentions('mets la DRH en copie', other)).toEqual({ strong: [304], weak: [] });
+    expect(detectTypeMentions('pour validation', other)).toEqual({ strong: [], weak: [301, 303] });
+    expect(decideInputationType('impute à la DAF', [], other)).toEqual({ status: 'default', typeId: 302 });
+    expect(decideInputationType('impute à la DAF en copie', [], other)).toEqual({ status: 'explicit', typeId: 304 });
+  });
+
   it('décide : explicite, défaut « Pour suivi », ambigu, indisponible', () => {
     expect(decideInputationType('impute à la DAF en copie', [], TYPES)).toEqual({ status: 'explicit', typeId: 17 });
     expect(decideInputationType('impute à la DAF', [], TYPES)).toEqual({ status: 'default', typeId: 10 });

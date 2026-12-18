@@ -178,6 +178,8 @@ export class EffectDispatcher implements WfEffectApplierPort {
       isAdmin: row.user.isAdmin === true,
       userGroupId: principal.userGroupId,
       fullName: row.user.fullName ?? null,
+      // Identité du tenant courant : l'adaptateur de lecture des agents refuse toute identité sans tenant.
+      tenantId: requireTenantContext().tenantId,
     };
   }
 }

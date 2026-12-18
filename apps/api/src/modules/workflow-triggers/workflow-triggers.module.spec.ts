@@ -32,6 +32,8 @@ const meta = <T>(key: string): T => Reflect.getMetadata(key, WorkflowTriggersMod
 describe('WorkflowTriggersModule : câblage', () => {
   const starter = { start: jest.fn() };
   const prisma = {
+    // Le répartiteur relit l'état du tenant de l'événement (actif) avant d'évaluer les déclencheurs.
+    tenant: { findUnique: jest.fn().mockResolvedValue({ status: 'active' }) },
     wfTrigger: { findMany: jest.fn().mockResolvedValue([]) },
   };
 

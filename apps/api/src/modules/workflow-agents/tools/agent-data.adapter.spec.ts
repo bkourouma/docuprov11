@@ -1,4 +1,4 @@
-import { itT } from '../tenant-test';
+import { itT, TENANT_1, TENANT_2 } from '../tenant-test';
 import { NotFoundException } from '@nestjs/common';
 import { MailStatus, MailType } from '@archivage/types';
 import type { AuthUser } from '../../auth/auth.types';
@@ -9,8 +9,8 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { SemanticSearchService } from '../../semantic-search/semantic-search.service';
 import { AgentDataAdapter } from './agent-data.adapter';
 
-const user: AuthUser = { userId: 5, username: 'u', isAdmin: false, userGroupId: 50 };
-const admin: AuthUser = { userId: 1, username: 'a', isAdmin: true, userGroupId: 10 };
+const user: AuthUser = { userId: 5, username: 'u', isAdmin: false, userGroupId: 50, tenantId: TENANT_1 };
+const admin: AuthUser = { userId: 1, username: 'a', isAdmin: true, userGroupId: 10, tenantId: TENANT_1 };
 
 function mailRow(over: Record<string, unknown> = {}) {
   return {
@@ -247,5 +247,29 @@ describe('AgentDataAdapter.targetExists', () => {
     prisma.role.findUnique.mockResolvedValue({ isActive: false });
     await expect(adapter.targetExists('role', 3)).resolves.toBe(false);
     await expect(adapter.targetExists('role', 0)).resolves.toBe(false);
+  });
+});
+
+describe('AgentDataAdapter : identité du lanceur et tenant', () => {
+  const noTenant: AuthUser = { userId: 5, username: 'u', isAdmin: false, userGroupId: 50 };
+  const otherTenant: AuthUser = { ...user, tenantId: TENANT_2 };
+
+  itT('identité sans tenantId ou d’un autre tenant : refusée (aucun accès, aucune lecture)', async () => {
+    const { adapter, search, documents, mails } = build();
+    for (const who of [noTenant, otherTenant]) {
+      await expect(adapter.searchDocuments(who, 'contrat', 2)).resolves.toEqual([]);
+      await expect(adapter.readDocument(who, 1, 60)).resolves.toBeNull();
+      await expect(adapter.readMail(who, 12, 20)).resolves.toBeNull();
+    }
+    expect(search.search).not.toHaveBeenCalled();
+    expect(documents.canAccess).not.toHaveBeenCalled();
+    expect(mails.getById).not.toHaveBeenCalled();
+  });
+
+  itT('identité du tenant courant : acceptée', async () => {
+    const { adapter, search } = build();
+    search.search.mockResolvedValue({ mode: 'semantic', hits: [] });
+    await expect(adapter.searchDocuments(user, 'contrat', 2)).resolves.toEqual([]);
+    expect(search.search).toHaveBeenCalledTimes(1);
   });
 });

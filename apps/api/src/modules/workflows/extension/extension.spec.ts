@@ -52,6 +52,15 @@ describe('WorkflowEventsPublisher', () => {
   });
 });
 
+interface DirectoryRow {
+  userGroupId: number;
+  user?: { locale: string };
+}
+interface FindManyArgs {
+  take?: number;
+  where: { groupId?: number; user?: Record<string, unknown> };
+}
+
 describe('WorkflowNotificationsListener', () => {
   function setup() {
     const notifications = { create: jest.fn().mockResolvedValue({}) };
@@ -59,7 +68,7 @@ describe('WorkflowNotificationsListener', () => {
     const known = new Set([1, 2, 3, 7, 50]);
     const prisma = {
       appUserGroup: {
-        findMany: jest.fn(async (args: { where: { userGroupId?: { in: number[] } }; take?: number }): Promise<any[]> =>
+        findMany: jest.fn(async (args: { where: { userGroupId?: { in: number[] } }; take?: number }): Promise<DirectoryRow[]> =>
           (args.where.userGroupId?.in ?? [])
             .filter((id) => known.has(id))
             .map((id) => ({ userGroupId: id, user: { locale: 'fr' } })),
@@ -99,7 +108,7 @@ describe('WorkflowNotificationsListener', () => {
     const t = setup();
     t.prisma.appUserGroup.findMany.mockResolvedValueOnce([{ userGroupId: 1 }, { userGroupId: 2 }, { userGroupId: 2 }]);
     await t.listener.handle([ev({ type: 'task.delegated', assignee: { groupId: 4 } })]);
-    const args = t.prisma.appUserGroup.findMany.mock.calls[0][0] as any;
+    const args = t.prisma.appUserGroup.findMany.mock.calls[0]![0] as FindManyArgs;
     expect(args.take).toBe(MAX_NOTIFIED_MEMBERS);
     expect(args.where).toMatchObject({ groupId: 4, user: { isDisabled: false } });
     expect(t.notifications.create).toHaveBeenCalledTimes(2);
@@ -110,7 +119,7 @@ describe('WorkflowNotificationsListener', () => {
     const t = setup();
     t.prisma.appUserGroup.findMany.mockResolvedValueOnce([{ userGroupId: 3 }]);
     await t.listener.handle([ev({ assignee: { roleId: 9 } })]);
-    const args = t.prisma.appUserGroup.findMany.mock.calls[0][0] as any;
+    const args = t.prisma.appUserGroup.findMany.mock.calls[0]![0] as FindManyArgs;
     expect(args.take).toBe(MAX_NOTIFIED_MEMBERS);
     expect(args.where.user).toMatchObject({ roleId: 9, isDisabled: false, role: { isActive: true } });
     expect(t.notifications.create).toHaveBeenCalledTimes(1);

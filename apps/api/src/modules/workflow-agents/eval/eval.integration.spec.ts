@@ -1,4 +1,5 @@
-import { createPrismaClient, runAsPlatform, runAsTenant, type ExtendedPrismaClient } from '@archivage/db';
+import { createPrismaClient, runAsTenant, type ExtendedPrismaClient } from '@archivage/db';
+import { assertDisposableDatabase, createItMembers, createItTenant } from '../../workflows/engine/wf-it-fixtures.fake';
 import type { AuthUser } from '../../auth/auth.types';
 import type { AgentIdentity, AgentRunInput, AgentRunOutput } from '../agent.contracts';
 import { AgentConfigLoader } from '../agent-config.loader';
@@ -22,10 +23,11 @@ const title = url
   ? 'Évaluation des agents — intégration PostgreSQL'
   : 'Évaluation des agents — intégration PostgreSQL (IGNORÉ : définir WF_TEST_DATABASE_URL vers une base jetable pour l’exécuter)';
 
-const ACTOR: AuthUser = { userId: 1, username: 'concepteur', isAdmin: false, userGroupId: 1, fullName: 'Concepteur' };
-const IDENTITY: AgentIdentity = {
-  principal: { userGroupId: 1, userId: 1, groupIds: [], roleId: null },
-  user: { userId: 1, username: 'concepteur', isAdmin: false, userGroupId: 1 },
+/** Concepteur : membre du tenant de la suite, renseigné au démarrage. */
+let ACTOR: AuthUser = { userId: 0, username: 'concepteur', isAdmin: false, userGroupId: 0, fullName: 'Concepteur' };
+let IDENTITY: AgentIdentity = {
+  principal: { userGroupId: 0, userId: 0, groupIds: [], roleId: null },
+  user: { userId: 0, username: 'concepteur', isAdmin: false, userGroupId: 0 },
 };
 
 const graphOf = (objective: string): object => ({
@@ -83,16 +85,17 @@ suite(title, () => {
   let respond: (input: AgentRunInput) => AgentRunOutput = () => output();
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error('WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.');
-    }
+    assertDisposableDatabase(url);
     prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
-    const stamp = Date.now().toString(36);
-    const tenant = await runAsPlatform(() =>
-      prisma.tenant.create({ data: { name: `Essai évaluation ${stamp}`, slug: `essai-eval-${stamp}` } }),
-    );
-    tenantId = tenant.tenantId;
+    tenantId = await createItTenant(prisma, 'eval');
+    const [designer] = await createItMembers(prisma, tenantId, 'eval', [null]);
+    const { userId, userGroupId } = designer!;
+    ACTOR = { userId, username: 'concepteur', isAdmin: false, userGroupId, fullName: 'Concepteur' };
+    IDENTITY = {
+      principal: { userGroupId, userId, groupIds: [], roleId: null },
+      user: { userId, username: 'concepteur', isAdmin: false, userGroupId },
+    };
     const loader = new AgentConfigLoader(prisma as never);
     const runner = { run: (input: AgentRunInput) => Promise.resolve(respond(input)) };
     const identity = { resolve: () => Promise.resolve(IDENTITY) };
@@ -146,7 +149,7 @@ suite(title, () => {
     const { definitionId, versionId } = await workflow();
     const { created, row } = await setWithRun(definitionId, [passingCase, passingCase, passingCase, passingCase, failingCase]);
     expect(created.status).toBe(0);
-    expect(row).toMatchObject({ status: 1, totalCases: 5, passedCases: 4, passed: true, definitionVersionId: versionId, runBy: 1 });
+    expect(row).toMatchObject({ status: 1, totalCases: 5, passedCases: 4, passed: true, definitionVersionId: versionId, runBy: ACTOR.userGroupId });
     expect(Number(row.accuracy)).toBeCloseTo(0.8, 3);
     expect(Number(row.requiredAccuracy)).toBeCloseTo(0.8, 3);
     expect(row.finishedAt).not.toBeNull();
@@ -370,5 +373,22 @@ suite(title, () => {
     expect(await prisma.wfEvalCase.count({ where: { evalSetId: set.wfEvalSetId } })).toBe(500);
     expect(await prisma.wfEvalCase.count({ where: { evalSetId: set.wfEvalSetId, isActive: true } })).toBe(499);
     await expect(service.addCase(set.wfEvalSetId, { ...passingCase, input: {} }, ACTOR)).resolves.toBeDefined();
+  });
+  itDb('isolation : un autre tenant ne voit, ne lance et ne modifie ni jeu ni workflow évalué (introuvable)', async () => {
+    const { definitionId } = await workflow();
+    const { set } = await setWithRun(definitionId, [passingCase]);
+    const otherTenant = await createItTenant(prisma, 'eval-iso');
+    const [otherMember] = await createItMembers(prisma, otherTenant, 'eval-iso', [null]);
+    const other: AuthUser = { ...ACTOR, userId: otherMember!.userId, userGroupId: otherMember!.userGroupId };
+    await runAsTenant(otherTenant, async () => {
+      await expect(service.runSet(set.wfEvalSetId, {}, other)).rejects.toThrow();
+      await expect(service.updateSet(set.wfEvalSetId, { minAccuracy: 0.1 }, other)).rejects.toThrow();
+      await expect(service.addCase(set.wfEvalSetId, { ...passingCase, input: {} }, other)).rejects.toThrow();
+      await expect(service.getEligibilityStatus(definitionId)).rejects.toThrow('Workflow introuvable.');
+      expect(await prisma.wfEvalSet.count({ where: { wfEvalSetId: set.wfEvalSetId } })).toBe(0);
+      expect(await prisma.wfEvalRun.count({})).toBe(0);
+    });
+    // Rien n'a changé côté propriétaire.
+    expect(Number((await prisma.wfEvalSet.findUniqueOrThrow({ where: { wfEvalSetId: set.wfEvalSetId } })).minAccuracy)).toBeCloseTo(0.8, 3);
   });
 });
