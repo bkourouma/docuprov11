@@ -177,6 +177,7 @@ export class InvitationsService {
   async resend(actor: AuthUser, id: number): Promise<InvitationWriteResult> {
     const tenantId = currentTenantId();
     const current = await this.findOwn(tenantId, id);
+    this.assertCanManageAdminInvitation(actor, current);
     if (current.kind !== 'member') {
       throw new ConflictException({
         code: INVITATION_ERROR.INVITATION_CLOSED,
@@ -210,6 +211,7 @@ export class InvitationsService {
   /** Révoque : statut `revoked`, lien invalidé aussitôt. Sans effet (idempotent) sur une invitation déjà révoquée. */
   async revoke(actor: AuthUser, id: number): Promise<InvitationView> {
     const tenantId = currentTenantId();
+    this.assertCanManageAdminInvitation(actor, await this.findOwn(tenantId, id));
     const { count } = await runAsPlatform(() =>
       this.prisma.tenantInvitation.updateMany({
         where: { tenantInvitationId: id, tenantId, status: { in: ['pending', 'expired'] } },
@@ -226,6 +228,13 @@ export class InvitationsService {
   }
 
   // ── Internes ──────────────────────────────────────────────────────────────────────────────
+
+  /** Renvoyer ou révoquer une invitation d'administrateur exige d'être administrateur (comme l'émission). */
+  private assertCanManageAdminInvitation(actor: AuthUser, row: Pick<InvitationRow, 'isAdmin'>): void {
+    if (row.isAdmin && !actor.isAdmin) {
+      throw new ForbiddenException('Seul un administrateur peut gérer une invitation d’administrateur');
+    }
+  }
 
   /** Invitation de CE tenant ; une autre (ou une inexistante) donne le même 404. */
   private async findOwn(tenantId: number, id: number): Promise<InvitationRow> {

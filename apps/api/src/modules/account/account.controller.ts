@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Patch, Post, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, HttpCode, Patch, Post, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { Public } from '../auth/public.decorator';
@@ -16,6 +16,7 @@ import {
 import { EmailProofService } from './email-proof.service';
 import { IdentityService } from './identity.service';
 import { PasswordResetService } from './password-reset.service';
+import { PublicRateLimitGuard } from './public-rate-limit.guard';
 
 function accountIdOf(user: AuthUser): number {
   const { accountId } = user;
@@ -26,6 +27,7 @@ function accountIdOf(user: AuthUser): number {
 }
 
 /** Routes PUBLIQUES (lien reçu par e-mail) : réinitialisation du mot de passe et preuve d'adresse. */
+@UseGuards(PublicRateLimitGuard)
 @Controller('auth')
 export class AccountPublicController {
   constructor(

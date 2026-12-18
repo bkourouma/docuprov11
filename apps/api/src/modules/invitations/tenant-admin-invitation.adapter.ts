@@ -1,67 +1,66 @@
-// ADAPTATEUR PROVISOIRE du port `TenantAdminInvitationPort`.
+// Adaptateur du port `TENANT_ADMIN_INVITATION_PORT` du lot « tenants » (console de l'exploitant) :
+// enregistre, renvoie et révoque l'invitation d'un administrateur de tenant, et crée un
+// administrateur direct (identifiant libre, mot de passe provisoire généré). Il remplace
+// l'adaptateur provisoire du lot « tenants » : le lien produit est celui des invitations des
+// collaborateurs (`/accept-invitation?token=…`), accepté par les routes de ce module.
 //
-// Le lot « comptes et invitations » fournira le vrai service d'invitations (acceptation du lien,
-// rattachement d'un compte existant, preuve d'adresse) et REMPLACERA cet adaptateur : il suffit
-// alors de lier `TENANT_ADMIN_INVITATION_PORT` à sa classe. Cet adaptateur ne couvre que ce dont la
-// console de l'exploitant a besoin : enregistrer, renvoyer et révoquer une invitation
-// d'administrateur, et créer un administrateur direct (identifiant libre).
+// Contrat : `modules/tenants/tenants.contracts.ts` (import de types seulement : aucun cycle à
+// l'exécution). Le câblage est dans `TenantsModule` (`useExisting`).
 //
 // Règles tenues ici :
-//  - le jeton est tiré au hasard (32 octets) et seule son empreinte SHA-256 est conservée ;
-//  - le jeton en clair ne vit qu'en mémoire, le temps d'un `deliver()` : il n'est ni renvoyé, ni
-//    journalisé, ni écrit dans une trace ;
-//  - une invitation en attente pour la même adresse est réutilisée (rotation du jeton), l'index
-//    unique des invitations en attente n'a donc jamais à échouer ;
-//  - une invitation d'un autre tenant ou inexistante donne la même réponse 404.
-import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import bcrypt from 'bcrypt';
+//  - le jeton (32 octets) n'existe qu'en mémoire, le temps d'un `deliver()` : seule son empreinte est
+//    écrite en base, et il n'est ni renvoyé, ni journalisé ;
+//  - une invitation en attente pour la même adresse est réutilisée (rotation du jeton) : l'index
+//    unique des invitations en attente n'échoue jamais ;
+//  - une invitation d'un autre tenant, ou inexistante, donne le même 404 ;
+//  - l'accès de l'exploitant au contenu d'un tenant reste impossible (FR-066) : l'invitation de
+//    dépannage exige la référence de l'accord écrit du contact du tenant, et aucun mot de passe
+//    connu de l'exploitant n'accompagne une invitation.
+import { randomInt } from 'node:crypto';
 import { Prisma, runAsPlatform, runAsTenant } from '@archivage/db';
-import { normalizeLocale, t } from '../../../i18n';
-import { PrismaService } from '../../prisma/prisma.service';
 import {
-  INVITATION_VALIDITY_DAYS,
-  type CreateDirectAdminInput,
-  type CreateDirectAdminResult,
-  type InvitationDb,
-  type InviteTenantAdminInput,
-  type PreparedInvitation,
-  type TenantAdminInvitationPort,
-} from '../tenants.contracts';
-import { TENANT_INVITATION_MAILER, type TenantInvitationMailer } from './tenant-invitation-mailer';
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import bcrypt from 'bcrypt';
+import { normalizeLocale, t } from '../../i18n';
+import { generateSecureToken } from '../account/secure-token';
+import { EmailService } from '../notifications/email.service';
+import { PrismaService } from '../prisma/prisma.service';
+import type {
+  CreateDirectAdminInput,
+  CreateDirectAdminResult,
+  InvitationDb,
+  InviteTenantAdminInput,
+  PreparedInvitation,
+  TenantAdminInvitationPort,
+} from '../tenants/tenants.contracts';
+import { buildInvitationEmail } from './invitation-email';
+import { invitationExpiry, normalizeInvitationEmail } from './invitation-rules';
 
-/** Coût bcrypt des mots de passe écrits par l'application. */
+/** Forme d'une adresse : un identifiant libre ne peut pas l'avoir (FR-054). */
+const ADDRESS_FORM = /^[^\s@]+@[^\s@]+$/;
 const BCRYPT_ROUNDS = 12;
 /** Alphabet sans caractères ambigus (ni 0/O, ni 1/l/I). */
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
 const PASSWORD_LENGTH = 16;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
-const NOT_FOUND = () => new NotFoundException(t('Invitation introuvable'));
+const notFound = () => new NotFoundException(t('Invitation introuvable'));
 
-export function hashInvitationToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
-}
-
-function generateToken(): string {
-  return randomBytes(32).toString('base64url');
-}
-
+/** Mot de passe provisoire généré par le système (jamais choisi ni connu de l'exploitant à l'avance). */
 export function generateProvisionalPassword(): string {
   let out = '';
   for (let i = 0; i < PASSWORD_LENGTH; i += 1) out += PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)];
   return out;
 }
 
-function newExpiry(): Date {
-  return new Date(Date.now() + INVITATION_VALIDITY_DAYS * DAY_MS);
-}
-
 @Injectable()
-export class ProvisionalTenantAdminInvitationAdapter implements TenantAdminInvitationPort {
+export class TenantAdminInvitationAdapter implements TenantAdminInvitationPort {
   constructor(
     private readonly prisma: PrismaService,
-    @Inject(TENANT_INVITATION_MAILER) private readonly mailer: TenantInvitationMailer,
+    private readonly email: EmailService,
   ) {}
 
   async prepare(input: InviteTenantAdminInput, db?: InvitationDb): Promise<PreparedInvitation> {
@@ -74,16 +73,16 @@ export class ProvisionalTenantAdminInvitationAdapter implements TenantAdminInvit
         issues: [{ field: 'supportConsentRef', code: 'SUPPORT_CONSENT_REQUIRED' }],
       });
     }
-    const email = input.email.trim().toLowerCase();
-    const token = generateToken();
-    const expiresAt = newExpiry();
+    const email = normalizeInvitationEmail(input.email);
+    const { token, tokenHash } = generateSecureToken();
+    const expiresAt = invitationExpiry();
     const common = {
       roleId: input.roleId,
       isAdmin: true,
       kind: input.kind,
       supportConsentRef: input.kind === 'support_admin' ? consent : null,
       invitedByAccountId: input.invitedByAccountId,
-      tokenHash: hashInvitationToken(token),
+      tokenHash,
       expiresAt,
     };
     const id = await runAsPlatform(async () => {
@@ -103,29 +102,35 @@ export class ProvisionalTenantAdminInvitationAdapter implements TenantAdminInvit
           });
       return row.tenantInvitationId;
     });
-    return this.prepared(input.tenantId, id, email, token, expiresAt, input.kind);
+    return this.prepared(input.tenantId, id, email, token, expiresAt);
   }
 
   async resend(tenantId: number, invitationId: number, actorAccountId: number): Promise<PreparedInvitation> {
     void actorAccountId;
-    const token = generateToken();
-    const expiresAt = newExpiry();
-    const row = await runAsPlatform(async () => {
+    const { token, tokenHash } = generateSecureToken();
+    const expiresAt = invitationExpiry();
+    const email = await runAsPlatform(async () => {
       const current = await this.prisma.tenantInvitation.findFirst({
         where: { tenantInvitationId: invitationId, tenantId },
-        select: { tenantInvitationId: true, status: true, email: true, kind: true },
+        select: { email: true, status: true },
       });
-      if (!current) throw NOT_FOUND();
-      if (current.status !== 'pending') throw this.notPending();
+      if (!current) throw notFound();
+      if (current.status !== 'pending' && current.status !== 'expired') throw this.notPending();
       // Garde sur l'état dans l'écriture : une acceptation concurrente ne se fait pas écraser.
-      const done = await this.prisma.tenantInvitation.updateMany({
-        where: { tenantInvitationId: invitationId, tenantId, status: 'pending' },
-        data: { tokenHash: hashInvitationToken(token), expiresAt },
-      });
-      if (done.count === 0) throw this.notPending();
-      return current;
+      let count: number;
+      try {
+        ({ count } = await this.prisma.tenantInvitation.updateMany({
+          where: { tenantInvitationId: invitationId, tenantId, status: { in: ['pending', 'expired'] } },
+          data: { tokenHash, expiresAt, status: 'pending' },
+        }));
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === 'P2002') throw this.notPending();
+        throw error;
+      }
+      if (count !== 1) throw this.notPending();
+      return current.email;
     });
-    return this.prepared(tenantId, row.tenantInvitationId, row.email, token, expiresAt, row.kind as 'member' | 'support_admin');
+    return this.prepared(tenantId, invitationId, email, token, expiresAt);
   }
 
   async revoke(tenantId: number, invitationId: number, actorAccountId: number): Promise<void> {
@@ -135,19 +140,27 @@ export class ProvisionalTenantAdminInvitationAdapter implements TenantAdminInvit
         where: { tenantInvitationId: invitationId, tenantId },
         select: { status: true },
       });
-      if (!current) throw NOT_FOUND();
-      if (current.status !== 'pending') throw this.notPending();
+      if (!current) throw notFound();
+      if (current.status !== 'pending' && current.status !== 'expired') throw this.notPending();
       const done = await this.prisma.tenantInvitation.updateMany({
-        where: { tenantInvitationId: invitationId, tenantId, status: 'pending' },
+        where: { tenantInvitationId: invitationId, tenantId, status: { in: ['pending', 'expired'] } },
         data: { status: 'revoked' },
       });
-      if (done.count === 0) throw this.notPending();
+      if (done.count !== 1) throw this.notPending();
     });
   }
 
   async createDirectAdmin(input: CreateDirectAdminInput, db?: InvitationDb): Promise<CreateDirectAdminResult> {
     const client = db ?? this.prisma;
     const login = input.login.trim();
+    if (login === '' || ADDRESS_FORM.test(login)) {
+      throw new BadRequestException({
+        code: 'IDENTIFIER_ADDRESS_FORM',
+        message: t("Un identifiant libre ne peut pas avoir la forme d'une adresse e-mail."),
+        issues: [{ field: 'login', code: 'IDENTIFIER_ADDRESS_FORM' }],
+      });
+    }
+    // Haché avant tout contrôle de conflit : temps comparables, libre ou pris.
     const provisionalPassword = generateProvisionalPassword();
     const passwordHash = await bcrypt.hash(provisionalPassword, BCRYPT_ROUNDS);
     let accountId: number;
@@ -159,15 +172,15 @@ export class ProvisionalTenantAdminInvitationAdapter implements TenantAdminInvit
         }),
       );
       accountId = account.accountId;
-    } catch (e) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException({
           code: 'ADMIN_LOGIN_TAKEN',
           message: t('Cet identifiant est déjà utilisé'),
           issues: [{ field: 'login', code: 'ADMIN_LOGIN_TAKEN' }],
         });
       }
-      throw e;
+      throw error;
     }
     const user = await runAsTenant(input.tenantId, async () => {
       const created = await client.appUser.create({
@@ -210,26 +223,33 @@ export class ProvisionalTenantAdminInvitationAdapter implements TenantAdminInvit
     email: string,
     token: string,
     expiresAt: Date,
-    kind: 'member' | 'support_admin',
   ): PreparedInvitation {
     return {
       invitationId,
       expiresAt,
       deliver: async () => {
-        const tenant = await runAsPlatform(() =>
-          this.prisma.tenant.findUnique({ where: { tenantId }, select: { name: true, locale: true } }),
-        );
-        if (!tenant) return false;
         try {
-          return await this.mailer.sendInvitation({
-            tenantId,
-            tenantName: tenant.name,
-            locale: normalizeLocale(tenant.locale),
-            to: email,
-            token,
-            expiresAt,
-            kind,
-          });
+          const tenant = await runAsPlatform(() =>
+            this.prisma.tenant.findUnique({
+              where: { tenantId },
+              select: { name: true, locale: true, timeZone: true },
+            }),
+          );
+          if (!tenant) return false;
+          const locale = normalizeLocale(tenant.locale);
+          // Dans le contexte du tenant : l'identité (nom, logo) de l'e-mail est la sienne.
+          return await runAsTenant(tenantId, () =>
+            this.email.send(
+              buildInvitationEmail({
+                to: email,
+                token,
+                expiresAt,
+                tenantName: tenant.name,
+                locale,
+                timeZone: tenant.timeZone,
+              }),
+            ),
+          );
         } catch {
           return false;
         }

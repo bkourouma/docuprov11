@@ -30,20 +30,14 @@ import type { AuthUser } from '../auth/auth.types';
 import { hashScanAgentKey } from '../auth/scan-agent-key';
 import { normalizeFolderRoot } from '../connector-roots/connector-root-path';
 import { CONNECTOR_ROOT_REALPATH, ConnectorRootsService } from '../connector-roots/connector-roots.service';
+import { hashSecureToken } from '../account/secure-token';
+import { TenantAdminInvitationAdapter } from '../invitations/tenant-admin-invitation.adapter';
+import type { EmailService } from '../notifications/email.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ASSIGNABLE_MENU_KEYS } from '../roles/menu-catalog';
 import { ScanAgentKeysService } from '../scan-agent-keys/scan-agent-keys.service';
 import { updateOperatorAiSettingsSchema } from '../tenant-ai/tenant-ai-operator.dto';
 import { TenantAiOperatorService } from '../tenant-ai/tenant-ai-operator.service';
-import {
-  hashInvitationToken,
-  ProvisionalTenantAdminInvitationAdapter,
-} from '../tenants/admin-invitation/provisional-tenant-admin-invitation.adapter';
-import type {
-  NotifyContactInput,
-  SendInvitationInput,
-  TenantInvitationMailer,
-} from '../tenants/admin-invitation/tenant-invitation-mailer';
 import { updateTenantProfileSchema } from '../tenants/profile/tenant-profile.dto';
 import { TenantProfileService } from '../tenants/profile/tenant-profile.service';
 import { createTenantSchema } from '../tenants/provisioning/create-tenant.dto';
@@ -65,15 +59,17 @@ const title = url
 
 const TAG = `lotb-${Date.now().toString(36)}`;
 
-/** Faux canal d'envoi : garde les messages en mémoire (le jeton en clair n'existe que là). */
-class RecordingMailer implements TenantInvitationMailer {
-  readonly sent: SendInvitationInput[] = [];
-  async sendInvitation(input: SendInvitationInput): Promise<boolean> {
-    this.sent.push(input);
+/** Faux canal d'envoi : garde les messages en mémoire (le jeton en clair n'existe que dans le lien). */
+class RecordingEmail {
+  readonly sent: Array<{ to: string; link?: string }> = [];
+  async send(input: { to: string; link?: string }): Promise<boolean> {
+    this.sent.push({ to: input.to, link: input.link });
     return true;
   }
-  async notifyContact(_input: NotifyContactInput): Promise<boolean> {
-    return true;
+  /** Jeton en clair du dernier message envoyé à cette adresse. */
+  tokenFor(to: string): string | undefined {
+    const mail = this.sent.filter((m) => m.to === to).at(-1);
+    return mail?.link ? new URL(mail.link, 'http://x.test').searchParams.get('token') ?? undefined : undefined;
   }
 }
 
@@ -104,9 +100,9 @@ async function failureOf(promise: Promise<unknown>): Promise<unknown> {
 suite(title, () => {
   let prisma: PrismaService;
   let raw: PrismaClient;
-  let mailer: RecordingMailer;
+  let mailer: RecordingEmail;
   let audit: PlatformAuditService;
-  let adapter: ProvisionalTenantAdminInvitationAdapter;
+  let adapter: TenantAdminInvitationAdapter;
   let provisioning: TenantProvisioningService;
   let lifecycle: TenantLifecycleService;
   let tenants: TenantsService;
@@ -159,9 +155,9 @@ suite(title, () => {
     }
     prisma = new PrismaService({ datasourceUrl: url });
     raw = new PrismaClient({ datasourceUrl: url });
-    mailer = new RecordingMailer();
+    mailer = new RecordingEmail();
     audit = new PlatformAuditService(prisma);
-    adapter = new ProvisionalTenantAdminInvitationAdapter(prisma, mailer);
+    adapter = new TenantAdminInvitationAdapter(prisma, mailer as unknown as EmailService);
     provisioning = new TenantProvisioningService(prisma, audit, adapter);
     lifecycle = new TenantLifecycleService(prisma, audit);
     tenants = new TenantsService(prisma, audit);
@@ -287,11 +283,11 @@ suite(title, () => {
     expect(invitations).toHaveLength(1);
     const invitation = invitations[0]!;
     expect(invitation).toMatchObject({ status: 'pending', kind: 'member', isAdmin: true, roleId: starter.role.roleId });
-    const sent = mailer.sent.find((m) => m.tenantId === tenantId);
-    expect(sent).toBeDefined();
-    expect(invitation.tokenHash).toBe(hashInvitationToken(sent!.token));
+    const sentToken = mailer.tokenFor(`${slug}@exemple.test`);
+    expect(sentToken).toBeDefined();
+    expect(invitation.tokenHash).toBe(hashSecureToken(sentToken!));
     expect(invitation.tokenHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(invitation)).not.toContain(sent!.token);
+    expect(JSON.stringify(invitation)).not.toContain(sentToken!);
 
     // Trace dans le journal, sans jeton.
     const trail = await runAsPlatform(() =>
@@ -299,7 +295,7 @@ suite(title, () => {
     );
     expect(trail).toHaveLength(1);
     expect(trail[0]).toMatchObject({ actorAccountId: operatorAccountId, objectType: 'tenant' });
-    expect(JSON.stringify(trail[0]?.details)).not.toContain(sent!.token);
+    expect(JSON.stringify(trail[0]?.details)).not.toContain(sentToken!);
   });
 
   // --- 2. Atomicité, idempotence, conflits --------------------------------------------------------

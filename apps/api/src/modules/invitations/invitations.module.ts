@@ -8,6 +8,7 @@ import {
   PublicInvitationsController,
 } from './invitations.controller';
 import { InvitationsService } from './invitations.service';
+import { TenantAdminInvitationAdapter } from './tenant-admin-invitation.adapter';
 
 /**
  * Invitations par e-mail (FR-029 à FR-032) : gestion par l'administrateur du tenant, consultation et
@@ -20,7 +21,7 @@ import { InvitationsService } from './invitations.service';
     InvitationAcceptAuthenticatedController,
     PublicInvitationsController,
   ],
-  providers: [InvitationsService, InvitationAcceptanceService],
-  exports: [InvitationsService],
+  providers: [InvitationsService, InvitationAcceptanceService, TenantAdminInvitationAdapter],
+  exports: [InvitationsService, TenantAdminInvitationAdapter],
 })
 export class InvitationsModule {}

@@ -28,6 +28,7 @@ import type { EmailService } from '../notifications/email.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { InvitationAcceptanceService } from './invitation-acceptance.service';
 import { InvitationsService } from './invitations.service';
+import { TenantAdminInvitationAdapter } from './tenant-admin-invitation.adapter';
 
 const url = process.env.MT_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -49,6 +50,7 @@ suite(title, () => {
   let sent: SendMailInput[];
   let service: InvitationsService;
   let acceptance: InvitationAcceptanceService;
+  let adapter: TenantAdminInvitationAdapter;
   let auth: AuthService;
   let seq = 0;
 
@@ -142,6 +144,7 @@ suite(title, () => {
     service = new InvitationsService(asService(prisma), email, audit);
     auth = new AuthService(asService(prisma), new JwtService({ secret: 'secret-de-test' }));
     acceptance = new InvitationAcceptanceService(asService(prisma), auth, audit);
+    adapter = new TenantAdminInvitationAdapter(asService(prisma), email);
 
     await runAsPlatform(async () => {
       A = (await prisma.tenant.create({ data: { name: `${TAG} Alpha`, slug: `${TAG}-a`, locale: 'en' } })).tenantId;
@@ -643,5 +646,134 @@ suite(title, () => {
     const serialized = JSON.stringify([resent, await inA(() => service.list({ scope: 'all' }))]);
     expect(serialized).not.toContain(token);
     expect(serialized).not.toContain(hashSecureToken(token));
+  });
+
+  it('renvoyer ou révoquer une invitation d’administrateur exige d’être administrateur', async () => {
+    const notAdmin = { ...adminA, isAdmin: false };
+    const adminInvite = await inA(() => service.invite(adminA, { email: addr('radm'), isAdmin: true }));
+    const plainInvite = await inA(() => service.invite(adminA, { email: addr('rplain') }));
+
+    expect(await outcome(inA(() => service.resend(notAdmin, adminInvite.id)))).toBeInstanceOf(ForbiddenException);
+    expect(await outcome(inA(() => service.revoke(notAdmin, adminInvite.id)))).toBeInstanceOf(ForbiddenException);
+    expect((await rowOf(adminInvite.id)).status).toBe('pending');
+
+    // Une invitation ordinaire reste gérable par un détenteur du menu.
+    expect(await outcome(inA(() => service.resend(notAdmin, plainInvite.id)))).toBeNull();
+    expect(await outcome(inA(() => service.revoke(notAdmin, plainInvite.id)))).toBeNull();
+    // L'administrateur peut gérer l'invitation d'administrateur.
+    expect(await outcome(inA(() => service.revoke(adminA, adminInvite.id)))).toBeNull();
+    expect((await rowOf(adminInvite.id)).status).toBe('revoked');
+  });
+
+  it('un compte exploitant n’entre dans aucun tenant par une invitation (réponse identique à une adresse différente)', async () => {
+    const email = addr('oper');
+    const accountId = await provenAccount(email);
+    await runAsPlatform(
+      () => prisma.account.update({ where: { accountId }, data: { isOperator: true } }),
+      unscoped,
+    );
+    const inv = await inA(() => service.invite(adminA, { email }));
+    const token = lastToken(email);
+
+    const refused = await outcome(acceptance.acceptAuthenticated(asUser(accountId), { token }));
+    const other = await provenAccount(addr('oper-other'));
+    const mismatch = await outcome(acceptance.acceptAuthenticated(asUser(other), { token }));
+    expect(refused).toBeInstanceOf(ForbiddenException);
+    expect(body(refused)).toEqual(body(mismatch));
+    expect((await rowOf(inv.id)).status).toBe('pending');
+    expect(await membership(A, accountId)).toBeNull();
+  });
+
+  describe('adaptateur du port d’invitation d’un administrateur de tenant', () => {
+    const operatorId = 1;
+
+    it('invitation du premier administrateur : lien /accept-invitation, rotation du jeton, acceptation', async () => {
+      const email = addr('first');
+      const first = await runAsPlatform(
+        async () => (await adapter.prepare({ tenantId: A, email, roleId: null, kind: 'member', invitedByAccountId: operatorId })),
+        { reason: 'test' },
+      );
+      expect(await first.deliver()).toBe(true);
+      const firstToken = lastToken(email);
+      expect(sent.at(-1)?.link).toMatch(/^\/accept-invitation\?token=/);
+      expect(await rowOf(first.invitationId)).toMatchObject({ kind: 'member', isAdmin: true, status: 'pending' });
+
+      // Même adresse : l'invitation en attente est réutilisée, l'ancien lien meurt.
+      const again = await runAsPlatform(
+        () => adapter.prepare({ tenantId: A, email, roleId: null, kind: 'member', invitedByAccountId: operatorId }),
+        { reason: 'test' },
+      );
+      expect(again.invitationId).toBe(first.invitationId);
+      await again.deliver();
+      expect(lastToken(email)).not.toBe(firstToken);
+      expect(await outcome(acceptance.inspect({ token: firstToken }))).toBeInstanceOf(GoneException);
+
+      await acceptance.acceptNewAccount({ token: lastToken(email), firstName: 'Premier', lastName: 'Admin', password: PASSWORD });
+      const [account] = await accountsOf(email);
+      expect(await membership(A, account!.accountId)).toMatchObject({ isAdmin: true });
+    });
+
+    it('invitation de dépannage : l’accord écrit est obligatoire ; renvoi, révocation et 404 d’un autre tenant', async () => {
+      const email = addr('sup');
+      const refused = await outcome(
+        adapter.prepare({ tenantId: A, email, roleId: null, kind: 'support_admin', invitedByAccountId: operatorId }),
+      );
+      expect(refused).toBeInstanceOf(Error);
+
+      const prepared = await runAsPlatform(
+        () =>
+          adapter.prepare({
+            tenantId: A,
+            email,
+            roleId: null,
+            kind: 'support_admin',
+            supportConsentRef: `${TAG}-accord`,
+            invitedByAccountId: operatorId,
+          }),
+        { reason: 'test' },
+      );
+      await prepared.deliver();
+      const oldToken = lastToken(email);
+      expect(await rowOf(prepared.invitationId)).toMatchObject({ kind: 'support_admin', supportConsentRef: `${TAG}-accord` });
+
+      // Un autre tenant ne voit ni ne renvoie ni ne révoque cette invitation.
+      expect(await outcome(adapter.resend(B, prepared.invitationId, operatorId))).toBeInstanceOf(NotFoundException);
+      expect(await outcome(adapter.revoke(B, prepared.invitationId, operatorId))).toBeInstanceOf(NotFoundException);
+
+      const resent = await adapter.resend(A, prepared.invitationId, operatorId);
+      await resent.deliver();
+      expect(lastToken(email)).not.toBe(oldToken);
+      expect(await outcome(acceptance.inspect({ token: oldToken }))).toBeInstanceOf(GoneException);
+
+      await adapter.revoke(A, prepared.invitationId, operatorId);
+      expect((await rowOf(prepared.invitationId)).status).toBe('revoked');
+      expect(await outcome(adapter.revoke(A, prepared.invitationId, operatorId))).toBeInstanceOf(ConflictException);
+    });
+
+    it('administrateur direct : identifiant libre, mot de passe provisoire généré à changer, refus d’une forme d’adresse', async () => {
+      const login = `${TAG}-direct-${++seq}`;
+      const result = await adapter.createDirectAdmin({
+        tenantId: A,
+        login,
+        firstName: 'Direct',
+        lastName: 'Admin',
+        roleId: null,
+        createdByAccountId: operatorId,
+      });
+      expect(result.login).toBe(login);
+      expect(result.provisionalPassword.length).toBeGreaterThanOrEqual(12);
+      expect(await membership(A, result.accountId)).toMatchObject({ isAdmin: true, mustChangePwd: true });
+      const session = await auth.login(login, result.provisionalPassword);
+      expect(session).toMatchObject({ mustChangePwd: true, isAdmin: true });
+
+      const taken = await outcome(
+        adapter.createDirectAdmin({ tenantId: B, login, firstName: 'Autre', lastName: 'Admin', roleId: null, createdByAccountId: operatorId }),
+      );
+      expect(taken).toBeInstanceOf(ConflictException);
+      const addressForm = await outcome(
+        adapter.createDirectAdmin({ tenantId: A, login: addr('form'), firstName: 'X', lastName: 'Y', roleId: null, createdByAccountId: operatorId }),
+      );
+      expect(addressForm).toBeInstanceOf(Error);
+    });
   });
 });

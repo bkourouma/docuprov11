@@ -3,7 +3,7 @@ import { DocumentState } from '@archivage/types';
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 import { ArchivesComplianceService } from './archives-compliance.service';
-import { ScopedFake } from './testing/scoped-fake';
+import { ScopedFake } from './testing/scoped.fake';
 
 const A = 1;
 const B = 2;

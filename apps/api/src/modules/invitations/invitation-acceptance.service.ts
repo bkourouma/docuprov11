@@ -225,10 +225,13 @@ export class InvitationAcceptanceService {
           locale: true,
           mustChangePwd: true,
           isDisabled: true,
+          isOperator: true,
         },
       }),
     );
-    if (!account || account.isDisabled || !provenAddressMatches(account.email, email)) throw notForAccount();
+    // L'exploitant n'entre dans aucun tenant par une invitation (FR-040, FR-066) : même réponse que
+    // pour une adresse qui ne correspond pas.
+    if (!account || account.isDisabled || account.isOperator || !provenAddressMatches(account.email, email)) throw notForAccount();
 
     const fullName = `${account.firstName} ${account.lastName}`;
     try {
