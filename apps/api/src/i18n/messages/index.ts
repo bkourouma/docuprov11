@@ -12,6 +12,7 @@ import exportsZone from './exports';
 import governance from './governance';
 import mailer from './mailer';
 import notifications from './notifications';
+import platform from './platform';
 import referentials from './referentials';
 import spaces from './spaces';
 import workflows from './workflows';
@@ -37,6 +38,7 @@ export const zones = {
   mailer,
   exports: exportsZone,
   notifications,
+  platform,
 } satisfies Record<string, Messages>;
 
 export type ZoneName = keyof typeof zones;
