@@ -517,11 +517,13 @@ class GoogleDriveConnector implements SourceConnector {
     }
     const ext = extensionOf(item.name);
     if (!this.allowed.has(ext)) {
-      throw new ConnectorItemRejectedError(`Type de fichier non autorisé (${ext || 'sans extension'}).`);
+      throw ext
+        ? new ConnectorItemRejectedError('Type de fichier non autorisé ({extension}).', { extension: ext })
+        : new ConnectorItemRejectedError('Type de fichier non autorisé (sans extension).');
     }
     const max = this.ctx.limits.maxFileBytes;
     if (item.byteLength !== undefined && item.byteLength > max) {
-      throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${max} octets).`);
+      throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max });
     }
 
     const meta = item.originMetadata ?? {};
@@ -544,7 +546,7 @@ class GoogleDriveConnector implements SourceConnector {
     try {
       const { bytes, contentType } = await oauth.getBytes(url, { maxBytes: max });
       if (bytes.length > max) {
-        throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${max} octets).`);
+        throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max });
       }
       return { bytes, name: item.name, mimeType: item.mimeType ?? contentType };
     } catch (e) {

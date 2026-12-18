@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { z } from 'zod';
 import { GedSourceMode } from '@archivage/types';
 import { extensionOf } from '../limits';
+import { fillTemplate } from '../message-template';
 import {
   ConnectorAuthError,
   ConnectorItemRejectedError,
@@ -91,7 +92,9 @@ export function assertFilesystemPathSafe(rootPath: string, env: NodeJS.ProcessEn
   const roots = parseRoots(env[FS_ROOTS_ENV]);
   if (roots.length === 0) {
     throw new Error(
-      `Aucun dossier n'est autorisé sur ce serveur : l'exploitant doit renseigner ${FS_ROOTS_ENV}.`,
+      fillTemplate("Aucun dossier n'est autorisé sur ce serveur : l'exploitant doit renseigner {variable}.", {
+        variable: FS_ROOTS_ENV,
+      }),
     );
   }
   if (!roots.some((r) => path.isAbsolute(r) && isInside(rootPath, r))) {
@@ -397,7 +400,9 @@ class FilesystemConnector implements SourceConnector {
         );
       }
       throw new Error(
-        `Dossier surveillé introuvable ou inaccessible (${code ?? 'erreur'}) : vérifiez le montage.`,
+        code
+          ? fillTemplate('Dossier surveillé introuvable ou inaccessible ({code}) : vérifiez le montage.', { code })
+          : 'Dossier surveillé introuvable ou inaccessible (erreur) : vérifiez le montage.',
       );
     }
   }
@@ -481,13 +486,13 @@ class FilesystemConnector implements SourceConnector {
     }
     const ext = extensionOf(name);
     if (!this.allowedExtensions.has(ext)) {
-      throw new ConnectorItemRejectedError(
-        `Type de fichier non autorisé (${ext || 'sans extension'}).`,
-      );
+      throw ext
+        ? new ConnectorItemRejectedError('Type de fichier non autorisé ({extension}).', { extension: ext })
+        : new ConnectorItemRejectedError('Type de fichier non autorisé (sans extension).');
     }
     const max = this.ctx.limits.maxFileBytes;
     if (typeof item.byteLength === 'number' && item.byteLength > max) {
-      throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${max} octets).`);
+      throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max });
     }
 
     const abs = path.resolve(this.rootAbs, ...segments);
@@ -524,7 +529,7 @@ class FilesystemConnector implements SourceConnector {
       throw e;
     }
     if (bytes.length > max) {
-      throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${max} octets).`);
+      throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max });
     }
     return { bytes, name, mimeType: mimeTypeForName(name) ?? item.mimeType };
   }

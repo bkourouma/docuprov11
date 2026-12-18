@@ -78,7 +78,7 @@ export function createDefaultFsProvider(): FsProvider {
         const st = await fh.stat();
         if (!st.isFile()) throw new ConnectorItemRejectedError("Ce n'est pas un fichier ordinaire.");
         if (st.size > maxBytes) {
-          throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${maxBytes} octets).`);
+          throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max: maxBytes });
         }
         const chunks: Buffer[] = [];
         let total = 0;
@@ -89,7 +89,7 @@ export function createDefaultFsProvider(): FsProvider {
           total += bytesRead;
           // Le fichier peut grossir pendant la lecture : on re-borne au fil de l'eau.
           if (total > maxBytes) {
-            throw new ConnectorItemRejectedError(`Fichier trop volumineux (limite ${maxBytes} octets).`);
+            throw new ConnectorItemRejectedError('Fichier trop volumineux (limite {max} octets).', { max: maxBytes });
           }
           chunks.push(buf.subarray(0, bytesRead));
         }

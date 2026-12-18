@@ -3,6 +3,7 @@ import {
   ConnectorItemRejectedError,
   ConnectorQuotaError,
 } from '../types';
+import { fillTemplate } from '../message-template';
 
 const AUTH_PATTERN = /AUTHENTICATIONFAILED|AUTHENTICATIONEXPIRED|\b535\b|authentication failed|invalid credentials|login failed|AUTHORIZATIONFAILED/i;
 const EXPIRED_PATTERN = /AUTHENTICATIONEXPIRED|expired/i;
@@ -66,6 +67,7 @@ export function mapImapError(err: unknown, secrets: readonly string[] = []): Err
       d.reset,
     );
   }
-  const safe = redactSecrets(d.text || 'erreur inconnue', secrets).slice(0, 300);
-  return new Error(`Erreur IMAP : ${safe}`);
+  if (!d.text) return new Error('Erreur IMAP : erreur inconnue');
+  const safe = redactSecrets(d.text, secrets).slice(0, 300);
+  return new Error(fillTemplate('Erreur IMAP : {detail}', { detail: safe }));
 }

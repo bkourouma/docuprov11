@@ -45,7 +45,12 @@ import {
   type GedSyncRunStatus,
 } from '@archivage/types';
 import { t } from '../../i18n';
-import { connectorErrorText, isConnectorTemplateError } from './connector-error-text';
+import {
+  connectorErrorText,
+  isConnectorTemplateError,
+  STORED_MESSAGE_MAX_LENGTH,
+  translateStoredConnectorError,
+} from './connector-error-text';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -720,7 +725,7 @@ export class ConnectorsService {
     const raw = isConnectorTemplateError(e)
       ? connectorErrorText(e)
       : e instanceof Error
-        ? e.message
+        ? translateStoredConnectorError(e.message.slice(0, STORED_MESSAGE_MAX_LENGTH))
         : t('erreur inconnue');
     return redactSecrets(raw, creds).slice(0, MESSAGE_MAX);
   }
@@ -776,7 +781,7 @@ export class ConnectorsService {
       targetDossierId: r.targetDossierId,
       lastSyncAt: iso(r.lastSyncAt),
       lastSuccessAt: iso(r.lastSuccessAt),
-      lastError: r.lastError,
+      lastError: translateStoredConnectorError(r.lastError),
       isActive: r.isActive,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
@@ -796,7 +801,7 @@ export class ConnectorsService {
       itemsDeleted: r.itemsDeleted,
       itemsDuplicate: r.itemsDuplicate,
       itemsFailed: r.itemsFailed,
-      errorMessage: r.errorMessage,
+      errorMessage: translateStoredConnectorError(r.errorMessage),
     };
   }
 
@@ -822,7 +827,7 @@ export class ConnectorsService {
       state: r.state as GedSourceItemState,
       documentId: r.documentId,
       duplicateOfId: r.duplicateOfId == null ? null : Number(r.duplicateOfId),
-      errorMessage: r.errorMessage,
+      errorMessage: translateStoredConnectorError(r.errorMessage),
       firstSeenAt: r.firstSeenAt.toISOString(),
       lastSeenAt: r.lastSeenAt.toISOString(),
     };
