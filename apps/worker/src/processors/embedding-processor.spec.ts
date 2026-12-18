@@ -1,5 +1,6 @@
 import type { Job } from 'bullmq';
 import type { Prisma } from '@prisma/client';
+import { runAsTenant } from '@archivage/db';
 import {
   GED_AI_DISABLED_MESSAGE,
   GED_EMBEDDING_DIMENSION,
@@ -29,6 +30,7 @@ const config = (mode: number): EffectiveAiConfig => ({
 const ON: EmbeddingSetup = { config: config(GedAiMode.Cloud), model: 'emb-1', dimension: 1024 };
 const OFF: EmbeddingSetup = { config: config(GedAiMode.Desactivee), model: '', dimension: 1024 };
 
+const T = 3;
 const SECRET_TEXT = 'Texte confidentiel du document qui ne doit jamais etre journalise.';
 const vec = () => Array.from({ length: GED_EMBEDDING_DIMENSION }, () => 0.1);
 
@@ -56,7 +58,9 @@ const goodDoc = (over: Partial<DocRow> = {}): DocRow => ({
   ...over,
 });
 
-function build(opts: { setup?: EmbeddingSetup; doc?: DocRow | null; queryRows?: unknown[][] } = {}) {
+function build(
+  opts: { setup?: EmbeddingSetup; doc?: DocRow | null; queryRows?: unknown[][]; tenantId?: number } = {},
+) {
   const sqls: Array<{ sql: string; values: unknown[] }> = [];
   const order: string[] = [];
   const tx = {
@@ -98,8 +102,11 @@ function build(opts: { setup?: EmbeddingSetup; doc?: DocRow | null; queryRows?: 
     queue,
     log,
   });
+  // Le handler s'exécute dans le contexte du tenant du job (comme `tenantProcessor` côté worker).
   const run = (name: string, data: GedEmbeddingJobData = {}) =>
-    handler({ name, data } as unknown as Job<GedEmbeddingJobData>);
+    runAsTenant(opts.tenantId ?? T, () =>
+      handler({ name, data } as unknown as Job<GedEmbeddingJobData>),
+    );
   return { prisma, embedder, queue, logs, order, sqls, run };
 }
 
@@ -112,8 +119,8 @@ describe('reindex-document', () => {
     // la transaction n'est ouverte qu'APRÈS réception des vecteurs
     expect(h.order).toEqual(['embed', 'begin', 'tx-delete', 'tx-insert']);
     const insert = h.sqls.find((s) => s.sql.startsWith('INSERT'))!;
-    expect(insert.values.slice(0, 2)).toEqual([12, 55]); // document, version courante
-    expect(insert.values[9]).toBe('emb-1');
+    expect(insert.values.slice(0, 3)).toEqual([T, 12, 55]); // tenant du contexte, document, version courante
+    expect(insert.values[10]).toBe('emb-1');
     expect(h.prisma.document.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { documentId: 12 },
@@ -156,8 +163,8 @@ describe('reindex-document', () => {
     expect(h.embedder.embed).not.toHaveBeenCalled();
     expect(h.order).toEqual(['delete']);
     expect(h.sqls[0]).toEqual({
-      sql: 'DELETE FROM ged_document_chunk WHERE document_id = $1',
-      values: [4],
+      sql: 'DELETE FROM ged_document_chunk WHERE "tenant_id" = $1 AND document_id = $2',
+      values: [T, 4],
     });
   });
 
@@ -229,7 +236,7 @@ describe('reindex-all', () => {
     expect(reindexJobId(42)).toBe('reindex-document-42');
     // 2e page : curseur = dernier identifiant de la 1re
     const queries = h.sqls.filter((s) => s.sql.includes('SELECT'));
-    expect(queries[1]!.values[0]).toBe(EMBEDDING_REINDEX_PAGE);
+    expect(queries[1]!.values).toEqual([T, EMBEDDING_REINDEX_PAGE, EMBEDDING_REINDEX_PAGE]);
   });
 
   it('IA désactivée : ne fait rien', async () => {
@@ -252,8 +259,8 @@ describe('sweep', () => {
     expect(res).toEqual({ disabled: false, queued: 3 });
     expect(h.queue.add.mock.calls.map((c) => c[1].documentId)).toEqual([1, 2, 9]);
     // borne : 200 pour les périmés, le reste pour les orphelins ; modèle courant lié
-    expect(h.sqls[0]!.values).toEqual(['emb-1', EMBEDDING_SWEEP_LIMIT]);
-    expect(h.sqls[1]!.values).toEqual([EMBEDDING_SWEEP_LIMIT - 2]);
+    expect(h.sqls[0]!.values).toEqual([T, T, T, T, 'emb-1', T, T, EMBEDDING_SWEEP_LIMIT]);
+    expect(h.sqls[1]!.values).toEqual([T, T, EMBEDDING_SWEEP_LIMIT - 2]);
   });
 
   it('borne atteinte : pas de requête sur les orphelins', async () => {
@@ -269,5 +276,51 @@ describe('sweep', () => {
     expect(await h.run(GED_EMBEDDING_JOBS.sweep)).toMatchObject({ disabled: true });
     expect(h.prisma.$queryRaw).not.toHaveBeenCalled();
     expect(h.queue.add).not.toHaveBeenCalled();
+  });
+});
+
+describe('cloisonnement par tenant', () => {
+  it('sweep : ne parcourt que le tenant courant (paramètre tenant sur chaque table)', async () => {
+    const a = build({ tenantId: 1, queryRows: [[{ documentId: 1 }], []] });
+    const b = build({ tenantId: 2, queryRows: [[{ documentId: 2 }], []] });
+    await a.run(GED_EMBEDDING_JOBS.sweep);
+    await b.run(GED_EMBEDDING_JOBS.sweep);
+    for (const [h, tenant] of [[a, 1], [b, 2]] as const) {
+      const tenantParams = h.sqls.flatMap((q) => q.values).filter((v) => v === 1 || v === 2);
+      expect(tenantParams.length).toBeGreaterThan(0);
+      expect(new Set(tenantParams)).toEqual(new Set([tenant]));
+    }
+  });
+
+  it('reindex-document : les segments sont écrits avec le tenant du contexte', async () => {
+    const a = build({ tenantId: 1 });
+    const b = build({ tenantId: 2 });
+    await a.run(GED_EMBEDDING_JOBS.reindexDocument, { documentId: 12 });
+    await b.run(GED_EMBEDDING_JOBS.reindexDocument, { documentId: 12 });
+    expect(a.sqls.find((s) => s.sql.startsWith('INSERT'))!.values[0]).toBe(1);
+    expect(b.sqls.find((s) => s.sql.startsWith('INSERT'))!.values[0]).toBe(2);
+    expect(a.sqls.find((s) => s.sql.startsWith('DELETE'))!.values[0]).toBe(1);
+  });
+
+  it('document d un autre tenant : introuvable (lecture du tenant courant), aucune écriture', async () => {
+    // La lecture Prisma est cloisonnée : le document de l'autre tenant ressort null.
+    const h = build({ tenantId: 1, doc: null });
+    const res = await h.run(GED_EMBEDDING_JOBS.reindexDocument, { documentId: 500 });
+    expect(res).toMatchObject({ skipped: 'document_not_found' });
+    expect(h.prisma.$transaction).not.toHaveBeenCalled();
+    expect(h.prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('hors contexte tenant : refus avant toute requête SQL', async () => {
+    const h = build();
+    const handler = createEmbeddingProcessor(h.prisma as never, {
+      embedder: h.embedder as unknown as Embedder,
+      queue: h.queue,
+      log: { info: () => undefined },
+    });
+    await expect(
+      handler({ name: GED_EMBEDDING_JOBS.sweep, data: {} } as unknown as Job<GedEmbeddingJobData>),
+    ).rejects.toThrow();
+    expect(h.prisma.$queryRaw).not.toHaveBeenCalled();
   });
 });

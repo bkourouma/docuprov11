@@ -2,8 +2,21 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runAsTenant } from '@archivage/db';
 import { EmailTemplateService } from './email-template.service';
 import type { AuthUser } from '../auth/auth.types';
+
+/** Exécute chaque méthode du service dans le contexte du tenant 1. */
+function inTenant<T extends object>(svc: T, tenantId = 1): T {
+  return new Proxy(svc, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function'
+        ? (...args: unknown[]) => runAsTenant(tenantId, () => value.apply(target, args))
+        : value;
+    },
+  });
+}
 
 const user: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 1 };
 
@@ -74,7 +87,7 @@ function createEmailTemplateSettingStub() {
     }),
     // Accès direct pour préparer l'état d'un test sans passer par le service.
     __seed: (partial: Partial<Row>) => {
-      row = { emailTemplateSettingId: 1, ...EMPTY_ROW, ...partial };
+      row = { emailTemplateSettingId: 100, ...EMPTY_ROW, ...partial };
     },
   };
 }
@@ -92,7 +105,7 @@ describe('EmailTemplateService', () => {
       get: jest.fn().mockReturnValue(undefined),
       getOrThrow: jest.fn().mockReturnValue(archives),
     };
-    service = new EmailTemplateService(prisma as never, config as never);
+    service = inTenant(new EmailTemplateService(prisma as never, config as never));
   });
 
   describe('get() — base vierge', () => {
@@ -105,14 +118,14 @@ describe('EmailTemplateService', () => {
   });
 
   describe('update()', () => {
-    it('écrit une ligne à la première sauvegarde, avec l’identifiant constant 1', async () => {
+    it('écrit une ligne à la première sauvegarde, avec la clé tenantId', async () => {
       await service.update({ orgName: 'Groupe Exemple SA' }, user);
 
       expect(prisma.emailTemplateSetting.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { emailTemplateSettingId: 1 },
+          where: { tenantId: 1 },
           create: expect.objectContaining({
-            emailTemplateSettingId: 1,
+            tenantId: 1,
             orgName: 'Groupe Exemple SA',
             updatedBy: user.userGroupId,
           }),
@@ -150,7 +163,7 @@ describe('EmailTemplateService', () => {
 
       expect(res.logoFileName).toBe('email-logo.png');
       expect(res.logoOriginalName).toBe('logo.png');
-      await expect(readFile(join(archives, '_branding', 'email-logo.png'), 'utf8')).resolves.toBe(
+      await expect(readFile(join(archives, '1', '_branding', 'email-logo.png'), 'utf8')).resolves.toBe(
         'PNGDATA',
       );
     });
@@ -164,9 +177,9 @@ describe('EmailTemplateService', () => {
       expect(res.logoFileName).toBe('email-logo.jpg');
       // L'ancien fichier PNG doit avoir disparu — sinon deux logos concurrents restent sur disque.
       await expect(
-        readFile(join(archives, '_branding', 'email-logo.png'), 'utf8'),
+        readFile(join(archives, '1', '_branding', 'email-logo.png'), 'utf8'),
       ).rejects.toThrow();
-      await expect(readFile(join(archives, '_branding', 'email-logo.jpg'), 'utf8')).resolves.toBe(
+      await expect(readFile(join(archives, '1', '_branding', 'email-logo.jpg'), 'utf8')).resolves.toBe(
         'JPEGDATA',
       );
     });
@@ -203,7 +216,7 @@ describe('EmailTemplateService', () => {
       expect(res.logoOriginalName).toBeNull();
       expect(res.orgName).toBe('Groupe Exemple SA');
       await expect(
-        readFile(join(archives, '_branding', 'email-logo.png'), 'utf8'),
+        readFile(join(archives, '1', '_branding', 'email-logo.png'), 'utf8'),
       ).rejects.toThrow();
     });
 
@@ -232,7 +245,7 @@ describe('EmailTemplateService', () => {
 
       const target = await service.getLogoTarget();
 
-      expect(target.filePath).toBe(join(archives, '_branding', 'email-logo.webp'));
+      expect(target.filePath).toBe(join(archives, '1', '_branding', 'email-logo.webp'));
       expect(target.contentType).toBe('image/webp');
     });
   });

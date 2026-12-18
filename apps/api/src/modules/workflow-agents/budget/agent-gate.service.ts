@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { getTenantContext, requireTenantContext, sqlTenantFilter } from '@archivage/db';
 import { GedAiMode } from '@archivage/types';
 import { AiService } from '../../ai/ai.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -11,10 +12,17 @@ import {
   type WfAgentGate,
 } from '../agent.contracts';
 import { t } from '../../../i18n';
+import { ensureTenantGlobalBudgetRow } from './wf-budget-global-row';
 
 // Docu-Flow — garde des agents : mode IA, arrêt d'urgence, plafonds budgétaires (table `wf_budget`).
 //
-// ÉCHEC FERMÉ : toute erreur de lecture ou d'écriture du budget bloque l'agent (`budget_unavailable`).
+// PAR TENANT : chaque tenant a sa ligne globale (plafond, consommé, devise, arrêt d'urgence) et ses lignes
+// par workflow. Toutes les lectures et écritures se font dans le contexte tenant courant : requêtes Prisma
+// filtrées par l'extension, SQL brut filtré par `sqlTenantFilter()` sur CHAQUE instruction. Les verrous de
+// ligne pris par les UPDATE ne portent donc que sur les lignes du tenant courant.
+// LIGNE GLOBALE ABSENTE : créée à la demande (`ensureTenantGlobalBudgetRow`, défauts de la table).
+// ÉCHEC FERMÉ : toute erreur de lecture ou d'écriture du budget bloque l'agent (`budget_unavailable`), de
+// même qu'un appel hors contexte tenant.
 // ATOMICITÉ : la réservation est UN `UPDATE` conditionnel par ligne (jamais lecture puis écriture), dans une
 // seule transaction qui verrouille la ligne globale PUIS celle du workflow (ordre fixe : pas d'interblocage).
 // Si une ligne refuse, la transaction entière est annulée (la réservation globale déjà faite disparaît).
@@ -28,10 +36,16 @@ const MAX_TRACKED = 10_000;
 
 type Tx = Prisma.TransactionClient;
 
-/** Lignes réellement débitées par une réservation (la ligne du workflow peut ne pas exister). */
+/** Lignes réellement débitées par une réservation (la ligne du workflow peut ne pas exister), et leur tenant. */
 interface Charged {
+  tenantId: number;
   global: boolean;
   workflow: boolean;
+}
+
+interface StopRow {
+  definitionId: number | null;
+  emergencyStop: boolean;
 }
 
 function envRate(name: string, fallback: number): number {
@@ -46,7 +60,7 @@ const safeCount = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0);
 @Injectable()
 export class AgentGateService implements WfAgentGate {
   private readonly logger = new Logger(AgentGateService.name);
-  /** Réservations ouvertes (id -> lignes débitées). */
+  /** Réservations ouvertes (id -> tenant et lignes débitées). */
   private readonly open = new Map<string, Charged>();
   /** Réservations déjà soldées (anti double settle/release dans ce processus). */
   private readonly done = new Set<string>();
@@ -71,18 +85,20 @@ export class AgentGateService implements WfAgentGate {
     if (aiMode === GedAiMode.Desactivee) {
       throw new AgentBlockedError('ai_disabled', t('L’IA est désactivée : le workflow fonctionne en mode humain.'));
     }
-    let rows: { definitionId: number | null; emergencyStop: boolean }[];
+    let rows: StopRow[];
     try {
-      rows = await this.prisma.wfBudget.findMany({
-        where: { OR: [{ definitionId: null }, { definitionId: scope.definitionId }] },
-        select: { definitionId: true, emergencyStop: true },
-      });
+      rows = await this.readStops(scope.definitionId);
     } catch (err) {
       this.logFailure('assertRunnable', err);
       throw new AgentBlockedError('budget_unavailable', t('Budget des agents illisible : exécution refusée.'));
     }
-    const global = rows.find((r) => r.definitionId === null);
-    // Ligne globale absente : état anormal (créée par la migration) => échec fermé.
+    let global = rows.find((r) => r.definitionId === null);
+    if (!global) {
+      // Première exécution du tenant : sa ligne globale est créée (défauts, sans arrêt d'urgence).
+      rows = await this.createGlobalThenRead(scope.definitionId);
+      global = rows.find((r) => r.definitionId === null);
+    }
+    // Ligne globale ni lisible ni créable => échec fermé.
     if (!global) {
       throw new AgentBlockedError('budget_unavailable', t('Ligne budgétaire globale introuvable : exécution refusée.'));
     }
@@ -91,6 +107,25 @@ export class AgentGateService implements WfAgentGate {
     }
     if (rows.some((r) => r.definitionId === scope.definitionId && r.emergencyStop)) {
       throw new AgentBlockedError('emergency_stop_workflow', t('Arrêt d’urgence des agents actif pour ce workflow.'));
+    }
+  }
+
+  /** Lignes globale et du workflow, du tenant courant (filtre posé par l'extension Prisma). */
+  private readStops(definitionId: number): Promise<StopRow[]> {
+    return this.prisma.wfBudget.findMany({
+      where: { OR: [{ definitionId: null }, { definitionId }] },
+      select: { definitionId: true, emergencyStop: true },
+    });
+  }
+
+  /** Création paresseuse de la ligne globale puis relecture ; `[]` en cas d'échec (l'appelant refuse). */
+  private async createGlobalThenRead(definitionId: number): Promise<StopRow[]> {
+    try {
+      await ensureTenantGlobalBudgetRow(this.prisma);
+      return await this.readStops(definitionId);
+    } catch (err) {
+      this.logFailure('assertRunnable', err);
+      return [];
     }
   }
 
@@ -105,6 +140,8 @@ export class AgentGateService implements WfAgentGate {
     const cost = estimate.cost.toFixed(4);
     const tokens = Math.round(safeCount(estimate.promptTokens) + safeCount(estimate.completionTokens));
     try {
+      // Hors contexte tenant : aucune ligne à débiter => échec fermé (avant toute requête).
+      const tenantId = requireTenantContext().tenantId;
       const charged = await this.prisma.$transaction(async (tx) => {
         // Ordre FIXE : ligne globale, puis ligne du workflow. Un refus lève et annule TOUTE la transaction.
         const global = await this.reserveRow(tx, null, cost, tokens);
@@ -116,7 +153,7 @@ export class AgentGateService implements WfAgentGate {
         definitionId: scope.definitionId,
         reserved: { ...estimate },
       };
-      this.remember(reservation.id, charged);
+      this.remember(reservation.id, { tenantId, ...charged });
       return reservation;
     } catch (err) {
       if (err instanceof AgentBlockedError) throw err;
@@ -126,16 +163,23 @@ export class AgentGateService implements WfAgentGate {
   }
 
   /**
-   * Réserve sur UNE ligne. Renvoie `true` si débitée, `false` si la ligne du workflow n'existe pas (pas de
-   * plafond workflow). Lève `AgentBlockedError` si l'arrêt d'urgence est actif ou si le plafond serait dépassé.
+   * Réserve sur UNE ligne du tenant courant. Renvoie `true` si débitée, `false` si la ligne du workflow
+   * n'existe pas (pas de plafond workflow). La ligne globale absente est créée puis débitée. Lève
+   * `AgentBlockedError` si l'arrêt d'urgence est actif ou si le plafond serait dépassé.
    */
   private async reserveRow(tx: Tx, definitionId: number | null, cost: string, tokens: number): Promise<boolean> {
     await this.resetPeriodIfDue(tx, definitionId);
-    const rows = await this.incrementIfAllowed(tx, definitionId, cost, tokens);
-    if (rows.length > 0) return true;
+    if ((await this.incrementIfAllowed(tx, definitionId, cost, tokens)).length > 0) return true;
 
     // 0 ligne : la ligne n'existe pas, ou arrêt d'urgence, ou plafond dépassé.
-    const diag = await this.diagnose(tx, definitionId);
+    let diag = await this.diagnose(tx, definitionId);
+    if (!diag && definitionId === null) {
+      // Création paresseuse de la ligne globale du tenant (ON CONFLICT : sans effet si une transaction
+      // concurrente du même tenant l'a créée entre-temps), puis UN nouvel essai.
+      await ensureTenantGlobalBudgetRow(tx);
+      if ((await this.incrementIfAllowed(tx, null, cost, tokens)).length > 0) return true;
+      diag = await this.diagnose(tx, null);
+    }
     if (!diag) {
       if (definitionId === null) {
         throw new AgentBlockedError('budget_unavailable', t('Ligne budgétaire globale introuvable.'));
@@ -166,7 +210,8 @@ export class AgentGateService implements WfAgentGate {
                "period_start" = (now() AT TIME ZONE 'UTC')::date, "updated_at" = now()
          WHERE "definition_id" IS NULL
            AND (("period_kind" = 0 AND date_trunc('month', "period_start") < date_trunc('month', (now() AT TIME ZONE 'UTC')::date))
-             OR ("period_kind" = 1 AND "period_start" < (now() AT TIME ZONE 'UTC')::date))`;
+             OR ("period_kind" = 1 AND "period_start" < (now() AT TIME ZONE 'UTC')::date))
+           AND ${sqlTenantFilter()}`;
       return;
     }
     await tx.$executeRaw`
@@ -175,7 +220,8 @@ export class AgentGateService implements WfAgentGate {
              "period_start" = (now() AT TIME ZONE 'UTC')::date, "updated_at" = now()
        WHERE "definition_id" = ${definitionId}
          AND (("period_kind" = 0 AND date_trunc('month', "period_start") < date_trunc('month', (now() AT TIME ZONE 'UTC')::date))
-           OR ("period_kind" = 1 AND "period_start" < (now() AT TIME ZONE 'UTC')::date))`;
+           OR ("period_kind" = 1 AND "period_start" < (now() AT TIME ZONE 'UTC')::date))
+         AND ${sqlTenantFilter()}`;
   }
 
   /** UN SEUL UPDATE conditionnel : plafond vérifié et compteur incrémenté dans la même instruction. */
@@ -194,6 +240,7 @@ export class AgentGateService implements WfAgentGate {
          WHERE "definition_id" IS NULL
            AND NOT "emergency_stop"
            AND ("cap_amount" IS NULL OR "consumed_amount" + ${cost}::numeric <= "cap_amount")
+           AND ${sqlTenantFilter()}
         RETURNING "wf_budget_id"`;
     }
     return tx.$queryRaw<{ wf_budget_id: number }[]>`
@@ -204,6 +251,7 @@ export class AgentGateService implements WfAgentGate {
        WHERE "definition_id" = ${definitionId}
          AND NOT "emergency_stop"
          AND ("cap_amount" IS NULL OR "consumed_amount" + ${cost}::numeric <= "cap_amount")
+         AND ${sqlTenantFilter()}
       RETURNING "wf_budget_id"`;
   }
 
@@ -211,9 +259,9 @@ export class AgentGateService implements WfAgentGate {
     const rows =
       definitionId === null
         ? await tx.$queryRaw<{ emergency_stop: boolean }[]>`
-            SELECT "emergency_stop" FROM "wf_budget" WHERE "definition_id" IS NULL`
+            SELECT "emergency_stop" FROM "wf_budget" WHERE "definition_id" IS NULL AND ${sqlTenantFilter()}`
         : await tx.$queryRaw<{ emergency_stop: boolean }[]>`
-            SELECT "emergency_stop" FROM "wf_budget" WHERE "definition_id" = ${definitionId}`;
+            SELECT "emergency_stop" FROM "wf_budget" WHERE "definition_id" = ${definitionId} AND ${sqlTenantFilter()}`;
     return rows[0] ?? null;
   }
 
@@ -234,11 +282,21 @@ export class AgentGateService implements WfAgentGate {
     await this.adjust('release', reservation, -safeCount(reservation.reserved.cost), -Math.round(tokens));
   }
 
-  /** Applique un delta signé ; la consommation ne devient jamais négative ; aucun plafond n'est opposé. */
+  /**
+   * Applique un delta signé aux lignes du tenant courant ; la consommation ne devient jamais négative ;
+   * aucun plafond n'est opposé. Une réservation n'est soldée que dans le tenant qui l'a faite : ailleurs
+   * (ou hors contexte), rien n'est écrit et elle reste ouverte (le montant réservé reste compté).
+   */
   private async adjust(op: string, reservation: AgentReservation, deltaCost: number, deltaTokens: number): Promise<void> {
     // Déjà soldée dans ce processus : jamais de double comptabilisation.
     if (this.done.has(reservation.id)) return;
-    const charged = this.open.get(reservation.id) ?? { global: true, workflow: true };
+    const tenantId = getTenantContext()?.tenantId;
+    const known = this.open.get(reservation.id);
+    if (tenantId === undefined || (known !== undefined && known.tenantId !== tenantId)) {
+      this.logger.error(`wf_budget ${op} refusé : réservation hors du tenant courant`);
+      return;
+    }
+    const charged = known ?? { tenantId, global: true, workflow: true };
     this.open.delete(reservation.id);
     this.markDone(reservation.id);
     const cost = deltaCost.toFixed(4);
@@ -259,7 +317,8 @@ export class AgentGateService implements WfAgentGate {
            SET "consumed_amount" = GREATEST(0, "consumed_amount" + ${cost}::numeric),
                "consumed_tokens" = GREATEST(0, "consumed_tokens" + ${tokens}::bigint),
                "updated_at" = now()
-         WHERE "definition_id" IS NULL`;
+         WHERE "definition_id" IS NULL
+           AND ${sqlTenantFilter()}`;
       return;
     }
     await tx.$executeRaw`
@@ -267,7 +326,8 @@ export class AgentGateService implements WfAgentGate {
          SET "consumed_amount" = GREATEST(0, "consumed_amount" + ${cost}::numeric),
              "consumed_tokens" = GREATEST(0, "consumed_tokens" + ${tokens}::bigint),
              "updated_at" = now()
-       WHERE "definition_id" = ${definitionId}`;
+       WHERE "definition_id" = ${definitionId}
+         AND ${sqlTenantFilter()}`;
   }
 
   // -------------------------------------------------------------------------------------------

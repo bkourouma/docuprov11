@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { runAsTenant, TenantContextMissingError } from '@archivage/db';
 import type { PrismaService } from '../prisma/prisma.service';
 import { ArchivesLendingService } from './archives-lending.service';
-import { ScopedFake } from './testing/scoped-fake';
+import { ScopedFake } from './testing/scoped.fake';
 
 const A = 1;
 const B = 2;

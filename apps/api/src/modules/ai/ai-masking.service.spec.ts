@@ -1,3 +1,4 @@
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import { GedAiMaskingKind } from '@archivage/types';
 import { AiMaskingService } from './ai-masking.service';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -46,5 +47,20 @@ describe('AiMaskingService', () => {
   it('échoue fermé sur une règle invalide', async () => {
     const { service } = build([{ kind: GedAiMaskingKind.Regex, pattern: '(', replacement: '[X]' }]);
     await expect(service.mask('texte', { cloud: true })).rejects.toThrow(/Règle de masquage invalide/);
+  });
+
+  it('isolation : chaque tenant n’applique que ses propres règles de masquage', async () => {
+    const rulesByTenant: Record<number, Array<{ kind: number; pattern: string; replacement: string }>> = {
+      11: [{ kind: GedAiMaskingKind.Exact, pattern: 'ALPHA', replacement: '[A]' }],
+      22: [{ kind: GedAiMaskingKind.Exact, pattern: 'BETA', replacement: '[B]' }],
+    };
+    // Le faux rend les règles du tenant du contexte, comme le fait l'extension du socle.
+    const findMany = jest.fn(() => Promise.resolve(rulesByTenant[currentTenantId()] ?? []));
+    const service = new AiMaskingService({ gedAiMaskingRule: { findMany } } as unknown as PrismaService);
+
+    const a = await runAsTenant(11, () => service.mask('ALPHA et BETA', { cloud: false, maskingEnabled: true }));
+    const b = await runAsTenant(22, () => service.mask('ALPHA et BETA', { cloud: false, maskingEnabled: true }));
+    expect(a.text).toBe('[A] et BETA');
+    expect(b.text).toBe('ALPHA et [B]');
   });
 });

@@ -1,5 +1,6 @@
 // Lot 2c — consommateur WhatsApp : base en mémoire, transport Graph simulé, aucune socket.
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import {
   buildAckMessage,
@@ -202,7 +203,11 @@ function makeWorld(opts: WorldOptions = {}) {
           .map((i) => ({ gedSourceItemId: i.gedSourceItemId }))[0] ?? null,
       ),
     },
-    gedAiSetting: { findFirst: jest.fn().mockResolvedValue(null) },
+    // Réglage IA du tenant, lu par clé `tenantId` (`findFirst` gardé pour l'ancienne lecture).
+    gedAiSetting: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
     fileType: { upsert: jest.fn().mockResolvedValue({ fileTypeId: 9 }) },
     document: {
       create: jest.fn(async ({ data }: any) => {
@@ -219,11 +224,23 @@ function makeWorld(opts: WorldOptions = {}) {
       delete: jest.fn().mockResolvedValue({}),
     },
     documentVersion: {},
+    // R1 : dossier cible et groupes relus dans le tenant (ici tous du tenant).
+    dossier: {
+      findFirst: jest.fn(async ({ where }: any) =>
+        where.dossierId === 7 ? { dossierId: 7 } : null,
+      ),
+    },
+    appUserGroup: {
+      findMany: jest.fn(async ({ where }: any) =>
+        where.userGroupId.in.map((userGroupId: number) => ({ userGroupId })),
+      ),
+    },
     $transaction: jest.fn(),
   };
 
   const log = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const fileStore = { write: jest.fn().mockResolvedValue('/coffre/x') };
+  const createFileStore = jest.fn(() => fileStore);
   const graph = fakeGraph();
   const env: NodeJS.ProcessEnv = {
     GED_CONNECTOR_SECRET_WA: JSON.stringify({ accessToken: TOKEN, appSecret: APP_SECRET, verifyToken: VERIFY }),
@@ -232,7 +249,7 @@ function makeWorld(opts: WorldOptions = {}) {
   };
   const deps: WhatsappProcessorDeps = {
     prisma: prisma as never,
-    fileStore,
+    createFileStore,
     archivesPath: '/coffre',
     aiQueue: null,
     env,
@@ -240,7 +257,7 @@ function makeWorld(opts: WorldOptions = {}) {
     now: () => NOW,
     log,
   };
-  return { connector, items, docs, addItem, prisma, log, fileStore, deps, graph, env };
+  return { connector, items, docs, addItem, prisma, log, fileStore, createFileStore, deps, graph, env };
 }
 
 type World = ReturnType<typeof makeWorld>;
@@ -301,6 +318,8 @@ describe('runWhatsappInbound : ingestion', () => {
       hash: sha(PDF),
     });
     expect(w.fileStore.write).toHaveBeenCalledTimes(1);
+    // Coffre du tenant du job (ici 1) : ARCHIVES_PATH/<tenantId>.
+    expect(w.createFileStore).toHaveBeenCalledWith('/coffre', 1);
 
     expect(item(w)).toMatchObject({
       state: 1,
@@ -337,6 +356,21 @@ describe('runWhatsappInbound : ingestion', () => {
       fileExtension: '.jpg',
     });
     expect(item(w).mimeType).toBe('image/jpeg');
+  });
+
+  it('R1 : dossier cible ou groupe absent du tenant du job : élément en erreur, rien de téléchargé', async () => {
+    for (const over of [{ connector: { targetDossierId: 99 } }, {}]) {
+      const w = makeWorld(over);
+      if (!('connector' in over)) w.prisma.appUserGroup.findMany.mockResolvedValue([]);
+      const graph = useGraph(w, {});
+      const res = await runWhatsappInbound(job(), w.deps);
+      expect(res).toEqual({ outcome: 'setup_error' });
+      expect(graph.calls).toHaveLength(0);
+      expect(w.docs).toHaveLength(0);
+      expect(w.createFileStore).not.toHaveBeenCalled();
+      expect(item(w).state).toBe(5);
+      expect(item(w).errorMessage).toMatch(/^(Dossier cible introuvable|Groupe\(s\) de droits inexistant\(s\) : 11)$/);
+    }
   });
 
   it('expéditeur sans entrée « wa: » : groupes de repli', async () => {
@@ -376,7 +410,7 @@ describe('runWhatsappInbound : ingestion', () => {
 
   it('IA activée : pipeline enfilé ; échec de la file IA sans effet sur l’ingestion', async () => {
     const w = makeWorld();
-    w.prisma.gedAiSetting.findFirst.mockResolvedValue({
+    const aiRow = {
       mode: GedAiMode.Locale,
       provider: null,
       model: 'm',
@@ -385,7 +419,9 @@ describe('runWhatsappInbound : ingestion', () => {
       maskingEnabled: true,
       autoApplyThreshold: null,
       timeoutSeconds: 60,
-    });
+    };
+    w.prisma.gedAiSetting.findFirst.mockResolvedValue(aiRow);
+    w.prisma.gedAiSetting.findUnique.mockResolvedValue(aiRow);
     const add = jest.fn().mockResolvedValue(undefined);
     w.deps.aiQueue = { add };
     useGraph(w, {});
@@ -398,6 +434,7 @@ describe('runWhatsappInbound : ingestion', () => {
 
     const w2 = makeWorld();
     w2.prisma.gedAiSetting.findFirst.mockRejectedValue(new Error('base IA indisponible'));
+    w2.prisma.gedAiSetting.findUnique.mockRejectedValue(new Error('base IA indisponible'));
     w2.deps.aiQueue = { add };
     useGraph(w2, {});
     const res = await runWhatsappInbound(job(), w2.deps);

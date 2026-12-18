@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { requireTenantContext } from '@archivage/db';
 import type { Prisma } from '@prisma/client';
 import { localeOfUserRecord, t, type Locale } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
@@ -57,6 +58,8 @@ export class EffectDispatcher implements WfEffectApplierPort {
   ) {}
 
   async apply(input: WfEffectApplyInput): Promise<WfEffectApplyOutput> {
+    // Échec fermé : les effets s'appliquent toujours dans le contexte du tenant de l'instance (jamais hors contexte).
+    requireTenantContext();
     // Échec fermé : toutes les actions doivent avoir un applicateur, sinon RIEN n'est appliqué.
     const missing = input.actions.find((a) => !this.registry.has(a.tool));
     if (missing) throw noApplier(missing.tool);
@@ -175,6 +178,8 @@ export class EffectDispatcher implements WfEffectApplierPort {
       isAdmin: row.user.isAdmin === true,
       userGroupId: principal.userGroupId,
       fullName: row.user.fullName ?? null,
+      // Identité du tenant courant : l'adaptateur de lecture des agents refuse toute identité sans tenant.
+      tenantId: requireTenantContext().tenantId,
     };
   }
 }

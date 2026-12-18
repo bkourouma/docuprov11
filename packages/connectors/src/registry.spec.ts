@@ -13,6 +13,7 @@ import type { ConnectorDefinition, SourceConnector } from './types';
 
 // La garde SSRF est le sujet d'un autre module : ici on simule un hôte interne refusé.
 jest.mock('./ssrf', () => ({
+  ...jest.requireActual('./ssrf'),
   SsrfError: class SsrfError extends Error {},
   isBlockedAddress: () => false,
   assertPublicHost: async (host: string, opts?: { resolve?: (h: string) => Promise<string[]> }) => {

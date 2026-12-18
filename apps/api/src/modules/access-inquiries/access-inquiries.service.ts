@@ -25,11 +25,17 @@ export class AccessInquiriesService {
       // Identité machine ou compte sans groupe : rien à porter comme demandeur (FK obligatoire).
       throw new BadRequestException('Aucun groupe utilisateur associé à ce compte');
     }
+    // Identifiants relus dans le contexte tenant avant écriture (document, groupe du jeton).
     const doc = await this.prisma.document.findUnique({
       where: { documentId: input.documentId },
       select: { documentId: true },
     });
     if (!doc) throw new NotFoundException('Document introuvable');
+    const requester = await this.prisma.appUserGroup.findUnique({
+      where: { userGroupId: user.userGroupId },
+      select: { userGroupId: true },
+    });
+    if (!requester) throw new BadRequestException('Aucun groupe utilisateur associé à ce compte');
     const level = await this.prisma.permissionLevel.findUnique({
       where: { permissionLevelId: input.permissionLevelId },
     });
@@ -91,6 +97,18 @@ export class AccessInquiriesService {
     if (inquiry.status !== 0) throw new ConflictException('Cette demande a déjà été traitée');
 
     if (accept) {
+      // Le document et le groupe visés doivent appartenir au tenant courant (relecture tenant).
+      const [doc, group] = await Promise.all([
+        this.prisma.document.findUnique({
+          where: { documentId: inquiry.documentId },
+          select: { documentId: true },
+        }),
+        this.prisma.appUserGroup.findUnique({
+          where: { userGroupId: inquiry.userGroupId },
+          select: { userGroupId: true },
+        }),
+      ]);
+      if (!doc || !group) throw new NotFoundException('Demande introuvable');
       await this.tabs.grantPermission(
         inquiry.documentId,
         { userGroupId: inquiry.userGroupId, permissionLevelId: inquiry.permissionLevelId },

@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import {
   ASST_ACTION_TOOL_VALUES,
   AsstActionTool,
@@ -10,7 +11,6 @@ import {
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { ActionApplierRegistry } from '../../workflow-agent-catalog/appliers/action-applier.registry';
 import type { ApplierRightsService } from '../../workflow-agent-catalog/appliers/applier-rights';
-import { lockMailInputationRow, lockMailRow } from '../../workflow-agent-catalog/appliers/row-locks';
 import {
   EffectRefusedError,
   type ActionApplier,
@@ -225,7 +225,7 @@ export class AsstEffectRunner {
         // `SET LOCAL` n'accepte pas de paramètre lié : entier borné, injecté en littéral.
         await tx.$executeRaw(Prisma.sql`SET LOCAL lock_timeout = ${Prisma.raw(`'${ms}ms'`)}`);
         const rows = await tx.$queryRaw<Array<{ status: number }>>(
-          Prisma.sql`SELECT status FROM asst_proposal WHERE asst_proposal_id = ${id} FOR UPDATE`,
+          Prisma.sql`SELECT status FROM asst_proposal WHERE asst_proposal_id = ${id} AND ${sqlTenantFilter()} FOR UPDATE`,
         );
         return rows.length > 0 ? Number(rows[0].status) : null;
       },
@@ -285,8 +285,8 @@ export class AsstEffectRunner {
 
     // Verrous en ORDRE FIXE avant toute action : courriers (croissant) puis imputations (croissant).
     const { mailIds, inputationIds, firstMailId } = lockTargets(input.actions);
-    for (const mailId of mailIds) await lockMailRow(tx, mailId);
-    for (const id of inputationIds) await lockMailInputationRow(tx, id);
+    for (const mailId of mailIds) await lockTenantRow(tx, 'mail', 'mail_id', mailId);
+    for (const id of inputationIds) await lockTenantRow(tx, 'mail_inputation', 'mail_inputation_id', id);
 
     const user = identity.user;
     const ctx: ApplierContext = {
@@ -390,6 +390,22 @@ export class AsstEffectRunner {
     this.logger.error(`exécution en échec (proposition ${proposalId}) : ${errorName(err)}`);
     return { kind: 'failed', errorCode: 'effect_failed', message: TECHNICAL_MESSAGE };
   }
+}
+
+/**
+ * Verrou de ligne (`SELECT ... FOR UPDATE`) borné au tenant courant : l'identifiant d'un autre tenant ne verrouille
+ * rien, comme un identifiant inexistant (le contrôle d'existence reste à l'applicateur, qui lit dans le tenant).
+ * Noms de table et de colonne : littéraux fixes de ce fichier, jamais une entrée utilisateur.
+ */
+async function lockTenantRow(
+  tx: Prisma.TransactionClient,
+  table: 'mail' | 'mail_inputation',
+  idColumn: 'mail_id' | 'mail_inputation_id',
+  id: number,
+): Promise<void> {
+  await tx.$queryRaw(
+    Prisma.sql`SELECT ${Prisma.raw(idColumn)} FROM ${Prisma.raw(table)} WHERE ${Prisma.raw(idColumn)} = ${id} AND ${sqlTenantFilter()} FOR UPDATE`,
+  );
 }
 
 /** Cibles à verrouiller : courriers et imputations DISTINCTS, triés par ordre croissant. */

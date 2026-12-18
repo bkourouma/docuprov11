@@ -2,6 +2,7 @@ import { MailInputationTypeId, MailStatus } from '@archivage/types';
 import { MailInputationsService } from './mail-inputations.service';
 import type { AuthUser } from '../auth/auth.types';
 import { resolveNotifyText } from '../notifications/notifications.service';
+import { fakeSystemTypes } from './system-inputation-types.fake';
 
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };
 const now = new Date('2026-07-15T10:00:00.000Z');
@@ -15,9 +16,9 @@ describe('MailInputationsService', () => {
       delete: jest.Mock;
       updateMany: jest.Mock;
     };
-    mail: { findUnique: jest.Mock };
-    mailInputationType: { findUnique: jest.Mock };
-    appUserGroup: { findUnique: jest.Mock };
+    mail: { findFirst: jest.Mock };
+    mailInputationType: { findFirst: jest.Mock };
+    appUserGroup: { findUnique: jest.Mock; findFirst: jest.Mock };
     $transaction: jest.Mock;
   };
   let tx: { mailInputation: { updateMany: jest.Mock }; mail: { update: jest.Mock } };
@@ -35,12 +36,13 @@ describe('MailInputationsService', () => {
         delete: jest.fn().mockResolvedValue({}),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
-      mail: { findUnique: jest.fn().mockResolvedValue({ title: 'Demande de subvention' }) },
+      mail: { findFirst: jest.fn().mockResolvedValue({ title: 'Demande de subvention' }) },
       mailInputationType: {
-        findUnique: jest.fn().mockResolvedValue({ label: 'Pour attribution' }),
+        findFirst: jest.fn().mockResolvedValue({ label: 'Pour attribution' }),
       },
       appUserGroup: {
         findUnique: jest.fn().mockResolvedValue({ user: { fullName: 'Awa Ouattara' } }),
+        findFirst: jest.fn().mockResolvedValue({ userGroupId: 1 }),
       },
       $transaction: jest.fn().mockImplementation(async (cb: (t: typeof tx) => unknown) => cb(tx)),
     };
@@ -49,7 +51,12 @@ describe('MailInputationsService', () => {
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     };
     mails = { autoValiderOnImputation: jest.fn().mockResolvedValue(false) };
-    service = new MailInputationsService(prisma as never, notifications as never, mails as never);
+    service = new MailInputationsService(
+      prisma as never,
+      notifications as never,
+      mails as never,
+      fakeSystemTypes(),
+    );
   });
 
   it('createValidation crée un type 5 (DG) avec échéance +48 h', async () => {

@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { WfEffectApplierHolder } from './effect-applier';
 import { WorkflowEngine } from './engine';
+import { inTenant } from '../tenant-test-kit';
 import {
   WfEffectApplyError,
   WfEngineError,
@@ -153,11 +154,13 @@ function setup(opts: {
     );
   }
   const backgroundErrors: Array<{ stage: string }> = [];
-  const engine = new WorkflowEngine(prisma, {
-    now: () => NOW,
-    effects: holder,
-    onBackgroundError: (_e, ctx) => backgroundErrors.push(ctx),
-  });
+  const engine = inTenant(
+    new WorkflowEngine(prisma, {
+      now: () => NOW,
+      effects: holder,
+      onBackgroundError: (_e, ctx) => backgroundErrors.push(ctx),
+    }),
+  );
   const port = holder.get() as { apply: jest.Mock } | undefined;
   return { engine, tx, logged, order, port, proposal, backgroundErrors };
 }

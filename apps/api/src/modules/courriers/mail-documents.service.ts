@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 
@@ -12,7 +12,15 @@ export class MailDocumentsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Rattache un document à un courrier (idempotent sur (mailId, documentId)). */
-  link(mailId: number, documentId: number, decharge: boolean, user: AuthUser) {
+  async link(mailId: number, documentId: number, decharge: boolean, user: AuthUser) {
+    // Courrier et document relus dans le tenant courant : un identifiant hors tenant répond comme
+    // un identifiant inexistant.
+    const [mail, document] = await Promise.all([
+      this.prisma.mail.findFirst({ where: { mailId }, select: { mailId: true } }),
+      this.prisma.document.findFirst({ where: { documentId }, select: { documentId: true } }),
+    ]);
+    if (!mail) throw new NotFoundException('Courrier introuvable');
+    if (!document) throw new NotFoundException('Document introuvable');
     return this.prisma.mailDocument.upsert({
       where: { ux_mail_document: { mailId, documentId } },
       update: { decharge },

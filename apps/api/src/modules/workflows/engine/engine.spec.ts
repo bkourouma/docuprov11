@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { WorkflowEngine, normalizeAudit, normalizeOutcome } from './engine';
 import { WfEngineError, type WfEngineErrorCode, type WfPrincipal } from './engine.types';
 import { WfExecutorRegistry } from './executor-registry';
+import { inTenant } from '../tenant-test-kit';
 
 // Tests SANS base : validation des entrées AVANT tout accès (un faux PrismaClient qui échoue au moindre
 // accès le prouve) et forme de la requête de boîte (bénéficiaires seulement). Le comportement
@@ -269,7 +270,7 @@ describe('WorkflowEngine — journal d’audit des agents (transaction simulée)
         }),
       },
     };
-    const engine = new WorkflowEngine({} as PrismaClient, { now: () => NOW });
+    const engine = inTenant(new WorkflowEngine({} as PrismaClient, { now: () => NOW }));
     const apply = (outcome: unknown) =>
       (
         engine as unknown as {
@@ -400,7 +401,7 @@ describe('WorkflowEngine — validation d’une proposition d’agent par un hum
         }),
       },
     };
-    const engine = new WorkflowEngine({} as PrismaClient, { now: () => NOW });
+    const engine = inTenant(new WorkflowEngine({} as PrismaClient, { now: () => NOW }));
     const step = { key: 's', name: 'Étape', type: stepType, next: [] };
     const graph = { schemaVersion: 1, start: 's', steps: [step] };
     const r = (engine as unknown as { newRun: (...a: unknown[]) => Record<string, unknown> }).newRun(

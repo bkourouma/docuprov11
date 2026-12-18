@@ -1,3 +1,4 @@
+import { runAsTenant } from '@archivage/db';
 import { Logger } from '@nestjs/common';
 import {
   AsstActionTool,
@@ -197,7 +198,7 @@ afterEach(() => jest.restoreAllMocks());
 // ---------------------------------------------------------------------------
 
 describe('AsstExecutorService.confirm — succès', () => {
-  it('une action : effets, traçabilité, statut Appliquée, rowVersion 2', async () => {
+  it('une action : effets, traçabilité, statut Appliquée, rowVersion 2', async () => runAsTenant(1, async () => {
     const { svc, seed, appliers, state, read, limiter } = setup();
     const p = await seed([imputation(30)]);
     const out = await svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash });
@@ -215,9 +216,9 @@ describe('AsstExecutorService.confirm — succès', () => {
     expect(audits[0].detail).toMatchObject({ userGroupId: 10, actorFullName: 'user1', objectRef: 'mail:30' });
     expect((await read(p)).status).toBe(AsstProposalStatus.Applied);
     expect(limiter.consume).toHaveBeenCalledWith(1, T0);
-  });
+  }));
 
-  it('trois actions : effets dans l’ordre, une trace par effet, verrous avant la première action', async () => {
+  it('trois actions : effets dans l’ordre, une trace par effet, verrous avant la première action', async () => runAsTenant(1, async () => {
     const { svc, seed, state, appliers } = setup();
     const p = await seed([relance(30, 900), imputation(12), brouillon()]);
     const out = await svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash });
@@ -245,9 +246,9 @@ describe('AsstExecutorService.confirm — succès', () => {
     expect(draftAudit.newValue).toContain('décision IA 777');
     expect(draftAudit.newValue).not.toContain('Texte du brouillon');
     for (const a of Object.values(appliers)) expect(a.apply).toHaveBeenCalledTimes(1);
-  });
+  }));
 
-  it('utilise l’identité RELUE (pas celle passée) et le même utilisateur dans les deux rôles', async () => {
+  it('utilise l’identité RELUE (pas celle passée) et le même utilisateur dans les deux rôles', async () => runAsTenant(1, async () => {
     const { svc, seed, rightsFactory, appliers } = setup();
     const p = await seed([imputation()]);
     const stale = makeAsstIdentity(1, { isAdmin: true, groupIds: [99] });
@@ -258,9 +259,9 @@ describe('AsstExecutorService.confirm — succès', () => {
     expect(ctx.validatorPrincipal).toEqual(fresh.principal);
     expect(ctx.instanceId).toBe(`asst:${p.proposalId}`);
     expect(ctx.scratch).toBeInstanceOf(Map);
-  });
+  }));
 
-  it('arrêt d’urgence actif : journalisé (identifiant seulement) et exécution quand même', async () => {
+  it('arrêt d’urgence actif : journalisé (identifiant seulement) et exécution quand même', async () => runAsTenant(1, async () => {
     const { svc, seed, prisma } = setup({ emergencyStop: true });
     const p = await seed([imputation()]);
     const out = await svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash });
@@ -269,18 +270,18 @@ describe('AsstExecutorService.confirm — succès', () => {
     const messages = warn.mock.calls.map((c) => String(c[0]));
     expect(messages.some((m) => m.includes("arrêt d'urgence") && m.includes(p.proposalId))).toBe(true);
     expect(messages.join('\n')).not.toContain('Pour suivi');
-  });
+  }));
 
-  it('lecture de l’arrêt d’urgence en échec : ne bloque pas', async () => {
+  it('lecture de l’arrêt d’urgence en échec : ne bloque pas', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup({ emergencyStop: 'error' });
     const p = await seed([imputation()]);
     const out = await svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash });
     expect(out.status).toBe(AsstProposalStatus.Applied);
-  });
+  }));
 });
 
 describe('AsstExecutorService.confirm — refus avant exécution', () => {
-  it('hash du corps différent => conflict, aucune écriture', async () => {
+  it('hash du corps différent => conflict, aucune écriture', async () => runAsTenant(1, async () => {
     const { svc, seed, read, prisma } = setup();
     const p = await seed([imputation()]);
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: 'b'.repeat(64) }));
@@ -288,9 +289,9 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect(err.message).toContain('relisez');
     expect(await read(p)).toEqual(p);
     expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('hash stocké altéré (hash recalculé différent) => conflict, aucune écriture', async () => {
+  it('hash stocké altéré (hash recalculé différent) => conflict, aucune écriture', async () => runAsTenant(1, async () => {
     const { svc, seed, store, read, prisma } = setup();
     const p = await seed([imputation()]);
     const forged = 'c'.repeat(64);
@@ -300,18 +301,18 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect((await read(p)).status).toBe(AsstProposalStatus.Proposed);
     expect((await read(p)).rowVersion).toBe(0);
     expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('actions stockées modifiées sans changer le hash => conflict', async () => {
+  it('actions stockées modifiées sans changer le hash => conflict', async () => runAsTenant(1, async () => {
     const { svc, seed, store, prisma } = setup();
     const p = await seed([imputation(30)]);
     store.rows().get(Number(p.proposalId))!.actions = [imputation(31)];
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(err.errorCode).toBe('conflict');
     expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('outil hors liste blanche injecté dans le magasin => conflict par le schéma, rien appliqué', async () => {
+  it('outil hors liste blanche injecté dans le magasin => conflict par le schéma, rien appliqué', async () => runAsTenant(1, async () => {
     const { svc, seed, store, read, prisma, appliers } = setup();
     const p = await seed([imputation()]);
     const forged = [{ tool: 'proposer_delegation', args: { mailId: 1, mailInputationId: 2, delegateUserGroupId: 3, rationale: 'x' } }];
@@ -323,9 +324,9 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect((await read(p)).status).toBe(AsstProposalStatus.Proposed);
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(appliers.imputation.apply).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('proposition expirée => passe en Expirée et proposal_expired (proposition close jointe)', async () => {
+  it('proposition expirée => passe en Expirée et proposal_expired (proposition close jointe)', async () => runAsTenant(1, async () => {
     const { svc, seed, read, setNow, prisma } = setup();
     const p = await seed([imputation()]);
     setNow(new Date(T0.getTime() + 15 * MIN));
@@ -334,9 +335,9 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect(err.proposal?.status).toBe(AsstProposalStatus.Expired);
     expect((await read(p)).status).toBe(AsstProposalStatus.Expired);
     expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('expirée et clôture impossible : proposal_expired quand même, sans proposition jointe', async () => {
+  it('expirée et clôture impossible : proposal_expired quand même, sans proposition jointe', async () => runAsTenant(1, async () => {
     const { svc, seed, store, setNow } = setup();
     const p = await seed([imputation()]);
     setNow(new Date(T0.getTime() + 16 * MIN));
@@ -344,9 +345,9 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(err.errorCode).toBe('proposal_expired');
     expect(err.proposal).toBeUndefined();
-  });
+  }));
 
-  it('échéance atteinte entre la lecture et le CAS (le déclencheur refuse 0->1) => proposal_expired', async () => {
+  it('échéance atteinte entre la lecture et le CAS (le déclencheur refuse 0->1) => proposal_expired', async () => runAsTenant(1, async () => {
     const { svc, seed, read, store } = setup();
     const p = await seed([imputation()]);
     let calls = 0;
@@ -359,16 +360,16 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(err.errorCode).toBe('proposal_expired');
     expect((await read(p)).status).toBe(AsstProposalStatus.Expired);
-  });
+  }));
 
-  it('erreur du CAS sans échéance : relancée telle quelle', async () => {
+  it('erreur du CAS sans échéance : relancée telle quelle', async () => runAsTenant(1, async () => {
     const { svc, seed, store } = setup();
     const p = await seed([imputation()]);
     jest.spyOn(store, 'transitionProposal').mockRejectedValueOnce(new Error('panne'));
     await expect(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash })).rejects.toThrow('panne');
-  });
+  }));
 
-  it('déjà confirmée et appliquée => proposal_not_pending, jamais rejouée', async () => {
+  it('déjà confirmée et appliquée => proposal_not_pending, jamais rejouée', async () => runAsTenant(1, async () => {
     const { svc, seed, appliers } = setup();
     const p = await seed([imputation()]);
     await svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash });
@@ -376,17 +377,17 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect(err.errorCode).toBe('proposal_not_pending');
     expect(err.proposal?.status).toBe(AsstProposalStatus.Applied);
     expect(appliers.imputation.apply).toHaveBeenCalledTimes(1);
-  });
+  }));
 
-  it('refusée => proposal_not_pending', async () => {
+  it('refusée => proposal_not_pending', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()]);
     await svc.refuse(makeAsstIdentity(1), p.proposalId);
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(err.errorCode).toBe('proposal_not_pending');
-  });
+  }));
 
-  it('double confirmation concurrente : une seule exécution, l’autre conflict', async () => {
+  it('double confirmation concurrente : une seule exécution, l’autre conflict', async () => runAsTenant(1, async () => {
     const { svc, seed, appliers, read } = setup();
     const p = await seed([imputation()]);
     const results = await Promise.allSettled([
@@ -401,40 +402,40 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect((ko[0].reason as AsstError).message).toContain("vient d'être traitée");
     expect(appliers.imputation.apply).toHaveBeenCalledTimes(1);
     expect((await read(p)).status).toBe(AsstProposalStatus.Applied);
-  });
+  }));
 
-  it('proposition d’un autre utilisateur => not_found', async () => {
+  it('proposition d’un autre utilisateur => not_found', async () => runAsTenant(1, async () => {
     const { svc, seed, read } = setup();
     const p = await seed([imputation()], { userId: 2 });
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(err.errorCode).toBe('not_found');
     expect((await read(p, 2)).status).toBe(AsstProposalStatus.Proposed);
-  });
+  }));
 
-  it('proposition inexistante => not_found', async () => {
+  it('proposition inexistante => not_found', async () => runAsTenant(1, async () => {
     const { svc } = setup();
     const err = await rejection(svc.confirm(makeAsstIdentity(1), '999', { argsHash: 'a'.repeat(64) }));
     expect(err.errorCode).toBe('not_found');
-  });
+  }));
 
-  it('acteur absent (masquage concurrent) => not_found', async () => {
+  it('acteur absent (masquage concurrent) => not_found', async () => runAsTenant(1, async () => {
     const { svc, seed, store } = setup();
     const p = await seed([imputation()]);
     jest.spyOn(store, 'getProposalActor').mockResolvedValueOnce(null);
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(err.errorCode).toBe('not_found');
-  });
+  }));
 
-  it('acteur différent (même utilisateur, autre userGroupId) => identity_refused, rien exécuté', async () => {
+  it('acteur différent (même utilisateur, autre userGroupId) => identity_refused, rien exécuté', async () => runAsTenant(1, async () => {
     const { svc, seed, read, appliers } = setup();
     const p = await seed([imputation()], { userGroupId: 99 });
     const err = await rejection(svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(err.errorCode).toBe('identity_refused');
     expect((await read(p)).status).toBe(AsstProposalStatus.Proposed);
     expect(appliers.imputation.apply).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('compte devenu inactif entre-temps => identity_refused, rien lu ni exécuté', async () => {
+  it('compte devenu inactif entre-temps => identity_refused, rien lu ni exécuté', async () => runAsTenant(1, async () => {
     const { svc, seed, identities, store, limiter, appliers } = setup();
     const p = await seed([imputation()]);
     identities.refuse(1);
@@ -444,9 +445,9 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect(get).not.toHaveBeenCalled();
     expect(limiter.consume).not.toHaveBeenCalled();
     expect(appliers.imputation.apply).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('identité machine (isScanAgent) => identity_refused', async () => {
+  it('identité machine (isScanAgent) => identity_refused', async () => runAsTenant(1, async () => {
     const { svc, seed, appliers } = setup();
     const p = await seed([imputation()]);
     const machine = makeAsstIdentity(1);
@@ -455,9 +456,9 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     );
     expect(err.errorCode).toBe('identity_refused');
     expect(appliers.imputation.apply).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('limiteur qui lève budget_exceeded => aucune lecture ni écriture du magasin', async () => {
+  it('limiteur qui lève budget_exceeded => aucune lecture ni écriture du magasin', async () => runAsTenant(1, async () => {
     const { svc, seed, store, limiter, prisma } = setup();
     const p = await seed([imputation()]);
     limiter.consume.mockImplementationOnce(() => {
@@ -471,7 +472,7 @@ describe('AsstExecutorService.confirm — refus avant exécution', () => {
     expect(transition).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(prisma.wfBudget.findFirst).not.toHaveBeenCalled();
-  });
+  }));
 });
 
 describe('AsstExecutorService.confirm — échec à l’exécution', () => {
@@ -483,7 +484,7 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     return { ...ctx, p, error, stored: await ctx.read(p) };
   }
 
-  it('droits retirés entre-temps (menu_denied) => effect_forbidden, proposition en échec', async () => {
+  it('droits retirés entre-temps (menu_denied) => effect_forbidden, proposition en échec', async () => runAsTenant(1, async () => {
     const { error, stored, state } = await failWith(new EffectRefusedError("Le valideur n'a pas le droit d'imputer.", 'menu_denied'));
     expect(error.errorCode).toBe('effect_forbidden');
     expect(error.message).toBe("Le valideur n'a pas le droit d'imputer.");
@@ -492,21 +493,21 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     expect(stored).toMatchObject({ status: AsstProposalStatus.Failed, errorCode: 'menu_denied', rowVersion: 2, result: null });
     expect(state.rolledBack).toBe(1);
     expect(state.committed).toEqual([]);
-  });
+  }));
 
-  it('courrier devenu illisible => effect_forbidden', async () => {
+  it('courrier devenu illisible => effect_forbidden', async () => runAsTenant(1, async () => {
     const { error, stored } = await failWith(new EffectRefusedError('Courrier illisible.', 'mail_not_readable'));
     expect(error.errorCode).toBe('effect_forbidden');
     expect(stored.errorCode).toBe('mail_not_readable');
-  });
+  }));
 
-  it('doublon d’imputation (duplicate_recipient) => effect_failed', async () => {
+  it('doublon d’imputation (duplicate_recipient) => effect_failed', async () => runAsTenant(1, async () => {
     const { error, stored } = await failWith(new EffectRefusedError('Destinataire en double.', 'duplicate_recipient'));
     expect(error.errorCode).toBe('effect_failed');
     expect(stored).toMatchObject({ status: AsstProposalStatus.Failed, errorCode: 'duplicate_recipient', errorMessage: 'Destinataire en double.' });
-  });
+  }));
 
-  it('relance non échue (not_late) => effect_failed avec le message de l’applicateur', async () => {
+  it('relance non échue (not_late) => effect_failed avec le message de l’applicateur', async () => runAsTenant(1, async () => {
     const ctx = setup();
     const p = await ctx.seed([relance()]);
     ctx.appliers.relance.apply.mockRejectedValueOnce(new EffectRefusedError('Relance refusée : imputation pas en retard.', 'not_late'));
@@ -514,14 +515,14 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     expect(error.errorCode).toBe('effect_failed');
     expect(error.message).toBe('Relance refusée : imputation pas en retard.');
     expect(error.proposal).toMatchObject({ status: AsstProposalStatus.Failed, errorCode: 'not_late', errorMessage: 'Relance refusée : imputation pas en retard.' });
-  });
+  }));
 
-  it('message d’erreur tronqué à 1000 caractères dans la proposition', async () => {
+  it('message d’erreur tronqué à 1000 caractères dans la proposition', async () => runAsTenant(1, async () => {
     const { stored } = await failWith(new EffectRefusedError('x'.repeat(1500), 'too_long'));
     expect(stored.errorMessage).toHaveLength(1000);
-  });
+  }));
 
-  it('brouillon puis échec d’une action suivante : compensations en ordre inverse, une fois, isolées', async () => {
+  it('brouillon puis échec d’une action suivante : compensations en ordre inverse, une fois, isolées', async () => runAsTenant(1, async () => {
     const ctx = setup();
     const order: string[] = [];
     const draftUndo = jest.fn(async () => void order.push('brouillon'));
@@ -539,9 +540,9 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     expect(draftUndo).toHaveBeenCalledTimes(1);
     expect(relanceUndo).toHaveBeenCalledTimes(1);
     expect((await ctx.read(p)).status).toBe(AsstProposalStatus.Failed);
-  });
+  }));
 
-  it('outil sans applicateur enregistré => effect_failed no_applier, rien appliqué', async () => {
+  it('outil sans applicateur enregistré => effect_failed no_applier, rien appliqué', async () => runAsTenant(1, async () => {
     const ctx = setup({ skip: [AsstActionTool.Relance] });
     const p = await ctx.seed([imputation(), relance()]);
     const error = await rejection(ctx.svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
@@ -549,17 +550,17 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     expect(error.proposal).toMatchObject({ status: AsstProposalStatus.Failed, errorCode: 'no_applier' });
     expect(ctx.appliers.imputation.apply).not.toHaveBeenCalled();
     expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('erreur technique générique => effect_failed sans fuite du message technique', async () => {
+  it('erreur technique générique => effect_failed sans fuite du message technique', async () => runAsTenant(1, async () => {
     const { error, stored } = await failWith(new Error('ECONNRESET corps du courrier : « confidentiel »'));
     expect(error.errorCode).toBe('effect_failed');
     expect(error.message).toBe("L'action n'a pas pu être appliquée (erreur technique) : rien n'a été enregistré.");
     expect(stored).toMatchObject({ errorCode: 'effect_failed', errorMessage: error.message });
     expect(JSON.stringify(stored)).not.toContain('confidentiel');
-  });
+  }));
 
-  it('passage en échec impossible (balayage concurrent) : la proposition est relue et l’erreur levée quand même', async () => {
+  it('passage en échec impossible (balayage concurrent) : la proposition est relue et l’erreur levée quand même', async () => runAsTenant(1, async () => {
     const ctx = setup();
     const p = await ctx.seed([imputation()]);
     ctx.appliers.imputation.apply.mockImplementationOnce(async () => {
@@ -570,9 +571,9 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     const error = await rejection(ctx.svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(error.errorCode).toBe('effect_failed');
     expect(error.proposal).toMatchObject({ status: AsstProposalStatus.Failed, errorCode: 'execution_interrupted' });
-  });
+  }));
 
-  it('transition 1->5 qui lève : relue et erreur levée avec la proposition relue', async () => {
+  it('transition 1->5 qui lève : relue et erreur levée avec la proposition relue', async () => runAsTenant(1, async () => {
     const ctx = setup();
     const p = await ctx.seed([imputation()]);
     ctx.appliers.imputation.apply.mockRejectedValueOnce(new EffectRefusedError('Refus.', 'not_late'));
@@ -583,9 +584,9 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     const error = await rejection(ctx.svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash }));
     expect(error.errorCode).toBe('effect_failed');
     expect(error.proposal?.status).toBe(AsstProposalStatus.Confirmed);
-  });
+  }));
 
-  it('issue incertaine après COMMIT : proposition NON close (reste Confirmée), erreur effect_failed outcome uncertain', async () => {
+  it('issue incertaine après COMMIT : proposition NON close (reste Confirmée), erreur effect_failed outcome uncertain', async () => runAsTenant(1, async () => {
     const ctx = setup();
     const p = await ctx.seed([imputation()]);
     const run = jest.spyOn(ctx.svc['runner'], 'run').mockResolvedValue({
@@ -602,7 +603,7 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
     expect((await ctx.read(p)).status).toBe(AsstProposalStatus.Confirmed);
     // Seule la transition 0 -> 1 a eu lieu : aucune vers Échec.
     expect(transition.mock.calls.map((c) => c[0].to)).toEqual([AsstProposalStatus.Confirmed]);
-  });
+  }));
 });
 
 // ---------------------------------------------------------------------------
@@ -610,7 +611,7 @@ describe('AsstExecutorService.confirm — échec à l’exécution', () => {
 // ---------------------------------------------------------------------------
 
 describe('AsstExecutorService.refuse', () => {
-  it('succès : statut Refusée ; motif journalisé (une ligne, 500 caractères au plus), non stocké', async () => {
+  it('succès : statut Refusée ; motif journalisé (une ligne, 500 caractères au plus), non stocké', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()]);
     const out = await svc.refuse(makeAsstIdentity(1), p.proposalId, `Déjà traité\nhors application ${'z'.repeat(600)}`);
@@ -620,55 +621,55 @@ describe('AsstExecutorService.refuse', () => {
     expect(line).toContain('Déjà traité hors application');
     expect(line).not.toContain('\n');
     expect(line.split('motif : ')[1]).toHaveLength(500);
-  });
+  }));
 
-  it('sans motif', async () => {
+  it('sans motif', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()]);
     expect((await svc.refuse(makeAsstIdentity(1), p.proposalId)).status).toBe(AsstProposalStatus.Refused);
-  });
+  }));
 
-  it('expirée => clôturée (4) et proposal_expired', async () => {
+  it('expirée => clôturée (4) et proposal_expired', async () => runAsTenant(1, async () => {
     const { svc, seed, setNow, read } = setup();
     const p = await seed([imputation()]);
     setNow(new Date(T0.getTime() + 20 * MIN));
     const err = await rejection(svc.refuse(makeAsstIdentity(1), p.proposalId));
     expect(err.errorCode).toBe('proposal_expired');
     expect((await read(p)).status).toBe(AsstProposalStatus.Expired);
-  });
+  }));
 
-  it('autre statut => proposal_not_pending', async () => {
+  it('autre statut => proposal_not_pending', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()]);
     await svc.confirm(makeAsstIdentity(1), p.proposalId, { argsHash: p.argsHash });
     expect((await rejection(svc.refuse(makeAsstIdentity(1), p.proposalId))).errorCode).toBe('proposal_not_pending');
-  });
+  }));
 
-  it('autre utilisateur => not_found', async () => {
+  it('autre utilisateur => not_found', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()], { userId: 2 });
     expect((await rejection(svc.refuse(makeAsstIdentity(1), p.proposalId))).errorCode).toBe('not_found');
-  });
+  }));
 
-  it('autre acteur => identity_refused', async () => {
+  it('autre acteur => identity_refused', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()], { userGroupId: 99 });
     expect((await rejection(svc.refuse(makeAsstIdentity(1), p.proposalId))).errorCode).toBe('identity_refused');
-  });
+  }));
 
-  it('CAS perdu => conflict', async () => {
+  it('CAS perdu => conflict', async () => runAsTenant(1, async () => {
     const { svc, seed, store } = setup();
     const p = await seed([imputation()]);
     jest.spyOn(store, 'transitionProposal').mockResolvedValueOnce(null);
     expect((await rejection(svc.refuse(makeAsstIdentity(1), p.proposalId))).errorCode).toBe('conflict');
-  });
+  }));
 
-  it('compte inactif => identity_refused', async () => {
+  it('compte inactif => identity_refused', async () => runAsTenant(1, async () => {
     const { svc, seed, identities } = setup();
     const p = await seed([imputation()]);
     identities.refuse(1);
     expect((await rejection(svc.refuse(makeAsstIdentity(1), p.proposalId))).errorCode).toBe('identity_refused');
-  });
+  }));
 });
 
 // ---------------------------------------------------------------------------
@@ -676,43 +677,43 @@ describe('AsstExecutorService.refuse', () => {
 // ---------------------------------------------------------------------------
 
 describe('AsstExecutorService.get', () => {
-  it('non échue : renvoyée telle quelle', async () => {
+  it('non échue : renvoyée telle quelle', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()]);
     expect(await svc.get(makeAsstIdentity(1), p.proposalId)).toEqual(p);
-  });
+  }));
 
-  it('échue : clôturée à la lecture (4)', async () => {
+  it('échue : clôturée à la lecture (4)', async () => runAsTenant(1, async () => {
     const { svc, seed, setNow, read } = setup();
     const p = await seed([imputation()]);
     setNow(new Date(T0.getTime() + 15 * MIN));
     const out = await svc.get(makeAsstIdentity(1), p.proposalId);
     expect(out).toMatchObject({ status: AsstProposalStatus.Expired, rowVersion: 1 });
     expect((await read(p)).status).toBe(AsstProposalStatus.Expired);
-  });
+  }));
 
-  it('échue et clôture impossible : PRÉSENTÉE comme expirée', async () => {
+  it('échue et clôture impossible : PRÉSENTÉE comme expirée', async () => runAsTenant(1, async () => {
     const { svc, seed, setNow, store } = setup();
     const p = await seed([imputation()]);
     setNow(new Date(T0.getTime() + 15 * MIN));
     jest.spyOn(store, 'transitionProposal').mockRejectedValueOnce(new Error('panne'));
     const out = await svc.get(makeAsstIdentity(1), p.proposalId);
     expect(out.status).toBe(AsstProposalStatus.Expired);
-  });
+  }));
 
-  it('introuvable ou à un autre utilisateur => not_found', async () => {
+  it('introuvable ou à un autre utilisateur => not_found', async () => runAsTenant(1, async () => {
     const { svc, seed } = setup();
     const p = await seed([imputation()], { userId: 2 });
     expect((await rejection(svc.get(makeAsstIdentity(1), p.proposalId))).errorCode).toBe('not_found');
     expect((await rejection(svc.get(makeAsstIdentity(1), '424242'))).errorCode).toBe('not_found');
-  });
+  }));
 
-  it('compte inactif => identity_refused', async () => {
+  it('compte inactif => identity_refused', async () => runAsTenant(1, async () => {
     const { svc, seed, identities } = setup();
     const p = await seed([imputation()]);
     identities.refuse(1);
     expect((await rejection(svc.get(makeAsstIdentity(1), p.proposalId))).errorCode).toBe('identity_refused');
-  });
+  }));
 });
 
 // ---------------------------------------------------------------------------
@@ -720,7 +721,7 @@ describe('AsstExecutorService.get', () => {
 // ---------------------------------------------------------------------------
 
 describe('AsstExecutorService.expireDue', () => {
-  it('clôt les propositions échues et retourne le nombre réellement expiré', async () => {
+  it('clôt les propositions échues et retourne le nombre réellement expiré', async () => runAsTenant(1, async () => {
     const { svc, seed, read } = setup();
     const a = await seed([imputation()]);
     const b = await seed([imputation()], { userId: 2 });
@@ -729,9 +730,9 @@ describe('AsstExecutorService.expireDue', () => {
     expect((await read(a)).status).toBe(AsstProposalStatus.Expired);
     expect((await read(b, 2)).status).toBe(AsstProposalStatus.Expired);
     expect((await read(fresh)).status).toBe(AsstProposalStatus.Proposed);
-  });
+  }));
 
-  it('isole les erreurs et respecte la borne', async () => {
+  it('isole les erreurs et respecte la borne', async () => runAsTenant(1, async () => {
     const { svc, seed, store, read } = setup();
     const a = await seed([imputation()]);
     const b = await seed([imputation()]);
@@ -745,7 +746,7 @@ describe('AsstExecutorService.expireDue', () => {
     expect((await read(b)).status).toBe(AsstProposalStatus.Expired);
     expect((await read(c)).status).toBe(AsstProposalStatus.Proposed);
     expect(warn.mock.calls.some((call) => String(call[0]).includes(a.proposalId))).toBe(true);
-  });
+  }));
 });
 
 describe('AsstExecutorService.recoverInterrupted', () => {
@@ -761,7 +762,7 @@ describe('AsstExecutorService.recoverInterrupted', () => {
     return p;
   }
 
-  it('clôt en échec (execution_interrupted) les propositions confirmées depuis plus du délai de grâce', async () => {
+  it('clôt en échec (execution_interrupted) les propositions confirmées depuis plus du délai de grâce', async () => runAsTenant(1, async () => {
     const ctx = setup();
     const p = await confirmedOnly(ctx, T0);
     expect(await ctx.svc.recoverInterrupted(new Date(T0.getTime() + 60_000), 10)).toBe(0);
@@ -772,9 +773,9 @@ describe('AsstExecutorService.recoverInterrupted', () => {
       errorMessage:
         "L'exécution a été interrompue : aucun effet sur les courriers n'a été validé. Vérifiez l'état (un brouillon a pu être créé) puis refaites la demande.",
     });
-  });
+  }));
 
-  it('délai de grâce paramétrable, erreurs isolées', async () => {
+  it('délai de grâce paramétrable, erreurs isolées', async () => runAsTenant(1, async () => {
     const ctx = setup();
     const a = await confirmedOnly(ctx, T0);
     const b = await confirmedOnly(ctx, T0);
@@ -785,5 +786,5 @@ describe('AsstExecutorService.recoverInterrupted', () => {
     expect(await ctx.svc.recoverInterrupted(new Date(T0.getTime() + 1_000), 10, 500)).toBe(1);
     expect((await ctx.read(b)).status).toBe(AsstProposalStatus.Failed);
     expect((await ctx.read(a)).status).toBe(AsstProposalStatus.Confirmed);
-  });
+  }));
 });

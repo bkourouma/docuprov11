@@ -1,4 +1,5 @@
 import * as decoding from 'lib0/decoding';
+import * as encoding from 'lib0/encoding';
 
 /**
  * Validation stricte de ce qui arrive sur le WebSocket, AVANT de le confier à Hocuspocus.
@@ -92,4 +93,78 @@ export function urlCarriesToken(search: URLSearchParams): boolean {
     if (TOKEN_QUERY_KEYS.has(key.toLowerCase())) return true;
   }
   return false;
+}
+
+// ------------------------------------------------------------------ salons cloisonnés par tenant
+
+/**
+ * Nom INTERNE d'une salle : `t<tenantId>:<documentId>`. Le client ne connaît que l'identifiant du
+ * document ; le préfixe est posé par le serveur d'après le tenant du jeton, si bien que deux tenants
+ * dont les documents portent le même identifiant n'ont jamais la même salle.
+ */
+const INTERNAL_ROOM_RE = /^t([1-9]\d{0,9}):([1-9]\d{0,9})$/;
+/** Plus grand identifiant de tenant adressable (colonne INT4). */
+const MAX_TENANT_ID = 2_147_483_647;
+
+export interface CollabRoomRef {
+  tenantId: number;
+  documentId: number;
+}
+
+/** Préfixe interne d'un tenant (`t5:`). Le tenant 0 (aucun tenant exploitable) ne donne jamais de salle valide. */
+export function roomPrefix(tenantId: number): string {
+  return `t${tenantId}:`;
+}
+
+/** `(5, 42)` -> `"t5:42"` ; jette si l'un des deux identifiants est hors norme. */
+export function formatRoomName(tenantId: number, documentId: number): string {
+  if (!Number.isSafeInteger(tenantId) || tenantId < 1 || tenantId > MAX_TENANT_ID) {
+    throw new Error('Identifiant de tenant invalide');
+  }
+  if (!Number.isSafeInteger(documentId) || documentId < 1 || documentId > COLLAB_MAX_DOCUMENT_ID) {
+    throw new Error('Identifiant de document invalide');
+  }
+  return `t${tenantId}:${documentId}`;
+}
+
+/** `"t5:42"` -> `{ tenantId: 5, documentId: 42 }` ; tout le reste (dont un nom brut du client) -> `null`. */
+export function parseInternalRoomName(name: unknown): CollabRoomRef | null {
+  if (typeof name !== 'string') return null;
+  const match = INTERNAL_ROOM_RE.exec(name);
+  if (!match) return null;
+  const tenantId = Number(match[1]);
+  const documentId = Number(match[2]);
+  if (tenantId > MAX_TENANT_ID || documentId > COLLAB_MAX_DOCUMENT_ID) return null;
+  return { tenantId, documentId };
+}
+
+/**
+ * Réécrit la clé de salle (premier `varString`) d'un message, le reste des octets étant conservé
+ * tel quel. `null` si le message est malformé.
+ */
+export function rewriteRoomKey(bytes: Uint8Array, transform: (rawKey: string) => string): Uint8Array | null {
+  try {
+    const decoder = decoding.createDecoder(bytes);
+    const rawKey = decoding.readVarString(decoder);
+    const rest = bytes.subarray(decoder.pos);
+    const encoder = encoding.createEncoder();
+    encoding.writeVarString(encoder, transform(rawKey));
+    encoding.writeUint8Array(encoder, rest);
+    return encoding.toUint8Array(encoder);
+  } catch {
+    return null;
+  }
+}
+
+/** Jeton porté par un message d'authentification (`clé · Auth · Token · jeton`), `null` sinon. Ne jette jamais. */
+export function peekAuthToken(bytes: Uint8Array): string | null {
+  try {
+    const decoder = decoding.createDecoder(bytes);
+    decoding.readVarString(decoder);
+    if (decoding.readVarUint(decoder) !== CollabMessageType.Auth) return null;
+    if (decoding.readVarUint(decoder) !== 0) return null;
+    return decoding.readVarString(decoder);
+  } catch {
+    return null;
+  }
 }

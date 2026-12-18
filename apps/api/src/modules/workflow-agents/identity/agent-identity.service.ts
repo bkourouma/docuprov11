@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { requireTenantContext } from '@archivage/db';
 import type { AuthUser } from '../../auth/auth.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PrincipalService } from '../../workflows/principal.service';
@@ -15,6 +16,10 @@ import { t } from '../../../i18n';
  *  - `isAdmin` est relu en base, jamais pris d'un paramètre : aucune élévation de privilège possible ;
  *  - échec fermé : toute anomalie lève `AgentIdentityError`, le runner ne démarre pas.
  * L'agent n'a donc JAMAIS plus de droits que le lanceur.
+ *
+ * Cloisonnement : la résolution se fait DANS le contexte du tenant courant (lecture filtrée par tenant) ;
+ * un lanceur d'un autre tenant est introuvable, comme un lanceur inexistant. L'identité produite porte le
+ * tenant courant, et rien d'autre.
  */
 @Injectable()
 export class AgentIdentityService implements WfAgentIdentityPort {
@@ -27,6 +32,8 @@ export class AgentIdentityService implements WfAgentIdentityPort {
     if (!Number.isSafeInteger(userGroupId) || userGroupId < 1) {
       throw new AgentIdentityError('invalid', t('Identifiant de lanceur invalide.'));
     }
+    // Échec fermé hors contexte tenant : l'identité d'un agent est toujours celle du tenant courant.
+    const { tenantId } = requireTenantContext();
 
     const row = await this.prisma.appUserGroup.findUnique({
       where: { userGroupId },
@@ -49,6 +56,7 @@ export class AgentIdentityService implements WfAgentIdentityPort {
       isAdmin: row.user.isAdmin === true,
       userGroupId,
       fullName: row.user.fullName ?? null,
+      tenantId,
     };
 
     let principal;

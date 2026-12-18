@@ -63,7 +63,7 @@ class FakeData implements CatalogDataPort {
       actors: [...this.imputables].slice(0, opts.limit).map(([userGroupId, label]) => ({
         userGroupId, label, roleName: 'Chef de service', organigrammeLabel: 'Direction',
       })),
-      types: [...this.types].map(([id, t]) => ({ id, label: t.label, suivi: t.suivi })),
+      types: [...this.types].map(([id, t]) => ({ id, label: t.label, suivi: t.suivi, systemCode: null })),
     };
   }
   canImputeFlag = true;
@@ -80,7 +80,7 @@ class FakeData implements CatalogDataPort {
   }
   async getActiveInputationType(id: number) {
     const t = this.types.get(id);
-    return t ? { id, label: t.label, suivi: t.suivi } : null;
+    return t ? { id, label: t.label, suivi: t.suivi, systemCode: null } : null;
   }
   async hasOpenImputation(mailId: number, userGroupId: number, typeId: number) {
     return this.openImputations.has(`${mailId}:${userGroupId}:${typeId}`);

@@ -7,6 +7,8 @@ export { GED_AI_QUEUE } from '@archivage/types';
 export const ACQUISITION_QUEUE = 'acquisition';
 
 export interface AcquisitionJobData {
+  /** Tenant du lot (posé automatiquement par la file de l'API). */
+  tenantId: number;
   batchId: number;
   reprocess?: boolean;
 }

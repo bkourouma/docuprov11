@@ -1,9 +1,15 @@
+import { runAsPlatform, runAsTenant, TenantContextMissingError } from '@archivage/db';
 import { Prisma } from '@prisma/client';
 import { DocumentState } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 import { SearchService } from '../search/search.service';
 import type { SearchDto } from '../search/search.dto';
-import { buildSemanticAccessFilter } from './semantic-access-filter';
+import { buildSemanticAccessFilter as buildFilterInContext } from './semantic-access-filter';
+
+/** Tenant du contexte ouvert pour chaque appel (le filtre exige un contexte tenant). */
+const TENANT = 7;
+const buildSemanticAccessFilter = (u: AuthUser): Prisma.Sql =>
+  runAsTenant(TENANT, () => buildFilterInContext(u));
 
 // ===========================================================================
 // 1. SQL générée (sans base : on inspecte le texte et les paramètres liés)
@@ -28,6 +34,18 @@ const compact = (s: string) =>
     .replace(/\s+\)/g, ')')
     .trim();
 
+/** Retire les conditions de cloisonnement par tenant d'un texte SQL compacté (voir section 4 pour elles). */
+const stripTenantSql = (sql: string): string =>
+  compact(sql)
+    .replace(/(?:"\w+"\.)?"tenant_id" = \? AND /g, '')
+    .replace(/ AND (?:"\w+"\.)?"tenant_id" = \?/g, '');
+const withoutTenantValues = (values: unknown[]): unknown[] => values.filter((v) => v !== TENANT);
+/** Le filtre sans ses conditions de tenant : les sections 1 à 3 vérifient la règle de droits seule. */
+const plainFilter = (u: AuthUser) => {
+  const f = buildSemanticAccessFilter(u);
+  return { sql: stripTenantSql(f.sql), text: f.text, values: withoutTenantValues(f.values) };
+};
+
 const STATE_SQL = 'd.is_archived = true AND d.document_state <> ? AND d.is_frozen = false';
 
 describe('buildSemanticAccessFilter — SQL', () => {
@@ -36,7 +54,7 @@ describe('buildSemanticAccessFilter — SQL', () => {
     ['agent de numérisation', SCAN_AGENT],
     ['utilisateur ordinaire', ORDINARY],
   ])('pose les conditions d’état (archivé, non épuré, non gelé) pour %s', (_label, u) => {
-    const f = buildSemanticAccessFilter(u);
+    const f = plainFilter(u);
     const sql = compact(f.sql);
     expect(sql.startsWith(`(${STATE_SQL}`)).toBe(true);
     expect(sql.endsWith(')')).toBe(true);
@@ -50,14 +68,14 @@ describe('buildSemanticAccessFilter — SQL', () => {
 
   it('administrateur et agent de numérisation : seulement les conditions d’état (comme canAccess)', () => {
     for (const u of [ADMIN, SCAN_AGENT]) {
-      const f = buildSemanticAccessFilter(u);
+      const f = plainFilter(u);
       expect(compact(f.sql)).toBe(`(${STATE_SQL})`);
       expect(f.values).toEqual([DocumentState.Epure]);
     }
   });
 
   it('utilisateur ordinaire : confidentialité, droits, refus explicite, fenêtre de validité', () => {
-    const f = buildSemanticAccessFilter(ORDINARY);
+    const f = plainFilter(ORDINARY);
     const sql = compact(f.sql);
 
     // Confidentialité : sans exigence, créateur, rang suffisant.
@@ -82,14 +100,15 @@ describe('buildSemanticAccessFilter — SQL', () => {
   });
 
   it('lie l’identifiant utilisateur en paramètre, jamais dans le texte', () => {
-    const f = buildSemanticAccessFilter(user({ userId: 987654 }));
-    expect(f.sql).not.toContain('987654');
-    expect(f.text).not.toContain('987654');
+    const full = buildSemanticAccessFilter(user({ userId: 987654 }));
+    const f = plainFilter(user({ userId: 987654 }));
+    expect(full.sql).not.toContain('987654');
+    expect(full.text).not.toContain('987654');
     const userValues = f.values.slice(1);
     expect(userValues.length).toBeGreaterThan(5);
     expect(userValues.every((v) => v === 987654)).toBe(true);
     // Autant de paramètres que de marqueurs `$n`.
-    expect(f.text.match(/\$\d+/g)?.length).toBe(f.values.length);
+    expect(full.text.match(/\$\d+/g)?.length).toBe(full.values.length);
   });
 
   it('se combine comme fragment dans une requête plus large', () => {
@@ -138,23 +157,28 @@ describe('buildSemanticAccessFilter — synchronisé avec /search', () => {
     (
       searchService as unknown as { buildWhere(p: SearchDto, u: AuthUser): Prisma.Sql }
     ).buildWhere({ page: 1, pageSize: 20 } as SearchDto, u);
+  // `SearchService.buildWhere` exige lui aussi un contexte tenant.
+  const buildWhereInContext = (u: AuthUser): Prisma.Sql => runAsTenant(TENANT, () => buildWhere(u));
 
   it.each([
     ['utilisateur ordinaire', ORDINARY],
     ['administrateur', ADMIN],
     ['agent de numérisation', SCAN_AGENT],
   ])('les droits sont exactement ceux de buildWhere (%s)', (_l, u) => {
-    const where = buildWhere(u);
+    const where = buildWhereInContext(u);
     const filter = buildSemanticAccessFilter(u);
 
     // On retire de notre filtre les deux conditions d'état propres à la GED IA (épuré, gelé) :
     // le reste doit être IDENTIQUE à la clause WHERE de /search, texte et paramètres.
-    const ours = compact(filter.sql)
+    // Les conditions de cloisonnement par tenant sont retirées des deux côtés (texte et paramètre) :
+    // leur synchronisation est vérifiée par les tests « cloisonnement » ci-dessous, et la
+    // comparaison reste valable que `SearchService` les porte ou non.
+    const ours = stripTenantSql(filter.sql)
       .replace(' AND d.document_state <> ? AND d.is_frozen = false', '')
       .replace(/^\(/, '')
       .replace(/\)$/, '');
-    expect(`WHERE ${ours}`).toBe(compact(where.sql));
-    expect(filter.values.slice(1)).toEqual(where.values);
+    expect(`WHERE ${ours}`).toBe(stripTenantSql(where.sql));
+    expect(withoutTenantValues(filter.values).slice(1)).toEqual(withoutTenantValues(where.values));
   });
 });
 
@@ -349,5 +373,34 @@ describe('evaluateSemanticAccess — matrice métier (référence, ne prouve pas
     expect(evaluateSemanticAccess(ADMIN, d, facts)).toBe(true);
     expect(evaluateSemanticAccess(SCAN_AGENT, d, facts)).toBe(true);
     expect(evaluateSemanticAccess(ORDINARY, d, facts)).toBe(false);
+  });
+});
+
+// ===========================================================================
+// 4. Cloisonnement par tenant
+// ===========================================================================
+
+describe('buildSemanticAccessFilter — cloisonnement par tenant', () => {
+  it('exige un contexte tenant', () => {
+    expect(() => runAsPlatform(() => buildFilterInContext(ORDINARY))).toThrow(
+      TenantContextMissingError,
+    );
+  });
+
+  it('restreint le document et chaque table de droits au tenant courant', () => {
+    const sql = compact(buildSemanticAccessFilter(ORDINARY).sql);
+    for (const alias of ['d', 'dg', 'dn', 'dp', 'tp', 'u', 'uc', 'dc']) {
+      expect(sql).toContain(`"${alias}"."tenant_id" = ?`);
+    }
+    expect(sql).toContain('app_user_group WHERE user_id = ? AND "tenant_id" = ?');
+  });
+
+  it('le filtre de l’administrateur est aussi restreint au tenant', () => {
+    expect(compact(buildSemanticAccessFilter(ADMIN).sql)).toContain('"d"."tenant_id" = ?');
+  });
+
+  it('lie le tenant du contexte, pas celui d’un autre contexte', () => {
+    expect(buildSemanticAccessFilter(ADMIN).values).toEqual([DocumentState.Epure, TENANT]);
+    expect(runAsTenant(9, () => buildFilterInContext(ADMIN)).values).toEqual([DocumentState.Epure, 9]);
   });
 });

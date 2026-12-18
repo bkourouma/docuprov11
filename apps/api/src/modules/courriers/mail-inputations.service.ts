@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { MailInputationTypeId } from '@archivage/types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../notifications/notifications.service';
 import type { AuthUser } from '../auth/auth.types';
 import { MailsService } from './mails.service';
+import { MailInputationSystemTypes } from './system-inputation-types';
 import type { MailSeverity } from '../notifications/email.service';
 import {
   computeAutomaticValidation,
@@ -33,7 +34,13 @@ export class MailInputationsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly mails: MailsService,
-  ) {}
+    @Optional() systemTypes?: MailInputationSystemTypes,
+  ) {
+    this.systemTypes = systemTypes ?? new MailInputationSystemTypes(prisma);
+  }
+
+  /** Résolution par code des types d'imputation système dans le tenant courant. */
+  private readonly systemTypes: MailInputationSystemTypes;
 
   private actorId(user: AuthUser): number | null {
     return user.userGroupId;
@@ -45,16 +52,19 @@ export class MailInputationsService {
    * qui impute : il n'y a plus de bouton « Valider » côté interface.
    */
   async create(input: CreateInputationInput, user: AuthUser) {
+    // Le courrier, l'imputé et le type viennent du client : ils sont relus dans le tenant courant
+    // avant toute écriture (un identifiant absent du tenant répond comme un identifiant inconnu).
+    const { titre, typeLabel } = await this.assertTargets(
+      input.mailId,
+      input.userGroupId,
+      input.mailInputationTypeId,
+    );
     const row = await this.createRow(input, user);
     await this.mails.autoValiderOnImputation(input.mailId, user);
 
     // L'e-mail porte ce que l'imputé doit savoir pour agir : qui l'impute, à quel titre, pour
     // quand et avec quelles consignes. Sans ça il devrait ouvrir l'application pour le découvrir.
-    const [titre, typeLabel, auteur] = await Promise.all([
-      this.mailTitle(input.mailId),
-      this.inputationTypeLabel(input.mailInputationTypeId),
-      user.userGroupId != null ? this.actorName(user.userGroupId) : Promise.resolve(null),
-    ]);
+    const auteur = user.userGroupId != null ? await this.actorName(user.userGroupId) : null;
     const extraDetails: NotifyDetailRow[] = [
       ...(typeLabel ? [{ label: "Type d'imputation", value: typeLabel }] : []),
       ...(auteur ? [{ label: 'Imputé par', value: auteur }] : []),
@@ -74,12 +84,35 @@ export class MailInputationsService {
     return row;
   }
 
-  /** Libellé du type d'imputation — le détail ne renvoie que son identifiant. */
-  private async inputationTypeLabel(mailInputationTypeId: number): Promise<string | null> {
-    const row = await this.prisma.mailInputationType
-      .findUnique({ where: { mailInputationTypeId }, select: { label: true } })
-      .catch(() => null);
-    return row?.label ?? null;
+  /**
+   * Relit dans le tenant courant le courrier, l'agent imputé et le type d'imputation ; lève
+   * « introuvable » si l'un d'eux n'y existe pas. Renvoie l'objet du courrier et le libellé du type
+   * (utiles à la notification) pour ne pas les relire.
+   */
+  private async assertTargets(
+    mailId: number,
+    userGroupId: number,
+    mailInputationTypeId: number,
+  ): Promise<{ titre: string; typeLabel: string | null }> {
+    const [mail, recipient, type] = await Promise.all([
+      this.prisma.mail.findFirst({ where: { mailId }, select: { title: true } }),
+      this.prisma.appUserGroup.findFirst({ where: { userGroupId }, select: { userGroupId: true } }),
+      this.prisma.mailInputationType.findFirst({
+        where: { mailInputationTypeId },
+        select: { label: true },
+      }),
+    ]);
+    if (!mail) throw new NotFoundException('Courrier introuvable');
+    if (!recipient) throw new NotFoundException('Destinataire introuvable');
+    if (!type) throw new NotFoundException("Type d'imputation introuvable");
+    return { titre: mail.title, typeLabel: type.label };
+  }
+
+  /** Relit le courrier dans le tenant courant ; renvoie son objet. */
+  private async assertMail(mailId: number): Promise<string> {
+    const mail = await this.prisma.mail.findFirst({ where: { mailId }, select: { title: true } });
+    if (!mail) throw new NotFoundException('Courrier introuvable');
+    return mail.title;
   }
 
   /**
@@ -93,18 +126,17 @@ export class MailInputationsService {
     user: AuthUser,
     now: Date,
   ) {
+    // MailInputationTypeId = code système ; l'identifiant réel est résolu dans le tenant courant.
+    // Type absent (tenant non amorcé) : -1, qui échoue dans assertTargets (« introuvable »).
+    const code = isDG
+      ? MailInputationTypeId.ValidationDG
+      : MailInputationTypeId.ValidationDirection;
+    const mailInputationTypeId = (await this.systemTypes.idOf(code)) ?? -1;
+    const { titre } = await this.assertTargets(mailId, userGroupId, mailInputationTypeId);
     const row = await this.createRow(
-      {
-        mailId,
-        userGroupId,
-        mailInputationTypeId: isDG
-          ? MailInputationTypeId.ValidationDG
-          : MailInputationTypeId.ValidationDirection,
-        deadline: this.deadlineFrom(now),
-      },
+      { mailId, userGroupId, mailInputationTypeId, deadline: this.deadlineFrom(now) },
       user,
     );
-    const titre = await this.mailTitle(mailId);
     await this.notify(
       userGroupId,
       isDG
@@ -121,6 +153,7 @@ export class MailInputationsService {
    * si toutes sont alors traitées, bascule le courrier en Traité. Appliqué en transaction.
    */
   async treatOnRead(mailId: number, now: Date): Promise<TreatmentResult> {
+    await this.assertMail(mailId);
     const views = await this.loadViews(mailId);
     const result = computeAutomaticValidation(views, now);
     await this.applyTreatment(mailId, result, now);
@@ -129,6 +162,7 @@ export class MailInputationsService {
 
   /** « Marquer comme traité » manuel (§08) : traite toutes les imputations puis Traité. */
   async markTreated(mailId: number, now: Date): Promise<TreatmentResult> {
+    await this.assertMail(mailId);
     const views = await this.loadViews(mailId);
     const result = computeManualTreatment(views, now);
     await this.applyTreatment(mailId, result, now);
@@ -144,6 +178,7 @@ export class MailInputationsService {
     userGroupId: number,
     now: Date,
   ): Promise<{ treated: number }> {
+    await this.assertMail(mailId);
     // Les AUTEURS des imputations sont lus AVANT la mise à jour : après, le filtre
     // `dateTreated: null` ne rendrait plus rien et personne ne serait prévenu.
     const concernees = await this.prisma.mailInputation.findMany({
@@ -248,10 +283,7 @@ export class MailInputationsService {
 
   /** Objet du courrier, pour le libellé de notification. */
   private async mailTitle(mailId: number): Promise<string> {
-    const mail = await this.prisma.mail.findUnique({
-      where: { mailId },
-      select: { title: true },
-    });
+    const mail = await this.prisma.mail.findFirst({ where: { mailId }, select: { title: true } });
     return mail?.title ?? `#${mailId}`;
   }
 

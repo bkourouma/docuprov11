@@ -114,6 +114,8 @@ export interface PlannerInputationTypeView {
   id: number;
   label: string;
   suivi: boolean;
+  /** Code système du type (5, 10, 14, 17) ; null pour un type propre au tenant. */
+  systemCode: number | null;
 }
 
 export interface PlannerInputationView {

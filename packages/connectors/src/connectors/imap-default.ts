@@ -89,6 +89,11 @@ function summarize(m: FetchMessageObject): ImapMessageSummary {
 export interface DefaultImapFactoryOptions {
   /** Résolveur DNS (tests / garde SSRF). Défaut : `dns.promises.lookup`. */
   resolveHost?: (host: string) => Promise<string[]>;
+  /**
+   * Hôtes internes autorisés (liste fournie par l'appelant, par tenant). Absent = liste vide :
+   * jamais de repli sur l'environnement du processus.
+   */
+  allowInternal?: readonly string[];
 }
 
 class ImapFlowSession implements ImapSession {
@@ -150,7 +155,10 @@ export function createDefaultImapClientFactory(options: DefaultImapFactoryOption
   return {
     async connect(params: ImapConnectionParams): Promise<ImapSession> {
       const secrets = [params.password];
-      const addresses = (await assertPublicHost(params.host, { resolve: options.resolveHost })).slice(
+      const addresses = (await assertPublicHost(params.host, {
+        resolve: options.resolveHost,
+        allowInternal: [...(options.allowInternal ?? [])],
+      })).slice(
         0,
         MAX_ADDRESSES,
       );

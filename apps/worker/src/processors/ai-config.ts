@@ -1,7 +1,9 @@
-// Socle IA — configuration effective du pipeline `ged-ai` (lecture de `ged_ai_setting`, sans repli hérité).
+// Socle IA — configuration effective du pipeline `ged-ai` (lecture de `ged_ai_setting` du tenant du job,
+// sans repli hérité). Aucun cache : la configuration est relue à chaque job, dans le contexte du job.
 // La clé d'API n'est JAMAIS lue en base ni journalisée : `api_key_ref` n'est qu'un NOM de variable
 // d'environnement, accepté seulement s'il figure sur la liste blanche `GED_AI_API_KEY_REF_REGEX` (sinon erreur).
 import type { PrismaClient } from '@prisma/client';
+import { currentTenantId } from '@archivage/db';
 import {
   GED_AI_API_KEY_REF_REGEX,
   GED_AI_DEFAULT_CLOUD_ENDPOINT,
@@ -12,9 +14,6 @@ import {
 
 /** Variables d'environnement lisibles par la résolution de clé (typiquement `process.env`). */
 export type AiEnvSource = Readonly<Record<string, string | undefined>>;
-
-/** Point d'entrée Ollama compatible OpenAI — repli du mode local sans endpoint configuré. */
-export const GED_AI_FALLBACK_LOCAL_ENDPOINT = 'http://localhost:11434/v1';
 
 const DEFAULT_TIMEOUT_SECONDS = 60;
 
@@ -115,8 +114,31 @@ function parseThreshold(raw: AiSettingRow['autoApplyThreshold'] | undefined): nu
 }
 
 /**
+ * La clé commune de la plateforme (GED_AI_API_KEY, OPENAI_API_KEY implicite ou variable désignée par
+ * la ligne) n'est utilisable que si l'exploitant a fixé le fournisseur ET le point d'accès de ce
+ * tenant. Même règle que la politique de l'API (`resolveCommonKeyAllowed`).
+ */
+function commonKeyAllowed(row: AiSettingRow): boolean {
+  return nonEmpty(row.provider) !== null && nonEmpty(row.endpoint) !== null;
+}
+
+const DISABLED_CONFIG = (timeoutSeconds: number): EffectiveAiConfig => ({
+  mode: GedAiMode.Desactivee,
+  provider: null,
+  model: '',
+  endpoint: '',
+  apiKey: null,
+  maskingEnabled: true,
+  threshold: null,
+  timeoutSeconds,
+});
+
+/**
  * Configuration effective. Ligne absente, mode 0 ou mode inconnu => IA DÉSACTIVÉE (seuil `null`),
- * même si `OPENAI_API_KEY` est définie : plus aucun repli hérité. Peut lever `AiConfigurationError`.
+ * même si `OPENAI_API_KEY` est définie : plus aucun repli hérité. Un mode cloud sans fournisseur
+ * fixé par l'exploitant, ou un mode local sans point d'accès fixé, est aussi traité comme IA
+ * désactivée : aucun appel sortant, aucun fournisseur ni adresse par défaut. Peut lever
+ * `AiConfigurationError`.
  */
 export function resolveEffectiveConfig(
   row: AiSettingRow | null,
@@ -126,18 +148,17 @@ export function resolveEffectiveConfig(
     row && row.timeoutSeconds > 0 ? row.timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
 
   if (row && row.mode === GedAiMode.Cloud) {
-    const provider = row.provider ?? GED_AI_DEFAULT_CLOUD_PROVIDER;
+    const provider = nonEmpty(row.provider);
+    if (provider === null) return DISABLED_CONFIG(timeoutSeconds);
     const endpoint = nonEmpty(row.endpoint) ?? GED_AI_DEFAULT_CLOUD_ENDPOINT;
     return {
       mode: GedAiMode.Cloud,
       provider,
       model: nonEmpty(row.model) ?? GED_AI_DEFAULT_CLOUD_MODEL,
       endpoint,
-      apiKey: resolveAiApiKey(
-        row.apiKeyRef,
-        env,
-        isOpenAiCloud(GedAiMode.Cloud, provider, endpoint),
-      ),
+      apiKey: commonKeyAllowed(row)
+        ? resolveAiApiKey(row.apiKeyRef, env, isOpenAiCloud(GedAiMode.Cloud, provider, endpoint))
+        : null,
       maskingEnabled: row.maskingEnabled,
       threshold: parseThreshold(row.autoApplyThreshold),
       timeoutSeconds,
@@ -145,49 +166,74 @@ export function resolveEffectiveConfig(
   }
 
   if (row && row.mode === GedAiMode.Locale) {
+    const endpoint = nonEmpty(row.endpoint);
+    if (endpoint === null) return DISABLED_CONFIG(timeoutSeconds);
     return {
       mode: GedAiMode.Locale,
       provider: row.provider,
       model: nonEmpty(row.model) ?? '',
-      endpoint:
-        nonEmpty(row.endpoint) ??
-        nonEmpty(env.GED_AI_LOCAL_ENDPOINT) ??
-        GED_AI_FALLBACK_LOCAL_ENDPOINT,
-      apiKey: resolveAiApiKey(row.apiKeyRef, env, false),
+      endpoint,
+      apiKey: commonKeyAllowed(row) ? resolveAiApiKey(row.apiKeyRef, env, false) : null,
       maskingEnabled: row.maskingEnabled,
       threshold: parseThreshold(row.autoApplyThreshold),
       timeoutSeconds,
     };
   }
 
-  return {
-    mode: GedAiMode.Desactivee,
-    provider: null,
-    model: '',
-    endpoint: '',
-    apiKey: null,
-    maskingEnabled: true,
-    threshold: null,
-    timeoutSeconds,
-  };
+  return DISABLED_CONFIG(timeoutSeconds);
 }
 
-/** Lit la ligne unique de `ged_ai_setting` puis résout la configuration effective. */
+/**
+ * Part « exploitant » de la configuration IA (FR-057) : fournisseur, modèle, adresse du service,
+ * référence de clé. SEUL point de lecture de cette part : pour l'instant les colonnes de la ligne
+ * `ged_ai_setting` du tenant (écrites par l'exploitant) ; la source pourra changer ici seulement.
+ */
+export interface OperatorAiConfig {
+  provider: string | null;
+  model: string | null;
+  endpoint: string | null;
+  apiKeyRef: string | null;
+}
+
+export async function readOperatorAiConfig(
+  prisma: Pick<PrismaClient, 'gedAiSetting'>,
+  tenantId: number,
+): Promise<OperatorAiConfig | null> {
+  const row = await prisma.gedAiSetting.findUnique({
+    where: { tenantId },
+    select: { provider: true, model: true, endpoint: true, apiKeyRef: true },
+  });
+  return row ?? null;
+}
+
+/**
+ * Lit la ligne `ged_ai_setting` du tenant du job (part tenant) et la configuration exploitant, puis
+ * résout la configuration effective. Une ligne absente = IA désactivée.
+ */
 export async function loadAiConfig(
   prisma: Pick<PrismaClient, 'gedAiSetting'>,
   env: AiEnvSource,
+  tenantId: number = currentTenantId(),
 ): Promise<EffectiveAiConfig> {
-  const row = await prisma.gedAiSetting.findFirst({
+  const tenantRow = await prisma.gedAiSetting.findUnique({
+    where: { tenantId },
     select: {
       mode: true,
-      provider: true,
-      model: true,
-      endpoint: true,
-      apiKeyRef: true,
       maskingEnabled: true,
       autoApplyThreshold: true,
       timeoutSeconds: true,
     },
   });
-  return resolveEffectiveConfig(row, env);
+  if (!tenantRow) return resolveEffectiveConfig(null, env);
+  const operator = await readOperatorAiConfig(prisma, tenantId);
+  return resolveEffectiveConfig(
+    {
+      ...tenantRow,
+      provider: operator?.provider ?? null,
+      model: operator?.model ?? null,
+      endpoint: operator?.endpoint ?? null,
+      apiKeyRef: operator?.apiKeyRef ?? null,
+    },
+    env,
+  );
 }

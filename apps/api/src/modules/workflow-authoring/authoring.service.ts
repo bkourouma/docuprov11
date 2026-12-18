@@ -12,6 +12,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { requireTenantContext } from '@archivage/db';
 import {
   GedAiMode,
   GedAiTask,
@@ -524,7 +525,15 @@ export class AuthoringService {
     }
   }
 
+  /**
+   * Identité d'acteur d'un tenant : le contexte tenant est obligatoire (échec fermé, aucun appel au modèle ni
+   * budget sans lui) et l'identité doit être celle du tenant courant.
+   */
   private actorId(actor: AuthUser): number {
+    const { tenantId } = requireTenantContext();
+    if (actor.tenantId !== undefined && actor.tenantId !== tenantId) {
+      throw new ForbiddenException(t(AUTHORING_MSG.forbidden));
+    }
     if (actor.isScanAgent || actor.userGroupId === null || actor.userGroupId === undefined) {
       throw new ForbiddenException(t(AUTHORING_MSG.forbidden));
     }

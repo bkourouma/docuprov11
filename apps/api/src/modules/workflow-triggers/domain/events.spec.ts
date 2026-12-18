@@ -1,5 +1,5 @@
 import { WF_TRIGGER_IDEMPOTENCY_PREFIX } from '../../workflows/extension/trigger-idempotency';
-import type { WfDomainEvent } from './contracts';
+import type { WfDomainEventInput } from './contracts';
 import { WF_EVENT_CATALOG } from './event-catalog';
 import {
   buildInstanceInput,
@@ -90,13 +90,26 @@ describe('parseDomainEvent', () => {
     expect(parseDomainEvent(rawEvent({ occurredAt: 'hier' })).ok).toBe(false);
   });
 
+  it('conserve tenantId et duringSuspension, et refuse un tenantId invalide', () => {
+    const r = parseDomainEvent(rawEvent({ tenantId: 4, duringSuspension: true }));
+    expect(r.ok && r.value.tenantId).toBe(4);
+    expect(r.ok && r.value.duringSuspension).toBe(true);
+    const plain = parseDomainEvent(rawEvent({}));
+    expect(plain.ok && 'tenantId' in plain.value).toBe(false);
+    expect(plain.ok && 'duringSuspension' in plain.value).toBe(false);
+    for (const tenantId of [0, -2, 1.5, '1', null, 2 ** 40]) {
+      expect({ tenantId, ok: parseDomainEvent(rawEvent({ tenantId })).ok }).toEqual({ tenantId, ok: false });
+    }
+    expect(parseDomainEvent(rawEvent({ duringSuspension: 'oui' })).ok).toBe(false);
+  });
+
   it('refuse les entrées non objet', () => {
     for (const raw of [null, undefined, 'x', 3, []]) expect(parseDomainEvent(raw).ok).toBe(false);
   });
 });
 
 describe('triggerIdempotencyKey', () => {
-  const base: WfDomainEvent = {
+  const base: WfDomainEventInput = {
     type: 'deadline.reached',
     subjectType: 'mail',
     subjectId: '42',
@@ -125,7 +138,7 @@ describe('triggerIdempotencyKey', () => {
 
 describe('buildInstanceInput', () => {
   it('ne transporte que des métadonnées et les champs structurés', () => {
-    const ev: WfDomainEvent = {
+    const ev: WfDomainEventInput = {
       type: 'mail.arrived',
       subjectType: 'mail',
       subjectId: '42',

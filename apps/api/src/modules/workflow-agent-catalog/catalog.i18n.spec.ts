@@ -6,6 +6,7 @@ import { JointApplierRights } from './appliers/applier-rights';
 import { parseStrict } from './appliers/extra/extra-applier.utils';
 import { ALL_TEMPLATES } from './templates/data';
 import { TemplatesService } from './templates/templates.service';
+import { itT } from './test-support/tenant-it';
 
 jest.mock('./eval/aiguilleur.eval', () => jest.requireActual('./templates/test-support/mock-eval').loadEvalOrFake('aiguilleur'), { virtual: true });
 jest.mock('./eval/redacteur.eval', () => jest.requireActual('./templates/test-support/mock-eval').loadEvalOrFake('redacteur'), { virtual: true });
@@ -30,20 +31,20 @@ function rightsWithoutMenu(): JointApplierRights {
 }
 
 describe('i18n — droits conjoints des applicateurs', () => {
-  it('français inchangé', async () => {
+  itT('français inchangé', async () => {
     await expect(rightsWithoutMenu().requireAnyMenu(['/x'], 'imputer un courrier')).rejects.toThrow(
       "Le valideur n'a pas le droit d'imputer un courrier (menu requis absent) : aucune action n'a été appliquée.",
     );
   });
 
-  it('en anglais, avec rôle et action traduits', async () => {
+  itT('en anglais, avec rôle et action traduits', async () => {
     const run = runWithLocale('en', () => rightsWithoutMenu().requireAnyMenu(['/x'], 'imputer un courrier'));
     await expect(run).rejects.toThrow(
       'The validator is not allowed to assign a mail (required menu missing): no action was applied.',
     );
   });
 
-  it.each(LOCALES)('refus du courrier illisible en %s', async (locale) => {
+  itT.each(LOCALES)('refus du courrier illisible en %s', async (locale) => {
     const run = runWithLocale(locale, () => rightsWithoutMenu().requireMailReadable(5));
     const err = await run.then(
       () => null,
@@ -70,7 +71,7 @@ describe('i18n — revalidation des arguments', () => {
     return locale ? runWithLocale(locale, run) : run();
   };
 
-  it('français inchangé puis en/es/ar', () => {
+  itT('français inchangé puis en/es/ar', () => {
     expect(message()).toBe('Action « proposer_relance » refusée : arguments invalides (« a », champ non prévu).');
     expect(message('en')).toBe('Action “proposer_relance” refused: invalid arguments (“a”, unexpected field).');
     expect(message('es')).toContain('argumentos no válidos');
@@ -81,13 +82,13 @@ describe('i18n — revalidation des arguments', () => {
 describe('i18n — modèles de workflow', () => {
   const service = new TemplatesService({} as never, {} as never, {} as never);
 
-  it('français : nom et description inchangés', () => {
+  itT('français : nom et description inchangés', () => {
     const listed = service.list();
     expect(listed.map((x) => x.name)).toEqual(ALL_TEMPLATES.map((x) => x.name));
     expect(listed.map((x) => x.description)).toEqual(ALL_TEMPLATES.map((x) => x.description));
   });
 
-  it.each(LOCALES)('chaque nom et chaque description est traduit en %s', (locale) => {
+  itT.each(LOCALES)('chaque nom et chaque description est traduit en %s', (locale) => {
     const listed = runWithLocale(locale, () => service.list());
     listed.forEach((item, index) => {
       const source = ALL_TEMPLATES[index]!;
@@ -97,13 +98,13 @@ describe('i18n — modèles de workflow', () => {
     });
   });
 
-  it('le graphe instancié n’est pas traduit : le contenu du modèle reste en français', () => {
+  itT('le graphe instancié n’est pas traduit : le contenu du modèle reste en français', () => {
     const before = JSON.stringify(ALL_TEMPLATES.map((x) => x.graph));
     runWithLocale('en', () => service.list());
     expect(JSON.stringify(ALL_TEMPLATES.map((x) => x.graph))).toBe(before);
   });
 
-  it('modèle inconnu : 404 traduit par le filtre (clé statique)', async () => {
+  itT('modèle inconnu : 404 traduit par le filtre (clé statique)', async () => {
     const err = await service.instantiate('inconnu', undefined, validator).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NotFoundException);
     const message = (err as NotFoundException).message;

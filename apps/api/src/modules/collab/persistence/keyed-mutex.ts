@@ -1,12 +1,12 @@
 /**
- * Exclusion mutuelle par clé (ici : l'identifiant du document), dans le processus. Sérialise les
+ * Exclusion mutuelle par clé (ici : tenant et identifiant du document), dans le processus. Sérialise les
  * créations de version et les écritures d'état de travail d'un même document, sans bloquer les
  * autres. Une tâche en échec libère toujours la clé pour la suivante.
  */
 export class KeyedMutex {
-  private readonly tails = new Map<number, Promise<void>>();
+  private readonly tails = new Map<string | number, Promise<void>>();
 
-  async run<T>(key: number, task: () => Promise<T>): Promise<T> {
+  async run<T>(key: string | number, task: () => Promise<T>): Promise<T> {
     const previous = this.tails.get(key) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => {

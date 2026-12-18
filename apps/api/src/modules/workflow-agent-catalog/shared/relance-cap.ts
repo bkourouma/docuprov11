@@ -1,3 +1,4 @@
+import { sqlTenantFilter } from '@archivage/db';
 import { Prisma } from '@prisma/client';
 
 /** Préfixe des messages de relance interne (sert aussi de repère pour compter les relances du jour). */
@@ -44,7 +45,8 @@ export async function countInstanceRelancesToday(
       CROSS JOIN LATERAL jsonb_array_elements(
         CASE WHEN jsonb_typeof(e.decision -> 'effects') = 'array' THEN e.decision -> 'effects' ELSE '[]'::jsonb END
       ) x
-     WHERE e.instance_id = ${BigInt(instanceId)}
+     WHERE ${sqlTenantFilter('e')}
+       AND e.instance_id = ${BigInt(instanceId)}
        AND e.event_type = 'agent.acted'
        AND e.decision ->> 'kind' = 'effects_applied'
        AND x ->> 'tool' = 'proposer_relance'
