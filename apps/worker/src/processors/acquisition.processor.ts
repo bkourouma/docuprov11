@@ -1,9 +1,17 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DiskFileStore } from '@archivage/storage';
+import { runAsTenant } from '@archivage/db';
+import {
+  LEGACY_TENANT_ID,
+  TenantFileStore,
+  legacyIncomingDir,
+  tenantIncomingDir,
+  type FileStore,
+} from '@archivage/storage';
 import { prisma } from '../db';
 import { logger } from '../logger';
-import { buildPageStream, type IncomingFile } from './page-source';
+import { buildPageStream, type IncomingFile, type RejectedQr } from './page-source';
+import type { OpeningCategory } from './segment';
 import { segmentPages } from './segment';
 import { persistDocument, persistMergedDocument } from './ingestion';
 
@@ -13,8 +21,91 @@ export interface AcquisitionEnv {
   tesseractDataPath?: string;
 }
 
-export function incomingDir(archivesPath: string, batchId: number): string {
-  return join(archivesPath, '_incoming', String(batchId));
+/** Donnée d'un job d'acquisition : le tenant vient de la donnée du job, jamais d'ailleurs. */
+export interface AcquisitionJobPayload {
+  batchId: number;
+  tenantId: number;
+  reprocess?: boolean;
+}
+
+/** Rapport d'un lot traité : incidents à noter au rapport du lot. */
+export interface BatchReport {
+  rejectedQr: RejectedQr[];
+  /** Dossier par défaut du lot introuvable dans le tenant : ignoré (traité comme absent). */
+  defaultDossierIgnored: boolean;
+}
+
+function assertTenantId(tenantId: unknown): asserts tenantId is number {
+  if (typeof tenantId !== 'number' || !Number.isSafeInteger(tenantId) || tenantId <= 0) {
+    throw new Error('Acquisition : tenant non établi pour ce lot, traitement refusé.');
+  }
+}
+
+/** Dossier de dépôt d'un lot : ARCHIVES/<tenantId>/_incoming/<lot>. */
+export function incomingDir(archivesPath: string, batchId: number, tenantId: number): string {
+  return tenantIncomingDir(archivesPath, tenantId, batchId);
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Dossier de dépôt effectif : celui du tenant ; pour le premier tenant seulement, à défaut,
+ * l'ancien dépôt à plat (ARCHIVES/_incoming/<lot>).
+ */
+async function resolveIncomingDir(
+  archivesPath: string,
+  batchId: number,
+  tenantId: number,
+): Promise<string> {
+  const own = tenantIncomingDir(archivesPath, tenantId, batchId);
+  if (tenantId === LEGACY_TENANT_ID && !(await isDirectory(own))) {
+    const legacy = legacyIncomingDir(archivesPath, batchId);
+    if (await isDirectory(legacy)) return legacy;
+  }
+  return own;
+}
+
+/** Existence d'une cible de QR d'ouverture DANS le tenant courant (client étendu). */
+async function targetExistsInTenant(category: OpeningCategory, id: number): Promise<boolean> {
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 2_147_483_647) return false;
+  switch (category) {
+    case 'DOSSIER':
+      return (
+        (await prisma.dossier.findUnique({
+          where: { dossierId: id },
+          select: { dossierId: true },
+        })) != null
+      );
+    case 'LOCALISATION':
+      return (
+        (await prisma.location.findUnique({
+          where: { locationId: id },
+          select: { locationId: true },
+        })) != null
+      );
+    case 'PLAN':
+      return (
+        (await prisma.classificationPlan.findUnique({
+          where: { planId: id },
+          select: { planId: true },
+        })) != null
+      );
+    case 'TYPE_DOCUMENT':
+      return (
+        (await prisma.documentType.findUnique({
+          where: { documentTypeId: id },
+          select: { documentTypeId: true },
+        })) != null
+      );
+    default:
+      return false;
+  }
 }
 
 /**
@@ -42,15 +133,18 @@ async function classifierDuLot(
   return (qrTypeId: number | null, qrPlanId: number | null) => {
     const documentTypeId = qrTypeId ?? batchTypeId;
     const planId =
-      qrPlanId ?? batchPlanId ?? (documentTypeId != null ? (planByType.get(documentTypeId) ?? null) : null);
+      qrPlanId ??
+      batchPlanId ??
+      (documentTypeId != null ? (planByType.get(documentTypeId) ?? null) : null);
     const confidentialiteId =
-      batchConfidentialiteId ?? (documentTypeId != null ? (confByType.get(documentTypeId) ?? null) : null);
+      batchConfidentialiteId ??
+      (documentTypeId != null ? (confByType.get(documentTypeId) ?? null) : null);
     return { documentTypeId, planId, confidentialiteId };
   };
 }
 
 /** Delete documents previously produced for this batch (cascade) + their binaries (idempotence, FR-020). */
-async function clearBatchOutputs(batchId: number, fileStore: DiskFileStore): Promise<void> {
+async function clearBatchOutputs(batchId: number, fileStore: FileStore): Promise<void> {
   const files = await prisma.documentFile.findMany({
     where: { version: { document: { batchId } } },
     select: { fileId: true, fileExtension: true },
@@ -70,7 +164,21 @@ async function clearBatchOutputs(batchId: number, fileStore: DiskFileStore): Pro
  *
  * Le compteur `processedFiles` est mis à jour au fil de l'eau pour la barre de progression.
  */
-export async function processBatch(batchId: number, env: AcquisitionEnv): Promise<void> {
+export async function processBatch(
+  batchId: number,
+  env: AcquisitionEnv,
+  tenantId: number,
+): Promise<BatchReport> {
+  assertTenantId(tenantId);
+  return runAsTenant(tenantId, () => processBatchInTenant(batchId, env, tenantId));
+}
+
+async function processBatchInTenant(
+  batchId: number,
+  env: AcquisitionEnv,
+  tenantId: number,
+): Promise<BatchReport> {
+  const report: BatchReport = { rejectedQr: [], defaultDossierIgnored: false };
   const batch = await prisma.acquisitionBatch.findUnique({ where: { batchId } });
   if (!batch) throw new Error(`Acquisition batch ${batchId} not found`);
 
@@ -78,7 +186,7 @@ export async function processBatch(batchId: number, env: AcquisitionEnv): Promis
   // documents du lot et leurs binaires sur disque, et rien de tout cela n'est transactionnel :
   // si le dossier `_incoming` manque (lot restauré sans ses dépôts, `_incoming` purgé), l'ordre
   // inverse effaçait le lot puis échouait sur ENOENT, sans aucun moyen de revenir en arrière.
-  const dir = incomingDir(env.archivesPath, batchId);
+  const dir = await resolveIncomingDir(env.archivesPath, batchId, tenantId);
   let names: string[];
   try {
     names = (await readdir(dir)).filter((n) => n.toLowerCase().endsWith('.pdf')).sort();
@@ -98,7 +206,7 @@ export async function processBatch(batchId: number, env: AcquisitionEnv): Promis
     );
   }
 
-  const fileStore = new DiskFileStore(env.archivesPath);
+  const fileStore = new TenantFileStore(env.archivesPath, tenantId);
   await clearBatchOutputs(batchId, fileStore);
 
   // Total connu dès le départ ; compteurs de progression remis à zéro.
@@ -111,24 +219,41 @@ export async function processBatch(batchId: number, env: AcquisitionEnv): Promis
     await prisma.acquisitionBatch.update({ where: { batchId }, data: { processedFiles: n } });
   };
 
-  const classer = await classifierDuLot(batch.documentTypeId, batch.planId, batch.confidentialiteId);
+  // Le dossier par défaut est relu dans le tenant : introuvable, il est traité comme absent.
+  let defaultDossierId: number | null = batch.dossierId;
+  if (defaultDossierId != null && !(await targetExistsInTenant('DOSSIER', defaultDossierId))) {
+    logger.warn({ batchId }, 'dossier par défaut du lot introuvable : ignoré');
+    defaultDossierId = null;
+    report.defaultDossierIgnored = true;
+  }
+
+  const classer = await classifierDuLot(
+    batch.documentTypeId,
+    batch.planId,
+    batch.confidentialiteId,
+  );
 
   if (batch.useIntercalaires) {
     // --- Ancien système : QR + OCR → plusieurs documents ---
     const files: IncomingFile[] = await Promise.all(
       names.map(async (n) => ({ bytes: new Uint8Array(await readFile(join(dir, n))) })),
     );
-    const { classifications, pageText, sources } = await buildPageStream(
+    const { classifications, pageText, sources, rejectedQr } = await buildPageStream(
       files,
       env.tesseractLang,
       (done) => setProcessed(done),
       env.tesseractDataPath,
+      { targetExists: targetExistsInTenant },
     );
-    const plans = segmentPages(classifications, batch.dossierId);
+    report.rejectedQr = rejectedQr;
+    const plans = segmentPages(classifications, defaultDossierId);
     let seq = 0;
     for (const plan of plans) {
       seq += 1;
-      const { documentTypeId, planId, confidentialiteId } = classer(plan.documentTypeId, plan.planId);
+      const { documentTypeId, planId, confidentialiteId } = classer(
+        plan.documentTypeId,
+        plan.planId,
+      );
       await persistDocument({
         plan,
         seq,
@@ -149,7 +274,7 @@ export async function processBatch(batchId: number, env: AcquisitionEnv): Promis
       data: { processedFiles: names.length, status: 1 },
     });
     logger.info(
-      { batchId, files: files.length, documents: plans.length },
+      { batchId, files: files.length, documents: plans.length, rejectedQr: rejectedQr.length },
       'batch processed (QR + OCR)',
     );
   } else {
@@ -167,7 +292,7 @@ export async function processBatch(batchId: number, env: AcquisitionEnv): Promis
       files,
       batchId,
       createdBy: batch.scannedBy,
-      dossierId: batch.dossierId,
+      dossierId: defaultDossierId,
       documentTypeId,
       planId,
       confidentialiteId,
@@ -183,5 +308,29 @@ export async function processBatch(batchId: number, env: AcquisitionEnv): Promis
       { batchId, files: names.length },
       'batch processed (1 document fusionné, sans OCR)',
     );
+  }
+  return report;
+}
+
+/**
+ * Point d'entrée du job d'acquisition : traite le lot dans le contexte du tenant porté par la
+ * donnée du job ; en cas d'erreur, le lot passe en échec (status 2) dans le MÊME contexte, puis
+ * l'erreur est relancée. Sans tenant valide dans la donnée : erreur, aucun traitement.
+ */
+export async function processAcquisitionJob(
+  data: AcquisitionJobPayload,
+  env: AcquisitionEnv,
+): Promise<BatchReport> {
+  const tenantId: unknown = data?.tenantId;
+  assertTenantId(tenantId);
+  try {
+    return await processBatch(data.batchId, env, tenantId);
+  } catch (err) {
+    await runAsTenant(tenantId, () =>
+      prisma.acquisitionBatch
+        .update({ where: { batchId: data.batchId }, data: { status: 2 } })
+        .catch(() => undefined),
+    );
+    throw err;
   }
 }

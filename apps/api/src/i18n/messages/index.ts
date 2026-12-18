@@ -11,6 +11,9 @@ import documents from './documents';
 import exportsZone from './exports';
 import governance from './governance';
 import mailer from './mailer';
+import membershipAccount from './membership-account';
+import membershipInvitations from './membership-invitations';
+import membershipUsers from './membership-users';
 import notifications from './notifications';
 import referentials from './referentials';
 import spaces from './spaces';
@@ -37,6 +40,9 @@ export const zones = {
   mailer,
   exports: exportsZone,
   notifications,
+  membershipUsers,
+  membershipInvitations,
+  membershipAccount,
 } satisfies Record<string, Messages>;
 
 export type ZoneName = keyof typeof zones;

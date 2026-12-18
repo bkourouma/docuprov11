@@ -181,6 +181,21 @@ export class DocumentTabsService {
         "L'échéance de conformité ne peut pas précéder l'échéance d'utilité administrative",
       );
     }
+    // Sort final et mode de destruction fournis par le client : relus dans le tenant.
+    if (input.finalFateId != null) {
+      const fate = await this.prisma.finalFate.findUnique({
+        where: { finalFateId: input.finalFateId },
+        select: { finalFateId: true },
+      });
+      if (!fate) throw new NotFoundException('Sort final introuvable');
+    }
+    if (input.destructionModeId != null) {
+      const mode = await this.prisma.destructionMode.findUnique({
+        where: { destructionModeId: input.destructionModeId },
+        select: { destructionModeId: true },
+      });
+      if (!mode) throw new NotFoundException('Mode de destruction introuvable');
+    }
     const data = {
       usefulnessLifespan: new Date(input.usefulnessLifespan),
       complianceLifespan: new Date(input.complianceLifespan),
@@ -548,6 +563,8 @@ export class DocumentTabsService {
    *  - `sealFonds` : rattrapage en lot, autorisé par le menu « Intégrité du fonds ».
    */
   private async applySeal(documentId: number, key: SealingKey, user: AuthUser) {
+    // Le document doit appartenir au tenant courant, quel que soit l'appelant.
+    await this.assertDocument(documentId);
     const previous = await this.prisma.documentSeal.findUnique({
       where: { documentId },
       select: { keyFingerprint: true, payload: true },

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { PrismaService } from '../prisma/prisma.service';
 import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
@@ -96,9 +97,13 @@ export class AnalyticsService {
     return null;
   }
 
-  /** Conditions de dimension (dossier/type/localisation) + ACL, sur l'alias `d`. */
+  /**
+   * Conditions de dimension (dossier/type/localisation) + ACL, sur l'alias `d`, précédées du
+   * cloisonnement par tenant : les identifiants reçus du client ne font que restreindre le
+   * périmètre du tenant courant (un identifiant d'un autre tenant ne compte rien).
+   */
   private filterConds(params: AnalyticsFilterDto, user: AuthUser): Prisma.Sql[] {
-    const c: Prisma.Sql[] = [];
+    const c: Prisma.Sql[] = [sqlTenantFilter('d')];
     if (params.dossierId) c.push(Prisma.sql`d.dossier_id = ${params.dossierId}`);
     if (params.documentTypeId) c.push(Prisma.sql`d.document_type_id = ${params.documentTypeId}`);
     if (params.locationId) c.push(Prisma.sql`d.location_id = ${params.locationId}`);
@@ -190,7 +195,9 @@ export class AnalyticsService {
       SELECT COALESCE(SUM(f.page_count), 0)::int AS pages, COALESCE(SUM(f.byte_length), 0)::bigint AS bytes
       FROM document d
       JOIN document_version dv ON dv.document_id = d.document_id AND dv.is_current
+        AND ${sqlTenantFilter('dv')}
       JOIN document_file f ON f.document_version_id = dv.document_version_id
+        AND ${sqlTenantFilter('f')}
       ${where}`);
 
     const total = counts?.total ?? 0;
@@ -275,10 +282,11 @@ export class AnalyticsService {
     const aclWhere = acl ? Prisma.sql`AND ${acl}` : Prisma.empty;
 
     const [tgt] = await this.prisma.$queryRaw<Array<{ metric: string; target_value: number }>>(Prisma.sql`
-      SELECT metric, target_value::int AS target_value
-      FROM analytics_target
-      WHERE scope = 'global' AND period_kind = 'month' AND period_start = date_trunc('month', now())::date
-      ORDER BY (metric = 'documents') DESC
+      SELECT t.metric, t.target_value::int AS target_value
+      FROM analytics_target t
+      WHERE ${sqlTenantFilter('t')}
+        AND t.scope = 'global' AND t.period_kind = 'month' AND t.period_start = date_trunc('month', now())::date
+      ORDER BY (t.metric = 'documents') DESC
       LIMIT 1`);
 
     const [m] = await this.prisma.$queryRaw<
@@ -286,7 +294,8 @@ export class AnalyticsService {
     >(Prisma.sql`
       SELECT
         (SELECT count(*)::int FROM document d
-          WHERE d.created_at >= date_trunc('month', now())
+          WHERE ${sqlTenantFilter('d')}
+            AND d.created_at >= date_trunc('month', now())
             AND d.created_at < (date_trunc('month', now()) + interval '1 month')
             ${aclWhere}) AS realized,
         extract(day FROM now())::int AS day_of_month,
@@ -356,8 +365,9 @@ export class AnalyticsService {
         count(*) FILTER (WHERE status = 1)::int AS termines,
         count(*) FILTER (WHERE status = 2)::int AS echecs,
         count(*) FILTER (WHERE status = 0)::int AS ouverts
-      FROM acquisition_batch
-      WHERE scan_date >= ${from}::date AND scan_date < (${to}::date + 1)`);
+      FROM acquisition_batch b
+      WHERE ${sqlTenantFilter('b')}
+        AND b.scan_date >= ${from}::date AND b.scan_date < (${to}::date + 1)`);
     const total = row?.total ?? 0;
     return {
       total,
@@ -371,23 +381,28 @@ export class AnalyticsService {
   /** Agrégat « Vue d'ensemble » : toutes les requêtes en parallèle. */
   async overview(params: AnalyticsFilterDto, user: AuthUser): Promise<AnalyticsOverview> {
     const period = this.resolvePeriod(params);
+    // Jointures des répartitions, chacune cloisonnée par tenant. Construites AVANT de lancer les
+    // requêtes : hors contexte tenant, l'appel échoue d'emblée sans laisser de requête en vol.
+    const joinType = Prisma.sql`LEFT JOIN document_type dt ON dt.document_type_id = d.document_type_id AND ${sqlTenantFilter('dt')}`;
+    const joinDossier = Prisma.sql`LEFT JOIN dossier dos ON dos.dossier_id = d.dossier_id AND ${sqlTenantFilter('dos')}`;
+    const joinPlan = Prisma.sql`LEFT JOIN classification_plan cp ON cp.plan_id = d.plan_id AND ${sqlTenantFilter('cp')}`;
     const [kpis, timeline, objective, byType, byDossier, byPlan, pipeline] =
       await Promise.all([
         this.queryKpis(params, user, period.from, period.to),
         this.queryTimeline(params, user, period.from, period.to),
         this.queryObjective(params, user),
         this.queryDistribution(params, user, {
-          join: Prisma.raw('LEFT JOIN document_type dt ON dt.document_type_id = d.document_type_id'),
+          join: joinType,
           label: Prisma.raw('dt.label'),
           noneLabel: '— Sans type —',
         }),
         this.queryDistribution(params, user, {
-          join: Prisma.raw('LEFT JOIN dossier dos ON dos.dossier_id = d.dossier_id'),
+          join: joinDossier,
           label: Prisma.raw('dos.label'),
           noneLabel: '— Sans dossier —',
         }),
         this.queryDistribution(params, user, {
-          join: Prisma.raw('LEFT JOIN classification_plan cp ON cp.plan_id = d.plan_id'),
+          join: joinPlan,
           label: Prisma.raw('cp.label'),
           noneLabel: '— Sans plan —',
         }),
@@ -443,13 +458,15 @@ export class AnalyticsService {
         SELECT COALESCE(SUM(f.page_count), 0)::int AS v
         FROM document d
         JOIN document_version dv ON dv.document_id = d.document_id AND dv.is_current
+          AND ${sqlTenantFilter('dv')}
         JOIN document_file f ON f.document_version_id = dv.document_version_id
-        WHERE ${windowCond} ${scopeCond} ${aclCond}`);
+          AND ${sqlTenantFilter('f')}
+        WHERE ${sqlTenantFilter('d')} AND ${windowCond} ${scopeCond} ${aclCond}`);
       return row?.v ?? 0;
     }
     const [row] = await this.prisma.$queryRaw<Array<{ v: number }>>(Prisma.sql`
       SELECT count(*)::int AS v FROM document d
-      WHERE ${windowCond} ${scopeCond} ${aclCond}`);
+      WHERE ${sqlTenantFilter('d')} AND ${windowCond} ${scopeCond} ${aclCond}`);
     return row?.v ?? 0;
   }
 
@@ -479,8 +496,11 @@ export class AnalyticsService {
         END AS scope_label
       FROM analytics_target t
       LEFT JOIN dossier dos ON t.scope = 'programme' AND dos.dossier_id = t.scope_ref_id
+        AND ${sqlTenantFilter('dos')}
       LEFT JOIN document_type dt ON t.scope = 'type' AND dt.document_type_id = t.scope_ref_id
-      WHERE t.period_kind = ${params.periodKind}
+        AND ${sqlTenantFilter('dt')}
+      WHERE ${sqlTenantFilter('t')}
+        AND t.period_kind = ${params.periodKind}
         AND t.period_start = COALESCE(${params.periodStart ?? null}::date, date_trunc(${params.periodKind}, now())::date)
         ${scopeFilter}
       ORDER BY t.scope, scope_label`);

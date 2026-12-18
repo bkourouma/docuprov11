@@ -1,3 +1,4 @@
+import { currentTenantId } from '@archivage/db';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ASSIGNABLE_MENU_CATALOG, ASSIGNABLE_MENU_KEYS, sanitizeMenuKeys } from './menu-catalog';
@@ -27,10 +28,15 @@ function toRoleDto(r: RoleRow) {
   };
 }
 
-const ROLE_INCLUDE = {
-  menus: { select: { menuKey: true } },
-  _count: { select: { users: true } },
-} as const;
+/**
+ * Les relations imbriquées ne sont pas filtrées par l'extension : le compte d'utilisateurs est
+ * restreint explicitement aux membres du tenant courant.
+ */
+const roleInclude = () =>
+  ({
+    menus: { select: { menuKey: true } },
+    _count: { select: { users: { where: { tenantId: currentTenantId() } } } },
+  }) as const;
 
 @Injectable()
 export class RolesService {
@@ -44,13 +50,13 @@ export class RolesService {
   async listRoles() {
     const roles = await this.prisma.role.findMany({
       orderBy: { name: 'asc' },
-      include: ROLE_INCLUDE,
+      include: roleInclude(),
     });
     return roles.map(toRoleDto);
   }
 
   async getRole(roleId: number) {
-    const role = await this.prisma.role.findUnique({ where: { roleId }, include: ROLE_INCLUDE });
+    const role = await this.prisma.role.findUnique({ where: { roleId }, include: roleInclude() });
     if (!role) throw new NotFoundException('Rôle introuvable');
     return toRoleDto(role);
   }
@@ -63,7 +69,7 @@ export class RolesService {
         description: input.description?.trim() || null,
         menus: { create: keys.map((menuKey) => ({ menuKey })) },
       },
-      include: ROLE_INCLUDE,
+      include: roleInclude(),
     });
     return toRoleDto(role);
   }
