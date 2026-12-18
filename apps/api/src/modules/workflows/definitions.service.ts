@@ -27,6 +27,7 @@ import {
   type WfGraph,
 } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   agentStepsOf,
@@ -128,15 +129,21 @@ function isTriggerViolation(e: unknown): boolean {
 function describeAgentTriggerViolation(e: unknown): string {
   const text = String((e as { message?: unknown } | null)?.message ?? '');
   if (/faible risque/i.test(text)) {
-    return 'Le niveau autonome exige que le workflow soit marqué à faible risque (réservé aux administrateurs).';
+    return t('Le niveau autonome exige que le workflow soit marqué à faible risque (réservé aux administrateurs).');
   }
   if (/run d.évaluation|aucun run/i.test(text)) {
-    return 'Le niveau autonome exige un run d’évaluation réussi pour cette version (jeu lié, seuil atteint) : lancez l’évaluation, puis réessayez.';
+    return t(
+      'Le niveau autonome exige un run d’évaluation réussi pour cette version (jeu lié, seuil atteint) : lancez l’évaluation, puis réessayez.',
+    );
   }
   if (/publi/i.test(text)) {
-    return 'Cette version n’est plus un brouillon : sa configuration est figée. Modifiez le workflow pour créer un nouveau brouillon.';
+    return t(
+      'Cette version n’est plus un brouillon : sa configuration est figée. Modifiez le workflow pour créer un nouveau brouillon.',
+    );
   }
-  return 'Le niveau autonome exige un workflow à faible risque, un jeu d’évaluation lié et un run d’évaluation réussi pour cette version.';
+  return t(
+    'Le niveau autonome exige un workflow à faible risque, un jeu d’évaluation lié et un run d’évaluation réussi pour cette version.',
+  );
 }
 
 const NAME_TAKEN = 'Un workflow non archivé porte déjà ce nom : choisissez un autre nom.';
@@ -311,7 +318,7 @@ export class DefinitionsService {
     } catch (e) {
       if (isUniqueViolation(e)) {
         throw new ConflictException(
-          input.name !== undefined ? NAME_TAKEN : 'Une autre modification vient de créer une version : réessayez.',
+          input.name !== undefined ? t(NAME_TAKEN) : t('Une autre modification vient de créer une version : réessayez.'),
         );
       }
       throw e;
@@ -376,7 +383,7 @@ export class DefinitionsService {
         const rawStep = Array.isArray(rawGraph?.steps) ? rawGraph.steps.find((st) => st?.key === stepKey) : undefined;
         if (!rawGraph || !rawStep) throw new NotFoundException('Étape introuvable dans le brouillon.');
         if (rawStep.type !== 'agent') {
-          throw new UnprocessableEntityException(`L’étape « ${stepKey} » n’est pas de type agent.`);
+          throw new UnprocessableEntityException(t('L’étape « {step} » n’est pas de type agent.', { step: stepKey }));
         }
 
         // Fusion : champs absents = valeur actuelle du graphe (source de vérité).
@@ -409,7 +416,9 @@ export class DefinitionsService {
         const usable = new Map(toolRows.filter((t) => t.isEnabled).map((t) => [t.toolKey, t.wfToolId]));
         const unknown = tools.filter((k) => !usable.has(k));
         if (unknown.length > 0) {
-          throw new UnprocessableEntityException(`Outils inconnus ou désactivés : ${unknown.join(', ')}.`);
+          throw new UnprocessableEntityException(
+            t('Outils inconnus ou désactivés : {tools}.', { tools: unknown.join(', ') }),
+          );
         }
 
         // Jeu d'évaluation : du MÊME workflow.
@@ -427,7 +436,9 @@ export class DefinitionsService {
         const checked = wfGraphSchema.safeParse(rawGraph);
         if (!checked.success) {
           throw new UnprocessableEntityException(
-            `Configuration d’agent invalide : ${checked.error.issues.map((i) => i.message).join(' ; ')}.`,
+            t('Configuration d’agent invalide : {details}.', {
+              details: checked.error.issues.map((i) => i.message).join(' ; '),
+            }),
           );
         }
         await tx.wfDefinitionVersion.update({
@@ -676,7 +687,13 @@ export class DefinitionsService {
           for (const issue of parsed.error.issues) {
             issues.push({
               code: 'ESCALATION_INVALID',
-              message: `Escalade invalide sur l’étape « ${step.key} »${issue.path.length ? ` (${issue.path.join('.')})` : ''} : ${issue.message}`,
+              message: issue.path.length
+                ? t('Escalade invalide sur l’étape « {step} » ({path}) : {details}', {
+                    step: step.key,
+                    path: issue.path.join('.'),
+                    details: issue.message,
+                  })
+                : t('Escalade invalide sur l’étape « {step} » : {details}', { step: step.key, details: issue.message }),
               stepKey: step.key,
               path: ['steps', i, 'config', 'escalation', ...issue.path],
             });
@@ -686,7 +703,10 @@ export class DefinitionsService {
       if (step.type === 'agent' && !this.executors?.has('agent')) {
         issues.push({
           code: 'EXECUTOR_MISSING',
-          message: `L’étape « ${step.key} » est de type agent, mais aucun exécuteur d’agent n’est disponible : publication impossible pour l’instant.`,
+          message: t(
+            'L’étape « {step} » est de type agent, mais aucun exécuteur d’agent n’est disponible : publication impossible pour l’instant.',
+            { step: step.key },
+          ),
           stepKey: step.key,
           path: ['steps', i, 'type'],
         });
@@ -695,7 +715,9 @@ export class DefinitionsService {
       if (hasAssigneeToComplete(step)) {
         issues.push({
           code: 'AUTHORING_TO_COMPLETE',
-          message: `Affectation à compléter à l’étape « ${step.key} » : désignez qui traite cette étape avant de publier.`,
+          message: t('Affectation à compléter à l’étape « {step} » : désignez qui traite cette étape avant de publier.', {
+            step: step.key,
+          }),
           stepKey: step.key,
           path: ['steps', i, 'assignee'],
         });

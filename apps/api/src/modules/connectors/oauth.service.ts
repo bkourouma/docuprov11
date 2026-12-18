@@ -36,6 +36,7 @@ import {
   type GedOAuthCallbackResponse,
   type GedOAuthStartResponse,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -276,12 +277,12 @@ export class OAuthService {
   private requireKeyRing(): KeyRing {
     const raw = this.env.GED_CONNECTOR_KEY;
     if (raw == null || raw.trim() === '') {
-      throw new ServiceUnavailableException(MISSING_KEY_MESSAGE);
+      throw new ServiceUnavailableException(t(MISSING_KEY_MESSAGE));
     }
     try {
       return loadKeyRing(this.env);
     } catch (e) {
-      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(e.message);
+      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(t(e.message));
       throw e;
     }
   }

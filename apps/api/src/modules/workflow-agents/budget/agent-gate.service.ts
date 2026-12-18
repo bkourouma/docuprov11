@@ -10,6 +10,7 @@ import {
   type AgentUsage,
   type WfAgentGate,
 } from '../agent.contracts';
+import { t } from '../../../i18n';
 
 // Docu-Flow — garde des agents : mode IA, arrêt d'urgence, plafonds budgétaires (table `wf_budget`).
 //
@@ -65,10 +66,10 @@ export class AgentGateService implements WfAgentGate {
       aiMode = (await this.ai.getEffectiveConfig()).mode;
     } catch (err) {
       this.logFailure('assertRunnable', err);
-      throw new AgentBlockedError('budget_unavailable', 'Configuration IA illisible : exécution refusée.');
+      throw new AgentBlockedError('budget_unavailable', t('Configuration IA illisible : exécution refusée.'));
     }
     if (aiMode === GedAiMode.Desactivee) {
-      throw new AgentBlockedError('ai_disabled', 'L’IA est désactivée : le workflow fonctionne en mode humain.');
+      throw new AgentBlockedError('ai_disabled', t('L’IA est désactivée : le workflow fonctionne en mode humain.'));
     }
     let rows: { definitionId: number | null; emergencyStop: boolean }[];
     try {
@@ -78,18 +79,18 @@ export class AgentGateService implements WfAgentGate {
       });
     } catch (err) {
       this.logFailure('assertRunnable', err);
-      throw new AgentBlockedError('budget_unavailable', 'Budget des agents illisible : exécution refusée.');
+      throw new AgentBlockedError('budget_unavailable', t('Budget des agents illisible : exécution refusée.'));
     }
     const global = rows.find((r) => r.definitionId === null);
     // Ligne globale absente : état anormal (créée par la migration) => échec fermé.
     if (!global) {
-      throw new AgentBlockedError('budget_unavailable', 'Ligne budgétaire globale introuvable : exécution refusée.');
+      throw new AgentBlockedError('budget_unavailable', t('Ligne budgétaire globale introuvable : exécution refusée.'));
     }
     if (global.emergencyStop) {
-      throw new AgentBlockedError('emergency_stop_global', 'Arrêt d’urgence global des agents actif.');
+      throw new AgentBlockedError('emergency_stop_global', t('Arrêt d’urgence global des agents actif.'));
     }
     if (rows.some((r) => r.definitionId === scope.definitionId && r.emergencyStop)) {
-      throw new AgentBlockedError('emergency_stop_workflow', 'Arrêt d’urgence des agents actif pour ce workflow.');
+      throw new AgentBlockedError('emergency_stop_workflow', t('Arrêt d’urgence des agents actif pour ce workflow.'));
     }
   }
 
@@ -99,7 +100,7 @@ export class AgentGateService implements WfAgentGate {
 
   async reserve(scope: { definitionId: number }, estimate: AgentUsage): Promise<AgentReservation> {
     if (!Number.isFinite(estimate.cost) || estimate.cost < 0) {
-      throw new AgentBlockedError('budget_unavailable', 'Estimation de coût invalide : exécution refusée.');
+      throw new AgentBlockedError('budget_unavailable', t('Estimation de coût invalide : exécution refusée.'));
     }
     const cost = estimate.cost.toFixed(4);
     const tokens = Math.round(safeCount(estimate.promptTokens) + safeCount(estimate.completionTokens));
@@ -120,7 +121,7 @@ export class AgentGateService implements WfAgentGate {
     } catch (err) {
       if (err instanceof AgentBlockedError) throw err;
       this.logFailure('reserve', err);
-      throw new AgentBlockedError('budget_unavailable', 'Budget des agents indisponible : exécution refusée.');
+      throw new AgentBlockedError('budget_unavailable', t('Budget des agents indisponible : exécution refusée.'));
     }
   }
 
@@ -137,7 +138,7 @@ export class AgentGateService implements WfAgentGate {
     const diag = await this.diagnose(tx, definitionId);
     if (!diag) {
       if (definitionId === null) {
-        throw new AgentBlockedError('budget_unavailable', 'Ligne budgétaire globale introuvable.');
+        throw new AgentBlockedError('budget_unavailable', t('Ligne budgétaire globale introuvable.'));
       }
       return false;
     }
@@ -145,12 +146,14 @@ export class AgentGateService implements WfAgentGate {
     if (diag.emergency_stop) {
       throw new AgentBlockedError(
         isGlobal ? 'emergency_stop_global' : 'emergency_stop_workflow',
-        isGlobal ? 'Arrêt d’urgence global des agents actif.' : 'Arrêt d’urgence des agents actif pour ce workflow.',
+        isGlobal ? t('Arrêt d’urgence global des agents actif.') : t('Arrêt d’urgence des agents actif pour ce workflow.'),
       );
     }
     throw new AgentBlockedError(
       isGlobal ? 'budget_exceeded_global' : 'budget_exceeded_workflow',
-      `Plafond budgétaire ${isGlobal ? 'global' : 'du workflow'} atteint : appel refusé avant exécution.`,
+      isGlobal
+        ? t('Plafond budgétaire global atteint : appel refusé avant exécution.')
+        : t('Plafond budgétaire du workflow atteint : appel refusé avant exécution.'),
     );
   }
 

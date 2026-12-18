@@ -1,5 +1,8 @@
 import {
+  BadRequestException,
   ConflictException,
+  Global,
+  Module,
   Controller,
   Get,
   type INestApplication,
@@ -9,10 +12,17 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { I18nModule } from '../i18n/i18n.module';
+import { PrismaService } from '../modules/prisma/prisma.service';
 import { MenuPermissionGuard } from '../modules/auth/menu-permission.guard';
 import { DefinitionsController } from '../modules/workflows/definitions.controller';
 import { DefinitionsService } from '../modules/workflows/definitions.service';
 import { AllExceptionsFilter } from './all-exceptions.filter';
+
+/** `I18nModule` attend `PrismaService` (langue des utilisateurs) : aucun accès à la base ici. */
+@Global()
+@Module({ providers: [{ provide: PrismaService, useValue: {} }], exports: [PrismaService] })
+class FakePrismaModule {}
 
 const ISSUES = [
   { code: 'NO_TERMINAL_STEP', message: 'Aucune étape finale.', stepKey: 'a', path: ['steps', 0] },
@@ -53,6 +63,40 @@ class ProbeController {
     throw new Error('secret: stack interne');
   }
 
+  @Get('t-simple')
+  tSimple(): never {
+    throw new ConflictException('Internal server error');
+  }
+
+  @Get('t-array')
+  tArray(): never {
+    throw new BadRequestException(['Internal server error', 'Texte inconnu', 'constructor']);
+  }
+
+  @Get('t-mixed')
+  tMixed(): never {
+    throw new BadRequestException({ message: ['Internal server error', 42, null] });
+  }
+
+  @Get('t-issues')
+  tIssues(): never {
+    throw new UnprocessableEntityException({
+      message: 'Internal server error',
+      code: 'X_CODE',
+      issues: [{ code: 'A', message: 'Internal server error' }],
+    });
+  }
+
+  @Get('t-proto')
+  tProto(): never {
+    throw new ConflictException('constructor');
+  }
+
+  @Get('t-server')
+  tServer(): never {
+    throw new InternalServerErrorException('Internal server error');
+  }
+
   @Post('string')
   str(): never {
     throw new ConflictException({ message: ['a', 'b'] });
@@ -66,6 +110,7 @@ describe('AllExceptionsFilter (HTTP réel)', () => {
   beforeAll(async () => {
     definitions = { publish: jest.fn() };
     const moduleRef = await Test.createTestingModule({
+      imports: [FakePrismaModule, I18nModule],
       controllers: [ProbeController, DefinitionsController],
       providers: [{ provide: DefinitionsService, useValue: definitions }],
     })
@@ -134,6 +179,63 @@ describe('AllExceptionsFilter (HTTP réel)', () => {
       code: 422,
       message: 'Le workflow ne peut pas être publié : corrigez les problèmes signalés.',
       issues: ISSUES,
+    });
+  });
+
+  describe('traduction du message selon Accept-Language', () => {
+    const get = (path: string, lang?: string) => {
+      const req = request(app.getHttpServer()).get(path);
+      return lang ? req.set('Accept-Language', lang) : req;
+    };
+
+    it.each([
+      ['en', 'Internal server error'],
+      ['es', 'Error interno del servidor'],
+      ['ar', 'خطأ داخلي في الخادم'],
+    ])('message chaîne traduit en %s', async (lang, expected) => {
+      const res = await get('/probe/t-simple', lang).expect(409);
+      expect(res.body).toEqual({ code: 409, message: expected });
+    });
+
+    it('message tableau : chaque chaîne traduite, inconnues et clé de prototype en repli', async () => {
+      const res = await get('/probe/t-array', 'es').expect(400);
+      expect(res.body.message).toEqual(['Error interno del servidor', 'Texte inconnu', 'constructor']);
+    });
+
+    it('éléments non chaînes laissés tels quels', async () => {
+      const res = await get('/probe/t-mixed', 'es').expect(400);
+      expect(res.body.message).toEqual(['Error interno del servidor', 42, null]);
+    });
+
+    it('clé de prototype : repli sans exception', async () => {
+      const res = await get('/probe/t-proto', 'ar').expect(409);
+      expect(res.body).toEqual({ code: 409, message: 'constructor' });
+    });
+
+    it('issues[].message et errorCode ne sont pas traduits', async () => {
+      const res = await get('/probe/t-issues', 'es').expect(422);
+      expect(res.body.message).toBe('Error interno del servidor');
+      expect(res.body.errorCode).toBe('X_CODE');
+      expect(res.body.issues).toEqual([{ code: 'A', message: 'Internal server error' }]);
+    });
+
+    it('sans en-tête ou langue non gérée : français inchangé', async () => {
+      expect((await get('/probe/t-simple').expect(409)).body.message).toBe('Internal server error');
+      expect((await get('/probe/simple', 'de-DE').expect(409)).body.message).toBe('Déjà pris.');
+      expect((await get('/probe/t-simple', 'de-DE').expect(409)).body.message).toBe('Internal server error');
+      expect((await get('/probe/simple', 'fr').expect(409)).body.message).toBe('Déjà pris.');
+    });
+
+    it('5xx : message générique traduit, détail interne jamais exposé', async () => {
+      expect((await get('/probe/t-server', 'es').expect(500)).body).toEqual({
+        code: 500,
+        message: 'Error interno del servidor',
+      });
+      expect((await get('/probe/boom', 'ar').expect(500)).body).toEqual({
+        code: 500,
+        message: 'خطأ داخلي في الخادم',
+      });
+      expect((await get('/probe/server', 'en').expect(500)).body.message).toBe('Détail interne');
     });
   });
 });

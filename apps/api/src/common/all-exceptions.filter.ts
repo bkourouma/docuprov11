@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { currentLocale, translateKey } from '../i18n';
 
 interface MinimalResponse {
   status(code: number): { json(body: unknown): void };
@@ -55,6 +56,15 @@ function additiveFields(body: unknown): { errorCode?: string; issues?: unknown[]
   return extra;
 }
 
+const GENERIC_SERVER_MESSAGE = 'Internal server error';
+
+/** Traduction EXACTE de la clé française (repli : le texte d'origine) ; les non-chaînes restent telles quelles. */
+function translateMessage(message: unknown): unknown {
+  if (typeof message === 'string') return translateKey(currentLocale(), message) ?? message;
+  if (Array.isArray(message)) return message.map((m) => (typeof m === 'string' ? translateKey(currentLocale(), m) ?? m : m));
+  return message;
+}
+
 /**
  * Converts any thrown error into the { code, message } shape (see contracts/openapi.yaml), plus the optional
  * `errorCode` / `issues` fields when a 4xx exception carries them.
@@ -78,6 +88,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(exception);
+    }
+
+    // 4xx : message traduit ; 5xx : seul le message générique par défaut l'est (jamais un détail interne).
+    if (status < HttpStatus.INTERNAL_SERVER_ERROR || message === GENERIC_SERVER_MESSAGE) {
+      message = translateMessage(message);
     }
 
     response.status(status).json({ code: status, message, ...extra });

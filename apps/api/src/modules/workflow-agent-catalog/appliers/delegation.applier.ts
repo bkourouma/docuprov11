@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { t, tFor } from '../../../i18n';
 import {
   CATALOG_TOOL_KEYS,
   EffectRefusedError,
@@ -11,7 +12,7 @@ import {
   type DelegationArgs,
   type ImputableActorsPort,
 } from '../catalog.contracts';
-import { NOTIFICATION_TITLE_MAX, parseStrict, truncate } from './extra/extra-applier.utils';
+import { NOTIFICATION_TITLE_MAX, localeFor, parseStrict, recipientLocales, truncate } from './extra/extra-applier.utils';
 import { IMPUTATION_MENU_KEYS } from './imputable-actors.service';
 import { lockMailInputationRow, lockMailRow } from './row-locks';
 
@@ -49,10 +50,13 @@ export class DelegationApplier implements ActionApplier<DelegationArgs> {
       },
     });
     if (!source || source.mailId !== args.mailId) {
-      throw new EffectRefusedError('Délégation refusée : imputation introuvable pour ce courrier.', 'inputation_not_found');
+      throw new EffectRefusedError(
+        t('Délégation refusée : imputation introuvable pour ce courrier.'),
+        'inputation_not_found',
+      );
     }
     if (source.dateTreated !== null) {
-      throw new EffectRefusedError('Délégation refusée : imputation déjà traitée.', 'inputation_treated');
+      throw new EffectRefusedError(t('Délégation refusée : imputation déjà traitée.'), 'inputation_treated');
     }
 
     this.assertDeclared(ctx, args.delegateUserGroupId, source.userId);
@@ -63,11 +67,16 @@ export class DelegationApplier implements ActionApplier<DelegationArgs> {
       ['lanceur', ctx.rights.launcher],
     ] as const) {
       if (!(await this.actors.canImpute(user))) {
-        throw new EffectRefusedError(`Délégation refusée : le ${role} ne peut pas imputer.`, 'cannot_impute');
+        throw new EffectRefusedError(
+          t('Délégation refusée : le {role} ne peut pas imputer.', { role: t(role) }),
+          'cannot_impute',
+        );
       }
       if (!(await this.actors.isImputable(user, args.delegateUserGroupId))) {
         throw new EffectRefusedError(
-          `Délégation refusée : le délégataire n’est pas imputable par le ${role} (compte inactif ou hors périmètre).`,
+          t('Délégation refusée : le délégataire n’est pas imputable par le {role} (compte inactif ou hors périmètre).', {
+            role: t(role),
+          }),
           'delegate_not_imputable',
         );
       }
@@ -75,7 +84,7 @@ export class DelegationApplier implements ActionApplier<DelegationArgs> {
 
     const createdBy = ctx.rights.validator.userGroupId;
     if (createdBy == null) {
-      throw new EffectRefusedError('Délégation refusée : le valideur n’a pas de profil actif.', 'validator_no_profile');
+      throw new EffectRefusedError(t('Délégation refusée : le valideur n’a pas de profil actif.'), 'validator_no_profile');
     }
 
     // Doublon : même courrier, même acteur, même type, imputation encore ouverte.
@@ -118,10 +127,13 @@ export class DelegationApplier implements ActionApplier<DelegationArgs> {
 
     const mail = await ctx.tx.mail.findUnique({ where: { mailId: args.mailId }, select: { title: true } });
     const title = (mail?.title ?? '').trim();
+    const locale = localeFor(await recipientLocales(ctx, [args.delegateUserGroupId]), args.delegateUserGroupId);
     await ctx.tx.notification.create({
       data: {
         recipientUserGroupId: args.delegateUserGroupId,
-        message: `Courrier imputé : ${title ? truncate(title, NOTIFICATION_TITLE_MAX) : `#${args.mailId}`}`,
+        message: tFor(locale, 'Courrier imputé : {title}', {
+          title: title ? truncate(title, NOTIFICATION_TITLE_MAX) : `#${args.mailId}`,
+        }),
         targetType: 'mail',
         targetId: args.mailId,
       },
@@ -152,6 +164,6 @@ export class DelegationApplier implements ActionApplier<DelegationArgs> {
           d.userGroupId === delegateUserGroupId &&
           (d.forUserGroupId === undefined || d.forUserGroupId === sourceUserGroupId),
       );
-    if (!ok) throw new EffectRefusedError('Délégation refusée : délégataire non déclaré.', 'delegate_not_declared');
+    if (!ok) throw new EffectRefusedError(t('Délégation refusée : délégataire non déclaré.'), 'delegate_not_declared');
   }
 }

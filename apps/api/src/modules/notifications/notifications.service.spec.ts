@@ -1,4 +1,4 @@
-import { NotificationsService } from './notifications.service';
+import { NotificationsService, resolveNotifyText } from './notifications.service';
 
 describe('NotificationsService', () => {
   let prisma: {
@@ -81,11 +81,17 @@ describe('NotificationsService', () => {
     /** Laisse tourner la micro-tâche de `dispatchEmails`, volontairement non attendue. */
     const flush = () => new Promise((r) => setImmediate(r));
 
-    it('ne touche pas à la base des acteurs quand le canal est désactivé', async () => {
+    it('ne résout aucune adresse quand le canal est désactivé (seule la langue est lue)', async () => {
       prisma.notification.createMany.mockResolvedValue({ count: 1 });
       await service.createMany([5], 'msg', { type: 'mail', id: 42 });
       await flush();
-      expect(prisma.appUserGroup.findMany).not.toHaveBeenCalled();
+      // Une seule lecture : la langue des destinataires, pour écrire la notification in-app.
+      expect(prisma.appUserGroup.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.appUserGroup.findMany.mock.calls[0][0].select).toEqual({
+        userGroupId: true,
+        user: { select: { locale: true } },
+      });
+      expect(prisma.mail.findUnique).not.toHaveBeenCalled();
       expect(email.send).not.toHaveBeenCalled();
     });
 
@@ -169,5 +175,209 @@ describe('NotificationsService', () => {
       await expect(service.createMany([5], 'msg')).resolves.toEqual({ count: 1 });
       await flush();
     });
+  });
+});
+
+describe('resolveNotifyText', () => {
+  const date = new Date('2026-12-09T14:30:00.000Z');
+
+  it('chaîne simple : traduite si c’est une clé du dictionnaire, sinon inchangée', () => {
+    expect(resolveNotifyText('en', 'Notification')).toBe('Notification');
+    expect(resolveNotifyText('es', 'Notification')).toBe('Notificación');
+    expect(resolveNotifyText('ar', 'Objet')).toBe('الموضوع');
+    expect(resolveNotifyText('ar', 'Texte libre inconnu')).toBe('Texte libre inconnu');
+    expect(resolveNotifyText('fr', 'Objet')).toBe('Objet');
+  });
+
+  it('valeur de détail : une chaîne n’est jamais traduite', () => {
+    expect(resolveNotifyText('en', 'Objet', { translateString: false })).toBe('Objet');
+  });
+
+  it('descripteur { key, vars } : traduit et interpolé', () => {
+    expect(resolveNotifyText('en', { key: "À l'attention de {name}", vars: { name: 'Awa' } })).toBe(
+      'For the attention of Awa',
+    );
+    expect(resolveNotifyText('fr', { key: "À l'attention de {name}", vars: { name: 'Awa' } })).toBe(
+      "À l'attention de Awa",
+    );
+    // Une clé inconnue retombe sur le français interpolé.
+    expect(resolveNotifyText('ar', { key: 'Nouveau {n}', vars: { n: 2 } })).toBe('Nouveau 2');
+  });
+
+  it('variable descripteur : résolue dans la langue ; variable chaîne : jamais traduite', () => {
+    const text = {
+      key: 'Valeur {a} et {b}',
+      vars: { a: { key: 'Objet' }, b: 'Objet' },
+    };
+    // Descripteur { key } traduit ; chaîne brute (donnée) laissée telle quelle.
+    expect(resolveNotifyText('fr', text)).toBe('Valeur Objet et Objet');
+    expect(resolveNotifyText('en', text)).toBe('Valeur Subject et Objet');
+    expect(resolveNotifyText('en', { key: 'Fait le {d}', vars: { d: { date } } })).toBe(
+      `Fait le ${date.toLocaleDateString('en-GB')}`,
+    );
+  });
+
+  it('descripteur { date } : format de la langue ; fr identique à fr-FR', () => {
+    expect(resolveNotifyText('fr', { date })).toBe(date.toLocaleDateString('fr-FR'));
+    expect(resolveNotifyText('fr', { date, time: true })).toBe(date.toLocaleString('fr-FR'));
+    expect(resolveNotifyText('en', { date })).toBe(date.toLocaleDateString('en-GB'));
+    expect(resolveNotifyText('es', { date, time: true })).toBe(date.toLocaleString('es-ES'));
+    expect(resolveNotifyText('ar', { date })).toBe(date.toLocaleDateString('ar-EG-u-nu-latn'));
+  });
+});
+
+describe('NotificationsService : langue du destinataire', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+  let prisma: {
+    notification: { create: jest.Mock; createMany: jest.Mock };
+    appUserGroup: { findMany: jest.Mock };
+    mail: { findUnique: jest.Mock };
+  };
+  let email: { enabled: boolean; send: jest.Mock };
+  let service: NotificationsService;
+
+  const mailRow = {
+    title: 'Demande de subvention',
+    nReference: 'REF-1',
+    reference: null,
+    date: new Date('2026-12-09T10:00:00.000Z'),
+    dateButoire: new Date('2026-12-20T10:00:00.000Z'),
+    description: null,
+    externalEntity: { label: 'Mairie' },
+    destinataireRole: null,
+    destinataire: { user: { fullName: 'Awa Diallo', username: 'awa' } },
+  };
+
+  /** Réponse du mock selon la forme de la requête : langue seule (persistance) ou adresses (e-mail). */
+  const actors = (rows: Array<{ id: number; email: string; name: string; locale?: string | null }>) =>
+    jest.fn().mockImplementation(async (args: { select: Record<string, unknown> }) =>
+      'userGroupId' in args.select
+        ? rows.map((r) => ({ userGroupId: r.id, user: { locale: r.locale } }))
+        : rows.map((r) => ({
+            user: { email: r.email, fullName: r.name, username: r.name, locale: r.locale },
+          })),
+    );
+
+  beforeEach(() => {
+    prisma = {
+      notification: {
+        create: jest.fn().mockImplementation(async ({ data }) => ({ notificationId: 1, ...data })),
+        createMany: jest.fn().mockResolvedValue({ count: 3 }),
+      },
+      appUserGroup: {
+        findMany: actors([
+          { id: 1, email: 'fr@x.ci', name: 'Fanta', locale: 'fr' },
+          { id: 2, email: 'en@x.ci', name: 'Emma', locale: 'en' },
+          { id: 3, email: 'ar@x.ci', name: 'Amal', locale: 'ar' },
+        ]),
+      },
+      mail: { findUnique: jest.fn().mockResolvedValue(mailRow) },
+    };
+    email = { enabled: true, send: jest.fn().mockResolvedValue(true) };
+    service = new NotificationsService(prisma as never, email as never);
+  });
+
+  const sentTo = (addr: string) =>
+    email.send.mock.calls.map((c) => c[0]).find((m: { to: string }) => m.to === addr);
+
+  it('persiste chaque notification dans la langue de son destinataire', async () => {
+    await service.createMany([1, 2, 3], 'Notification', { type: 'mail', id: 42 });
+    await flush();
+    const data = prisma.notification.createMany.mock.calls[0][0].data;
+    expect(data.map((d: { message: string }) => d.message)).toEqual([
+      'Notification',
+      'Notification',
+      'إشعار',
+    ]);
+  });
+
+  it('descripteur avec variables : une phrase par langue', async () => {
+    await service.createMany([1, 2, 3], { key: "À l'attention de {name}", vars: { name: 'X' } });
+    const data = prisma.notification.createMany.mock.calls[0][0].data;
+    expect(data.map((d: { message: string }) => d.message)).toEqual([
+      "À l'attention de X",
+      'For the attention of X',
+      'إلى عناية X',
+    ]);
+  });
+
+  it('create : message dans la langue du destinataire', async () => {
+    await service.create({ recipientUserGroupId: 2, message: 'Objet' });
+    expect(prisma.notification.create.mock.calls[0][0].data.message).toBe('Subject');
+  });
+
+  it('e-mails : locale, objet, titre, corps et libellés dans la langue de chacun', async () => {
+    await service.createMany([1, 2, 3], 'Notification', { type: 'mail', id: 42 }, {
+      emailBody: 'Objet',
+      extraDetails: [
+        { label: 'Échéance', value: { date: new Date('2026-12-25T10:00:00.000Z') }, strong: true },
+        { label: 'Destinataire', value: 'Objet' },
+      ],
+    });
+    await flush();
+    expect(email.send).toHaveBeenCalledTimes(3);
+
+    const fr = sentTo('fr@x.ci');
+    expect(fr.locale).toBe('fr');
+    expect(fr.title).toBe('Notification');
+    expect(fr.subject).toBe('Notification — Demande de subvention');
+    expect(fr.body).toBe('Objet');
+    expect(fr.details[0]).toEqual({ label: 'Objet', value: 'Demande de subvention', strong: undefined });
+    expect(fr.details[2].value).toBe(mailRow.date.toLocaleDateString('fr-FR'));
+
+    const en = sentTo('en@x.ci');
+    expect(en.locale).toBe('en');
+    expect(en.body).toBe('Subject');
+    expect(en.details.map((d: { label: string }) => d.label)).toEqual([
+      'Subject',
+      'Reference',
+      'Mail date',
+      'Correspondent',
+      'Recipient',
+      'Due date',
+      'Due date', // ligne de l'appelant (échéance) après celles du courrier
+      'Recipient',
+    ]);
+    expect(en.details[2].value).toBe(mailRow.date.toLocaleDateString('en-GB'));
+    // Valeur chaîne de l'appelant : jamais traduite.
+    expect(en.details.at(-1).value).toBe('Objet');
+    // Valeurs du courrier (données) : jamais traduites.
+    expect(en.details[0].value).toBe('Demande de subvention');
+
+    const ar = sentTo('ar@x.ci');
+    expect(ar.locale).toBe('ar');
+    expect(ar.title).toBe('إشعار');
+    expect(ar.subject).toBe('إشعار — Demande de subvention');
+    expect(ar.details[0].label).toBe('الموضوع');
+    expect(ar.details[4].label).toBe('المستلم');
+  });
+
+  it('langue inconnue ou absente : français', async () => {
+    prisma.appUserGroup.findMany = actors([
+      { id: 1, email: 'a@x.ci', name: 'A', locale: 'de' },
+      { id: 2, email: 'b@x.ci', name: 'B', locale: null },
+    ]);
+    await service.createMany([1, 2], 'Objet');
+    await flush();
+    expect(prisma.notification.createMany.mock.calls[0][0].data.map((d: { message: string }) => d.message)).toEqual([
+      'Objet',
+      'Objet',
+    ]);
+    expect(sentTo('a@x.ci').locale).toBe('fr');
+    expect(sentTo('b@x.ci').locale).toBe('fr');
+  });
+
+  it('lecture des langues en échec : notification créée en français, jamais d’échec', async () => {
+    prisma.appUserGroup.findMany = jest.fn().mockRejectedValue(new Error('base injoignable'));
+    await expect(service.createMany([1, 2], 'Objet')).resolves.toEqual({ count: 3 });
+    expect(prisma.notification.createMany.mock.calls[0][0].data[0].message).toBe('Objet');
+    await flush();
+  });
+
+  it('create : repli français si la lecture de la langue échoue', async () => {
+    prisma.appUserGroup.findMany = jest.fn().mockRejectedValue(new Error('x'));
+    await service.create({ recipientUserGroupId: 1, message: 'Objet' });
+    expect(prisma.notification.create.mock.calls[0][0].data.message).toBe('Objet');
+    await flush();
   });
 });

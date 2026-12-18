@@ -9,6 +9,7 @@ import {
   type EmailBrandRow,
   type InlineLogo,
 } from '@archivage/mailer';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 import type { UpdateEmailTemplateDto } from './email-template.dto';
@@ -161,7 +162,10 @@ export class EmailTemplateService {
     const ext = extname(file.originalname ?? '').toLowerCase();
     if (!ACCEPTED_LOGO[ext]) {
       throw new BadRequestException(
-        `Format non accepté (${ext || 'inconnu'}) — attendu : ${Object.keys(ACCEPTED_LOGO).join(', ')}`,
+        t('Format non accepté ({ext}) — attendu : {formats}', {
+          ext: ext || t('inconnu'),
+          formats: Object.keys(ACCEPTED_LOGO).join(', '),
+        }),
       );
     }
 

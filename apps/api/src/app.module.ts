@@ -5,6 +5,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { validateEnv } from './config/env';
 import { CommonModule } from './common/common.module';
 import { pinoHttpOptions } from './common/log-sanitize';
+import { I18nModule } from './i18n/i18n.module';
 import { AccessInquiriesModule } from './modules/access-inquiries/access-inquiries.module';
 import { AcquisitionModule } from './modules/acquisition/acquisition.module';
 import { AiModule } from './modules/ai/ai.module';
@@ -62,6 +63,7 @@ import { HealthController } from './health.controller';
     }),
     PrismaModule,
     CommonModule,
+    I18nModule, // langue de la requête (Accept-Language) et langue des utilisateurs
     AuditModule,
     QueueModule,
     AuthModule,

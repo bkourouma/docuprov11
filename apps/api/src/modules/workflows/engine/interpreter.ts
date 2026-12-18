@@ -7,6 +7,7 @@ import {
   type WfTaskType,
   type WfTaskTypeKey,
 } from '@archivage/types';
+import { t } from '../../../i18n';
 import type { WfAssigneeRef, WfPrincipal } from './engine.types';
 
 // Docu-Flow — interprète PUR du graphe (lot W1). Aucune dépendance Prisma / Nest, aucune E/S :
@@ -537,9 +538,9 @@ export function jsonByteLength(value: unknown): number {
  *  - agent : un objet JSON.
  */
 export function validateTaskResult(step: WfStep, result: unknown): WfResultValidation {
-  if (!isPlainObject(result)) return { ok: false, issues: ['le résultat doit être un objet'] };
+  if (!isPlainObject(result)) return { ok: false, issues: [t('le résultat doit être un objet')] };
   if (jsonByteLength(result) > WF_RESULT_MAX_BYTES) {
-    return { ok: false, issues: [`le résultat dépasse ${WF_RESULT_MAX_BYTES} octets`] };
+    return { ok: false, issues: [t('le résultat dépasse {max} octets', { max: WF_RESULT_MAX_BYTES })] };
   }
   switch (step.type) {
     case 'formulaire': {
@@ -550,10 +551,10 @@ export function validateTaskResult(step: WfStep, result: unknown): WfResultValid
       if (fields) {
         const known = new Set(fields.map((f) => f.key));
         for (const f of fields) {
-          if (f.required && isEmptyValue(parsed.data.values[f.key])) issues.push(`le champ « ${f.key} » est obligatoire`);
+          if (f.required && isEmptyValue(parsed.data.values[f.key])) issues.push(t('le champ « {key} » est obligatoire', { key: f.key }));
         }
         for (const key of Object.keys(parsed.data.values)) {
-          if (!known.has(key)) issues.push(`le champ « ${key} » n'est pas prévu par le formulaire`);
+          if (!known.has(key)) issues.push(t("le champ « {key} » n'est pas prévu par le formulaire", { key }));
         }
       }
       return issues.length ? { ok: false, issues } : { ok: true, value: parsed.data };
@@ -569,28 +570,28 @@ export function validateTaskResult(step: WfStep, result: unknown): WfResultValid
       const known = new Set(items.map((i) => i.key));
       const checked = new Set(parsed.data.checked);
       const issues: string[] = [];
-      if (checked.size !== parsed.data.checked.length) issues.push('un élément est coché plusieurs fois');
-      for (const key of checked) if (!known.has(key)) issues.push(`l'élément « ${key} » n'existe pas dans la checklist`);
-      for (const item of items) if (item.required && !checked.has(item.key)) issues.push(`l'élément « ${item.key} » doit être coché`);
+      if (checked.size !== parsed.data.checked.length) issues.push(t('un élément est coché plusieurs fois'));
+      for (const key of checked) if (!known.has(key)) issues.push(t("l'élément « {key} » n'existe pas dans la checklist", { key }));
+      for (const item of items) if (item.required && !checked.has(item.key)) issues.push(t("l'élément « {key} » doit être coché", { key: item.key }));
       return issues.length ? { ok: false, issues } : { ok: true, value: parsed.data };
     }
     case 'affectation': {
       const parsed = assignmentResultSchema.safeParse(result);
       return parsed.success
         ? { ok: true, value: parsed.data }
-        : { ok: false, issues: ['une affectation désigne exactement un utilisateur, un groupe ou un rôle'] };
+        : { ok: false, issues: [t('une affectation désigne exactement un utilisateur, un groupe ou un rôle')] };
     }
     case 'validation': {
       const parsed = approvalResultSchema.safeParse(result);
       return parsed.success ? { ok: true, value: parsed.data } : { ok: false, issues: zodIssues(parsed.error) };
     }
     case 'decision': {
-      if (isAutomaticDecision(step)) return { ok: false, issues: ['cette décision est automatique : aucun résultat à saisir'] };
+      if (isAutomaticDecision(step)) return { ok: false, issues: [t('cette décision est automatique : aucun résultat à saisir')] };
       const parsed = decisionResultSchema.safeParse(result);
       if (!parsed.success) return { ok: false, issues: zodIssues(parsed.error) };
       const choices = step.config?.choices;
       if (Array.isArray(choices) && choices.length > 0 && !choices.includes(parsed.data.choice)) {
-        return { ok: false, issues: [`le choix « ${parsed.data.choice} » n'est pas proposé`] };
+        return { ok: false, issues: [t("le choix « {choice} » n'est pas proposé", { choice: parsed.data.choice })] };
       }
       return { ok: true, value: parsed.data };
     }
@@ -599,7 +600,7 @@ export function validateTaskResult(step: WfStep, result: unknown): WfResultValid
       return parsed.success ? { ok: true, value: parsed.data } : { ok: false, issues: zodIssues(parsed.error) };
     }
     default:
-      return { ok: false, issues: ["type d'étape inconnu"] };
+      return { ok: false, issues: [t("type d'étape inconnu")] };
   }
 }
 

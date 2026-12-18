@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { t, tFor } from '../../../i18n';
 import type { ZodType } from 'zod';
 import {
   BASE_TOOL_KEYS,
@@ -16,7 +17,7 @@ import {
   type ImputationBaseArgs,
   type ImputationCourrierArgs,
 } from '../catalog.contracts';
-import { NOTIFICATION_TITLE_MAX, truncate } from './extra/extra-applier.utils';
+import { localeFor, NOTIFICATION_TITLE_MAX, recipientLocales, truncate } from './extra/extra-applier.utils';
 import { IMPUTATION_MENU_KEYS } from './imputable-actors.service';
 import { lockMailRow } from './row-locks';
 
@@ -55,7 +56,7 @@ function parseWith<T>(schema: ZodType<T>, args: unknown, toolKey: string): T {
   const parsed = schema.safeParse(args);
   if (!parsed.success) {
     throw new EffectRefusedError(
-      `Arguments invalides pour l'action « ${toolKey} » : aucune imputation n'a été appliquée.`,
+      t("Arguments invalides pour l'action « {tool} » : aucune imputation n'a été appliquée.", { tool: toolKey }),
       'invalid_arguments',
     );
   }
@@ -72,7 +73,9 @@ export async function applyImputation(
   const { tx, rights, now } = ctx;
   if (args.recipients.length < 1 || args.recipients.length > IMPUTATION_RECIPIENTS_MAX) {
     throw new EffectRefusedError(
-      `Nombre de destinataires invalide (1 à ${IMPUTATION_RECIPIENTS_MAX}) : aucune imputation n'a été appliquée.`,
+      t("Nombre de destinataires invalide (1 à {max}) : aucune imputation n'a été appliquée.", {
+        max: IMPUTATION_RECIPIENTS_MAX,
+      }),
       'recipients_invalid',
     );
   }
@@ -84,7 +87,9 @@ export async function applyImputation(
   const mail = await tx.mail.findFirst({ where: { mailId: args.mailId, isDeleted: false }, select: { mailId: true, title: true } });
   if (!mail) {
     throw new EffectRefusedError(
-      `Le courrier n°${args.mailId} est introuvable ou supprimé : aucune imputation n'a été appliquée.`,
+      t("Le courrier n°{mailId} est introuvable ou supprimé : aucune imputation n'a été appliquée.", {
+        mailId: args.mailId,
+      }),
       'mail_not_found',
     );
   }
@@ -94,7 +99,10 @@ export async function applyImputation(
     const key = `${r.userGroupId}:${r.mailInputationTypeId}`;
     if (seen.has(key)) {
       throw new EffectRefusedError(
-        `Le destinataire n°${r.userGroupId} figure deux fois avec le même type d'imputation : aucune imputation n'a été appliquée.`,
+        t(
+          "Le destinataire n°{id} figure deux fois avec le même type d'imputation : aucune imputation n'a été appliquée.",
+          { id: r.userGroupId },
+        ),
         'duplicate_recipient',
       );
     }
@@ -106,9 +114,10 @@ export async function applyImputation(
     const byLauncher = byValidator && (await actors.isImputable(rights.launcher, r.userGroupId));
     if (!byValidator || !byLauncher) {
       throw new EffectRefusedError(
-        `Le destinataire n°${r.userGroupId} n'est pas imputable (compte désactivé, sans accès au courrier, ou droits insuffisants du ${
-          byValidator ? 'lanceur' : 'valideur'
-        }) : aucune imputation n'a été appliquée.`,
+        t(
+          "Le destinataire n°{id} n'est pas imputable (compte désactivé, sans accès au courrier, ou droits insuffisants du {role}) : aucune imputation n'a été appliquée.",
+          { id: r.userGroupId, role: t(byValidator ? 'lanceur' : 'valideur') },
+        ),
         'recipient_not_imputable',
       );
     }
@@ -119,11 +128,11 @@ export async function applyImputation(
     where: { mailInputationTypeId: { in: typeIds }, isActive: true },
     select: { mailInputationTypeId: true },
   });
-  const active = new Set(activeTypes.map((t) => t.mailInputationTypeId));
+  const active = new Set(activeTypes.map((row) => row.mailInputationTypeId));
   for (const id of typeIds) {
     if (!active.has(id)) {
       throw new EffectRefusedError(
-        `Type d'imputation n°${id} inconnu ou inactif : aucune imputation n'a été appliquée.`,
+        t("Type d'imputation n°{id} inconnu ou inactif : aucune imputation n'a été appliquée.", { id }),
         'inputation_type_invalid',
       );
     }
@@ -131,9 +140,13 @@ export async function applyImputation(
 
   const validatorId = ctx.validatorPrincipal.userGroupId;
   const title = (mail.title ?? '').trim();
-  const message = `Courrier imputé : ${title ? truncate(title, NOTIFICATION_TITLE_MAX) : `#${mail.mailId}`}`;
+  const mailTitle = title ? truncate(title, NOTIFICATION_TITLE_MAX) : `#${mail.mailId}`;
   const created: number[] = [];
   const alreadyPresent: number[] = [];
+  const locales = await recipientLocales(
+    ctx,
+    args.recipients.map((r) => r.userGroupId),
+  );
   for (const r of args.recipients) {
     const existing = await tx.mailInputation.findFirst({
       where: { mailId: mail.mailId, userId: r.userGroupId, mailInputationTypeId: r.mailInputationTypeId, dateTreated: null },
@@ -158,6 +171,8 @@ export async function applyImputation(
       select: { mailInputationId: true },
     });
     created.push(row.mailInputationId);
+    // Notification lue par le destinataire : rédigée dans SA langue.
+    const message = tFor(localeFor(locales, r.userGroupId), 'Courrier imputé : {title}', { title: mailTitle });
     await tx.notification.create({
       data: {
         recipientUserGroupId: r.userGroupId,
@@ -224,7 +239,7 @@ export class ImputationBaseApplier implements ActionApplier<ImputationBaseArgs> 
   async apply(ctx: ApplierContext, args: ImputationBaseArgs): Promise<ApplierResult> {
     if (args.target.kind !== 'user') {
       throw new EffectRefusedError(
-        'Imputation à un rôle non prise en charge : proposer des destinataires précis. Aucune imputation n’a été appliquée.',
+        t('Imputation à un rôle non prise en charge : proposer des destinataires précis. Aucune imputation n’a été appliquée.'),
         'target_role_unsupported',
       );
     }
@@ -247,7 +262,7 @@ async function resolveTypeByLabel(ctx: ApplierContext, label: string | undefined
     select: { mailInputationTypeId: true, label: true },
     orderBy: { mailInputationTypeId: 'asc' },
   });
-  return types.find((t) => normalizeLabel(t.label) === wanted)?.mailInputationTypeId ?? MAIL_INPUTATION_TYPE_IDS.pourSuivi;
+  return types.find((row) => normalizeLabel(row.label) === wanted)?.mailInputationTypeId ?? MAIL_INPUTATION_TYPE_IDS.pourSuivi;
 }
 
 function normalizeLabel(label: string | undefined | null): string {

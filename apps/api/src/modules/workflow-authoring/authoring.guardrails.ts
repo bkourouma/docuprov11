@@ -4,6 +4,7 @@ import {
   WF_GRAPH_SCHEMA_VERSION,
   type WfAuthoringToDoItem,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { detectInjection } from '../workflow-agents/injection/suspicion';
 import { replaceAngles, sanitizeText, truncateSafe } from '../workflow-agents/injection/untrusted';
 import {
@@ -109,15 +110,20 @@ function cleanText(raw: unknown, max: number, st: State, singleLine = true): str
 
 /** Libellé court et inerte pour une note (nom d'outil refusé). */
 function noteName(raw: unknown): string {
-  if (typeof raw !== 'string') return '(valeur non textuelle)';
-  if (detectInjection(raw).suspicious) return '(nom retiré)';
-  return clean(raw, TOOL_NOTE_NAME_MAX, true) || '(vide)';
+  if (typeof raw !== 'string') return t('(valeur non textuelle)');
+  if (detectInjection(raw).suspicious) return t('(nom retiré)');
+  return clean(raw, TOOL_NOTE_NAME_MAX, true) || t('(vide)');
 }
 
 function addConditionNote(st: State, stepKey: string, reason: string): void {
   st.conditionNotes++;
   if (st.conditionNotes <= CONDITION_NOTES_MAX) {
-    st.notes.push(`Étape « ${stepKey} » : condition d’une arête retirée (${reason}) ; l’arête devient une arête de repli, à revoir.`);
+    st.notes.push(
+      t('Étape « {stepKey} » : condition d’une arête retirée ({reason}) ; l’arête devient une arête de repli, à revoir.', {
+        stepKey,
+        reason: t(reason),
+      }),
+    );
   }
 }
 
@@ -189,7 +195,9 @@ function cleanCondition(raw: unknown, stepKey: string, st: State): Json | undefi
 function cleanEdges(raw: unknown, stepKey: string, st: State): Json[] {
   if (!Array.isArray(raw)) return [];
   if (raw.length > GUARDRAIL_EDGES_MAX) {
-    st.notes.push(`Étape « ${stepKey} » : seules les ${GUARDRAIL_EDGES_MAX} premières arêtes sont conservées.`);
+    st.notes.push(
+      t('Étape « {stepKey} » : seules les {max} premières arêtes sont conservées.', { stepKey, max: GUARDRAIL_EDGES_MAX }),
+    );
   }
   const out: Json[] = [];
   for (const e of raw.slice(0, GUARDRAIL_EDGES_MAX)) {
@@ -307,8 +315,8 @@ function cleanAgent(raw: unknown, stepKey: string, st: State): Json | undefined 
   const tools: string[] = [];
   const rawTools = own(raw, 'tools');
   const list = Array.isArray(rawTools) ? rawTools.slice(0, GUARDRAIL_TOOLS_MAX) : [];
-  for (const t of list) {
-    const key = typeof t === 'string' ? sanitizeText(t).trim() : '';
+  for (const rawTool of list) {
+    const key = typeof rawTool === 'string' ? sanitizeText(rawTool).trim() : '';
     if (key && st.allowed.has(key)) {
       if (!tools.includes(key)) tools.push(key);
       continue;
@@ -316,7 +324,12 @@ function cleanAgent(raw: unknown, stepKey: string, st: State): Json | undefined 
     st.removed.tools++;
     st.toolNotes++;
     if (st.toolNotes <= TOOL_NOTES_MAX) {
-      st.notes.push(`Étape « ${stepKey} » : outil « ${noteName(t)} » retiré, il n’est pas dans le catalogue des outils actifs.`);
+      st.notes.push(
+        t('Étape « {stepKey} » : outil « {name} » retiré, il n’est pas dans le catalogue des outils actifs.', {
+          stepKey,
+          name: noteName(rawTool),
+        }),
+      );
     }
   }
   if (Array.isArray(rawTools) && rawTools.length > GUARDRAIL_TOOLS_MAX) {
@@ -462,7 +475,10 @@ export function applyGuardrails(rawGraph: unknown, ctx: GuardrailContext): Guard
     const list = Array.isArray(rawSteps) ? rawSteps : [];
     if (list.length > AUTHORING_MAX_STEPS) {
       st.notes.push(
-        `Le brouillon proposait ${list.length} étapes : seules les ${AUTHORING_MAX_STEPS} premières sont conservées, à relire.`,
+        t('Le brouillon proposait {count} étapes : seules les {max} premières sont conservées, à relire.', {
+          count: list.length,
+          max: AUTHORING_MAX_STEPS,
+        }),
       );
     }
     const steps: Json[] = [];
@@ -474,33 +490,40 @@ export function applyGuardrails(rawGraph: unknown, ctx: GuardrailContext): Guard
       steps.push(cleanStep(s, st));
     }
 
-    if (st.skippedSteps > 0) st.notes.push(`${st.skippedSteps} étape(s) mal formée(s) ignorée(s).`);
-    if (st.toolNotes > TOOL_NOTES_MAX) st.notes.push(`${st.toolNotes - TOOL_NOTES_MAX} autre(s) outil(s) retiré(s).`);
+    if (st.skippedSteps > 0) st.notes.push(t('{count} étape(s) mal formée(s) ignorée(s).', { count: st.skippedSteps }));
+    if (st.toolNotes > TOOL_NOTES_MAX) st.notes.push(t('{count} autre(s) outil(s) retiré(s).', { count: st.toolNotes - TOOL_NOTES_MAX }));
     if (st.conditionNotes > CONDITION_NOTES_MAX) {
-      st.notes.push(`${st.conditionNotes - CONDITION_NOTES_MAX} autre(s) condition(s) retirée(s).`);
+      st.notes.push(t('{count} autre(s) condition(s) retirée(s).', { count: st.conditionNotes - CONDITION_NOTES_MAX }));
     }
     if (st.keptTools) {
-      st.notes.push('Les outils retenus doivent être autorisés pour ce workflow (Administration) avant publication.');
+      st.notes.push(t('Les outils retenus doivent être autorisés pour ce workflow (Administration) avant publication.'));
     }
     if (st.removed.autonomy > 0) {
       st.notes.push(
-        'Autonomie ramenée à « suggère » : le générateur ne peut ni rendre un agent autonome ni marquer le workflow à faible risque.',
+        t(
+          'Autonomie ramenée à « suggère » : le générateur ne peut ni rendre un agent autonome ni marquer le workflow à faible risque.',
+        ),
       );
     }
     if (st.thresholdRaised) {
-      st.notes.push(`Seuil de confiance des étapes agent relevé au minimum de ${AUTHORING_MIN_CONFIDENCE}.`);
+      st.notes.push(t('Seuil de confiance des étapes agent relevé au minimum de {min}.', { min: AUTHORING_MIN_CONFIDENCE }));
     }
     if (st.removed.assignees > 0) {
       st.notes.push(
-        `${st.removed.assignees} affectation(s) par identifiant retirée(s) : aucun utilisateur, groupe ou rôle n’est choisi par le générateur.`,
+        t(
+          '{count} affectation(s) par identifiant retirée(s) : aucun utilisateur, groupe ou rôle n’est choisi par le générateur.',
+          { count: st.removed.assignees },
+        ),
       );
     }
     if (st.escalationRemoved) {
-      st.notes.push('Escalade retirée : elle exige un destinataire désigné, à configurer dans l’éditeur.');
+      st.notes.push(t('Escalade retirée : elle exige un destinataire désigné, à configurer dans l’éditeur.'));
     }
     if (st.removed.suspiciousText > 0) {
       st.notes.push(
-        `${st.removed.suspiciousText} texte(s) retiré(s) du brouillon : ils ressemblaient à une consigne détournée.`,
+        t('{count} texte(s) retiré(s) du brouillon : ils ressemblaient à une consigne détournée.', {
+          count: st.removed.suspiciousText,
+        }),
       );
     }
 

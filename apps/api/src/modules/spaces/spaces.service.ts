@@ -19,6 +19,7 @@ import {
   type GedSpaceSummary,
 } from '@archivage/types';
 import { PrismaService } from '../prisma/prisma.service';
+import { t } from '../../i18n';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { DocumentsService, actorName } from '../documents/documents.service';
@@ -273,8 +274,8 @@ export class SpacesService {
       userGroupId: m.userGroupId,
       roleId: m.roleId,
       granteeLabel: isUser
-        ? userLabel || `Utilisateur #${m.userGroupId}`
-        : m.role?.name || `Rôle #${m.roleId}`,
+        ? userLabel || t('Utilisateur #{id}', { id: String(m.userGroupId) })
+        : m.role?.name || t('Rôle #{id}', { id: String(m.roleId) }),
       granteeType: isUser ? 'user' : 'role',
       permission: m.permission as GedSpacePermission,
       addedAt: m.addedAt.toISOString(),
@@ -807,7 +808,7 @@ export class SpacesService {
     });
     return nextAvailableSlug(
       base,
-      new Set(taken.map((t) => t.publicationSlug).filter((s): s is string => s != null)),
+      new Set(taken.map((row) => row.publicationSlug).filter((s): s is string => s != null)),
     );
   }
 

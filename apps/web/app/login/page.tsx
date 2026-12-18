@@ -13,6 +13,7 @@ import { icons } from '../theme/icons';
 import { fadeUp } from '../theme/motion';
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
 import { useT } from '../i18n/LocaleProvider';
+import { acceptLanguageHeader } from '../i18n/locale-header';
 import { usePageTitle } from '../components/usePageTitle';
 
 interface LoginForm {
@@ -159,7 +160,7 @@ export default function LoginPage() {
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...acceptLanguageHeader() },
         body: JSON.stringify(payload),
       });
       if (!res.ok) {

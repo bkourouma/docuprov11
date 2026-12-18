@@ -13,7 +13,16 @@
 //      cases à cocher (« ☐ Rôle »), et un %instructions% vide par tous les types d'imputation
 //      (« - ☐ Type ») : la fiche imprimée sert alors de bordereau à cocher.
 
-/** Libellé du type d'imputation « en copie » — c'est sur le NOM que le source discrimine. */
+// Modules i18n PURS (sans Nest) : le domaine reste utilisable hors framework.
+import type { Locale } from '../../../i18n/config';
+import { getTranslator } from '../../../i18n/translate';
+
+const tFor = (locale: Locale, key: string): string => getTranslator(locale).t(key);
+
+/**
+ * Libellé du type d'imputation « en copie » — c'est sur le NOM que le source discrimine. C'est une
+ * DONNÉE de référentiel (jamais traduite), pas un texte de la fiche.
+ */
 const EN_COPIE = 'En Copie';
 
 export interface FicheImputationRow {
@@ -77,9 +86,15 @@ const blank = (s: string) => s.trim().length === 0;
  * tabulations doubles. Malgré le nom « grid », le source n'insère PAS un vrai tableau Word — c'est
  * du texte tabulé (`BuildHistoriqueTableAsText`). On reste fidèle à ce choix.
  */
-export function buildHistoriqueGrid(rows: readonly FicheHistoriqueRow[]): string {
-  if (rows.length === 0) return 'Aucun historique disponible';
-  const header = 'Date/Heure\t\tUtilisateur\t\tAction\t\tDétails';
+export function buildHistoriqueGrid(
+  rows: readonly FicheHistoriqueRow[],
+  locale: Locale = 'fr',
+): string {
+  if (rows.length === 0) return tFor(locale, 'Aucun historique disponible');
+  // Les dates restent au format numérique dd/MM/yyyy (latin, universel) dans toutes les langues.
+  const header = ['Date/Heure', 'Utilisateur', 'Action', 'Détails']
+    .map((label) => tFor(locale, label))
+    .join('\t\t');
   const lines = rows.map(
     (r) =>
       `${frDateTime(r.date)}\t\t${r.userName ?? ''}\t\t${r.actionName ?? ''}\t\t${r.details ?? ''}`,
@@ -93,7 +108,7 @@ export function buildHistoriqueGrid(rows: readonly FicheHistoriqueRow[]): string
  * n'en porte que 15, mais le source en remplace davantage (`%destinataires%`, `%historique%`…),
  * ce qui laisse le gabarit évoluer sans toucher au code.
  */
-export function buildFiche(input: FicheInputs): FicheRender {
+export function buildFiche(input: FicheInputs, locale: Locale = 'fr'): FicheRender {
   // « Imputations » = tout SAUF les copies ; la discrimination se fait sur le libellé du type.
   const imputations = input.imputations.filter((i) => i.typeName !== EN_COPIE);
   const copies = input.imputations.filter((i) => i.typeName === EN_COPIE);
@@ -146,7 +161,7 @@ export function buildFiche(input: FicheInputs): FicheRender {
           `- ${frDateTime(x.date)} - ${x.userName ?? ''} - ${x.actionName ?? ''}: ${x.details ?? ''}`,
       )
       .join('\n'),
-    '%grid_historique%': buildHistoriqueGrid(input.historique),
+    '%grid_historique%': buildHistoriqueGrid(input.historique, locale),
   };
 
   // Champs conditionnels : absents du gabarit alternatif, donc jamais injectés dans ce cas.

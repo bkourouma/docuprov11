@@ -6,6 +6,7 @@ import {
   type WfGraph,
   type WfStep,
 } from '@archivage/types';
+import { currentLocale, t, tn } from '../../i18n';
 import { sanitizeText, replaceAngles, truncateSafe } from '../workflow-agents/injection/untrusted';
 import { formatFrenchInteger } from './authoring.assumptions';
 
@@ -29,7 +30,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-const q = (text: string): string => `« ${text} »`;
+const q = (text: string): string => t('« {text} »', { text });
+
+/** Liste séparée par la virgule de la langue courante. */
+const joinList = (items: readonly string[]): string => items.join(t(', '));
 
 function stepLabel(step: WfStep): string {
   return q(clean(step.name, NAME_MAX) || step.key);
@@ -84,7 +88,9 @@ function humanizeField(path: string): { text: string; fem: boolean } {
     .replace(/[_-]+/g, ' ')
     .toLowerCase()
     .trim();
-  const label = clean(words, 60) || 'valeur';
+  const label = clean(words, 60) || t('valeur');
+  // Le genre et l'élision du français ne se transposent pas : les autres langues désignent le champ par son nom.
+  if (currentLocale() !== 'fr') return { text: t('le champ « {label} »', { label }), fem: false };
   const fem = FEMININE_WORDS.has(fold(label.split(' ')[0] ?? ''));
   const vowel = /^[aeiouyàâéèêîôûh]/i.test(label);
   return { text: vowel ? `l'${label}` : `${fem ? 'la' : 'le'} ${label}`, fem };
@@ -92,32 +98,35 @@ function humanizeField(path: string): { text: string; fem: boolean } {
 
 function formatValue(value: unknown): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return Number.isInteger(value) ? formatFrenchInteger(value) : String(value).replace('.', ',');
+    if (Number.isInteger(value)) return formatFrenchInteger(value);
+    const locale = currentLocale();
+    return locale === 'fr' || locale === 'es' ? String(value).replace('.', ',') : String(value);
   }
-  if (typeof value === 'boolean') return value ? 'oui' : 'non';
+  if (typeof value === 'boolean') return value ? t('oui') : t('non');
   if (typeof value === 'string') return q(clean(value, 60));
-  if (Array.isArray(value)) return value.slice(0, 8).map(formatValue).join(', ');
+  if (Array.isArray(value)) return joinList(value.slice(0, 8).map(formatValue));
   return '…';
 }
 
 /** Tournure de l'opérateur ; `e` est ajouté aux adjectifs pour un sujet féminin. */
 function opPhrase(op: string, fem: boolean): string | null {
   const e = fem ? 'e' : '';
+  // `fem` n'est vrai qu'en français : les formes accordées ne sont alors pas des clés (rendu inchangé).
   switch (op) {
     case 'eq':
-      return 'vaut';
+      return t('vaut');
     case 'neq':
-      return 'ne vaut pas';
+      return t('ne vaut pas');
     case 'gt':
-      return `est supérieur${e} à`;
+      return t(`est supérieur${e} à`);
     case 'gte':
-      return `est supérieur${e} ou égal${e} à`;
+      return t(`est supérieur${e} ou égal${e} à`);
     case 'lt':
-      return `est inférieur${e} à`;
+      return t(`est inférieur${e} à`);
     case 'lte':
-      return `est inférieur${e} ou égal${e} à`;
+      return t(`est inférieur${e} ou égal${e} à`);
     case 'in':
-      return 'fait partie de';
+      return t('fait partie de');
     default:
       return null;
   }
@@ -130,15 +139,17 @@ export function describeCondition(condition: NonNullable<WfEdge['condition']>): 
   if ((last === 'approved' || last === 'rejected') && (op === 'eq' || op === 'neq') && typeof value === 'boolean') {
     const positive = last === 'approved' ? value : !value;
     const accepted = op === 'eq' ? positive : !positive;
-    return accepted ? 'la validation est acceptée' : 'la validation est refusée';
+    return accepted ? t('la validation est acceptée') : t('la validation est refusée');
   }
   if (last === 'choice' && (op === 'eq' || op === 'neq')) {
-    return `le choix ${op === 'eq' ? 'est' : "n'est pas"} ${formatValue(value)}`;
+    return op === 'eq'
+      ? t('le choix est {value}', { value: formatValue(value) })
+      : t("le choix n'est pas {value}", { value: formatValue(value) });
   }
   const { text: subject, fem } = humanizeField(field);
-  if (op === 'exists') return `${subject} est renseigné${fem ? 'e' : ''}`;
+  if (op === 'exists') return fem ? t('{subject} est renseignée', { subject }) : t('{subject} est renseigné', { subject });
   const phrase = opPhrase(op, fem);
-  if (!phrase) return `${subject} répond à une condition`;
+  if (!phrase) return t('{subject} répond à une condition', { subject });
   return `${subject} ${phrase} ${formatValue(value)}`;
 }
 
@@ -174,8 +185,8 @@ function walk(steps: readonly WfStep[], start: string): Walk {
       const i = queue[head] as number;
       order.push(i);
       for (const edge of (steps[i] as WfStep).next) {
-        const t = indexByKey.get(edge.to);
-        if (t !== undefined) push(t);
+        const target = indexByKey.get(edge.to);
+        if (target !== undefined) push(target);
       }
     }
   };
@@ -200,12 +211,12 @@ function walk(steps: readonly WfStep[], start: string): Walk {
         continue;
       }
       const edge = edges[top.e++] as WfEdge;
-      const t = indexByKey.get(edge.to);
-      if (t === undefined) continue;
-      if (color[t] === 1) backEdges.add(`${top.i}->${t}`);
-      else if (color[t] === 0) {
-        color[t] = 1;
-        stack.push({ i: t, e: 0 });
+      const target = indexByKey.get(edge.to);
+      if (target === undefined) continue;
+      if (color[target] === 1) backEdges.add(`${top.i}->${target}`);
+      else if (color[target] === 0) {
+        color[target] = 1;
+        stack.push({ i: target, e: 0 });
       }
     }
   };
@@ -228,32 +239,36 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 function toolsText(tools: readonly string[]): string {
-  if (tools.length === 0) return 'sans outil';
-  const labels = tools.slice(0, 10).map((t) => TOOL_LABELS[t] ?? clean(t, 60));
-  return `avec ${tools.length > 1 ? 'les outils' : "l'outil"} ${labels.join(', ')}`;
+  if (tools.length === 0) return t('sans outil');
+  const labels = joinList(
+    tools.slice(0, 10).map((tool) => {
+      const known = TOOL_LABELS[tool];
+      return known ? t(known) : clean(tool, 60);
+    }),
+  );
+  return tools.length > 1 ? t('avec les outils {tools}', { tools: labels }) : t("avec l'outil {tools}", { tools: labels });
 }
 
 function formatDelay(hours: number): string {
-  if (hours >= 24 && hours % 24 === 0) {
-    const days = hours / 24;
-    return `${days} jour${days > 1 ? 's' : ''} (${hours} heures)`;
-  }
-  return `${hours} heure${hours > 1 ? 's' : ''}`;
+  if (hours >= 24 && hours % 24 === 0) return tn('{count} jours ({hours} heures)', hours / 24, { hours });
+  return tn('{count} heures', hours);
 }
 
 function assigneeText(step: WfStep, todo: WfAuthoringToDoItem | null): string | null {
-  if (todo) return todo.hint ? `${q(todo.hint)} (à désigner)` : 'un responsable (à désigner)';
+  if (todo) {
+    return todo.hint ? t('{hint} (à désigner)', { hint: q(todo.hint) }) : t('un responsable (à désigner)');
+  }
   switch (step.assignee?.kind) {
     case 'initiator':
-      return 'le lanceur du workflow';
+      return t('le lanceur du workflow');
     case 'subject_owner':
-      return "le responsable de l'objet concerné";
+      return t("le responsable de l'objet concerné");
     case 'user':
-      return 'un utilisateur désigné';
+      return t('un utilisateur désigné');
     case 'group':
-      return 'un groupe désigné';
+      return t('un groupe désigné');
     case 'role':
-      return 'un rôle désigné';
+      return t('un rôle désigné');
     default:
       return null;
   }
@@ -267,7 +282,7 @@ function listKeys(value: unknown, max = 8): string {
     if (typeof key === 'string') names.push(clean(key.replace(/[_-]+/g, ' '), 40));
     if (names.length >= max) break;
   }
-  return names.filter((n) => n.length > 0).join(', ');
+  return joinList(names.filter((n) => n.length > 0));
 }
 
 function mainSentence(step: WfStep, todo: WfAuthoringToDoItem | null): string {
@@ -277,52 +292,75 @@ function mainSentence(step: WfStep, todo: WfAuthoringToDoItem | null): string {
   switch (step.type) {
     case 'formulaire': {
       const fields = listKeys(config.fields);
-      return `À l'étape ${label}, l'agent saisit les informations demandées${fields ? ` (${fields})` : ''}.`;
+      return fields
+        ? t("À l'étape {label}, l'agent saisit les informations demandées ({fields}).", { label, fields })
+        : t("À l'étape {label}, l'agent saisit les informations demandées.", { label });
     }
     case 'generation':
-      return `À l'étape ${label}, un texte est rédigé${who ? ` par ${who}` : ''} ; toute suggestion reste à relire.`;
+      return who
+        ? t("À l'étape {label}, un texte est rédigé par {who} ; toute suggestion reste à relire.", { label, who })
+        : t("À l'étape {label}, un texte est rédigé ; toute suggestion reste à relire.", { label });
     case 'checklist': {
       const items = listKeys(config.items);
-      return `À l'étape ${label}, l'agent coche la liste de contrôle${items ? ` (${items})` : ''}.`;
+      return items
+        ? t("À l'étape {label}, l'agent coche la liste de contrôle ({items}).", { label, items })
+        : t("À l'étape {label}, l'agent coche la liste de contrôle.", { label });
     }
     case 'affectation':
-      return `À l'étape ${label}, ${who ?? 'un responsable'} désigne la personne qui traitera la suite.`;
+      return t("À l'étape {label}, {who} désigne la personne qui traitera la suite.", {
+        label,
+        who: who ?? t('un responsable'),
+      });
     case 'validation':
-      return `Validation ${label}${who ? ` par ${who}` : ''} : la demande est acceptée ou refusée.`;
+      return who
+        ? t('Validation {label} par {who} : la demande est acceptée ou refusée.', { label, who })
+        : t('Validation {label} : la demande est acceptée ou refusée.', { label });
     case 'decision':
-      return config.manual === true
-        ? `Décision manuelle ${label}${who ? ` : ${who} choisit` : ' : un responsable choisit'} le chemin à suivre.`
-        : `Décision automatique ${label} : le chemin est choisi d'après les données du dossier.`;
+      if (config.manual !== true) {
+        return t("Décision automatique {label} : le chemin est choisi d'après les données du dossier.", { label });
+      }
+      return who
+        ? t('Décision manuelle {label} : {who} choisit le chemin à suivre.', { label, who })
+        : t('Décision manuelle {label} : un responsable choisit le chemin à suivre.', { label });
     case 'agent': {
       const agent = step.agent;
       const objective = clean(agent?.objective ?? '', TEXT_MAX).replace(/[.\s]+$/, '');
       const tools = toolsText(agent?.tools ?? []);
-      const lead = `À l'étape ${label}, l'agent IA a pour objectif : ${q(objective || 'non précisé')}, ${tools}`;
+      const lead = t("À l'étape {label}, l'agent IA a pour objectif : {objective}, {tools}", {
+        label,
+        objective: q(objective || t('non précisé')),
+        tools,
+      });
       switch (agent?.autonomy) {
         case 'agit_avec_validation':
-          return `${lead} ; il prépare l'action, mais un humain la valide avant son application.`;
+          return t("{lead} ; il prépare l'action, mais un humain la valide avant son application.", { lead });
         case 'autonome':
-          return `${lead} ; il agit seul (niveau autonome, réservé aux workflows à faible risque).`;
+          return t('{lead} ; il agit seul (niveau autonome, réservé aux workflows à faible risque).', { lead });
         default:
-          return `${lead} ; il ne fait que SUGGÉRER, un humain valide.`;
+          return t('{lead} ; il ne fait que SUGGÉRER, un humain valide.', { lead });
       }
     }
     default:
-      return `À l'étape ${label}, une tâche est réalisée.`;
+      return t("À l'étape {label}, une tâche est réalisée.", { label });
   }
 }
 
 function delaySentences(step: WfStep): string[] {
   const out: string[] = [];
-  if (step.dueInHours !== undefined) out.push(`Délai prévu : ${formatDelay(step.dueInHours)}.`);
-  if (step.reminderAfterHours !== undefined) out.push(`Un rappel est envoyé après ${formatDelay(step.reminderAfterHours)}.`);
+  if (step.dueInHours !== undefined) out.push(t('Délai prévu : {delay}.', { delay: formatDelay(step.dueInHours) }));
+  if (step.reminderAfterHours !== undefined) {
+    out.push(t('Un rappel est envoyé après {delay}.', { delay: formatDelay(step.reminderAfterHours) }));
+  }
   const esc = isRecord(step.config) ? step.config.escalation : undefined;
   if (isRecord(esc)) {
     const h = esc.dueInHours;
     out.push(
       typeof h === 'number' && Number.isFinite(h) && h > 0
-        ? `En cas de dépassement, la tâche est escaladée vers un autre responsable avec un nouveau délai de ${formatDelay(Math.floor(h))}.`
-        : 'En cas de dépassement, la tâche est escaladée vers un autre responsable.',
+        ? t(
+            'En cas de dépassement, la tâche est escaladée vers un autre responsable avec un nouveau délai de {delay}.',
+            { delay: formatDelay(Math.floor(h)) },
+          )
+        : t('En cas de dépassement, la tâche est escaladée vers un autre responsable.'),
     );
   }
   return out;
@@ -336,21 +374,26 @@ function branchSentences(
 ): string[] {
   const step = steps[index] as WfStep;
   const edges = step.next;
-  if (edges.length === 0) return ['Le workflow se termine ici.'];
+  if (edges.length === 0) return [t('Le workflow se termine ici.')];
   const targetText = (edge: WfEdge): string => {
-    const t = w.indexByKey.get(edge.to);
+    const target = w.indexByKey.get(edge.to);
     const name = nameOf(edge.to);
-    return t !== undefined && w.backEdges.has(`${index}->${t}`)
-      ? `retour à ${name} (boucle de correction)`
-      : `on passe à ${name}`;
+    return target !== undefined && w.backEdges.has(`${index}->${target}`)
+      ? t('retour à {name} (boucle de correction)', { name })
+      : t('on passe à {name}', { name });
   };
   if (edges.length === 1) {
     const edge = edges[0] as WfEdge;
-    const t = w.indexByKey.get(edge.to);
-    const back = t !== undefined && w.backEdges.has(`${index}->${t}`);
-    const prefix = edge.condition ? `Si ${describeCondition(edge.condition)}, ` : '';
-    if (prefix) return [`${prefix}${targetText(edge)}.`];
-    return [back ? `Ensuite, retour à ${nameOf(edge.to)} (boucle de correction).` : `Ensuite : ${nameOf(edge.to)}.`];
+    const target = w.indexByKey.get(edge.to);
+    const back = target !== undefined && w.backEdges.has(`${index}->${target}`);
+    if (edge.condition) {
+      return [t('Si {condition}, {target}.', { condition: describeCondition(edge.condition), target: targetText(edge) })];
+    }
+    return [
+      back
+        ? t('Ensuite, retour à {name} (boucle de correction).', { name: nameOf(edge.to) })
+        : t('Ensuite : {name}.', { name: nameOf(edge.to) }),
+    ];
   }
   const out: string[] = [];
   const conditioned = edges.filter((e) => e.condition !== undefined && e.isDefault !== true);
@@ -358,16 +401,20 @@ function branchSentences(
   for (const edge of edges) {
     const label = edge.label ? clean(edge.label, 80) : '';
     if (edge.condition && edge.isDefault !== true) {
-      out.push(`Si ${describeCondition(edge.condition)}, ${targetText(edge)}.`);
+      out.push(t('Si {condition}, {target}.', { condition: describeCondition(edge.condition), target: targetText(edge) }));
     } else if (conditioned.length > 0) {
-      out.push(`Sinon, ${targetText(edge)}.`);
+      out.push(t('Sinon, {target}.', { target: targetText(edge) }));
     } else {
-      out.push(`${label ? `Choix ${q(label)} : ` : 'Autre cas : '}${targetText(edge)}.`);
+      out.push(
+        label
+          ? t('Choix {label} : {target}.', { label: q(label), target: targetText(edge) })
+          : t('Autre cas : {target}.', { target: targetText(edge) }),
+      );
     }
   }
   if (manual) {
     const labels = edges.map((e) => (e.label ? q(clean(e.label, 80)) : '')).filter((l) => l.length > 0);
-    if (labels.length > 0) out.unshift(`Choix possibles : ${labels.join(', ')}.`);
+    if (labels.length > 0) out.unshift(t('Choix possibles : {labels}.', { labels: joinList(labels) }));
   }
   return out;
 }
@@ -379,12 +426,15 @@ function branchSentences(
 /** Explique un graphe en français : résumé, une phrase par étape, éléments à compléter. */
 export function explainGraph(graph: WfGraph, meta: Meta): WfAuthoringExplanation {
   const steps = (Array.isArray(graph?.steps) ? graph.steps : []).slice(0, EXPLAIN_MAX_STEPS);
-  const title = clean(meta.name, NAME_MAX) || 'Sans titre';
+  const title = clean(meta.name, NAME_MAX) || t('Sans titre');
   if (steps.length === 0) {
     return {
       definitionId: meta.definitionId,
       versionNumber: meta.versionNumber,
-      summary: `Workflow ${q(title)} (version ${meta.versionNumber}). Ce workflow ne contient aucune étape.`,
+      summary: t('Workflow {title} (version {version}). Ce workflow ne contient aucune étape.', {
+        title: q(title),
+        version: meta.versionNumber,
+      }),
       steps: [],
       toComplete: [],
     };
@@ -408,32 +458,38 @@ export function explainGraph(graph: WfGraph, meta: Meta): WfAuthoringExplanation
   // Ouverture.
   const first = steps[w.indexByKey.get(graph.start) ?? (w.order[0] as number)] as WfStep;
   const firstTargets = first.next.map((e) => nameOf(e.to));
-  let opening = `Ce workflow démarre par ${stepLabel(first)}`;
-  if (firstTargets.length === 1) opening += `, puis ${firstTargets[0]}`;
-  else if (firstTargets.length > 1) opening += ', puis se poursuit selon les cas';
-  else opening += ' et se termine aussitôt';
-  opening += '.';
+  const firstLabel = stepLabel(first);
+  let opening: string;
+  if (firstTargets.length === 1) opening = t('Ce workflow démarre par {first}, puis {next}.', { first: firstLabel, next: firstTargets[0] as string });
+  else if (firstTargets.length > 1) opening = t('Ce workflow démarre par {first}, puis se poursuit selon les cas.', { first: firstLabel });
+  else opening = t('Ce workflow démarre par {first} et se termine aussitôt.', { first: firstLabel });
 
   const agentCount = steps.filter((s) => s.type === 'agent').length;
   const decisionCount = steps.filter((s) => s.next.length > 1).length;
-  const facts = [`Il comporte ${steps.length} étape${steps.length > 1 ? 's' : ''}`];
-  if (agentCount > 0) facts.push(`dont ${agentCount} confiée${agentCount > 1 ? 's' : ''} à un agent IA`);
-  if (decisionCount > 0) facts.push(`${decisionCount} point${decisionCount > 1 ? 's' : ''} de branchement`);
-  if (w.backEdges.size > 0) facts.push('une boucle de correction');
-  const factsText = `${facts[0]}${facts.length > 1 ? ` (${facts.slice(1).join(', ')})` : ''}.`;
+  const base = tn('Il comporte {count} étapes', steps.length);
+  const details: string[] = [];
+  if (agentCount > 0) details.push(tn('dont {count} confiées à un agent IA', agentCount));
+  if (decisionCount > 0) details.push(tn('{count} points de branchement', decisionCount));
+  if (w.backEdges.size > 0) details.push(t('une boucle de correction'));
+  const factsText =
+    details.length > 0 ? t('{base} ({details}).', { base, details: joinList(details) }) : t('{base}.', { base });
 
   const lines: string[] = [
-    `Workflow ${q(title)} (version ${meta.versionNumber}).`,
+    t('Workflow {title} (version {version}).', { title: q(title), version: meta.versionNumber }),
     opening,
     factsText,
-    ...explained.map((s, n) => `${n + 1}. ${q(s.name)} : ${s.text}`),
+    ...explained.map((s, n) => t('{index}. {name} : {text}', { index: n + 1, name: q(s.name), text: s.text })),
   ];
   if (toComplete.length > 0) {
     const what = toComplete
-      .map((t) => `affectation de ${q(t.stepName)}${t.hint ? ` (${q(t.hint)})` : ''}`)
-      .join(' ; ');
+      .map((item) =>
+        item.hint
+          ? t('affectation de {step} ({hint})', { step: q(item.stepName), hint: q(item.hint) })
+          : t('affectation de {step}', { step: q(item.stepName) }),
+      )
+      .join(t(' ; '));
     lines.push(
-      `Attention : ${toComplete.length} élément${toComplete.length > 1 ? 's restent' : ' reste'} à compléter avant la publication : ${what}.`,
+      tn('Attention : {count} éléments restent à compléter avant la publication : {what}.', toComplete.length, { what }),
     );
   }
 

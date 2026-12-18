@@ -14,6 +14,7 @@ import type { Queue } from 'bullmq';
 import { z } from 'zod';
 import { GED_AI_DISABLED_MESSAGE, type GedAiPipelineJobData } from '@archivage/types';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
+import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
@@ -105,7 +106,7 @@ export class AiController {
     @CurrentUser() user: AuthUser,
   ): Promise<{ disabled: true; message: string } | { queued: true }> {
     const status = await this.ai.status();
-    if (!status.enabled) return { disabled: true, message: GED_AI_DISABLED_MESSAGE };
+    if (!status.enabled) return { disabled: true, message: t(GED_AI_DISABLED_MESSAGE) };
 
     const data: GedAiPipelineJobData = { documentId, requestedBy: user.userGroupId };
     await this.queue.add('pipeline', data, { removeOnComplete: 1000, removeOnFail: 1000 });

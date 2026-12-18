@@ -50,6 +50,7 @@ import type {
   UpdateEvalCaseInput,
   UpdateEvalSetInput,
 } from './eval.dto';
+import { t } from '../../../i18n';
 
 // Docu-Flow (lot W2) — jeux d'évaluation des agents et exécution (« runs »). Un run rejoue les cas actifs d'un
 // jeu en MODE SANS EFFET DE BORD (`dry_run`) sur une version précise du workflow, avec les droits de
@@ -382,7 +383,7 @@ export class EvalService implements OnApplicationBootstrap {
         stepKey: row.stepKey,
         evalSetId: row.evalSetId,
         eligible: res.eligible,
-        reason: res.eligible ? null : (res.reason ?? 'Non éligible.'),
+        reason: res.eligible ? null : (res.reason ?? t('Non éligible.')),
       });
     }
     return {
@@ -695,14 +696,14 @@ export class EvalService implements OnApplicationBootstrap {
   private assertFloor(minAccuracy: number): void {
     if (minAccuracy < WF_EVAL_ACCURACY_FLOOR) {
       throw new UnprocessableEntityException(
-        `Le seuil de précision d’un jeu ne peut pas être inférieur à ${WF_EVAL_ACCURACY_FLOOR}.`,
+        t('Le seuil de précision d’un jeu ne peut pas être inférieur à {floor}.', { floor: WF_EVAL_ACCURACY_FLOOR }),
       );
     }
   }
 
   private assertCaseContent(input: unknown, expected: unknown): void {
     if (evalCaseByteSize(input, expected) > EVAL_CASE_MAX_BYTES) {
-      throw new UnprocessableEntityException(`Cas trop volumineux (${EVAL_CASE_MAX_BYTES / 1024} Kio au plus).`);
+      throw new UnprocessableEntityException(t('Cas trop volumineux ({size} Kio au plus).', { size: EVAL_CASE_MAX_BYTES / 1024 }));
     }
   }
 
@@ -777,7 +778,7 @@ function errName(err: unknown): string {
 }
 
 function capError(): UnprocessableEntityException {
-  return new UnprocessableEntityException(`Un jeu ne peut pas avoir plus de ${EVAL_MAX_ACTIVE_CASES} cas actifs.`);
+  return new UnprocessableEntityException(t('Un jeu ne peut pas avoir plus de {max} cas actifs.', { max: EVAL_MAX_ACTIVE_CASES }));
 }
 
 function setAudit(row: WfEvalSet): Record<string, unknown> {

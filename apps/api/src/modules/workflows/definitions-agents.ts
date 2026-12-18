@@ -8,6 +8,7 @@ import {
   type WfGraph,
   type WfStep,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { agentSpecHash, evalCasesHash } from './agent-spec-hash';
 import type { WfDefinitionIssue } from './definitions.dto';
 
@@ -299,23 +300,26 @@ export async function collectAgentIssues(db: Tx, args: AgentIssueArgs): Promise<
 
     // Configuration
     const invalid: string[] = [];
-    if (!eff.objective.trim()) invalid.push("l'objectif est vide");
+    if (!eff.objective.trim()) invalid.push(t("l'objectif est vide"));
     if (!Number.isFinite(eff.confidenceThreshold) || eff.confidenceThreshold < 0 || eff.confidenceThreshold > 1) {
-      invalid.push('le seuil de confiance doit être compris entre 0 et 1');
+      invalid.push(t('le seuil de confiance doit être compris entre 0 et 1'));
     }
     if (!Number.isInteger(eff.maxSteps) || eff.maxSteps < 1 || eff.maxSteps > 50) {
-      invalid.push("le nombre maximal d'étapes doit être compris entre 1 et 50");
+      invalid.push(t("le nombre maximal d'étapes doit être compris entre 1 et 50"));
     }
     if (eff.maxCostPerRun !== null && (!Number.isFinite(eff.maxCostPerRun) || eff.maxCostPerRun < 0)) {
-      invalid.push('le plafond de coût par exécution ne peut pas être négatif');
+      invalid.push(t('le plafond de coût par exécution ne peut pas être négatif'));
     }
     if (!Number.isInteger(eff.timeoutSeconds) || eff.timeoutSeconds < 1 || eff.timeoutSeconds > TIMEOUT_MAX_SECONDS) {
-      invalid.push(`le délai maximal doit être compris entre 1 et ${TIMEOUT_MAX_SECONDS} secondes`);
+      invalid.push(t('le délai maximal doit être compris entre 1 et {max} secondes', { max: TIMEOUT_MAX_SECONDS }));
     }
     if (invalid.length > 0) {
       issues.push({
         code: 'AGENT_CONFIG_INVALID',
-        message: `Configuration d’agent invalide sur l’étape « ${step.key} » : ${invalid.join(' ; ')}.`,
+        message: t('Configuration d’agent invalide sur l’étape « {step} » : {details}.', {
+          step: step.key,
+          details: invalid.join(' ; '),
+        }),
         stepKey: step.key,
         path: path(),
       });
@@ -329,7 +333,10 @@ export async function collectAgentIssues(db: Tx, args: AgentIssueArgs): Promise<
     if (unknown.length > 0) {
       issues.push({
         code: 'AGENT_TOOL_UNKNOWN',
-        message: `L’étape « ${step.key} » utilise des outils inconnus ou désactivés : ${unknown.join(', ')}.`,
+        message: t('L’étape « {step} » utilise des outils inconnus ou désactivés : {tools}.', {
+          step: step.key,
+          tools: unknown.join(', '),
+        }),
         stepKey: step.key,
         path: path('tools'),
       });
@@ -341,7 +348,10 @@ export async function collectAgentIssues(db: Tx, args: AgentIssueArgs): Promise<
     if (notGranted.length > 0) {
       issues.push({
         code: 'AGENT_TOOL_NOT_GRANTED',
-        message: `L’étape « ${step.key} » utilise des outils non autorisés pour ce workflow : ${notGranted.join(', ')}. Autorisez-les d’abord.`,
+        message: t('L’étape « {step} » utilise des outils non autorisés pour ce workflow : {tools}. Autorisez-les d’abord.', {
+          step: step.key,
+          tools: notGranted.join(', '),
+        }),
         stepKey: step.key,
         path: path('tools'),
       });
@@ -353,7 +363,7 @@ export async function collectAgentIssues(db: Tx, args: AgentIssueArgs): Promise<
       if (reason !== null) {
         issues.push({
           code: 'AGENT_AUTONOMY_NOT_ELIGIBLE',
-          message: `Le niveau autonome de l’étape « ${step.key} » est refusé : ${reason}`,
+          message: t('Le niveau autonome de l’étape « {step} » est refusé : {reason}', { step: step.key, reason }),
           stepKey: step.key,
           path: path('autonomy'),
         });
@@ -370,18 +380,21 @@ async function autonomyIneligibility(
   eff: EffectiveAgentSpec,
   evalSetId: number | null,
 ): Promise<string | null> {
-  if (evalSetId === null) return 'aucun jeu d’évaluation n’est lié à l’étape.';
+  if (evalSetId === null) return t('aucun jeu d’évaluation n’est lié à l’étape.');
   const set = await db.wfEvalSet.findUnique({
     where: { wfEvalSetId: evalSetId },
     select: { definitionId: true, isActive: true, minAccuracy: true },
   });
   if (!set || set.definitionId !== args.definitionId) {
-    return 'le jeu d’évaluation lié est introuvable ou n’appartient pas à ce workflow.';
+    return t('le jeu d’évaluation lié est introuvable ou n’appartient pas à ce workflow.');
   }
-  if (!set.isActive) return 'le jeu d’évaluation lié est désactivé.';
+  if (!set.isActive) return t('le jeu d’évaluation lié est désactivé.');
   const minAccuracy = Number(set.minAccuracy);
   if (!(minAccuracy >= WF_EVAL_ACCURACY_FLOOR)) {
-    return `le seuil de précision du jeu d’évaluation (${minAccuracy.toFixed(3)}) est inférieur au plancher de ${WF_EVAL_ACCURACY_FLOOR.toFixed(1)}.`;
+    return t('le seuil de précision du jeu d’évaluation ({value}) est inférieur au plancher de {floor}.', {
+      value: minAccuracy.toFixed(3),
+      floor: WF_EVAL_ACCURACY_FLOOR.toFixed(1),
+    });
   }
   const required = Math.max(WF_EVAL_ACCURACY_FLOOR, minAccuracy);
   const runs = await db.wfEvalRun.findMany({
@@ -397,14 +410,14 @@ async function autonomyIneligibility(
     take: 50,
   });
   const eligible = runs.filter((r) => Number(r.requiredAccuracy) >= required);
-  if (eligible.length === 0) return 'aucun run d’évaluation réussi pour cette version avec ce jeu.';
+  if (eligible.length === 0) return t('aucun run d’évaluation réussi pour cette version avec ce jeu.');
   const hash = effectiveSpecHash(eff);
   const specMatching = eligible.filter((r) => {
     const results = r.results as { agentSpecHash?: unknown } | null;
     return results !== null && typeof results === 'object' && results.agentSpecHash === hash;
   });
   if (specMatching.length === 0) {
-    return 'la configuration de l’étape a changé depuis la dernière évaluation réussie : relancez l’évaluation.';
+    return t('la configuration de l’étape a changé depuis la dernière évaluation réussie : relancez l’évaluation.');
   }
   // Les cas du jeu ne doivent pas avoir changé depuis le run (ajout, modification, désactivation).
   const activeCases = await db.wfEvalCase.findMany({
@@ -414,7 +427,7 @@ async function autonomyIneligibility(
   const casesHash = evalCasesHash(activeCases);
   const sameCases = specMatching.some((r) => (r.results as { casesHash?: unknown } | null)?.casesHash === casesHash);
   if (!sameCases) {
-    return 'les cas du jeu d’évaluation ont changé depuis la dernière évaluation réussie : relancez l’évaluation.';
+    return t('les cas du jeu d’évaluation ont changé depuis la dernière évaluation réussie : relancez l’évaluation.');
   }
   return null;
 }

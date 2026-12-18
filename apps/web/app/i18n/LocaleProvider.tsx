@@ -10,6 +10,9 @@ import {
   type Direction,
   type Locale,
 } from './config';
+import { apiFetch } from '../lib/api';
+import { readSessionToken } from '../lib/session';
+import { persistLocale } from './locale-header';
 import { getTranslator, type Translator } from './translate';
 
 const LocaleContext = createContext<Translator>(getTranslator(DEFAULT_LOCALE));
@@ -31,6 +34,16 @@ export function LocaleProvider({ locale, children }: { locale: Locale; children:
     (next: Locale) => {
       const secure = window.location.protocol === 'https:' ? '; Secure' : '';
       document.cookie = `${LOCALE_COOKIE}=${next}; Path=/; Max-Age=${LOCALE_COOKIE_MAX_AGE_S}; SameSite=Lax${secure}`;
+      // Profil : après le cookie (l'en-tête de langue est déjà le nouveau), sans attendre.
+      persistLocale(next, {
+        readToken: readSessionToken,
+        send: (locale) =>
+          apiFetch('/auth/profile/locale', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ locale }),
+          }),
+      });
       startTransition(() => router.refresh());
     },
     [router],

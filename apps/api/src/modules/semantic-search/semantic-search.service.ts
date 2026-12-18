@@ -31,6 +31,7 @@ import {
   type GedSemanticSearchRequest,
   type GedSemanticSearchResponse,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { AiDecisionService } from '../ai/ai-decision.service';
 import { AiService } from '../ai/ai.service';
 import { AiMaskingRequiredError, AiProviderError, AiUnsupportedInputError } from '../ai/ai.types';
@@ -113,7 +114,7 @@ export class SemanticSearchService {
       return {
         mode: 'semantic',
         answered: false,
-        answer: GED_QA_UNKNOWN_ANSWER,
+        answer: t(GED_QA_UNKNOWN_ANSWER),
         citations: [],
         hits: [],
         decisionId,
@@ -147,7 +148,8 @@ export class SemanticSearchService {
     return {
       mode: 'semantic',
       answered: resolved.answered,
-      answer: resolved.answer,
+      // Réponse « je ne sais pas » fixe : traduite ; le texte du modèle (langue du prompt) reste tel quel.
+      answer: resolved.answered ? resolved.answer : t(resolved.answer),
       citations: resolved.citations,
       hits: [],
       decisionId: result.decisionId != null ? result.decisionId.toString() : null,
@@ -158,7 +160,7 @@ export class SemanticSearchService {
 
   async reindexAll(user: AuthUser): Promise<DisabledResult | { queued: true }> {
     this.assertAdmin(user);
-    if (!(await this.ai.status()).enabled) return { disabled: true, message: GED_AI_DISABLED_MESSAGE };
+    if (!(await this.ai.status()).enabled) return { disabled: true, message: t(GED_AI_DISABLED_MESSAGE) };
     const data: GedEmbeddingBulkJobData = { requestedBy: user.userGroupId };
     await this.queue.add(GED_EMBEDDING_JOBS.reindexAll, data, this.jobOptions('reindex-all'));
     return { queued: true };
@@ -169,7 +171,7 @@ export class SemanticSearchService {
     user: AuthUser,
   ): Promise<DisabledResult | { queued: true }> {
     this.assertAdmin(user);
-    if (!(await this.ai.status()).enabled) return { disabled: true, message: GED_AI_DISABLED_MESSAGE };
+    if (!(await this.ai.status()).enabled) return { disabled: true, message: t(GED_AI_DISABLED_MESSAGE) };
     const data: GedEmbeddingDocumentJobData = { documentId, requestedBy: user.userGroupId };
     await this.queue.add(
       GED_EMBEDDING_JOBS.reindexDocument,
@@ -226,7 +228,7 @@ export class SemanticSearchService {
     this.logger.warn(
       `Appel IA en échec (${known ? (e as Error).name : e instanceof Error ? e.name : 'erreur inconnue'}).`,
     );
-    return new HttpException(SERVICE_UNAVAILABLE_MESSAGE, HttpStatus.SERVICE_UNAVAILABLE);
+    return new HttpException(t(SERVICE_UNAVAILABLE_MESSAGE), HttpStatus.SERVICE_UNAVAILABLE);
   }
 
   /**
@@ -336,7 +338,7 @@ export class SemanticSearchService {
   ): Promise<GedSemanticSearchResponse> {
     return {
       mode: 'fulltext',
-      message: GED_SEMANTIC_FALLBACK_MESSAGE,
+      message: t(GED_SEMANTIC_FALLBACK_MESSAGE),
       hits: await this.fulltextHits(query, limit, user),
     };
   }
@@ -348,7 +350,7 @@ export class SemanticSearchService {
       answer: '',
       citations: [],
       hits: await this.fulltextHits(question, GED_SEMANTIC_DEFAULT_LIMIT, user),
-      message: GED_SEMANTIC_FALLBACK_MESSAGE,
+      message: t(GED_SEMANTIC_FALLBACK_MESSAGE),
       decisionId: null,
     };
   }

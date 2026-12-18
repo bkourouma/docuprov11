@@ -1,3 +1,4 @@
+import { tFor, type Locale } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
 import { EffectRefusedError, type ApplierContext, type ImputableActorsPort } from '../catalog.contracts';
 import { DelegationApplier } from './delegation.applier';
@@ -219,5 +220,28 @@ describe('DelegationApplier', () => {
     const s = setup();
     (s.rights as { validator: AuthUser }).validator = { ...validator, userGroupId: null };
     await expect(s.applier.apply(s.ctx, s.applier.parse(validArgs))).rejects.toThrow('profil actif');
+  });
+});
+
+describe('DelegationApplier : langue du délégataire (i18n)', () => {
+  const run = async (reader: ApplierContext['recipientLocales']) => {
+    const { applier, ctx, tx } = setup();
+    (ctx as { recipientLocales?: ApplierContext['recipientLocales'] }).recipientLocales = reader;
+    await applier.apply(ctx, applier.parse(validArgs));
+    return (tx.notification.create.mock.calls as unknown as Array<[{ data: { message: string } }]>)[0]![0].data.message;
+  };
+
+  it.each<Locale>(['en', 'ar'])('notification rédigée en %s', async (locale) => {
+    const reader = jest.fn(async () => new Map<number, Locale>([[40, locale]]));
+    const message = await run(reader);
+    expect(reader).toHaveBeenCalledWith([40]);
+    expect(message).toBe(tFor(locale, 'Courrier imputé : {title}', { title: 'Objet du courrier' }));
+    expect(message).not.toContain('imputé');
+    if (locale === 'ar') expect(message).toMatch(/[؀-ۿ]/);
+  });
+
+  it('lecture en échec ou absente : repli français, aucune erreur', async () => {
+    expect(await run(jest.fn(async () => { throw new Error('db'); }))).toBe('Courrier imputé : Objet du courrier');
+    expect(await run(undefined)).toBe('Courrier imputé : Objet du courrier');
   });
 });

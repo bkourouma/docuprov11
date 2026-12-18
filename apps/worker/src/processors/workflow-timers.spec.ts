@@ -84,7 +84,11 @@ function addTimer(store: FakeStore, over: Partial<FakeTimer> = {}): FakeTimer {
 }
 
 function graphWith(step: Record<string, unknown>): unknown {
-  return { schemaVersion: 1, start: 'controle', steps: [{ key: 'controle', name: 'Contrôle', type: 'form', next: [], ...step }] };
+  return {
+    schemaVersion: 1,
+    start: 'controle',
+    steps: [{ key: 'controle', name: 'Contrôle', type: 'form', next: [], ...step }],
+  };
 }
 
 function setup(step: Record<string, unknown> = {}): FakeStore {
@@ -120,7 +124,11 @@ describe('runDueTimers — relance (nature 1)', () => {
     expect(eventTypes(store)).toEqual(['timer.fired', 'timer.scheduled']);
     expect(store.events.every((e) => e.actorKind === 0)).toBe(true);
     expect(store.notifications).toEqual([
-      expect.objectContaining({ recipientUserGroupId: 5, targetType: 'workflow_task', targetId: 10 }),
+      expect.objectContaining({
+        recipientUserGroupId: 5,
+        targetType: 'workflow_task',
+        targetId: 10,
+      }),
     ]);
   });
 
@@ -153,7 +161,9 @@ describe('runDueTimers — relance (nature 1)', () => {
 
     expect(res).toMatchObject({ claimed: 1, noop: 1, reminded: 0, notified: 0 });
     expect(store.timers[0]).toMatchObject({ status: 1 });
-    expect(store.events).toEqual([expect.objectContaining({ eventType: 'timer.fired', decision: { noop: true } })]);
+    expect(store.events).toEqual([
+      expect.objectContaining({ eventType: 'timer.fired', decision: { noop: true } }),
+    ]);
     expect(store.notifications).toHaveLength(0);
   });
 });
@@ -179,7 +189,12 @@ describe('runDueTimers — échéance (nature 2)', () => {
 
     expect(res).toMatchObject({ claimed: 1, escalated: 1, expired: 0, notified: 2 });
     const task = store.tasks[0];
-    expect(task).toMatchObject({ assigneeUserGroupId: null, assigneeGroupId: 7, assigneeRoleId: null, status: 0 });
+    expect(task).toMatchObject({
+      assigneeUserGroupId: null,
+      assigneeGroupId: 7,
+      assigneeRoleId: null,
+      status: 0,
+    });
     expect(task?.dueAt).toEqual(new Date(NOW.getTime() + 24 * HOUR));
     expect(store.inbox[0]).toMatchObject({
       status: 0,
@@ -197,14 +212,23 @@ describe('runDueTimers — échéance (nature 2)', () => {
     expect(active[0]?.fireAt).toEqual(new Date(NOW.getTime() + 24 * HOUR));
     expect(eventTypes(store)).toEqual(['timer.fired', 'task.escalated', 'timer.scheduled']);
     // Notification : membres ACTIFS du groupe seulement.
-    expect(store.notifications.map((n) => (n as NotificationRow).recipientUserGroupId)).toEqual([71, 72]);
+    expect(store.notifications.map((n) => (n as NotificationRow).recipientUserGroupId)).toEqual([
+      71, 72,
+    ]);
   });
 
   it('compte les escalades précédentes : deuxième escalade permise (max 2), troisième refusée', async () => {
     const store = setup({ dueInHours: 24, config: { escalation } });
     withMembers(store);
     addTask(store);
-    store.events.push({ instanceId: 1n, taskId: 10n, stepKey: 'controle', eventType: 'task.escalated', actorKind: 0, occurredAt: NOW });
+    store.events.push({
+      instanceId: 1n,
+      taskId: 10n,
+      stepKey: 'controle',
+      eventType: 'task.escalated',
+      actorKind: 0,
+      occurredAt: NOW,
+    });
     addTimer(store);
     expect((await run(store)).escalated).toBe(1);
 
@@ -212,7 +236,14 @@ describe('runDueTimers — échéance (nature 2)', () => {
     const store2 = setup({ dueInHours: 24, config: { escalation } });
     addTask(store2);
     for (let i = 0; i < 2; i += 1) {
-      store2.events.push({ instanceId: 1n, taskId: 10n, stepKey: 'controle', eventType: 'task.escalated', actorKind: 0, occurredAt: NOW });
+      store2.events.push({
+        instanceId: 1n,
+        taskId: 10n,
+        stepKey: 'controle',
+        eventType: 'task.escalated',
+        actorKind: 0,
+        occurredAt: NOW,
+      });
     }
     addTimer(store2);
     const res = await run(store2);
@@ -220,9 +251,18 @@ describe('runDueTimers — échéance (nature 2)', () => {
   });
 
   it('maxEscalations atteint : tâche expirée, boîte expirée, instance suspendue, autres minuteries annulées', async () => {
-    const store = setup({ config: { escalation: { assignee: { kind: 'user', id: 9 }, dueInHours: 12 } } }); // max par défaut = 1
+    const store = setup({
+      config: { escalation: { assignee: { kind: 'user', id: 9 }, dueInHours: 12 } },
+    }); // max par défaut = 1
     addTask(store);
-    store.events.push({ instanceId: 1n, taskId: 10n, stepKey: 'controle', eventType: 'task.escalated', actorKind: 0, occurredAt: NOW });
+    store.events.push({
+      instanceId: 1n,
+      taskId: 10n,
+      stepKey: 'controle',
+      eventType: 'task.escalated',
+      actorKind: 0,
+      occurredAt: NOW,
+    });
     addTimer(store);
     addTimer(store, { wfTimerId: 101n, kind: 1, fireAt: new Date(NOW.getTime() + HOUR) });
 
@@ -233,7 +273,12 @@ describe('runDueTimers — échéance (nature 2)', () => {
     expect(store.inbox[0]?.status).toBe(4);
     expect(store.instances[0]).toMatchObject({ status: 5, rowVersion: 4 });
     expect(store.timers.find((t) => t.wfTimerId === 101n)?.status).toBe(2);
-    expect(eventTypes(store)).toEqual(['task.escalated', 'timer.fired', 'task.expired', 'instance.suspended']);
+    expect(eventTypes(store)).toEqual([
+      'task.escalated',
+      'timer.fired',
+      'task.expired',
+      'instance.suspended',
+    ]);
     // Le lanceur est prévenu.
     expect(store.notifications).toEqual([expect.objectContaining({ recipientUserGroupId: 42 })]);
   });
@@ -245,7 +290,9 @@ describe('runDueTimers — échéance (nature 2)', () => {
     const res = await run(store);
     expect(res).toMatchObject({ expired: 1, escalated: 0 });
     expect(store.instances[0]?.status).toBe(5);
-    expect(store.events.find((e) => e.eventType === 'instance.suspended')?.decision).toEqual({ reason: 'deadline_exceeded' });
+    expect(store.events.find((e) => e.eventType === 'instance.suspended')?.decision).toEqual({
+      reason: 'deadline_exceeded',
+    });
   });
 
   it('configuration d’escalade invalide : traitée comme « pas d’escalade » et journalisée', async () => {
@@ -254,7 +301,9 @@ describe('runDueTimers — échéance (nature 2)', () => {
     addTimer(store);
     const res = await run(store);
     expect(res.expired).toBe(1);
-    expect(store.events.find((e) => e.eventType === 'timer.fired')?.decision).toMatchObject({ escalation: 'invalid_config' });
+    expect(store.events.find((e) => e.eventType === 'timer.fired')?.decision).toMatchObject({
+      escalation: 'invalid_config',
+    });
   });
 
   it('tâche déjà terminée : aucun effet, instance intacte', async () => {
@@ -265,7 +314,9 @@ describe('runDueTimers — échéance (nature 2)', () => {
     expect(res).toMatchObject({ noop: 1, escalated: 0, expired: 0 });
     expect(store.instances[0]).toMatchObject({ status: 1, rowVersion: 3 });
     expect(store.timers[0]?.status).toBe(1);
-    expect(store.events).toEqual([expect.objectContaining({ eventType: 'timer.fired', decision: { noop: true } })]);
+    expect(store.events).toEqual([
+      expect.objectContaining({ eventType: 'timer.fired', decision: { noop: true } }),
+    ]);
   });
 
   it('escalade : tous les éléments de boîte ouverts de la tâche (nature 0 ET 1) sont ré-affectés', async () => {
@@ -276,8 +327,20 @@ describe('runDueTimers — échéance (nature 2)', () => {
     addTimer(store);
     await run(store);
     expect(store.inbox.slice(0, 2)).toEqual([
-      expect.objectContaining({ kind: 0, status: 0, assigneeGroupId: 7, assigneeUserGroupId: null, claimedBy: null }),
-      expect.objectContaining({ kind: 1, status: 0, assigneeGroupId: 7, assigneeUserGroupId: null, claimedBy: null }),
+      expect.objectContaining({
+        kind: 0,
+        status: 0,
+        assigneeGroupId: 7,
+        assigneeUserGroupId: null,
+        claimedBy: null,
+      }),
+      expect.objectContaining({
+        kind: 1,
+        status: 0,
+        assigneeGroupId: 7,
+        assigneeUserGroupId: null,
+        claimedBy: null,
+      }),
     ]);
     expect(store.inbox[2]).toMatchObject({ status: 2, assigneeUserGroupId: 5 });
   });
@@ -286,17 +349,25 @@ describe('runDueTimers — échéance (nature 2)', () => {
     ['user', { users: [], groups: [7], roles: [7] }],
     ['group', { users: [7], groups: [], roles: [7] }],
     ['role', { users: [7], groups: [7], roles: [] }],
-  ])('cible d’escalade inactive (%s) : repli sur l’expiration, journalisé', async (kind, targets) => {
-    const store = setup({ dueInHours: 24, config: { escalation: { assignee: { kind, id: 7 }, dueInHours: 24 } } });
-    store.targets = targets;
-    addTask(store);
-    addTimer(store);
-    const res = await run(store);
-    expect(res).toMatchObject({ expired: 1, escalated: 0 });
-    expect(store.tasks[0]).toMatchObject({ status: 4, assigneeUserGroupId: 5 });
-    expect(store.instances[0]?.status).toBe(5);
-    expect(store.events.find((e) => e.eventType === 'timer.fired')?.decision).toMatchObject({ escalation: 'target_inactive' });
-  });
+  ])(
+    'cible d’escalade inactive (%s) : repli sur l’expiration, journalisé',
+    async (kind, targets) => {
+      const store = setup({
+        dueInHours: 24,
+        config: { escalation: { assignee: { kind, id: 7 }, dueInHours: 24 } },
+      });
+      store.targets = targets;
+      addTask(store);
+      addTimer(store);
+      const res = await run(store);
+      expect(res).toMatchObject({ expired: 1, escalated: 0 });
+      expect(store.tasks[0]).toMatchObject({ status: 4, assigneeUserGroupId: 5 });
+      expect(store.instances[0]?.status).toBe(5);
+      expect(store.events.find((e) => e.eventType === 'timer.fired')?.decision).toMatchObject({
+        escalation: 'target_inactive',
+      });
+    },
+  );
 
   it('cible d’escalade active : l’escalade a lieu', async () => {
     const store = setup({ dueInHours: 24, config: { escalation } });
@@ -368,7 +439,11 @@ describe('runDueTimers — bail, concurrence et reprise', () => {
     // survient donc au milieu de l'effet.
     store.failEventType = 'task.escalated';
     const errors: string[] = [];
-    const log = { info: jest.fn(), warn: jest.fn(), error: (o: Record<string, unknown>) => errors.push(String(o.err)) };
+    const log = {
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: (o: Record<string, unknown>) => errors.push(String(o.err)),
+    };
 
     const first = await run(store, { log });
 
@@ -389,7 +464,10 @@ describe('runDueTimers — bail, concurrence et reprise', () => {
     const later = new Date(NOW.getTime() + 121_000);
     const second = await run(store, { now: later });
     expect(second).toMatchObject({ claimed: 1, escalated: 1 });
-    expect(store.timers.find((t) => t.wfTimerId === 100n)).toMatchObject({ status: 1, attempts: 2 });
+    expect(store.timers.find((t) => t.wfTimerId === 100n)).toMatchObject({
+      status: 1,
+      attempts: 2,
+    });
     expect(store.tasks[0]).toMatchObject({ assigneeUserGroupId: 9 });
   });
 
@@ -400,7 +478,9 @@ describe('runDueTimers — bail, concurrence et reprise', () => {
     const res = await run(store, { maxAttempts: 5 });
     expect(res).toMatchObject({ claimed: 1, abandoned: 1, expired: 0 });
     expect(store.timers[0]).toMatchObject({ status: 2, lockedBy: null, lockedUntil: null });
-    expect(store.events).toEqual([expect.objectContaining({ eventType: 'timer.failed', actorKind: 0 })]);
+    expect(store.events).toEqual([
+      expect.objectContaining({ eventType: 'timer.failed', actorKind: 0 }),
+    ]);
     expect(store.tasks[0]?.status).toBe(0);
     expect(store.instances[0]?.status).toBe(1);
   });
@@ -420,9 +500,18 @@ describe('runDueTimers — bail, concurrence et reprise', () => {
         assigneeGroupId: null,
         assigneeRoleId: null,
       });
-      addTimer(store, { wfTimerId: BigInt(200 + i), taskId: BigInt(20 + i), stepKey: `s${i}`, kind: 1 });
+      addTimer(store, {
+        wfTimerId: BigInt(200 + i),
+        taskId: BigInt(20 + i),
+        stepKey: `s${i}`,
+        kind: 1,
+      });
     }
-    const tick = createWorkflowTimersProcessor(makeFakePrisma(store), { workerId: WORKER, batchSize: 2, clock: () => NOW });
+    const tick = createWorkflowTimersProcessor(makeFakePrisma(store), {
+      workerId: WORKER,
+      batchSize: 2,
+      clock: () => NOW,
+    });
     const res = await tick();
     expect(res).toMatchObject({ claimed: 3, noop: 3 });
     expect(store.timers.every((t) => t.status === 1)).toBe(true);
@@ -443,11 +532,16 @@ describe('runDueTimers — notifications', () => {
     expect(res).toMatchObject({ expired: 1, failed: 0, notified: 0 });
     expect(store.tasks[0]?.status).toBe(4);
     expect(store.instances[0]?.status).toBe(5);
-    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: 'Error' }), expect.any(String));
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: 'Error' }),
+      expect.any(String),
+    );
   });
 
   it('un annuaire indisponible n’annule pas non plus le traitement', async () => {
-    const store = setup({ config: { escalation: { assignee: { kind: 'role', id: 3 }, dueInHours: 12 } } });
+    const store = setup({
+      config: { escalation: { assignee: { kind: 'role', id: 3 }, dueInHours: 12 } },
+    });
     addTask(store);
     addTimer(store);
     store.failMembers = true;
@@ -505,7 +599,9 @@ describe('runDueTimers — natures 0 et 3 (points d’extension)', () => {
     const res = await run(store, { handlers: { 3: handler } });
 
     expect(res).toMatchObject({ handled: 1, failed: 0 });
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ now: NOW, timer: expect.objectContaining({ kind: 3 }) }));
+    expect(handler).toHaveBeenCalledWith(
+      expect.objectContaining({ now: NOW, timer: expect.objectContaining({ kind: 3 }) }),
+    );
     expect(store.timers[0]).toMatchObject({ status: 1 });
     expect(eventTypes(store)).toEqual(['timer.fired']);
   });
@@ -522,7 +618,9 @@ describe('runDueTimers — natures 0 et 3 (points d’extension)', () => {
   it('un gestionnaire qui lève annule tout : la minuterie reste active, reprise au bail suivant', async () => {
     const store = setup({});
     addTimer(store, { kind: 0, taskId: null });
-    const res = await run(store, { handlers: { 0: jest.fn().mockRejectedValue(new Error('boom')) } });
+    const res = await run(store, {
+      handlers: { 0: jest.fn().mockRejectedValue(new Error('boom')) },
+    });
     expect(res).toMatchObject({ failed: 1, handled: 0 });
     expect(store.timers[0]).toMatchObject({ status: 0, lockedBy: WORKER });
     expect(store.events).toHaveLength(0);
@@ -545,7 +643,12 @@ describe('readStepParams', () => {
   it('lit échéance, relance et escalade ; distingue absente, invalide et valide', () => {
     const graph = {
       steps: [
-        { key: 'a', dueInHours: 4, reminderAfterHours: 1, config: { escalation: { assignee: { kind: 'role', id: 2 }, dueInHours: 6 } } },
+        {
+          key: 'a',
+          dueInHours: 4,
+          reminderAfterHours: 1,
+          config: { escalation: { assignee: { kind: 'role', id: 2 }, dueInHours: 6 } },
+        },
         { key: 'b', config: { escalation: { assignee: { kind: 'user', id: -1 } } } },
         { key: 'c' },
       ],
@@ -557,7 +660,112 @@ describe('readStepParams', () => {
     });
     expect(readStepParams(graph, 'b').escalation).toBeNull();
     expect(readStepParams(graph, 'c').escalation).toBeUndefined();
-    expect(readStepParams(graph, 'inconnue')).toEqual({ dueInHours: null, reminderAfterHours: null, escalation: undefined });
+    expect(readStepParams(graph, 'inconnue')).toEqual({
+      dueInHours: null,
+      reminderAfterHours: null,
+      escalation: undefined,
+    });
     expect(readStepParams(null, 'a').escalation).toBeUndefined();
+  });
+});
+
+describe('runDueTimers — langue du destinataire', () => {
+  const msgs = (store: FakeStore) =>
+    new Map(
+      store.notifications.map((n) => [
+        (n as NotificationRow).recipientUserGroupId,
+        (n as NotificationRow).message,
+      ]),
+    );
+
+  it('relance : texte français identique au source par défaut', async () => {
+    const store = setup({ reminderAfterHours: 2, dueInHours: 24 });
+    addTask(store, { dueAt: new Date(NOW.getTime() + 10 * HOUR) });
+    addTimer(store, { kind: 1 });
+    await run(store);
+    expect(msgs(store).get(5)).toBe(
+      'Relance : la tâche « Contrôler le dossier » est en attente de traitement.',
+    );
+    expect(store.localeQueries).toHaveLength(1);
+  });
+
+  it('relance : langue de l’utilisateur assigné', async () => {
+    const store = setup({ reminderAfterHours: 2, dueInHours: 24 });
+    store.locales = { 5: 'en' };
+    addTask(store, { dueAt: new Date(NOW.getTime() + 10 * HOUR) });
+    addTimer(store, { kind: 1 });
+    await run(store);
+    expect(msgs(store).get(5)).toBe(
+      'Reminder: the task “Contrôler le dossier” is awaiting processing.',
+    );
+  });
+
+  it('escalade vers un groupe : chaque membre reçoit sa langue, le texte de l’admin reste tel quel', async () => {
+    const escalation = {
+      assignee: { kind: 'group', id: 7 },
+      dueInHours: 24,
+      maxEscalations: 2,
+      message: 'Merci de traiter.',
+    };
+    const store = setup({ dueInHours: 24, config: { escalation } });
+    store.members.push(
+      { userGroupId: 71, userId: 1, groupId: 7, roleId: null, isDisabled: false, locale: 'es' },
+      { userGroupId: 72, userId: 2, groupId: 7, roleId: null, isDisabled: false, locale: 'ar' },
+      { userGroupId: 74, userId: 4, groupId: 7, roleId: null, isDisabled: false },
+    );
+    addTask(store);
+    addTimer(store);
+    await run(store);
+    const m = msgs(store);
+    expect(m.get(71)).toBe(
+      'La tarea «Contrôler le dossier» le ha sido reasignada: el plazo ha vencido. Merci de traiter.',
+    );
+    expect(m.get(72)).toBe(
+      'أُعيد إسناد المهمة «Contrôler le dossier» إليك: تجاوزت الموعد المحدد. Merci de traiter.',
+    );
+    expect(m.get(74)).toBe(
+      'La tâche « Contrôler le dossier » vous a été ré-affectée : l’échéance est dépassée. Merci de traiter.',
+    );
+  });
+
+  it('expiration : le lanceur est prévenu dans sa langue', async () => {
+    const store = setup({});
+    store.locales = { 42: 'en' };
+    addTask(store);
+    addTimer(store);
+    await run(store);
+    expect(msgs(store).get(42)).toBe(
+      'The task “Contrôler le dossier” has expired: the workflow is suspended and needs to be resumed manually.',
+    );
+  });
+
+  it('expiration en français par défaut : texte identique au source', async () => {
+    const store = setup({});
+    addTask(store);
+    addTimer(store);
+    await run(store);
+    expect(msgs(store).get(42)).toBe(
+      'La tâche « Contrôler le dossier » a expiré : le workflow est suspendu et nécessite une reprise manuelle.',
+    );
+  });
+
+  it('lecture des langues impossible : repli français, notification quand même écrite', async () => {
+    const store = setup({});
+    store.locales = { 42: 'en' };
+    store.failLocales = true;
+    addTask(store);
+    addTimer(store);
+    const res = await run(store);
+    expect(res.notified).toBe(1);
+    expect(msgs(store).get(42)).toContain('a expiré');
+  });
+
+  it('un message déjà en texte final ne déclenche aucune lecture de langue', async () => {
+    const store = emptyStore();
+    const rows = await expandRecipients(makeFakePrisma(store), [
+      { beneficiary: { userGroupId: 1 }, message: 'texte', taskId: 1n },
+    ]);
+    expect(rows[0]?.message).toBe('texte');
+    expect(store.localeQueries).toHaveLength(0);
   });
 });

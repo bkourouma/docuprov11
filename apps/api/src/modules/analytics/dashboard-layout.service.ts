@@ -6,6 +6,7 @@ import {
   type PlacementWidget,
 } from '../../common/agencement.service';
 import type { AuthUser } from '../auth/auth.types';
+import { t } from '../../i18n';
 import {
   AGENCEMENT_PAR_DEFAUT,
   CLE_AGENCEMENT,
@@ -77,12 +78,16 @@ export class DashboardLayoutService {
         ...placement,
         // Titre et bornes viennent TOUJOURS du catalogue, jamais du JSON : sinon un agencement
         // ancien figerait un libellé corrigé depuis.
-        titre: def.titre,
-        description: def.description,
+        titre: t(def.titre),
+        description: t(def.description),
         minW: def.minW,
         minH: def.minH,
       })),
-      disponibles: catalogueAutorise(menuKeys, isAdmin),
+      disponibles: catalogueAutorise(menuKeys, isAdmin).map((def) => ({
+        ...def,
+        titre: t(def.titre),
+        description: t(def.description),
+      })),
       parDefaut,
     };
   }

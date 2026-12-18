@@ -1,3 +1,4 @@
+import { acceptLanguageHeader } from '../i18n/locale-header';
 import { getTranslator } from '../i18n/translate';
 import type { TFunction, TnFunction } from '../i18n/types';
 import { handleSessionExpired, readSessionToken } from './session';
@@ -15,7 +16,9 @@ const frTn: TnFunction = getTranslator('fr').tn;
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 /**
- * En-tête `Authorization` ({} sans jeton ou hors navigateur). Sans argument : le jeton courant.
+ * En-têtes communs : `Authorization` (absent sans jeton) et `Accept-Language` (langue courante,
+ * même sans jeton pour que les erreurs de connexion soient traduites). Hors navigateur : `{}` sans
+ * jeton, comme avant. Sans argument : le jeton courant.
  *
  * Un client qui appelle `fetch` lui-même et traite le 401 lit le jeton UNE fois, puis le passe
  * ici et à `apiErrorFromResponse` (ou `handleSessionExpired`) : la sortie de session ne vaut que
@@ -27,7 +30,7 @@ export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '/api';
  * if (!res.ok) throw await apiErrorFromResponse(res, sentToken);
  */
 export function authHeaders(token: string | null = readSessionToken()): Record<string, string> {
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return { ...acceptLanguageHeader(), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 }
 
 // ---------------------------------------------------------------------------
