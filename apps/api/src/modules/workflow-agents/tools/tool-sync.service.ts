@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { getTenantContext, runAsPlatform, TenantViolationError } from '@archivage/db';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WF_TOOL_REGISTRY, type WfToolRegistryPort } from '../agent.contracts';
 
@@ -8,6 +9,10 @@ import { WF_TOOL_REGISTRY, type WfToolRegistryPort } from '../agent.contracts';
  * `is_enabled` d'une ligne existante : un outil désactivé par l'administrateur le reste (la ligne créée
  * l'est activée par défaut de colonne). Une erreur est journalisée (clé et type d'erreur seulement) sans
  * bloquer le démarrage.
+ *
+ * `wf_tool` est un catalogue COMMUN à tous les tenants (lecture seule en contexte tenant) : la
+ * synchronisation s'exécute en contexte PLATEFORME explicite, jamais depuis un contexte tenant. Elle ne
+ * lit aucun tenant : elle fonctionne aussi sur une base qui n'en contient aucun.
  */
 @Injectable()
 export class WfToolSyncService implements OnApplicationBootstrap {
@@ -26,8 +31,15 @@ export class WfToolSyncService implements OnApplicationBootstrap {
     }
   }
 
-  /** Retourne le nombre d'outils synchronisés. */
+  /** Retourne le nombre d'outils synchronisés. Refusé depuis un contexte tenant. */
   async sync(): Promise<number> {
+    if (getTenantContext() !== undefined) {
+      throw new TenantViolationError('Catalogue commun des outils : synchronisation réservée à la plateforme.');
+    }
+    return runAsPlatform(() => this.syncAll());
+  }
+
+  private async syncAll(): Promise<number> {
     let count = 0;
     for (const tool of this.registry.list()) {
       const fields = {

@@ -1,7 +1,17 @@
 // Jobs de rappel Docu-Courriers (§03.5) — remplacent les RecurringJob Hangfire du source.
 // Livraison DOUBLE CANAL, comme les notifications d'action côté API : in-app + e-mail.
+import { join } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
-import type { Mailer, MailDetailRow, MailSeverity } from '@archivage/mailer';
+import { runAsPlatform, runAsTenant } from '@archivage/db';
+import {
+  brandFromRow,
+  loadInlineLogo,
+  type BrandConfig,
+  type InlineLogo,
+  type Mailer,
+  type MailDetailRow,
+  type MailSeverity,
+} from '@archivage/mailer';
 import {
   dateButoireAlert,
   dateButoireMessage,
@@ -9,6 +19,7 @@ import {
   inputationReminderMessage,
   shouldRemindInputation,
 } from '../domain/mail-reminders';
+import { logger } from '../logger';
 import { formatShortDate, normalizeMailLocale, workerTranslator, type MailLocale } from '../i18n';
 
 export interface ReminderEnv {
@@ -21,6 +32,93 @@ export interface ReminderEnv {
 export interface ReminderResult {
   scanned: number;
   notified: number;
+}
+
+/** Options communes des balayages (dossier de stockage des fichiers, défaut `ARCHIVES_PATH`). */
+export interface ReminderOptions {
+  archivesPath?: string;
+}
+
+/** Identité e-mail d'un tenant : texte + logo embarqué. */
+interface TenantBrand {
+  brand: BrandConfig;
+  inlineLogo: InlineLogo | null;
+}
+
+/**
+ * Identité e-mail du tenant COURANT (à appeler dans `runAsTenant`) : `email_template_setting` du
+ * tenant et logo sous `<ARCHIVES_PATH>/<tenantId>/_branding`. Un échec de lecture ne bloque jamais
+ * l'envoi : repli sur l'identité d'environnement.
+ */
+async function loadTenantBrand(
+  prisma: PrismaClient,
+  tenantId: number,
+  options?: ReminderOptions,
+): Promise<TenantBrand> {
+  const fallback: BrandConfig = {
+    orgName: process.env.MAIL_ORG_NAME ?? null,
+    logoUrl: process.env.MAIL_LOGO_URL ?? null,
+    productName: 'DocuPro',
+  };
+  try {
+    const row = await prisma.emailTemplateSetting.findFirst({ where: { tenantId } });
+    const brand = brandFromRow(row, fallback);
+    const archivesPath = options?.archivesPath ?? process.env.ARCHIVES_PATH;
+    const inlineLogo =
+      row && archivesPath
+        ? await loadInlineLogo(join(archivesPath, String(tenantId), '_branding'), row.logoFileName)
+        : null;
+    return { brand, inlineLogo };
+  } catch {
+    return { brand: fallback, inlineLogo: null };
+  }
+}
+
+/**
+ * Expéditeur propre au tenant : nom d'affichage = nom de l'organisation, Reply-To = e-mail de
+ * contact (l'adresse d'envoi SMTP ne change pas). Rien quand l'identité n'est pas renseignée.
+ */
+function senderIdentity(brand: BrandConfig): { fromName?: string; replyTo?: string } {
+  const fromName = brand.orgName?.trim();
+  const replyTo = brand.contactEmail?.trim();
+  return {
+    ...(fromName ? { fromName } : {}),
+    ...(replyTo ? { replyTo } : {}),
+  };
+}
+
+/** Tenants actifs (non suspendus) : seuls ceux-là sont balayés. */
+async function listActiveTenantIds(prisma: PrismaClient): Promise<number[]> {
+  const rows = await runAsPlatform(() =>
+    prisma.tenant.findMany({ where: { status: 'active' }, select: { tenantId: true } }),
+  );
+  return rows.map((r) => r.tenantId);
+}
+
+/**
+ * Exécute `task` pour chaque tenant actif dans son propre contexte. L'échec d'un tenant est
+ * journalisé (identifiant seul, aucun contenu) et n'interrompt pas les autres ; le résultat est la
+ * somme des tenants réussis.
+ */
+async function sweepTenants(
+  prisma: PrismaClient,
+  jobName: string,
+  task: (tenantId: number) => Promise<ReminderResult>,
+): Promise<ReminderResult> {
+  const total: ReminderResult = { scanned: 0, notified: 0 };
+  for (const tenantId of await listActiveTenantIds(prisma)) {
+    try {
+      const res = await runAsTenant(tenantId, () => task(tenantId));
+      total.scanned += res.scanned;
+      total.notified += res.notified;
+    } catch (err) {
+      logger.error(
+        { job: jobName, tenantId, err: err instanceof Error ? err.name : 'erreur' },
+        'rappels en échec pour un tenant',
+      );
+    }
+  }
+  return total;
 }
 
 /** Notification écrite en base, telle qu'on la duplique ensuite par e-mail. */
@@ -127,6 +225,7 @@ async function dispatchReminderEmails<T extends NotificationRow>(
   subject: string,
   localeOf: (userGroupId: number) => MailLocale,
   severityOf: (row: T) => MailSeverity,
+  tenantBrand: TenantBrand,
 ): Promise<void> {
   if (!mailer?.enabled || rows.length === 0) return;
   try {
@@ -184,6 +283,9 @@ async function dispatchReminderEmails<T extends NotificationRow>(
           severity: severityOf(row),
           details: detailsByMail.get(row.targetId)?.[locale] ?? [],
           link: `/courriers/suivi/${row.targetId}`,
+          brand: tenantBrand.brand,
+          ...senderIdentity(tenantBrand.brand),
+          ...(tenantBrand.inlineLogo ? { inlineLogo: tenantBrand.inlineLogo } : {}),
         }),
       );
     }
@@ -200,11 +302,30 @@ async function dispatchReminderEmails<T extends NotificationRow>(
  *
  * Le destinataire d'un Arrivée est un rôle (§05) : le rappel part alors à chacun de ses porteurs.
  * `notified` compte les notifications écrites (et non les courriers), comme runInputationReminders.
+ *
+ * CONTRAT : cette fonction balaie ELLE-MÊME tous les tenants actifs non suspendus (liste en
+ * contexte plateforme, puis `runAsTenant` par tenant, échec isolé par tenant). L'appelant l'invoque
+ * UNE SEULE FOIS par déclenchement, sans l'envelopper dans un balayage par tenant : sinon chaque
+ * tenant serait traité plusieurs fois et les rappels partiraient en double.
  */
 export async function runDateButoireReminders(
   prisma: PrismaClient,
   now: Date,
   mailer?: Mailer,
+  options?: ReminderOptions,
+): Promise<ReminderResult> {
+  return sweepTenants(prisma, 'mail-reminder-datebutoire', (tenantId) =>
+    dateButoireForTenant(prisma, now, mailer, tenantId, options),
+  );
+}
+
+/** Traitement d'un tenant (appelé dans `runAsTenant`). */
+async function dateButoireForTenant(
+  prisma: PrismaClient,
+  now: Date,
+  mailer: Mailer | undefined,
+  tenantId: number,
+  options?: ReminderOptions,
 ): Promise<ReminderResult> {
   const mails = await prisma.mail.findMany({
     where: {
@@ -252,11 +373,20 @@ export async function runDateButoireReminders(
   if (rows.length > 0) {
     // L'`alert` ne fait pas partie du modèle Notification : on ne l'écrit pas en base.
     await prisma.notification.createMany({
-      data: rows.map(({ alert: _alert, ...row }) => row),
+      data: rows.map(({ alert: _alert, ...row }) => ({ ...row, tenantId })),
     });
-    await dispatchReminderEmails(prisma, mailer, rows, 'Échéance de courrier', localeOf, (row) =>
-      // Retard et échéance du jour appellent une action immédiate : bannière rouge.
-      row.alert === 'RETARD' || row.alert === 'URGENCE' ? 'warn' : 'info',
+    await dispatchReminderEmails(
+      prisma,
+      mailer,
+      rows,
+      'Échéance de courrier',
+      localeOf,
+      (row) =>
+        // Retard et échéance du jour appellent une action immédiate : bannière rouge.
+        row.alert === 'RETARD' || row.alert === 'URGENCE' ? 'warn' : 'info',
+      mailer?.enabled
+        ? await loadTenantBrand(prisma, tenantId, options)
+        : { brand: {}, inlineLogo: null },
     );
   }
 
@@ -304,12 +434,32 @@ async function resolveRoleRecipients(
  * Rappels d'échéance d'imputation (`mail-inputation-reminder-deadline`, chaque minute).
  * Notifie l'agent imputé **et** le créateur de l'imputation, puis horodate `lastReminderSent`
  * pour respecter l'intervalle anti-spam (§03.5).
+ *
+ * CONTRAT : cette fonction balaie ELLE-MÊME tous les tenants actifs non suspendus (liste en
+ * contexte plateforme, puis `runAsTenant` par tenant, échec isolé par tenant). L'appelant l'invoque
+ * UNE SEULE FOIS par déclenchement, sans l'envelopper dans un balayage par tenant : sinon chaque
+ * tenant serait traité plusieurs fois et les rappels partiraient en double.
  */
 export async function runInputationReminders(
   prisma: PrismaClient,
   now: Date,
   env: ReminderEnv,
   mailer?: Mailer,
+  options?: ReminderOptions,
+): Promise<ReminderResult> {
+  return sweepTenants(prisma, 'mail-inputation-reminder-deadline', (tenantId) =>
+    inputationForTenant(prisma, now, env, mailer, tenantId, options),
+  );
+}
+
+/** Traitement d'un tenant (appelé dans `runAsTenant`). */
+async function inputationForTenant(
+  prisma: PrismaClient,
+  now: Date,
+  env: ReminderEnv,
+  mailer: Mailer | undefined,
+  tenantId: number,
+  options?: ReminderOptions,
 ): Promise<ReminderResult> {
   // Pré-filtre en base sur la fenêtre ; le détail des règles reste dans le domaine (testé).
   const candidates = await prisma.mailInputation.findMany({
@@ -359,8 +509,9 @@ export async function runInputationReminders(
     }));
   });
 
+  // La transaction est construite ET exécutée dans le contexte du tenant (appelant : runAsTenant).
   await prisma.$transaction([
-    prisma.notification.createMany({ data: rows }),
+    prisma.notification.createMany({ data: rows.map((row) => ({ ...row, tenantId })) }),
     prisma.mailInputation.updateMany({
       where: { mailInputationId: { in: due.map((c) => c.mailInputationId) } },
       data: { lastReminderSent: now },
@@ -376,6 +527,9 @@ export async function runInputationReminders(
     "Échéance d'imputation",
     localeOf,
     () => 'info',
+    mailer?.enabled
+      ? await loadTenantBrand(prisma, tenantId, options)
+      : { brand: {}, inlineLogo: null },
   );
 
   return { scanned: candidates.length, notified: rows.length };

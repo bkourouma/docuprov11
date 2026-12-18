@@ -1,0 +1,334 @@
+// --- Socle multi-tenant : couche plateforme (lot 0) --- specs/003-socle-multi-tenant/spec.md
+//
+// Trois classes de modèles (vérifiées par le test de couverture du socle) :
+//  - PLATEFORME : ce fichier, sauf `ScanAgentKey` et `ConnectorRoot`. Jamais filtrés automatiquement
+//    par tenant ; seuls l'authentification et la console de l'exploitant y accèdent.
+//  - COMMUN : catalogues livrés par le produit, identiques pour tous les tenants et sans `tenantId`
+//    (`IntercalaireCategory`, `PermissionLevel`, `AuditAction`, `WfTool`).
+//  - TENANT : tout le reste, y compris `ScanAgentKey` et `ConnectorRoot` ci-dessous. Chaque modèle
+//    tenant porte un champ scalaire `tenantId` (colonne `tenant_id`, NOT NULL, clé étrangère vers
+//    `tenant`), facultatif à la création côté client Prisma : l'extension du socle le pose à
+//    l'exécution, et la base refuse toute écriture qui ne le porte pas.
+//
+// Migration : 20261218120000_multi_tenant (reprise de l'installation existante dans le tenant 1).
+// Contraintes non exprimables en Prisma (CHECK, uniques partiels, déclencheurs) : prisma/sql/platform.sql,
+// copié dans la migration.
+
+// ===========================================================================
+// 1. Tenant (organisation cliente) et historique de ses suspensions
+// ===========================================================================
+
+/// Organisation cliente. `slug` (identifiant court) est IMMUABLE : un déclencheur refuse sa
+/// modification (il sert dans les adresses, par exemple celle du logo des e-mails, FR-060).
+/// `status` : `active` | `suspended` (CHECK). `creationKey` : clé d'idempotence de l'ouverture
+/// (une ouverture rejouée à l'identique retrouve le tenant déjà créé, FR-003).
+/// `sessionEpoch` : incrémenté pour invalider d'un coup toutes les sessions ouvertes sur ce tenant.
+model Tenant {
+  tenantId       Int       @id @default(autoincrement()) @map("tenant_id")
+  name           String    @unique @db.VarChar(200)
+  slug           String    @unique @db.VarChar(63)
+  legalName      String?   @map("legal_name") @db.VarChar(300)
+  /// Nom du binaire du logo, rangé dans l'espace de fichiers du tenant.
+  logoFileName   String?   @map("logo_file_name") @db.VarChar(260)
+  contactEmail   String?   @map("contact_email") @db.VarChar(200)
+  contactPhone   String?   @map("contact_phone") @db.VarChar(60)
+  address        String?   @db.VarChar(500)
+  /// Code pays ISO 3166-1 alpha-2 (CHECK).
+  country        String?   @db.VarChar(2)
+  locale         String    @default("fr") @db.VarChar(5)
+  /// Fuseau IANA (ex. `Africa/Abidjan`) des dates produites sans utilisateur.
+  timeZone       String    @default("UTC") @map("time_zone") @db.VarChar(64)
+  status         String    @default("active") @db.VarChar(16)
+  creationKey    String?   @unique @map("creation_key") @db.VarChar(100)
+  sessionEpoch   Int       @default(0) @map("session_epoch")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(0)
+  lastActivityAt DateTime? @map("last_activity_at") @db.Timestamptz(0)
+
+  suspensions TenantSuspension[]
+  invitations TenantInvitation[]
+
+  // Données appartenant au tenant (relations inverses de `tenantId`).
+  analyticsTargets               AnalyticsTarget[]
+  destructionModes               DestructionMode[]
+  finalFates                     FinalFate[]
+  lendingMotives                 LendingMotive[]
+  documentTypeSettings           DocumentTypeSetting[]
+  documentTypeLifeCycles         DocumentTypeLifeCycle[]
+  documentLifeCycles             DocumentLifeCycle[]
+  metaDatas                      MetaData[]
+  metaDataListItems              MetaDataListItem[]
+  metaDataDocumentTypes          MetaDataDocumentType[]
+  documentMetadataValues         DocumentMetadataValue[]
+  lendingDocuments               LendingDocument[]
+  lendingDocumentDetails         LendingDocumentDetail[]
+  lendingDocumentComments        LendingDocumentComment[]
+  asstConversations              AsstConversation[]
+  asstMessages                   AsstMessage[]
+  asstProposals                  AsstProposal[]
+  asstUserBudgets                AsstUserBudget[]
+  navigationAudits               NavigationAudit[]
+  dataChangeAudits               DataChangeAudit[]
+  acquisitionBatchs              AcquisitionBatch[]
+  documents                      Document[]
+  documentSeals                  DocumentSeal[]
+  documentVersions               DocumentVersion[]
+  documentFiles                  DocumentFile[]
+  mailNatures                    MailNature[]
+  mailObjets                     MailObjet[]
+  mailInputationTypes            MailInputationType[]
+  mailDepartTypes                MailDepartType[]
+  mailConfidentialites           MailConfidentialite[]
+  externalEntityTypes            ExternalEntityType[]
+  externalEntities               ExternalEntity[]
+  externalEntityCustomProperties ExternalEntityCustomProperty[]
+  externalEntityCustomValues     ExternalEntityCustomValue[]
+  organigrammes                  Organigramme[]
+  mails                          Mail[]
+  mailInputations                MailInputation[]
+  mailComments                   MailComment[]
+  mailDocuments                  MailDocument[]
+  mailScannedDocuments           MailScannedDocument[]
+  mailActionLogs                 MailActionLog[]
+  mailPermissions                MailPermission[]
+  gedAiSettings                  GedAiSetting[]
+  gedAiMaskingRules              GedAiMaskingRule[]
+  gedAiDecisions                 GedAiDecision[]
+  gedSourceConnectors            GedSourceConnector[]
+  gedSourceSyncRuns              GedSourceSyncRun[]
+  gedSourceItems                 GedSourceItem[]
+  gedDocumentChunks              GedDocumentChunk[]
+  gedSpaces                      GedSpace[]
+  gedSpaceMembers                GedSpaceMember[]
+  gedSpaceDocuments              GedSpaceDocument[]
+  gedVersionInfos                GedVersionInfo[]
+  notifications                  Notification[]
+  emailTemplateSettings          EmailTemplateSetting[]
+  documentTypes                  DocumentType[]
+  confidentialites               Confidentialite[]
+  classificationPlans            ClassificationPlan[]
+  locations                      Location[]
+  dossiers                       Dossier[]
+  dossierExitMotives             DossierExitMotive[]
+  fileTypes                      FileType[]
+  appUsers                       AppUser[]
+  roles                          Role[]
+  roleMenuPermissions            RoleMenuPermission[]
+  appGroups                      AppGroup[]
+  appUserGroups                  AppUserGroup[]
+  documentTypePermissions        DocumentTypePermission[]
+  documentAccessInquiries        DocumentAccessInquiry[]
+  userSettings                   UserSetting[]
+  documentPermissions            DocumentPermission[]
+  wfDefinitions                  WfDefinition[]
+  wfDefinitionVersions           WfDefinitionVersion[]
+  wfInstances                    WfInstance[]
+  wfTasks                        WfTask[]
+  wfTimers                       WfTimer[]
+  wfEventLogs                    WfEventLog[]
+  wfTriggers                     WfTrigger[]
+  wfToolGrants                   WfToolGrant[]
+  wfAgentConfigs                 WfAgentConfig[]
+  wfAgentConfigTools             WfAgentConfigTool[]
+  wfBudgets                      WfBudget[]
+  wfEvalSets                     WfEvalSet[]
+  wfEvalCases                    WfEvalCase[]
+  wfEvalRuns                     WfEvalRun[]
+  wfInboxItems                   WfInboxItem[]
+  scanAgentKeys                  ScanAgentKey[]
+  connectorRoots                 ConnectorRoot[]
+
+  @@index([status])
+  @@map("tenant")
+}
+
+/// Historique des suspensions et réactivations d'un tenant (FR-005) : qui, quand, pourquoi.
+/// `action` : `suspend` | `reactivate` (CHECK) ; `reason` obligatoire et non vide (CHECK).
+/// `actorAccountId` : compte exploitant auteur, sans clé étrangère (la trace survit au compte).
+model TenantSuspension {
+  tenantSuspensionId Int      @id @default(autoincrement()) @map("tenant_suspension_id")
+  tenantId           Int      @map("tenant_id")
+  action             String   @db.VarChar(16)
+  reason             String   @db.Text
+  actorAccountId     Int?     @map("actor_account_id")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@map("tenant_suspension")
+}
+
+// ===========================================================================
+// 2. Comptes (identité) et jetons
+// ===========================================================================
+
+/// Identité d'une personne sur la plateforme. Ses appartenances aux tenants sont les lignes
+/// `app_user` qui la désignent (`app_user.account_id`).
+///
+/// `login` : identifiant de connexion unique sur la plateforme, soit l'adresse PROUVÉE (en
+/// minuscules), soit un identifiant libre.
+/// `email` : adresse PROUVÉE uniquement (lien reçu à cette adresse et ouvert), unique ; NULL tant
+/// qu'aucune preuve n'a été faite. CHECK : `email` et `emailVerifiedAt` vont ensemble, et une
+/// adresse prouvée est l'identifiant (`login = email`).
+/// `contactEmail` : adresse de contact NON prouvée, non unique. Elle ne sert JAMAIS à identifier,
+/// détecter ni rattacher un compte (FR-054). Les comptes repris sont tous dans ce cas.
+/// Un compte sans adresse prouvée n'a qu'une appartenance (déclencheur sur `app_user`).
+/// `fullName` : colonne générée (prénom + nom), en lecture seule.
+/// `isOperator` : qualité d'exploitant, distincte de toute appartenance (FR-040).
+/// `sessionEpoch` : incrémenté pour fermer toutes les sessions du compte.
+model Account {
+  accountId       Int       @id @default(autoincrement()) @map("account_id")
+  login           String    @unique @db.VarChar(400)
+  email           String?   @unique @db.VarChar(200)
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(0)
+  contactEmail    String?   @map("contact_email") @db.VarChar(200)
+  passwordHash    String?   @map("password_hash") @db.VarChar(256)
+  firstName       String    @map("first_name") @db.VarChar(50)
+  lastName        String    @map("last_name") @db.VarChar(50)
+  /// Colonne GÉNÉRÉE en base (`first_name || ' ' || last_name`) : ne jamais l'écrire.
+  /// `dbgenerated()` sans expression : Prisma n'y voit pas de dérive.
+  fullName        String?   @default(dbgenerated()) @map("full_name") @db.VarChar(101)
+  locale          String    @default("fr") @db.VarChar(5)
+  mustChangePwd   Boolean   @default(false) @map("must_change_pwd")
+  isOperator      Boolean   @default(false) @map("is_operator")
+  isDisabled      Boolean   @default(false) @map("is_disabled")
+  sessionEpoch    Int       @default(0) @map("session_epoch")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(0)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(0)
+
+  memberships AppUser[]
+  tokens      AccountToken[]
+
+  @@index([contactEmail])
+  @@map("account")
+}
+
+/// Jeton à usage unique envoyé par e-mail : preuve d'adresse, réinitialisation du mot de passe,
+/// changement d'adresse. Seule l'EMPREINTE du jeton est conservée (`tokenHash`), jamais le jeton.
+/// `purpose` : `email_proof` | `password_reset` | `email_change` (CHECK).
+model AccountToken {
+  accountTokenId Int       @id @default(autoincrement()) @map("account_token_id")
+  accountId      Int       @map("account_id")
+  purpose        String    @db.VarChar(20)
+  /// Adresse visée (preuve ou changement d'adresse), en minuscules.
+  targetEmail    String?   @map("target_email") @db.VarChar(200)
+  tokenHash      String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(0)
+  usedAt         DateTime? @map("used_at") @db.Timestamptz(0)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(0)
+
+  account Account @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+
+  @@index([accountId, purpose])
+  @@index([expiresAt])
+  @@map("account_token")
+}
+
+// ===========================================================================
+// 3. Invitations
+// ===========================================================================
+
+/// Invitation d'une adresse e-mail à rejoindre un tenant (FR-029 à FR-032, FR-042, FR-066).
+///
+/// Modèle PLATEFORME malgré son `tenantId` : l'acceptation se fait hors de tout tenant (la personne
+/// invitée n'en est pas encore membre), ce n'est donc pas l'extension qui la filtre.
+/// `kind` : `member` (invitation par l'administrateur du tenant) | `support_admin` (administrateur
+/// de dépannage invité par l'exploitant, qui exige `supportConsentRef`, référence de l'accord écrit
+/// de l'adresse de contact du tenant, CHECK). `status` : `pending` | `accepted` | `expired` |
+/// `revoked` (CHECK). Une seule invitation en attente par (tenant, adresse) : index unique partiel.
+/// Seule l'EMPREINTE du jeton est conservée (`tokenHash`). `roleId` : rôle prévu, sans clé
+/// étrangère (le rôle peut disparaître avant l'acceptation, l'acceptation le revérifie).
+model TenantInvitation {
+  tenantInvitationId Int       @id @default(autoincrement()) @map("tenant_invitation_id")
+  tenantId           Int       @map("tenant_id")
+  email              String    @db.VarChar(200)
+  roleId             Int?      @map("role_id")
+  isAdmin            Boolean   @default(false) @map("is_admin")
+  kind               String    @default("member") @db.VarChar(20)
+  tokenHash          String    @unique @map("token_hash") @db.VarChar(128)
+  status             String    @default("pending") @db.VarChar(16)
+  expiresAt          DateTime  @default(dbgenerated("(now() + '7 days'::interval)")) @map("expires_at") @db.Timestamptz(0)
+  invitedByAccountId Int?      @map("invited_by_account_id")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(0)
+  acceptedAt         DateTime? @map("accepted_at") @db.Timestamptz(0)
+  acceptedAccountId  Int?      @map("accepted_account_id")
+  supportConsentRef  String?   @map("support_consent_ref") @db.VarChar(300)
+
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId, status])
+  @@index([expiresAt])
+  @@map("tenant_invitation")
+}
+
+// ===========================================================================
+// 4. Journal de l'exploitant
+// ===========================================================================
+
+/// Journal des actions de l'exploitant (FR-044), invisible des tenants. APPEND-ONLY : des
+/// déclencheurs refusent UPDATE, DELETE et TRUNCATE. `tenantId` sans clé étrangère : la trace
+/// survit à tout. `reason` : motif saisi, quand l'action en exige un.
+model PlatformAudit {
+  auditId        BigInt   @id @default(autoincrement()) @map("audit_id")
+  actorAccountId Int?     @map("actor_account_id")
+  action         String   @db.VarChar(80)
+  objectType     String?  @map("object_type") @db.VarChar(50)
+  objectId       String?  @map("object_id") @db.VarChar(100)
+  tenantId       Int?     @map("tenant_id")
+  reason         String?  @db.Text
+  details        Json?    @db.JsonB
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
+
+  @@index([createdAt])
+  @@index([tenantId, createdAt])
+  @@index([actorAccountId, createdAt])
+  @@map("platform_audit")
+}
+
+// ===========================================================================
+// 5. Raccordements (modèles TENANT)
+// ===========================================================================
+
+/// Clé d'un agent de numérisation (FR-059), émise par l'administrateur du tenant, révocable et
+/// renouvelable. Plusieurs clés possibles par tenant. Seule l'EMPREINTE SHA-256 est conservée
+/// (`keyHash`) ; `keyPrefix` n'en montre que le début, pour l'affichage.
+model ScanAgentKey {
+  scanAgentKeyId  Int       @id @default(autoincrement()) @map("scan_agent_key_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId        Int       @default(dbgenerated()) @map("tenant_id")
+  name            String    @db.VarChar(200)
+  keyPrefix       String    @map("key_prefix") @db.VarChar(16)
+  keyHash         String    @unique @map("key_hash") @db.VarChar(64)
+  createdByUserId Int?      @map("created_by_user_id") // app_user.user_id, sans clé étrangère (trace)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(0)
+  lastUsedAt      DateTime? @map("last_used_at") @db.Timestamptz(0)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@map("scan_agent_key")
+}
+
+/// Racine de dossiers partagés ou hôte interne autorisé, attribué à UN tenant par l'exploitant
+/// seul (FR-058). `kind` : `folder` (chemin normalisé) | `host` (nom d'hôte, en minuscules) (CHECK).
+/// Unicité GLOBALE (`kind`, `value`) : une racine n'appartient jamais à deux tenants. Le contrôle de
+/// recouvrement (une racine incluse dans celle d'un autre tenant, ou englobant le coffre) relève du
+/// service qui l'enregistre.
+model ConnectorRoot {
+  connectorRootId Int      @id @default(autoincrement()) @map("connector_root_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId        Int      @default(dbgenerated()) @map("tenant_id")
+  kind            String   @db.VarChar(16)
+  value           String   @db.VarChar(1000)
+  label           String?  @db.VarChar(200)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@unique([kind, value])
+  @@index([tenantId])
+  @@map("connector_root")
+}

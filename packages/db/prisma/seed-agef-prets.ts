@@ -18,9 +18,9 @@
  * À lancer APRÈS `db:seed:agef:acquisition` : il emprunte des documents réels du fonds.
  * Idempotent par remplacement : relancer purge les prêts existants.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 const NB_PRETS = Number(process.env.NB_PRETS ?? 46);
 /** Part des prêts entièrement rendus — ils alimentent « Historique des communications ». */

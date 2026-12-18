@@ -1,4 +1,5 @@
 import { ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import type { AuthUser } from '../auth/auth.types';
 import { WF_EVENT_CATALOG } from './domain/event-catalog';
 import { createTriggerSchema, listTriggersQuerySchema, updateTriggerSchema } from './triggers.dto';
@@ -13,6 +14,7 @@ const NOW = new Date('2026-11-21T10:00:00.000Z');
 
 function triggerRow(over: Record<string, unknown> = {}) {
   return {
+    tenantId: 1,
     wfTriggerId: 3,
     definitionId: 5,
     name: 'Courriers entrants',
@@ -223,7 +225,8 @@ describe('WorkflowTriggersService.create', () => {
     const dto = await service.create(admin, body({ runAsUserGroupId: 80 }));
     expect(dto.runAsUserGroupId).toBe(80);
     expect(principals.canLaunch).toHaveBeenCalledWith(80);
-    expect(prisma.appUserGroup.findUnique).not.toHaveBeenCalled();
+    // Le lanceur désigné est relu dans le tenant courant, même pour un administrateur.
+    expect(prisma.appUserGroup.findUnique).toHaveBeenCalledWith({ where: { userGroupId: 80 }, select: { userId: true } });
     expect((prisma.wfTrigger.create.mock.calls[0]?.[0] as { data: { createdBy: number } }).data.createdBy).toBe(10);
   });
 
@@ -435,6 +438,120 @@ describe('WorkflowTriggersService.catalog', () => {
     expect(cat.limits).toEqual({
       defaults: { maxLaunches: 60, windowMinutes: 60 },
       ceiling: { maxLaunches: 1000, windowMinutes: 1440 },
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Cloisonnement par tenant : deux tenants, doubles qui filtrent par le tenant courant (comme l'extension).
+// ---------------------------------------------------------------------------------------------
+describe('WorkflowTriggersService : deux tenants', () => {
+  const defs = [
+    { tenantId: 1, wfDefinitionId: 5, name: 'Demande T1', status: 1 },
+    { tenantId: 2, wfDefinitionId: 6, name: 'Demande T2', status: 1 },
+  ];
+  const groups = [
+    { tenantId: 1, userGroupId: 70, userId: 7 },
+    { tenantId: 2, userGroupId: 90, userId: 9 },
+  ];
+
+  function setupTwo() {
+    const triggers = [
+      triggerRow({ tenantId: 1, wfTriggerId: 3, definitionId: 5, runAsUserGroupId: 70 }),
+      triggerRow({ tenantId: 2, wfTriggerId: 4, definitionId: 6, runAsUserGroupId: 90, definition: { name: 'Demande T2', status: 1 } }),
+    ];
+    const prisma = {
+      wfDefinition: {
+        findUnique: jest.fn(async ({ where }: { where: { wfDefinitionId: number } }) =>
+          defs.find((d) => d.tenantId === currentTenantId() && d.wfDefinitionId === where.wfDefinitionId) ?? null,
+        ),
+      },
+      wfTrigger: {
+        findMany: jest.fn(async () => triggers.filter((t) => t.tenantId === currentTenantId())),
+        findUnique: jest.fn(async ({ where }: { where: { wfTriggerId: number } }) =>
+          triggers.find((t) => t.tenantId === currentTenantId() && t.wfTriggerId === where.wfTriggerId) ?? null,
+        ),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => triggerRow({ ...data, wfTriggerId: 11 })),
+        update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => triggerRow(data)),
+        delete: jest.fn().mockResolvedValue({}),
+      },
+      appUserGroup: {
+        findUnique: jest.fn(async ({ where }: { where: { userGroupId: number } }) =>
+          groups.find((g) => g.tenantId === currentTenantId() && g.userGroupId === where.userGroupId) ?? null,
+        ),
+      },
+    };
+    const principals = {
+      canLaunch: jest.fn(async (id: number) => groups.some((g) => g.tenantId === currentTenantId() && g.userGroupId === id)),
+      describeUserGroup: jest.fn().mockResolvedValue('Conceptrice'),
+    };
+    const audit = { dataChange: jest.fn().mockResolvedValue(undefined) };
+    const service = new WorkflowTriggersService(prisma as never, principals as never, audit as never);
+    return { prisma, principals, service };
+  }
+
+  const as = <T>(tenantId: number, fn: () => Promise<T>): Promise<T> => runAsTenant(tenantId, fn);
+  const messageOf = async (p: Promise<unknown>): Promise<{ type: string; message: string }> => {
+    const e = (await p.catch((err: unknown) => err)) as Error;
+    return { type: e.constructor.name, message: e.message };
+  };
+
+  it("un déclencheur d'un autre tenant répond exactement comme un déclencheur inexistant (get, update, remove)", async () => {
+    const { service, prisma } = setupTwo();
+    const foreign = 4; // existe, mais dans le tenant 2
+    const missing = 999;
+    const ops: Array<(id: number) => Promise<unknown>> = [
+      (id: number) => service.get(id),
+      (id: number) => service.update(admin, id, { name: 'x' }),
+      (id: number) => service.remove(admin, id),
+    ];
+    for (const op of ops) {
+      const a = await messageOf(as(1, () => op(foreign)));
+      const b = await messageOf(as(1, () => op(missing)));
+      expect(a).toEqual(b);
+      expect(a.type).toBe('NotFoundException');
+    }
+    expect(prisma.wfTrigger.update).not.toHaveBeenCalled();
+    expect(prisma.wfTrigger.delete).not.toHaveBeenCalled();
+  });
+
+  it('la liste ne renvoie que les déclencheurs du tenant courant', async () => {
+    const { service } = setupTwo();
+    const rows = await as(1, () => service.list({ limit: 25, offset: 0 } as never));
+    expect(rows.map((r) => r.wfTriggerId)).toEqual([3]);
+  });
+
+  it("création : un workflow d'un autre tenant est indiscernable d'un workflow inexistant, aucune écriture", async () => {
+    const { service, prisma } = setupTwo();
+    const foreign = await messageOf(as(1, () => service.create(admin, body({ definitionId: 6, runAsUserGroupId: 70 }))));
+    const missing = await messageOf(as(1, () => service.create(admin, body({ definitionId: 999, runAsUserGroupId: 70 }))));
+    expect(foreign).toEqual(missing);
+    expect(foreign.type).toBe('NotFoundException');
+    expect(prisma.wfTrigger.create).not.toHaveBeenCalled();
+  });
+
+  it("création : un lanceur d'un autre tenant est indiscernable d'un lanceur inexistant (administrateur et non-administrateur)", async () => {
+    const { service, prisma } = setupTwo();
+    for (const user of [admin, designer]) {
+      const foreign = await messageOf(as(1, () => service.create(user, body({ definitionId: 5, runAsUserGroupId: 90 }))));
+      const missing = await messageOf(as(1, () => service.create(user, body({ definitionId: 5, runAsUserGroupId: 999 }))));
+      expect(foreign).toEqual(missing);
+    }
+    expect(prisma.wfTrigger.create).not.toHaveBeenCalled();
+  });
+
+  it("mise à jour : changer le lanceur vers un compte d'un autre tenant est refusé comme un compte inexistant", async () => {
+    const { service, prisma } = setupTwo();
+    const foreign = await messageOf(as(1, () => service.update(admin, 3, { runAsUserGroupId: 90 })));
+    const missing = await messageOf(as(1, () => service.update(admin, 3, { runAsUserGroupId: 999 })));
+    expect(foreign).toEqual(missing);
+    expect(prisma.wfTrigger.update).not.toHaveBeenCalled();
+  });
+
+  it('création valide dans son propre tenant', async () => {
+    const { service } = setupTwo();
+    await expect(as(2, () => service.create(admin, body({ definitionId: 6, runAsUserGroupId: 90 })))).resolves.toMatchObject({
+      runAsUserGroupId: 90,
     });
   });
 });

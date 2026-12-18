@@ -2,18 +2,22 @@ import { z } from 'zod';
 import { MIN_PASSWORD_LENGTH } from '../auth/login.dto';
 
 /**
- * L'adresse e-mail est OBLIGATOIRE à la création : c'est elle, et elle seule, qui sert à joindre
- * l'utilisateur par le canal e-mail des notifications (§03.5). Un compte sans adresse ne reçoit
- * rien, silencieusement — d'où le refus en amont plutôt qu'une notification perdue.
+ * Création DIRECTE d'un collaborateur par l'administrateur (FR-033) : identifiant libre et mot de
+ * passe provisoire, à changer à la première connexion. Elle sert aux personnes sans adresse e-mail
+ * et aux plateformes sans envoi d'e-mail : l'adresse est donc FACULTATIVE ici.
  *
- * La colonne reste nullable en base pour les comptes historiques (créés avant cette règle) : les
- * rendre non modifiables serait pire que de les laisser sans adresse.
+ * L'adresse saisie est une adresse de CONTACT non prouvée (FR-054) : elle sert à joindre la
+ * personne par le canal e-mail des notifications (§03.5), jamais à l'identifier ni à rattacher son
+ * compte. Sans adresse, la personne ne reçoit pas de notification par e-mail.
+ *
+ * L'identifiant libre ne doit pas avoir la forme d'une adresse (FR-023) : contrôle dans le service,
+ * qui répond avec un code stable.
  */
 export const createUserSchema = z.object({
-  username: z.string().min(1),
-  firstName: z.string().min(1),
-  lastName: z.string().min(1),
-  email: z.string().email("L'adresse e-mail est obligatoire et doit être valide"),
+  username: z.string().trim().min(1).max(400),
+  firstName: z.string().trim().min(1).max(50),
+  lastName: z.string().trim().min(1).max(50),
+  email: z.string().trim().email('Adresse e-mail invalide').max(200).nullable().optional(),
   password: z.string().min(MIN_PASSWORD_LENGTH),
   isAdmin: z.boolean().optional(),
   groupId: z.number().int().positive().optional(),
@@ -22,13 +26,19 @@ export const createUserSchema = z.object({
   confidentialiteId: z.number().int().positive().nullable().optional(),
 });
 
-// Mise à jour partielle : `email` reste optionnel (on peut ne modifier que le rôle), mais s'il est
-// fourni il doit être valide — et l'écran d'édition l'exige systématiquement.
+/**
+ * Mise à jour partielle. Les champs d'IDENTITÉ (`username`, `firstName`, `lastName`, `email`,
+ * `password`) ne sont modifiables que pour un compte à identifiant libre, non exploitant et propre
+ * à ce tenant (FR-053) ; une valeur identique à l'actuelle n'est pas un changement (l'écran
+ * d'édition renvoie tout le formulaire). `password` pose un mot de passe PROVISOIRE (à changer à
+ * la première connexion). `isDisabled` et `isAdmin` passent par les mêmes contrôles que
+ * `POST /users/:id/disable|enable` (dernier administrateur, soi-même).
+ */
 export const updateUserSchema = z.object({
-  username: z.string().min(1).optional(),
-  firstName: z.string().min(1).optional(),
-  lastName: z.string().min(1).optional(),
-  email: z.string().email('Adresse e-mail invalide').optional(),
+  username: z.string().trim().min(1).max(400).optional(),
+  firstName: z.string().trim().min(1).max(50).optional(),
+  lastName: z.string().trim().min(1).max(50).optional(),
+  email: z.string().trim().email('Adresse e-mail invalide').max(200).nullable().optional(),
   password: z.string().min(MIN_PASSWORD_LENGTH).optional(),
   isDisabled: z.boolean().optional(),
   isAdmin: z.boolean().optional(),
@@ -48,8 +58,13 @@ export const bulkConfidentialiteSchema = z.object({
   confidentialiteId: z.number().int().positive().nullable(),
 });
 
+/**
+ * Réinitialisation du mot de passe (FR-036) : compte à adresse prouvée -> un lien part à cette
+ * adresse et `newPassword` est ignoré (l'administrateur ne fixe rien) ; compte à identifiant
+ * libre -> `newPassword` est obligatoire et devient le mot de passe provisoire.
+ */
 export const resetPasswordSchema = z.object({
-  newPassword: z.string().min(MIN_PASSWORD_LENGTH),
+  newPassword: z.string().min(MIN_PASSWORD_LENGTH).optional(),
 });
 
 export const assignGroupSchema = z.object({

@@ -16,6 +16,7 @@ import {
   type ConnectorDefinition,
   type OAuthHttpRequest,
 } from '@archivage/connectors';
+import { runAsTenant, TenantContextMissingError } from '@archivage/db';
 import { GedSourceConnectorStatus } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 import { ConnectorsService } from './connectors.service';
@@ -42,6 +43,22 @@ const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const NOW = new Date('2026-11-20T12:00:00Z');
 
 const admin: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 5 };
+
+/** Tenant de la requête : en API, le middleware ouvre ce contexte pour les routes authentifiées. */
+const TENANT = 1;
+
+/** Chaque méthode du service s'exécute dans le contexte du tenant `tenantId`. */
+function inTenant<T extends object>(target: T, tenantId: number = TENANT): T {
+  return new Proxy(target, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r) as unknown;
+      return typeof v === 'function'
+        ? (...args: unknown[]) =>
+            runAsTenant(tenantId, () => (v as (...a: unknown[]) => unknown).apply(t, args))
+        : v;
+    },
+  });
+}
 const autreAdmin: AuthUser = { userId: 2, username: 'admin2', isAdmin: true, userGroupId: 5 };
 
 const oauthDef: ConnectorDefinition = {
@@ -130,12 +147,13 @@ function setup(
       });
     }),
   };
-  const service = new OAuthService(prisma as never, audit as never, registry, store, {
+  const raw = new OAuthService(prisma as never, audit as never, registry, store, {
     env: opts.env ?? ENV,
     http,
     now: () => new Date(nowMs.value),
   });
-  return { service, prisma, audit, store, http, requests, registry };
+  const service = inTenant(raw);
+  return { service, raw, prisma, audit, store, http, requests, registry };
 }
 
 const nowMs = { value: NOW.getTime() };
@@ -172,7 +190,13 @@ describe('OAuthService.start()', () => {
     const stored = store.entries.get(nonce);
     expect(stored).toBeDefined();
     const record = parseStateRecord(stored?.raw);
-    expect(record).toMatchObject({ uid: 1, cid: 1, provider: 'google', redirectUri: REDIRECT });
+    expect(record).toMatchObject({
+      tid: TENANT,
+      uid: 1,
+      cid: 1,
+      provider: 'google',
+      redirectUri: REDIRECT,
+    });
     // Le vérificateur est chiffré : déchiffrable, absent en clair du magasin, de l'URL et de la réponse.
     const verifier = decryptCredentials(
       record?.verifierEnc as string,
@@ -444,12 +468,8 @@ describe('OAuthService.callback()', () => {
     const ctx = await started();
     const env = { ...ENV };
     delete env.GED_CONNECTOR_KEY;
-    const other = new OAuthService(
-      ctx.prisma as never,
-      ctx.audit as never,
-      ctx.registry,
-      ctx.store,
-      { env },
+    const other = inTenant(
+      new OAuthService(ctx.prisma as never, ctx.audit as never, ctx.registry, ctx.store, { env }),
     );
     await expect(other.callback({ code: CODE, state: ctx.state }, admin)).rejects.toBeInstanceOf(
       ServiceUnavailableException,
@@ -457,8 +477,57 @@ describe('OAuthService.callback()', () => {
   });
 });
 
+describe('OAuthService — cloisonnement par tenant', () => {
+  it('le retour est refusé dans un autre tenant que celui de l’initiateur (état invalide)', async () => {
+    const ctx = setup();
+    const res = await ctx.service.start(1, { redirectUri: REDIRECT }, admin);
+    const state = stateOf(res.authorizationUrl);
+    const err = await inTenant(ctx.raw, 2)
+      .callback({ code: CODE, state }, admin)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as Error).message).toBe('Autorisation invalide ou expirée : recommencez');
+    // Rien n'est échangé ni écrit.
+    expect(ctx.requests).toHaveLength(0);
+    expect(ctx.prisma.gedSourceConnector.update).not.toHaveBeenCalled();
+  });
+
+  it('jamais sans contexte : démarrage et retour refusés avant toute lecture', async () => {
+    const ctx = setup();
+    await expect(ctx.raw.start(1, { redirectUri: REDIRECT }, admin)).rejects.toBeInstanceOf(
+      TenantContextMissingError,
+    );
+    await expect(ctx.raw.callback({ code: CODE, state: 'x.y' }, admin)).rejects.toBeInstanceOf(
+      TenantContextMissingError,
+    );
+    expect(ctx.prisma.gedSourceConnector.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('connecteur d’un autre tenant : introuvable au démarrage, comme un connecteur inexistant', async () => {
+    const ctx = setup({ current: null });
+    const err = await ctx.service.start(1, { redirectUri: REDIRECT }, admin).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotFoundException);
+    expect((err as Error).message).toBe('Connecteur introuvable');
+  });
+
+  it('un état enregistré sans tenant est illisible (refusé)', () => {
+    const { tid: _tid, ...sansTenant } = {
+      tid: 1,
+      uid: 1,
+      cid: 1,
+      provider: 'google',
+      redirectUri: REDIRECT,
+      verifierEnc: 'x',
+      verifierKeyId: 'k1',
+    };
+    expect(parseStateRecord(JSON.stringify(sansTenant))).toBeNull();
+    expect(parseStateRecord(JSON.stringify({ ...sansTenant, tid: 0 }))).toBeNull();
+  });
+});
+
 describe('InMemoryOAuthStateStore / parseStateRecord', () => {
   const rec = {
+    tid: 1,
     uid: 1,
     cid: 1,
     provider: 'google' as const,

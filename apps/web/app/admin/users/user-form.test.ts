@@ -48,3 +48,20 @@ test('firstInvalidField : premier champ dans l’ordre d’affichage', () => {
   assert.equal(firstInvalidField({ password: 'x', email: 'y' }), 'email');
   assert.equal(firstInvalidField({ lastName: 'z', username: 'u' }), 'username');
 });
+
+test('création directe : adresse facultative, mais invalide refusée', () => {
+  assert.equal(validateUserForm({ ...valid, email: '', emailOptional: true }).email, undefined);
+  assert.equal(validateUserForm({ ...valid, email: 'pas-une-adresse', emailOptional: true }).email, 'Cette adresse e-mail n’est pas valide.');
+});
+
+test('identifiant libre en forme d’adresse refusé à la création seulement', () => {
+  assert.ok(validateUserForm({ ...valid, username: 'awa@exemple.ci' }).username);
+  assert.equal(validateUserForm({ ...valid, username: 'awa@exemple.ci', editing: true }).username, undefined);
+});
+
+test('compte à adresse prouvée : rien à valider', () => {
+  assert.deepEqual(
+    validateUserForm({ ...valid, username: '', firstName: '', email: 'x', password: 'a', editing: true, identityLocked: true }),
+    {},
+  );
+});

@@ -16,6 +16,7 @@ import { mapImapError } from './imap-errors';
 
 // Garde SSRF simulée : tout résolveur renvoyant 10.x est « interne ».
 jest.mock('../ssrf', () => ({
+  ...jest.requireActual('../ssrf'),
   SsrfError: class SsrfError extends Error {},
   isBlockedAddress: () => false,
   assertPublicHost: async (host: string, opts?: { resolve?: (h: string) => Promise<string[]> }) => {

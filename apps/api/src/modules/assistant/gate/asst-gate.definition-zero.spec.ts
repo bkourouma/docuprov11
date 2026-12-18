@@ -1,3 +1,4 @@
+import { Prisma, runAsTenant } from '@archivage/db';
 import { AgentGateService } from '../../workflow-agents/budget/agent-gate.service';
 import { AsstError } from '../assistant.contracts';
 import { AsstGateService } from './asst-gate.service';
@@ -15,6 +16,7 @@ interface GlobalRow {
 }
 
 interface UserRow {
+  tenantId: number;
   userId: number;
   day: string;
   amount: number;
@@ -41,12 +43,15 @@ class FakePrisma {
       ),
   };
 
-  private user(userId: number, day: string): UserRow | undefined {
-    return this.users.find((u) => u.userId === userId && u.day === day);
+  private user(tenantId: number, userId: number, day: string): UserRow | undefined {
+    return this.users.find((u) => u.tenantId === tenantId && u.userId === userId && u.day === day);
   }
 
-  $executeRaw(strings: TemplateStringsArray, ...v: unknown[]): Promise<number> {
-    const sql = strings.join('?');
+  $executeRaw(strings: TemplateStringsArray, ...args: unknown[]): Promise<number> {
+    // Les fragments `Prisma.sql` imbriqués (filtre tenant) sont aplatis pour la table du budget utilisateur.
+    const flat = strings.join('?').includes('"asst_user_budget"') ? Prisma.sql(strings, ...args) : null;
+    const sql = flat ? flat.sql : strings.join('?');
+    const v = flat ? flat.values : args;
     if (sql.includes('"wf_budget"')) {
       if (sql.includes('"definition_id" = ')) {
         this.definitionQueries += 1;
@@ -62,14 +67,16 @@ class FakePrisma {
       return Promise.resolve(0); // remise à zéro de période : rien à faire (période courante)
     }
     if (sql.includes('INSERT INTO "asst_user_budget"')) {
-      const [userId, day, capAmount, capTokens] = v as [
+      const [tenantId, userId, day, capAmount, capTokens] = v as [
+        number,
         number,
         string,
         string | null,
         number | null,
       ];
-      if (this.user(userId, day)) return Promise.resolve(0);
+      if (this.user(tenantId, userId, day)) return Promise.resolve(0);
       this.users.push({
+        tenantId,
         userId,
         day,
         amount: 0,
@@ -81,8 +88,8 @@ class FakePrisma {
       return Promise.resolve(1);
     }
     if (sql.includes('GREATEST')) {
-      const [cost, tokens, calls, userId, day] = v as [string, number, number, number, string];
-      const u = this.user(userId, day);
+      const [cost, tokens, calls, tenantId, userId, day] = v as [string, number, number, number, number, string];
+      const u = this.user(tenantId, userId, day);
       if (!u) return Promise.resolve(0);
       u.amount = Math.max(0, u.amount + Number(cost));
       u.tokens = Math.max(0, u.tokens + tokens);
@@ -92,8 +99,10 @@ class FakePrisma {
     return Promise.reject(new Error('SQL inattendu'));
   }
 
-  $queryRaw(strings: TemplateStringsArray, ...v: unknown[]): Promise<unknown[]> {
-    const sql = strings.join('?');
+  $queryRaw(strings: TemplateStringsArray, ...args: unknown[]): Promise<unknown[]> {
+    const flat = strings.join('?').includes('"asst_user_budget"') ? Prisma.sql(strings, ...args) : null;
+    const sql = flat ? flat.sql : strings.join('?');
+    const v = flat ? flat.values : args;
     if (sql.includes('"wf_budget"')) {
       if (sql.includes('"definition_id" = ')) {
         this.definitionQueries += 1;
@@ -115,8 +124,8 @@ class FakePrisma {
     }
     if (sql.includes('"asst_user_budget"')) {
       if (sql.includes('RETURNING')) {
-        const [cost, tokens, userId, day] = v as [string, number, number, string];
-        const u = this.user(userId, day);
+        const [cost, tokens, tenantId, userId, day] = v as [string, number, number, number, string];
+        const u = this.user(tenantId, userId, day);
         const c = Number(cost);
         if (!u) return Promise.resolve([]);
         if (u.capAmount !== null && u.amount + c > u.capAmount) return Promise.resolve([]);
@@ -126,8 +135,8 @@ class FakePrisma {
         u.calls += 1;
         return Promise.resolve([{ asst_user_budget_id: 1 }]);
       }
-      const [userId, day] = v as [number, string];
-      const u = this.user(userId, day);
+      const [tenantId, userId, day] = v as [number, number, string];
+      const u = this.user(tenantId, userId, day);
       return Promise.resolve(
         u
           ? [
@@ -171,27 +180,27 @@ describe('AsstGateService sur le vrai AgentGateService (définition 0 sans ligne
     }
   };
 
-  it('(a) assertRunnable passe avec la seule ligne globale', async () => {
+  it('(a) assertRunnable passe avec la seule ligne globale', async () => runAsTenant(1, async () => {
     await expect(gate.assertRunnable(1)).resolves.toBeUndefined();
-  });
+  }));
 
-  it('(b) reserve ne débite que la ligne globale ; définition 0 absente tolérée', async () => {
+  it('(b) reserve ne débite que la ligne globale ; définition 0 absente tolérée', async () => runAsTenant(1, async () => {
     const r = await gate.reserve(1, usage(10, 100));
     expect(r.globalReservationId).toEqual(expect.any(String));
     expect(prisma.global).toMatchObject({ amount: 10, tokens: 100 });
     expect(prisma.users[0]).toMatchObject({ amount: 10, tokens: 100, calls: 1 });
     expect(prisma.definitionQueries).toBeGreaterThan(0); // la ligne de la définition 0 est interrogée, absente, tolérée
-  });
+  }));
 
-  it('(c) l’arrêt d’urgence global bloque : assistant_unavailable, rien de réservé', async () => {
+  it('(c) l’arrêt d’urgence global bloque : assistant_unavailable, rien de réservé', async () => runAsTenant(1, async () => {
     prisma.global!.emergencyStop = true;
     expect(await codeOf(gate.assertRunnable(1))).toBe('assistant_unavailable');
     expect(await codeOf(gate.reserve(1, usage(10)))).toBe('assistant_unavailable');
     expect(prisma.global).toMatchObject({ amount: 0, tokens: 0 });
     expect(prisma.users[0]).toMatchObject({ amount: 0, tokens: 0, calls: 0 });
-  });
+  }));
 
-  it('(d) le plafond global est effectif : budget_exceeded et réservation utilisateur compensée', async () => {
+  it('(d) le plafond global est effectif : budget_exceeded et réservation utilisateur compensée', async () => runAsTenant(1, async () => {
     prisma.global!.capAmount = 15;
     await gate.reserve(1, usage(10));
     expect(await codeOf(gate.reserve(2, usage(10)))).toBe('budget_exceeded');
@@ -202,9 +211,9 @@ describe('AsstGateService sur le vrai AgentGateService (définition 0 sans ligne
       calls: 0,
     });
     expect(prisma.users.find((u) => u.userId === 1)).toMatchObject({ amount: 10, calls: 1 });
-  });
+  }));
 
-  it('(e) settle et release ajustent la ligne globale', async () => {
+  it('(e) settle et release ajustent la ligne globale', async () => runAsTenant(1, async () => {
     const r1 = await gate.reserve(1, usage(10, 100));
     const r2 = await gate.reserve(1, usage(6, 60));
     expect(prisma.global).toMatchObject({ amount: 16, tokens: 160 });
@@ -217,12 +226,12 @@ describe('AsstGateService sur le vrai AgentGateService (définition 0 sans ligne
     await gate.settle(r1, usage(4, 40));
     await gate.release(r2);
     expect(prisma.global).toMatchObject({ amount: 4, tokens: 40 });
-  });
+  }));
 
-  it('(f) échec fermé si la ligne globale est absente (budget_unavailable)', async () => {
+  it('(f) échec fermé si la ligne globale est absente (budget_unavailable)', async () => runAsTenant(1, async () => {
     prisma.global = null;
     expect(await codeOf(gate.assertRunnable(1))).toBe('assistant_unavailable');
     expect(await codeOf(gate.reserve(1, usage(10)))).toBe('assistant_unavailable');
     expect(prisma.users[0]).toMatchObject({ amount: 0, tokens: 0, calls: 0 });
-  });
+  }));
 });

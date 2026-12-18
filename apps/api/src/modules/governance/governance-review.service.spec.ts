@@ -14,6 +14,7 @@ import {
   GovernanceKind,
   parseGovernanceOutput,
 } from '@archivage/types';
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import type { AuthUser } from '../auth/auth.types';
 import {
   GOVERNANCE_LOWERING_CONFIRMATION_REQUIRED,
@@ -27,7 +28,13 @@ import {
 
 // --- Données ------------------------------------------------------------------------------------
 
+/** Tenants simulés ; une ligne sans `tenantId` appartient au tenant A. */
+const TENANT_A = 701;
+const TENANT_B = 702;
+const tenantOf = (row: { tenantId?: number }) => row.tenantId ?? TENANT_A;
+
 interface DecisionRow {
+  tenantId?: number;
   gedAiDecisionId: bigint;
   documentId: number | null;
   task: number;
@@ -39,6 +46,7 @@ interface DecisionRow {
 }
 
 interface DocRow {
+  tenantId?: number;
   documentId: number;
   confidentialiteId: number | null;
   isFrozen: boolean;
@@ -155,6 +163,8 @@ interface Setup {
   auditFails?: boolean;
   /** Fait échouer l'écriture de `output.applied` (pour vérifier l'annulation). */
   failOutputWrite?: boolean;
+  /** Tenant du contexte d'appel (défaut A). */
+  tenantId?: number;
 }
 
 function setup(opts: Setup = {}) {
@@ -184,12 +194,12 @@ function setup(opts: Setup = {}) {
     gedAiDecision: {
       findUnique: jest.fn(async ({ where }: { where: { gedAiDecisionId: bigint } }) => {
         const d = state.decisions.get(where.gedAiDecisionId);
-        return d ? { ...d } : null;
+        return d && tenantOf(d) === currentTenantId() ? { ...d } : null;
       }),
       updateMany: jest.fn(
         async ({ where, data }: { where: Record<string, unknown>; data: Partial<DecisionRow> }) => {
           const d = state.decisions.get(where.gedAiDecisionId as bigint);
-          if (!d || !matches(d as never, where)) return { count: 0 };
+          if (!d || tenantOf(d) !== currentTenantId() || !matches(d as never, where)) return { count: 0 };
           Object.assign(d, data);
           return { count: 1 };
         },
@@ -207,12 +217,12 @@ function setup(opts: Setup = {}) {
     document: {
       findUnique: jest.fn(async ({ where }: { where: { documentId: number } }) => {
         const d = state.documents.get(where.documentId);
-        return d ? { documentId: d.documentId } : null;
+        return d && tenantOf(d) === currentTenantId() ? { documentId: d.documentId } : null;
       }),
       updateMany: jest.fn(
         async ({ where, data }: { where: Record<string, unknown>; data: Partial<DocRow> }) => {
           const d = state.documents.get(where.documentId as number);
-          if (!d || !matches(d as never, where)) return { count: 0 };
+          if (!d || tenantOf(d) !== currentTenantId() || !matches(d as never, where)) return { count: 0 };
           Object.assign(d, data);
           return { count: 1 };
         },
@@ -237,8 +247,12 @@ function setup(opts: Setup = {}) {
     },
     $queryRaw: jest.fn(async (q: Prisma.Sql) => {
       expect(q.sql).toMatch(/FOR UPDATE\s*$/);
-      return (q.values as number[])
-        .filter((id) => state.documents.has(id))
+      // Le filtre tenant est présent et son paramètre est le tenant courant (en tête des valeurs).
+      expect(q.sql).toContain('"tenant_id" = ?');
+      const [tenantParam, ...ids] = q.values as number[];
+      expect(tenantParam).toBe(currentTenantId());
+      return ids
+        .filter((id) => state.documents.has(id) && tenantOf(state.documents.get(id) as DocRow) === tenantParam)
         .sort((x, y) => x - y)
         .map((id) => {
           const d = state.documents.get(id) as DocRow;
@@ -284,6 +298,13 @@ function setup(opts: Setup = {}) {
     }),
   };
   const service = new GovernanceReviewService(prisma as never, documents as never, audit as never);
+  // Les méthodes publiques s'exécutent dans le contexte du tenant simulé (comme en requête).
+  const tenantId = opts.tenantId ?? TENANT_A;
+  for (const name of ['validate', 'reject'] as const) {
+    const original = (service[name] as (...a: unknown[]) => unknown).bind(service);
+    (service as unknown as Record<string, unknown>)[name] = (...args: unknown[]) =>
+      runAsTenant(tenantId, () => original(...args));
+  }
   return {
     service,
     prisma,
@@ -693,7 +714,7 @@ describe('GovernanceReviewService — doublons', () => {
       }),
     );
     // Verrous pris dans l'ordre croissant des identifiants (pas d'interblocage).
-    expect((t.prisma.$queryRaw.mock.calls[0][0] as Prisma.Sql).values).toEqual([DOC, ORIGINAL]);
+    expect((t.prisma.$queryRaw.mock.calls[0][0] as Prisma.Sql).values).toEqual([TENANT_A, DOC, ORIGINAL]);
   });
 
   it('idempotent : doublon déjà gelé => validée sans nouvelle écriture sur le document', async () => {
@@ -974,5 +995,65 @@ describe('GovernanceReviewService — propositions orphelines (rejet administrat
   it('doublon dont seul l’original est invisible (non orphelin) : 404 pour un non-administrateur', async () => {
     const t = setup({ decisions: [decision(duplicateOutput())], access: [DOC] });
     expect(await errorOf(t.service.reject(99, ORDINARY))).toBeInstanceOf(NotFoundException);
+  });
+});
+
+// =================================================================================================
+// Cloisonnement par tenant (doublure : les faux Prisma filtrent comme l'extension)
+// =================================================================================================
+
+describe('GovernanceReviewService — cloisonnement par tenant', () => {
+  const foreign = () =>
+    setup({
+      tenantId: TENANT_B,
+      decisions: [decision(piiOutput(), { tenantId: TENANT_A })],
+      documents: [doc(DOC, { tenantId: TENANT_A }), doc(ORIGINAL, { tenantId: TENANT_A })],
+    });
+
+  it('un administrateur du tenant B ne valide ni ne rejette la proposition du tenant A (404 identique)', async () => {
+    const t = foreign();
+    const missing = setup({ tenantId: TENANT_B, decisions: [] });
+    const v = await errorOf(t.service.validate(99, ADMIN, {}));
+    const r = await errorOf(t.service.reject(99, ADMIN));
+    const absent = await errorOf(missing.service.validate(99, ADMIN, {}));
+    expect(v).toBeInstanceOf(NotFoundException);
+    expect(r).toBeInstanceOf(NotFoundException);
+    expect(v.getResponse()).toEqual(absent.getResponse());
+    expect(r.getResponse()).toEqual(absent.getResponse());
+    expect(t.decision().status).toBe(GedAiDecisionStatus.Proposee);
+  });
+
+  it('proposition du tenant B portant un document du tenant A : introuvable, rien n’est gelé', async () => {
+    const t = setup({
+      tenantId: TENANT_B,
+      decisions: [decision(duplicateOutput(), { tenantId: TENANT_B })],
+      documents: [doc(DOC, { tenantId: TENANT_A }), doc(ORIGINAL, { tenantId: TENANT_A })],
+    });
+    expect(await errorOf(t.service.validate(99, ADMIN, {}))).toBeInstanceOf(NotFoundException);
+    expect(t.doc(DOC).isFrozen).toBe(false);
+    expect(t.decision().status).toBe(GedAiDecisionStatus.Proposee);
+  });
+
+  it('le même utilisateur dans son propre tenant valide normalement (témoin)', async () => {
+    const t = setup({
+      tenantId: TENANT_A,
+      decisions: [decision(duplicateOutput())],
+      levels: { [DOC]: 3 },
+    });
+    const res = await t.service.validate(99, ADMIN, {});
+    expect(res.applied?.action).toBe('duplicate_archived');
+    expect(t.doc(DOC).isFrozen).toBe(true);
+  });
+
+  it('le verrouillage des documents filtre par tenant (paramètre = tenant courant)', async () => {
+    const tB = setup({
+      tenantId: TENANT_B,
+      decisions: [decision(duplicateOutput(), { tenantId: TENANT_B })],
+      documents: [doc(DOC, { tenantId: TENANT_B }), doc(ORIGINAL, { tenantId: TENANT_B })],
+    });
+    await tB.service.validate(99, ADMIN, {});
+    const call = tB.prisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(call.sql).toContain('"tenant_id" = ?');
+    expect(call.values[0]).toBe(TENANT_B);
   });
 });

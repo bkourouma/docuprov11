@@ -4,6 +4,7 @@ import { WfEffectApplyError, type WfEffectApplyInput } from '../../workflows/eng
 import { EffectRefusedError, type ActionApplier, type ApplierContext } from '../catalog.contracts';
 import { ActionApplierRegistry } from './action-applier.registry';
 import { EffectDispatcher } from './effect-dispatcher';
+import { itT } from '../test-support/tenant-it';
 
 const NOW = new Date('2026-11-22T09:00:00.000Z');
 const launcherUser = { userId: 11, username: 'lanceur', isAdmin: false, userGroupId: 10, fullName: 'Lanceur' };
@@ -58,7 +59,7 @@ function setup(opts: { validatorRow?: unknown; identityError?: AgentIdentityErro
 }
 
 describe('EffectDispatcher', () => {
-  it('applique séquentiellement, dans l’ordre, avec un scratch partagé et les droits valideur + lanceur relus', async () => {
+  itT('applique séquentiellement, dans l’ordre, avec un scratch partagé et les droits valideur + lanceur relus', async () => {
     const { registry, dispatcher, input, rightsFactory, identity, tx } = setup();
     const seen: string[] = [];
     const a = fakeApplier('outil_a', async (ctx, args) => {
@@ -88,13 +89,13 @@ describe('EffectDispatcher', () => {
     expect(out.compensate).toBeUndefined();
     expect(identity.resolve).toHaveBeenCalledWith(10);
     const [validator, launcher] = rightsFactory.create.mock.calls[0];
-    expect(validator).toMatchObject({ userId: 21, userGroupId: 20, isAdmin: true });
+    expect(validator).toMatchObject({ userId: 21, userGroupId: 20, isAdmin: true, tenantId: 1 }); // identité du tenant courant
     expect(launcher).toBe(launcherUser);
     // Le même contexte (donc le même scratch) pour toutes les actions du lot.
     expect(a.apply.mock.calls[0][0]).toBe(b.apply.mock.calls[0][0]);
   });
 
-  it('outil sans applicateur dans un lot mixte : refus `no_applier` AVANT toute application ni lecture d’identité', async () => {
+  itT('outil sans applicateur dans un lot mixte : refus `no_applier` AVANT toute application ni lecture d’identité', async () => {
     for (const order of [
       [{ tool: 'outil_a', arguments: { n: 1 } }, { tool: 'inconnu', arguments: {} }],
       [{ tool: 'inconnu', arguments: {} }, { tool: 'outil_a', arguments: { n: 1 } }],
@@ -110,7 +111,7 @@ describe('EffectDispatcher', () => {
     }
   });
 
-  it('argument invalide : refus explicable, rien appliqué', async () => {
+  itT('argument invalide : refus explicable, rien appliqué', async () => {
     const { registry, dispatcher, input } = setup();
     const a = fakeApplier('outil_a', async () => ({ effects: [] }));
     registry.register(a);
@@ -120,7 +121,7 @@ describe('EffectDispatcher', () => {
     expect(a.apply).not.toHaveBeenCalled();
   });
 
-  it('refus d’un applicateur : levée avec message et code ; compensations déjà collectées portées par l’erreur', async () => {
+  itT('refus d’un applicateur : levée avec message et code ; compensations déjà collectées portées par l’erreur', async () => {
     const { registry, dispatcher, input } = setup();
     const undo = jest.fn(async () => undefined);
     registry.register(fakeApplier('outil_a', async () => ({ effects: [{ tool: 'outil_a', summary: {} }], compensate: undo })));
@@ -137,7 +138,7 @@ describe('EffectDispatcher', () => {
     expect(undo).toHaveBeenCalledTimes(1);
   });
 
-  it('erreur technique : message générique (jamais le texte de l’erreur), code effect_failed', async () => {
+  itT('erreur technique : message générique (jamais le texte de l’erreur), code effect_failed', async () => {
     const { registry, dispatcher, input } = setup();
     registry.register(
       fakeApplier('outil_a', async () => {
@@ -150,7 +151,7 @@ describe('EffectDispatcher', () => {
     expect(err.compensate).toBeUndefined();
   });
 
-  it('compensations combinées en ordre inverse, isolées', async () => {
+  itT('compensations combinées en ordre inverse, isolées', async () => {
     const { registry, dispatcher, input } = setup();
     const order: string[] = [];
     registry.register(
@@ -168,7 +169,7 @@ describe('EffectDispatcher', () => {
     expect(order).toEqual(['a2', 'a1', 'a2', 'a1']);
   });
 
-  it('lanceur désactivé, introuvable ou sans droit de lancer : refus, aucun applicateur appelé', async () => {
+  itT('lanceur désactivé, introuvable ou sans droit de lancer : refus, aucun applicateur appelé', async () => {
     for (const code of ['disabled', 'not_found', 'no_launch_right'] as const) {
       const { registry, dispatcher, input } = setup({ identityError: new AgentIdentityError(code, 'x') });
       const a = fakeApplier('outil_a', async () => ({ effects: [] }));
@@ -180,7 +181,7 @@ describe('EffectDispatcher', () => {
     }
   });
 
-  it('valideur introuvable, désactivé ou incohérent : refus', async () => {
+  itT('valideur introuvable, désactivé ou incohérent : refus', async () => {
     const cases: Array<[unknown, string]> = [
       [null, 'validator_not_found'],
       [{ userId: 21, user: { username: 'v', fullName: null, isAdmin: false, isDisabled: true } }, 'validator_disabled'],
@@ -193,7 +194,7 @@ describe('EffectDispatcher', () => {
     }
   });
 
-  it('isAdmin du valideur relu en base (jamais celui du principal)', async () => {
+  itT('isAdmin du valideur relu en base (jamais celui du principal)', async () => {
     const { registry, dispatcher, input, rightsFactory } = setup({
       validatorRow: { userId: 21, user: { username: 'v', fullName: null, isAdmin: false, isDisabled: false } },
     });

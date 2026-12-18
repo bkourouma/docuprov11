@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { requireTenantContext } from '@archivage/db';
 import { MailStatus, MailType } from '@archivage/types';
 import type { AuthUser } from '../../auth/auth.types';
 import { MailsService } from '../../courriers/mails.service';
@@ -29,7 +30,10 @@ import type {
  *     à celui du niveau documentaire de MÊME LIBELLÉ (insensible à la casse). Niveau sans équivalent
  *     documentaire, ou utilisateur sans niveau => refus. L'administrateur est exclu de ce contrôle.
  *     Pour assouplir : retirer l'étape 3 ; pour la préciser : ajouter un rang à `mail_confidentialite`.
- *  4. Les pièces listées sont filtrées par `DocumentsService.canAccess` (jamais d'intitulé de document
+ *  4. CLOISONNEMENT : toutes les lectures se font dans le contexte du tenant courant (échec fermé hors
+ *     contexte). Un identifiant cité par le modèle qui appartient à un autre tenant donne exactement la même
+ *     réponse qu'un identifiant inexistant. Une identité portant un autre tenant que le contexte est refusée.
+ *  5. Les pièces listées sont filtrées par `DocumentsService.canAccess` (jamais d'intitulé de document
  *     interdit) ; aucune pièce binaire n'est lue ; le texte est borné par `maxChars`.
  */
 @Injectable()
@@ -184,7 +188,10 @@ export class AgentDataAdapter implements WfAgentDataPort {
 }
 
 function hasActor(user: AuthUser | null | undefined): user is AuthUser {
-  return !!user && !user.isScanAgent && user.userGroupId != null;
+  if (!user || user.isScanAgent || user.userGroupId == null) return false;
+  // Échec fermé hors contexte tenant ; une identité sans tenant ou d'un autre tenant que le contexte n'a aucun accès.
+  const { tenantId } = requireTenantContext();
+  return user.tenantId === tenantId;
 }
 
 /** Tronque par points de code (jamais au milieu d'un caractère). */

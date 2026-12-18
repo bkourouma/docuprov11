@@ -1,5 +1,17 @@
 // Prisma multi-file schema (GA in Prisma 6). Datasource + generator here;
 // models split by category under ./models/*.prisma.
+//
+// Multi-tenant (socle, 2026-12-18) — trois classes de modèles :
+//  - TENANT : porte `tenantId` (NOT NULL, clé étrangère vers `tenant`, index). Le champ est déclaré
+//    `@default(dbgenerated())` : le client accepte une création sans `tenantId` (l'extension Prisma
+//    du socle le pose à partir du contexte de la requête), alors que la base n'a AUCUNE valeur par
+//    défaut — une écriture qui échapperait à l'extension est refusée. La relation `tenant` est
+//    déclarée (clé étrangère gérée par Prisma, sans dérive) ; elle reste facultative dans les
+//    entrées de création.
+//  - PLATEFORME : tenant, comptes, jetons, invitations, journal de l'exploitant (models/platform.prisma).
+//  - COMMUN : tables de référence partagées, sans tenant (IntercalaireCategory, PermissionLevel,
+//    AuditAction, WfTool).
+// Migration : migrations/20261218120000_multi_tenant ; SQL brut : sql/platform.sql.
 
 generator client {
   provider = "prisma-client-js"

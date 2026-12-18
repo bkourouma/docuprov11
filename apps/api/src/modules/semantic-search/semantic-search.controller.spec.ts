@@ -161,6 +161,15 @@ describe('SemanticRateLimitGuard', () => {
     expect(guard.canActivate(ctx('ask', other))).toBe(true);
   });
 
+  it('le compteur est propre au tenant : même userId dans deux tenants, deux compteurs', () => {
+    const { guard, ctx } = make();
+    const inA: AuthUser = { ...user, tenantId: 1 };
+    const inB: AuthUser = { ...user, tenantId: 2 };
+    for (let i = 0; i < SEMANTIC_RATE_LIMITS.search; i++) guard.canActivate(ctx('search', inA));
+    expect(() => guard.canActivate(ctx('search', inA))).toThrow(HttpException);
+    expect(guard.canActivate(ctx('search', inB))).toBe(true);
+  });
+
   it('la fenêtre se libère avec l’horloge simulée (glissante)', () => {
     const { guard, ctx, advance } = make();
     for (let i = 0; i < 20; i++) {

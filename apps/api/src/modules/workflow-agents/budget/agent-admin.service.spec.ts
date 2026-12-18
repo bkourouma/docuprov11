@@ -1,211 +1,161 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { runAsTenant, TenantContextMissingError } from '@archivage/db';
+import { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../auth/auth.types';
 import { AgentAdminService, toBudgetDto } from './agent-admin.service';
 import { updateWfBudgetSchema } from './agent-admin.dto';
+import { createBudgetFake, type BudgetFake } from './wf-budget.fake';
+
+// Faux Prisma (`wf-budget.fake.ts`) : opérations cloisonnées par le VRAI crochet de l'extension (tenants 1
+// et 2) ; journal d'audit écrit par le VRAI AuditService sur ce même faux client.
 
 const NOW = new Date('2026-11-21T10:00:00.000Z');
+const T1 = 1;
+const T2 = 2;
 const admin: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 10, fullName: 'Admin Test' };
+const admin2: AuthUser = { userId: 2, username: 'admin2', isAdmin: true, userGroupId: 20, fullName: 'Admin Deux' };
 const machine: AuthUser = { userId: 0, username: 'scan', isAdmin: false, userGroupId: null, isScanAgent: true };
 const noGroup: AuthUser = { userId: 9, username: 'x', isAdmin: false, userGroupId: null };
 
-interface Row {
-  wfBudgetId: number;
-  definitionId: number | null;
-  periodKind: number;
-  periodStart: Date;
-  capAmount: string | null;
-  consumedAmount: string;
-  consumedTokens: bigint;
-  alertThreshold: string;
-  currency: string;
-  emergencyStop: boolean;
-  emergencyStopAt: Date | null;
-  emergencyStopBy: number | null;
-  emergencyStopReason: string | null;
-  updatedAt: Date;
-  updatedBy: number | null;
-}
+type Over = Record<string, unknown>;
 
-function row(over: Partial<Row> = {}): Row {
-  return {
-    wfBudgetId: 1,
-    definitionId: null,
-    periodKind: 0,
-    periodStart: new Date('2026-11-01T00:00:00.000Z'),
-    capAmount: null,
-    consumedAmount: '0',
-    consumedTokens: 0n,
-    alertThreshold: '0.8',
-    currency: 'XOF',
-    emergencyStop: false,
-    emergencyStopAt: null,
-    emergencyStopBy: null,
-    emergencyStopReason: null,
-    updatedAt: NOW,
-    updatedBy: null,
-    ...over,
-  };
-}
-
-function build(initial: Row[] = [row()], knownDefinitions: number[] = [5, 6], mode = 1) {
-  const rows = [...initial];
-  let nextId = 100;
-  const find = (definitionId: number | null) => {
-    const r = rows.find((x) => x.definitionId === definitionId);
-    return r ? { ...r } : null; // copie : comme Prisma, l'ancien état ne bouge pas
-  };
-  const has = (definitionId: number | null) => rows.some((x) => x.definitionId === definitionId);
-  const wfBudget = {
-    findFirst: jest.fn(({ where }: { where: { definitionId: null } }) => Promise.resolve(find(where.definitionId))),
-    findUnique: jest.fn(({ where }: { where: { definitionId?: number; wfBudgetId?: number } }) =>
-      Promise.resolve(
-        where.wfBudgetId !== undefined
-          ? (rows.find((r) => r.wfBudgetId === where.wfBudgetId) ?? null)
-          : find(where.definitionId ?? null),
-      ),
-    ),
-    findUniqueOrThrow: jest.fn(({ where }: { where: { wfBudgetId: number } }) =>
-      Promise.resolve({ ...(rows.find((r) => r.wfBudgetId === where.wfBudgetId) as Row) }),
-    ),
-    findMany: jest.fn(() => Promise.resolve(rows.filter((r) => r.definitionId !== null))),
-    createMany: jest.fn(({ data }: { data: { definitionId: number | null }[] }) => {
-      for (const d of data) {
-        if (!has(d.definitionId)) rows.push(row({ wfBudgetId: nextId++, definitionId: d.definitionId }));
-      }
-      return Promise.resolve({ count: data.length });
-    }),
-    updateMany: jest.fn(
-      ({ where, data }: { where: { wfBudgetId: number; consumedAmount?: number }; data: Partial<Row> }) => {
-        const target = rows.find((r) => r.wfBudgetId === where.wfBudgetId);
-        if (!target) return Promise.resolve({ count: 0 });
-        if (where.consumedAmount !== undefined && Number(target.consumedAmount) !== where.consumedAmount) {
-          return Promise.resolve({ count: 0 });
-        }
-        Object.assign(target, data, { updatedAt: NOW });
-        return Promise.resolve({ count: 1 });
-      },
-    ),
-    update: jest.fn(({ where, data }: { where: { wfBudgetId: number }; data: Partial<Row> }) => {
-      const target = rows.find((r) => r.wfBudgetId === where.wfBudgetId) as Row;
-      Object.assign(target, data, { updatedAt: NOW });
-      return Promise.resolve({ ...target });
-    }),
-  };
-  const wfDefinition = {
-    findUnique: jest.fn(({ where }: { where: { wfDefinitionId: number } }) =>
-      Promise.resolve(knownDefinitions.includes(where.wfDefinitionId) ? { wfDefinitionId: where.wfDefinitionId } : null),
-    ),
-  };
-  const tx = { wfBudget, wfDefinition };
-  const prisma = { ...tx, $transaction: jest.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx)) };
+/**
+ * Tenant 1 : ligne globale (`global`, null = absente) et workflows 5 et 6 ; tenant 2 : workflow 50.
+ * `extra` : lignes `wf_budget` supplémentaires du tenant 1.
+ */
+function build(global: Over | null = {}, extra: [number, Over][] = [], mode = 1) {
+  const f = createBudgetFake();
+  if (global) f.addBudget(T1, null, { periodStart: new Date('2026-11-01T00:00:00.000Z'), updatedAt: NOW, ...global });
+  for (const [def, over] of extra) f.addBudget(T1, def, { periodStart: new Date('2026-11-01T00:00:00.000Z'), ...over });
+  f.addDefinition(T1, 5);
+  f.addDefinition(T1, 6);
+  f.addDefinition(T2, 50);
+  // Groupes des acteurs (clé étrangère de l'audit) : un par tenant concerné.
+  f.db.rows('AppUserGroup').push({ userGroupId: 10, tenantId: T1 }, { userGroupId: 20, tenantId: T2 });
   const ai = { getEffectiveConfig: jest.fn(() => Promise.resolve({ mode })) };
-  const audit = { dataChange: jest.fn(() => Promise.resolve()) };
-  const service = new AgentAdminService(prisma as never, ai as never, audit as never);
-  return { service, rows, wfBudget, prisma, audit, ai };
+  const audit = new AuditService(f.prisma as never);
+  const dataChange = jest.spyOn(audit, 'dataChange');
+  const service = new AgentAdminService(f.prisma as never, ai as never, audit);
+  return { f, service, dataChange, ai };
 }
+
+const as = <R>(fn: () => R, tenantId = T1): R => runAsTenant(tenantId, fn);
+const audits = (f: BudgetFake) => f.db.rows('DataChangeAudit');
+const lastAudit = (f: BudgetFake) => audits(f)[audits(f).length - 1] as Record<string, string | number | undefined>;
+const updates = (f: BudgetFake) => f.modelCalls.filter((c) => c === 'wfBudget.update' || c === 'wfBudget.updateMany');
 
 describe('AgentAdminService : acteur', () => {
   it('refuse l’identité machine et un compte sans groupe, partout', async () => {
     const { service } = build();
     for (const who of [machine, noGroup]) {
-      await expect(service.status(who)).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(service.getBudget(who)).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(service.updateBudget({ capAmount: 1 }, who)).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(service.setEmergencyStop({ active: true }, who)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(as(() => service.status(who))).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(as(() => service.getBudget(who))).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(as(() => service.updateBudget({ capAmount: 1 }, who))).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(as(() => service.setEmergencyStop({ active: true }, who))).rejects.toBeInstanceOf(ForbiddenException);
     }
   });
 });
 
 describe('AgentAdminService.status / getBudget', () => {
   it('status : aucun secret, seulement mode IA et arrêt global', async () => {
-    const { service } = build([row({ emergencyStop: true, emergencyStopAt: NOW })], [], 2);
-    expect(await service.status(admin)).toEqual({ aiEnabled: true, aiMode: 2, emergencyStopGlobal: true });
+    const { service } = build({ emergencyStop: true, emergencyStopAt: NOW }, [], 2);
+    expect(await as(() => service.status(admin))).toEqual({ aiEnabled: true, aiMode: 2, emergencyStopGlobal: true });
   });
 
   it('status : IA désactivée (mode 0)', async () => {
-    const { service } = build([row()], [], 0);
-    expect(await service.status(admin)).toEqual({ aiEnabled: false, aiMode: 0, emergencyStopGlobal: false });
+    const { service } = build({}, [], 0);
+    expect(await as(() => service.status(admin))).toEqual({ aiEnabled: false, aiMode: 0, emergencyStopGlobal: false });
   });
 
   it('getBudget : global + workflows, montants en chaîne', async () => {
-    const { service } = build([
-      row({ capAmount: '1000', consumedAmount: '12.5', consumedTokens: 4200n }),
-      row({ wfBudgetId: 2, definitionId: 5, capAmount: '50' }),
-    ]);
-    const res = await service.getBudget(admin);
+    const { service } = build({ capAmount: '1000', consumedAmount: 12.5, consumedTokens: 4200 }, [[5, { capAmount: '50' }]]);
+    const res = await as(() => service.getBudget(admin));
     expect(res.global).toMatchObject({ definitionId: null, capAmount: '1000', consumedAmount: '12.5', consumedTokens: '4200' });
     expect(res.workflows).toHaveLength(1);
     expect(res.workflows[0]).toMatchObject({ definitionId: 5, capAmount: '50', periodStart: '2026-11-01' });
     expect(typeof res.global.consumedTokens).toBe('string');
   });
 
-  it('crée la ligne globale si elle manque (état anormal réparé côté administration)', async () => {
-    const { service, rows } = build([]);
-    const res = await service.getBudget(admin);
-    expect(res.global.definitionId).toBeNull();
-    expect(rows).toHaveLength(1);
+  it('crée la ligne globale du tenant si elle manque (défauts : aucun plafond, pas d’arrêt)', async () => {
+    const { service, f } = build(null);
+    const res = await as(() => service.getBudget(admin));
+    expect(res.global).toMatchObject({ definitionId: null, capAmount: null, emergencyStop: false });
+    expect(f.budgets()).toHaveLength(1);
+    expect(f.row(T1, null)?.tenantId).toBe(T1);
+    const insert = f.captured.find((c) => c.sql.includes('INSERT INTO "wf_budget"'));
+    expect(insert?.values[0]).toBe(T1);
+  });
+
+  it('hors contexte tenant : refus (aucune lecture ni création)', async () => {
+    const { service, f } = build(null);
+    await expect(service.getBudget(admin)).rejects.toBeInstanceOf(TenantContextMissingError);
+    expect(f.budgets()).toHaveLength(0);
   });
 });
 
 describe('AgentAdminService.updateBudget', () => {
   it('modifie la ligne globale (plafond, période, seuil, devise) et journalise ancien/nouveau', async () => {
-    const { service, audit } = build();
-    const dto = await service.updateBudget(
-      { capAmount: 2500.5, periodKind: 1, alertThreshold: 0.9, currency: 'EUR' },
-      admin,
+    const { service, f } = build();
+    const dto = await as(() =>
+      service.updateBudget({ capAmount: 2500.5, periodKind: 1, alertThreshold: 0.9, currency: 'EUR' }, admin),
     );
     expect(dto).toMatchObject({ capAmount: '2500.5000', periodKind: 1, alertThreshold: '0.900', currency: 'EUR', updatedBy: 10 });
-    expect(audit.dataChange).toHaveBeenCalledTimes(1);
-    const entry = (audit.dataChange.mock.calls as unknown as [Record<string, string | number>][])[0]![0];
-    expect(entry).toMatchObject({ userGroupId: 10, actorFullName: 'Admin Test', objectRef: 'wf_budget:global' });
+    expect(audits(f)).toHaveLength(1);
+    const entry = lastAudit(f);
+    expect(entry).toMatchObject({ tenantId: T1, userGroupId: 10, actorFullName: 'Admin Test', objectRef: 'wf_budget:global' });
     expect(JSON.parse(String(entry.oldValue))).toMatchObject({ capAmount: null, currency: 'XOF', periodKind: 0 });
     expect(JSON.parse(String(entry.newValue))).toMatchObject({ capAmount: '2500.5000', currency: 'EUR', periodKind: 1 });
   });
 
   it('capAmount null retire le plafond ; un champ absent n’est pas modifié', async () => {
-    const { service } = build([row({ capAmount: '10', currency: 'XOF', periodKind: 2 })]);
-    const dto = await service.updateBudget({ capAmount: null }, admin);
+    const { service } = build({ capAmount: '10', currency: 'XOF', periodKind: 2 });
+    const dto = await as(() => service.updateBudget({ capAmount: null }, admin));
     expect(dto).toMatchObject({ capAmount: null, currency: 'XOF', periodKind: 2 });
   });
 
-  it('crée à la demande la ligne du workflow (la définition existe) et journalise sans ancienne valeur', async () => {
-    const { service, rows, audit } = build();
-    const dto = await service.updateBudget({ definitionId: 5, capAmount: 40 }, admin);
+  it('crée à la demande la ligne du workflow (la définition existe dans le tenant) et journalise sans ancienne valeur', async () => {
+    const { service, f } = build();
+    const dto = await as(() => service.updateBudget({ definitionId: 5, capAmount: 40 }, admin));
     expect(dto).toMatchObject({ definitionId: 5, capAmount: '40.0000' });
-    expect(rows.filter((r) => r.definitionId === 5)).toHaveLength(1);
-    const entry = (audit.dataChange.mock.calls as unknown as [Record<string, unknown>][])[0]![0];
+    expect(f.budgets().filter((r) => r.definitionId === 5)).toHaveLength(1);
+    expect(f.row(T1, 5)?.tenantId).toBe(T1);
+    const entry = lastAudit(f);
     expect(entry.objectRef).toBe('wf_budget:definition:5');
     expect(entry.oldValue).toBeUndefined();
   });
 
   it('définition inconnue => 404, rien n’est créé ni journalisé', async () => {
-    const { service, rows, audit } = build();
-    await expect(service.updateBudget({ definitionId: 999, capAmount: 1 }, admin)).rejects.toBeInstanceOf(NotFoundException);
-    expect(rows).toHaveLength(1);
-    expect(audit.dataChange).not.toHaveBeenCalled();
+    const { service, f } = build();
+    await expect(as(() => service.updateBudget({ definitionId: 999, capAmount: 1 }, admin))).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(f.budgets()).toHaveLength(1);
+    expect(audits(f)).toHaveLength(0);
   });
 
   it('changement de devise refusé (409) s’il y a du consommé ; la période, elle, ne remet rien à zéro', async () => {
-    const { service, rows, audit } = build([row({ consumedAmount: '3.2', currency: 'XOF' })]);
-    await expect(service.updateBudget({ currency: 'EUR' }, admin)).rejects.toBeInstanceOf(ConflictException);
-    expect(rows[0]?.currency).toBe('XOF');
-    expect(audit.dataChange).not.toHaveBeenCalled();
-    const dto = await service.updateBudget({ periodKind: 2 }, admin);
+    const { service, f } = build({ consumedAmount: 3.2, currency: 'XOF' });
+    await expect(as(() => service.updateBudget({ currency: 'EUR' }, admin))).rejects.toBeInstanceOf(ConflictException);
+    expect(f.row(T1, null)?.currency).toBe('XOF');
+    expect(audits(f)).toHaveLength(0);
+    const dto = await as(() => service.updateBudget({ periodKind: 2 }, admin));
     expect(dto).toMatchObject({ periodKind: 2, consumedAmount: '3.2' });
   });
 
   it('changement de devise accepté sans consommé ; la même devise est toujours acceptée', async () => {
-    const { service } = build([row({ consumedAmount: '5' })]);
-    await expect(service.updateBudget({ currency: 'XOF', capAmount: 9 }, admin)).resolves.toMatchObject({ capAmount: '9.0000' });
+    const { service } = build({ consumedAmount: 5 });
+    await expect(as(() => service.updateBudget({ currency: 'XOF', capAmount: 9 }, admin))).resolves.toMatchObject({
+      capAmount: '9.0000',
+    });
     const fresh = build();
-    await expect(fresh.service.updateBudget({ currency: 'USD' }, admin)).resolves.toMatchObject({ currency: 'USD' });
+    await expect(as(() => fresh.service.updateBudget({ currency: 'USD' }, admin))).resolves.toMatchObject({ currency: 'USD' });
   });
 
   it('une panne du journal d’audit ne défait pas la modification', async () => {
-    const { service, audit } = build();
-    audit.dataChange.mockRejectedValueOnce(new Error('audit indisponible'));
+    const { service, dataChange } = build();
+    dataChange.mockRejectedValueOnce(new Error('audit indisponible'));
     const logSpy = jest.spyOn(service['logger'], 'error').mockImplementation(() => undefined);
-    await expect(service.updateBudget({ capAmount: 1 }, admin)).resolves.toMatchObject({ capAmount: '1.0000' });
+    await expect(as(() => service.updateBudget({ capAmount: 1 }, admin))).resolves.toMatchObject({ capAmount: '1.0000' });
     expect(logSpy).toHaveBeenCalledTimes(1);
     expect(String(logSpy.mock.calls[0]?.[0])).not.toContain('audit indisponible');
   });
@@ -226,6 +176,7 @@ describe('updateWfBudgetSchema', () => {
       { currency: 'xof' },
       { currency: 'XOFF' },
       { inconnu: true },
+      { tenantId: 2 },
     ]) {
       expect(updateWfBudgetSchema.safeParse(bad).success).toBe(false);
     }
@@ -234,51 +185,136 @@ describe('updateWfBudgetSchema', () => {
 
 describe('AgentAdminService.setEmergencyStop', () => {
   it('active : arrêt global avec date, auteur et motif ; journalisé', async () => {
-    const { service, audit } = build();
-    const dto = await service.setEmergencyStop({ active: true, reason: '  Dérive de coût  ' }, admin);
+    const { service, f } = build();
+    const dto = await as(() => service.setEmergencyStop({ active: true, reason: '  Dérive de coût  ' }, admin));
     expect(dto).toMatchObject({ definitionId: null, emergencyStop: true, emergencyStopBy: 10, emergencyStopReason: 'Dérive de coût' });
     expect(dto.emergencyStopAt).not.toBeNull();
-    const entry = (audit.dataChange.mock.calls as unknown as [Record<string, string>][])[0]![0];
+    const entry = lastAudit(f);
     expect(entry.objectRef).toBe('wf_budget:global');
-    expect(JSON.parse(entry.oldValue ?? '{}').emergencyStop).toBe(false);
-    expect(JSON.parse(entry.newValue ?? '{}').emergencyStop).toBe(true);
+    expect(JSON.parse(String(entry.oldValue ?? '{}')).emergencyStop).toBe(false);
+    expect(JSON.parse(String(entry.newValue ?? '{}')).emergencyStop).toBe(true);
   });
 
   it('inactive : remise à faux, date / auteur / motif effacés', async () => {
-    const { service } = build([row({ emergencyStop: true, emergencyStopAt: NOW, emergencyStopBy: 3, emergencyStopReason: 'x' })]);
-    const dto = await service.setEmergencyStop({ active: false }, admin);
+    const { service } = build({ emergencyStop: true, emergencyStopAt: NOW, emergencyStopBy: 3, emergencyStopReason: 'x' });
+    const dto = await as(() => service.setEmergencyStop({ active: false }, admin));
     expect(dto).toMatchObject({ emergencyStop: false, emergencyStopAt: null, emergencyStopBy: null, emergencyStopReason: null });
   });
 
   it('idempotent : répéter l’état demandé n’écrit ni ne journalise rien', async () => {
-    const { service, audit, wfBudget } = build([row({ emergencyStop: true, emergencyStopAt: NOW, emergencyStopBy: 3, emergencyStopReason: 'x' })]);
-    const dto = await service.setEmergencyStop({ active: true, reason: 'autre' }, admin);
+    const { service, f } = build({ emergencyStop: true, emergencyStopAt: NOW, emergencyStopBy: 3, emergencyStopReason: 'x' });
+    const dto = await as(() => service.setEmergencyStop({ active: true, reason: 'autre' }, admin));
     expect(dto).toMatchObject({ emergencyStop: true, emergencyStopBy: 3, emergencyStopReason: 'x' });
-    expect(wfBudget.update).not.toHaveBeenCalled();
-    expect(audit.dataChange).not.toHaveBeenCalled();
+    expect(updates(f)).toEqual([]);
+    expect(audits(f)).toHaveLength(0);
     const off = build();
-    await off.service.setEmergencyStop({ active: false }, admin);
-    expect(off.wfBudget.update).not.toHaveBeenCalled();
+    await as(() => off.service.setEmergencyStop({ active: false }, admin));
+    expect(updates(off.f)).toEqual([]);
   });
 
   it('arrêt d’un workflow : crée la ligne si besoin, ne touche pas la ligne globale', async () => {
-    const { service, rows, audit } = build();
-    const dto = await service.setEmergencyStop({ definitionId: 5, active: true }, admin);
+    const { service, f } = build();
+    const dto = await as(() => service.setEmergencyStop({ definitionId: 5, active: true }, admin));
     expect(dto).toMatchObject({ definitionId: 5, emergencyStop: true });
-    expect(rows.find((r) => r.definitionId === null)?.emergencyStop).toBe(false);
-    const entry = (audit.dataChange.mock.calls as unknown as [Record<string, unknown>][])[0]![0];
-    expect(entry.objectRef).toBe('wf_budget:definition:5');
+    expect(f.row(T1, null)?.emergencyStop).toBe(false);
+    expect(lastAudit(f).objectRef).toBe('wf_budget:definition:5');
   });
 
   it('définition inconnue => 404', async () => {
     const { service } = build();
-    await expect(service.setEmergencyStop({ definitionId: 999, active: true }, admin)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(as(() => service.setEmergencyStop({ definitionId: 999, active: true }, admin))).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+});
+
+describe('AgentAdminService : budget et arrêt d’urgence propres au tenant de la requête', () => {
+  it('l’arrêt d’urgence global du tenant 1 n’apparaît pas chez le tenant 2 (ligne globale créée pour lui)', async () => {
+    const { service, f } = build();
+    await as(() => service.setEmergencyStop({ active: true, reason: 'stop' }, admin), T1);
+    expect(await as(() => service.status(admin2), T2)).toMatchObject({ emergencyStopGlobal: false });
+    expect(await as(() => service.status(admin), T1)).toMatchObject({ emergencyStopGlobal: true });
+    expect(f.row(T2, null)).toMatchObject({ tenantId: T2, emergencyStop: false });
+    expect(f.row(T1, null)).toMatchObject({ emergencyStop: true });
+  });
+
+  it('le plafond du tenant 2 se règle sur sa propre ligne ; celle du tenant 1 est intacte', async () => {
+    const { service, f } = build({ capAmount: '10' });
+    const dto = await as(() => service.updateBudget({ capAmount: 99, currency: 'EUR' }, admin2), T2);
+    expect(dto).toMatchObject({ capAmount: '99.0000', currency: 'EUR' });
+    expect(f.row(T2, null)).toMatchObject({ capAmount: '99.0000', currency: 'EUR' });
+    expect(f.row(T1, null)).toMatchObject({ capAmount: '10', currency: 'XOF' });
+    const overview1 = await as(() => service.getBudget(admin), T1);
+    expect(overview1.global).toMatchObject({ capAmount: '10', currency: 'XOF' });
+  });
+
+  it('un workflow d’un autre tenant est introuvable (404 identique à un workflow inexistant), rien n’est écrit', async () => {
+    const { service, f } = build();
+    const errs: unknown[] = [];
+    for (const definitionId of [50, 999]) {
+      await as(() => service.updateBudget({ definitionId, capAmount: 1 }, admin), T1).catch((e: unknown) => errs.push(e));
+      await as(() => service.setEmergencyStop({ definitionId, active: true }, admin), T1).catch((e: unknown) => errs.push(e));
+    }
+    expect(errs).toHaveLength(4);
+    for (const e of errs) {
+      expect(e).toBeInstanceOf(NotFoundException);
+      expect((e as Error).message).toBe((errs[0] as Error).message);
+    }
+    expect(f.budgets().filter((r) => r.definitionId !== null)).toHaveLength(0);
+    expect(audits(f)).toHaveLength(0);
+  });
+
+  it('la ligne de workflow du tenant 1 n’est ni lue ni modifiée depuis le tenant 2', async () => {
+    const { service, f } = build({}, [[5, { capAmount: '7' }]]);
+    const overview2 = await as(() => service.getBudget(admin2), T2);
+    expect(overview2.workflows).toEqual([]);
+    await expect(as(() => service.updateBudget({ definitionId: 5, capAmount: 1 }, admin2), T2)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(as(() => service.setEmergencyStop({ definitionId: 5, active: true }, admin2), T2)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(f.row(T1, 5)).toMatchObject({ capAmount: '7', emergencyStop: false });
+  });
+
+  it('chaque changement est journalisé dans le tenant de la requête, sans référence à l’autre', async () => {
+    const { service, f } = build();
+    await as(() => service.setEmergencyStop({ active: true }, admin), T1);
+    await as(() => service.updateBudget({ capAmount: 3 }, admin2), T2);
+    await as(() => service.updateBudget({ definitionId: 50, capAmount: 4 }, admin2), T2);
+    const rows = audits(f) as Record<string, unknown>[];
+    expect(rows.map((r) => [r.tenantId, r.objectRef, r.userGroupId])).toEqual([
+      [T1, 'wf_budget:global', 10],
+      [T2, 'wf_budget:global', 20],
+      [T2, 'wf_budget:definition:50', 20],
+    ]);
+    for (const r of rows) {
+      expect(String(r.oldValue ?? '')).not.toContain('tenant');
+      expect(String(r.newValue)).not.toContain('tenant');
+    }
   });
 });
 
 describe('toBudgetDto', () => {
   it('sérialise dates en texte et nombres en chaîne', () => {
-    const dto = toBudgetDto(row({ consumedTokens: 9007199254740993n, emergencyStopAt: NOW, emergencyStop: true }) as never);
+    const row = {
+      wfBudgetId: 1,
+      definitionId: null,
+      periodKind: 0,
+      periodStart: new Date('2026-11-01T00:00:00.000Z'),
+      capAmount: null,
+      consumedAmount: '0',
+      consumedTokens: 9007199254740993n,
+      alertThreshold: '0.8',
+      currency: 'XOF',
+      emergencyStop: true,
+      emergencyStopAt: NOW,
+      emergencyStopBy: null,
+      emergencyStopReason: null,
+      updatedAt: NOW,
+      updatedBy: null,
+    };
+    const dto = toBudgetDto(row as never);
     expect(dto.consumedTokens).toBe('9007199254740993');
     expect(dto.emergencyStopAt).toBe('2026-11-21T10:00:00.000Z');
     expect(dto.updatedAt).toBe('2026-11-21T10:00:00.000Z');

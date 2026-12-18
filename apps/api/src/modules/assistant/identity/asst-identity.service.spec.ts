@@ -1,3 +1,4 @@
+import { runAsTenant } from '@archivage/db';
 import type { AuthUser } from '../../auth/auth.types';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { AsstError } from '../assistant.contracts';
@@ -113,5 +114,40 @@ describe('AsstIdentityService.resolve', () => {
     const b = await refusal(svc.resolve(user));
     expect(a.message).toBe(b.message);
     expect(a.message).not.toMatch(/alice|jeton|50|\b5\b|désactiv/i);
+  });
+});
+
+describe('AsstIdentityService : appartenance au tenant courant', () => {
+  it('jeton d’un autre tenant que le contexte : identité refusée, aucune lecture', async () => {
+    const { prisma, svc } = build();
+    await runAsTenant(2, async () => {
+      const err = await refusal(svc.resolve({ ...user, tenantId: 1 }));
+      expect(err.errorCode).toBe('identity_refused');
+    });
+    expect(prisma.appUserGroup.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('jeton du tenant courant : appartenance relue (lecture bornée au tenant par le client étendu)', async () => {
+    const { prisma, svc } = build();
+    prisma.appUserGroup.findUnique.mockResolvedValue(actorRow());
+    prisma.appUserGroup.findMany.mockResolvedValue([{ groupId: 1 }]);
+    await expect(runAsTenant(1, () => svc.resolve({ ...user, tenantId: 1 }))).resolves.toMatchObject({
+      principal: { userId: 5, userGroupId: 50 },
+    });
+  });
+
+  it('l’identité reconstruite porte le tenant du jeton (les lectures en aval reconnaissent l’acteur)', async () => {
+    const { prisma, svc } = build();
+    prisma.appUserGroup.findUnique.mockResolvedValue(actorRow());
+    prisma.appUserGroup.findMany.mockResolvedValue([{ groupId: 1 }]);
+    const identity = await runAsTenant(1, () => svc.resolve({ ...user, tenantId: 1 }));
+    expect(identity.user.tenantId).toBe(1);
+  });
+
+  it('appartenance introuvable dans le tenant (identifiant d’un autre tenant) : même refus qu’un identifiant inconnu', async () => {
+    const { prisma, svc } = build();
+    prisma.appUserGroup.findUnique.mockResolvedValue(null);
+    const err = await runAsTenant(2, () => refusal(svc.resolve({ ...user, tenantId: 2 })));
+    expect(err.errorCode).toBe('identity_refused');
   });
 });

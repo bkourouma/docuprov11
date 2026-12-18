@@ -9,6 +9,12 @@
 --   prisma db execute --file prisma/sql/wf.sql --schema prisma
 -- Convention de nommage du repo : uniques partiels ux_*, CHECK ck_*, index ix_*, déclencheurs wf_*.
 -- Aucune instruction destructive : fonctions et déclencheurs sont CREATE OR REPLACE (PostgreSQL >= 14).
+--
+-- SOCLE MULTI-TENANT (2026-12-18) : ce fichier décrit l'état COURANT. Les unicités, la ligne par
+-- défaut et les garde-fous qui comparent des lignes entre elles sont désormais propres à chaque
+-- tenant ; la migration 20261218120000_multi_tenant a fait la conversion d'une base existante (la
+-- migration d'origine citée ci-dessus garde l'ancien texte, mono-tenant). À exécuter APRÈS
+-- prisma/sql/platform.sql.
 -- ============================================================================
 
 -- 1) wf_definition ----------------------------------------------------------
@@ -26,9 +32,9 @@ DO $$ BEGIN
   ALTER TABLE "wf_definition" ADD CONSTRAINT "ck_wf_definition_low_risk"
     CHECK (NOT "is_low_risk" OR "low_risk_marked_at" IS NOT NULL);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
--- Deux workflows non archivés ne portent pas le même nom (insensible à la casse).
+-- Deux workflows non archivés d'un même tenant ne portent pas le même nom (insensible à la casse).
 CREATE UNIQUE INDEX IF NOT EXISTS "ux_wf_definition_name_active"
-  ON "wf_definition" (lower("name")) WHERE "status" <> 2;
+  ON "wf_definition" ("tenant_id", lower("name")) WHERE "status" <> 2;
 
 -- 2) wf_definition_version --------------------------------------------------
 DO $$ BEGIN
@@ -244,6 +250,7 @@ BEGIN
         FROM "wf_definition_version" v
         JOIN "wf_definition" d ON d."wf_definition_id" = v."definition_id"
        WHERE v."wf_definition_version_id" = NEW."definition_version_id" AND d."is_low_risk"
+         AND d."tenant_id" = NEW."tenant_id"  -- le workflow est celui du tenant de la configuration
     ) THEN
       RAISE EXCEPTION 'autonomie « autonome » refusée : le workflow n''est pas marqué faible risque'
         USING ERRCODE = 'check_violation';
@@ -260,6 +267,7 @@ BEGIN
          AND s."is_active"
          AND r."required_accuracy" >= s."min_accuracy"  -- seuil non abaissé après coup
          AND r."total_cases" > 0
+         AND r."tenant_id" = NEW."tenant_id" AND s."tenant_id" = NEW."tenant_id"  -- preuve du même tenant
     ) THEN
       RAISE EXCEPTION 'autonomie « autonome » refusée : aucun run d''évaluation réussi pour cette version'
         USING ERRCODE = 'check_violation';
@@ -387,12 +395,16 @@ DO $$ BEGIN
   ALTER TABLE "wf_budget" ADD CONSTRAINT "ck_wf_budget_emergency"
     CHECK (NOT "emergency_stop" OR "emergency_stop_at" IS NOT NULL);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
--- Une seule ligne GLOBALE (plafond du client) ; une ligne par workflow est garantie par @unique(definition_id).
+-- Une seule ligne GLOBALE par tenant (plafond du tenant) ; une ligne par workflow est garantie par
+-- @unique(definition_id).
 CREATE UNIQUE INDEX IF NOT EXISTS "ux_wf_budget_global"
-  ON "wf_budget" ((true)) WHERE "definition_id" IS NULL;
--- Ligne globale par défaut : AUCUN plafond chiffré (montant et devise à fixer par le client), arrêt
--- d'urgence inactif. Aucun agent ne tourne de toute façon tant que l'IA est désactivée (ged_ai_setting.mode = 0).
-INSERT INTO "wf_budget" ("period_kind") VALUES (0) ON CONFLICT DO NOTHING;
+  ON "wf_budget" ("tenant_id") WHERE "definition_id" IS NULL;
+-- Ligne globale par défaut de chaque tenant qui n'en a pas : AUCUN plafond chiffré (montant et devise à
+-- fixer par le tenant), arrêt d'urgence inactif. Aucun agent ne tourne de toute façon tant que l'IA est
+-- désactivée (ged_ai_setting.mode = 0).
+INSERT INTO "wf_budget" ("tenant_id", "period_kind")
+SELECT t."tenant_id", 0 FROM "tenant" t
+ WHERE NOT EXISTS (SELECT 1 FROM "wf_budget" b WHERE b."tenant_id" = t."tenant_id" AND b."definition_id" IS NULL);
 
 -- 12) wf_eval_set / wf_eval_case / wf_eval_run ------------------------------
 DO $$ BEGIN

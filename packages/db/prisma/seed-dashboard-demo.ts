@@ -22,9 +22,9 @@
  * Il ne modifie JAMAIS une ligne préexistante (aucun update sur les rôles, référentiels ou
  * courriers réels) et ne supprime que ce qu'il a lui-même créé.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 // Constantes recopiées de @archivage/types (packages/db n'en dépend pas — même parti pris que
 // seed.ts et seed-demo.ts). Identifiants du source, à ne pas renuméroter.

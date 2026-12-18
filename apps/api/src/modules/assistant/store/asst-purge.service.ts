@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { forEachActiveTenant } from '../tenant-sweep';
 
 const DEFAULT_INTERVAL_MINUTES = 60;
 
@@ -46,8 +47,13 @@ export class AsstPurgeService implements OnApplicationBootstrap, OnApplicationSh
     if (this.running) return;
     this.running = true;
     try {
-      const { purged, skipped } = await this.purgeDue(new Date());
-      if (purged > 0 || skipped > 0) this.logger.log(`purge assistant : ${purged} supprimé(s), ${skipped} différé(s)`);
+      // Un contexte par tenant actif (liste relue à chaque passage) : une purge ne sort jamais du tenant en cours.
+      await forEachActiveTenant(this.prisma, this.logger, async (tenantId) => {
+        const { purged, skipped } = await this.purgeDue(new Date());
+        if (purged > 0 || skipped > 0) {
+          this.logger.log(`purge assistant (tenant ${tenantId}) : ${purged} supprimé(s), ${skipped} différé(s)`);
+        }
+      });
     } catch (err) {
       this.logger.warn(`purge assistant impossible : ${err instanceof Error ? err.name : 'erreur inconnue'}`);
     } finally {
@@ -55,6 +61,7 @@ export class AsstPurgeService implements OnApplicationBootstrap, OnApplicationSh
     }
   }
 
+  /** Purge le tenant COURANT (contexte tenant exigé, appliqué par l'extension Prisma). */
   async purgeDue(now: Date, limit = 100): Promise<{ purged: number; skipped: number }> {
     const due = await this.prisma.asstConversation.findMany({
       where: { purgeAt: { lte: now } },

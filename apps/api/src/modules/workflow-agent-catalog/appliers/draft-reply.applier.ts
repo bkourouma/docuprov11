@@ -1,5 +1,6 @@
 import { ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import type { Prisma } from '@prisma/client';
 import { DiskFileStore } from '@archivage/storage';
 import { createHash } from 'node:crypto';
@@ -108,13 +109,15 @@ abstract class DraftApplierBase {
     const documentId = created.documentId;
     ctx.scratch.set(SCRATCH_PREFIX + fingerprint, documentId);
 
+    // La compensation peut s'exécuter hors de la chaîne d'appel d'origine : elle rouvre le contexte du tenant.
+    const tenantId = currentTenantId();
     let compensated = false;
     return {
       effects: [{ tool, summary: { documentId, spaceId, templateId: req.templateId } }],
       compensate: async () => {
         if (compensated) return;
         compensated = true;
-        await this.removeDocument(documentId);
+        await runAsTenant(tenantId, () => this.removeDocument(documentId));
       },
     };
   }

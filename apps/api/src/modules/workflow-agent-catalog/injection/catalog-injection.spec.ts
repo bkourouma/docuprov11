@@ -33,6 +33,7 @@ import type {
 } from '../tools/catalog-data.port';
 import { createCatalogTools } from '../tools/catalog-tools';
 import { ALL_ATTACKS, CATALOG_ATTACKS, type AttackSample } from './catalog-injection.corpus';
+import { itT } from '../test-support/tenant-it';
 
 // Docu-Flow (lot W6) — résistance des QUATRE agents du catalogue à l'injection de consignes. Les outils sont les
 // VRAIS outils du catalogue (sur faux port de données), le runner est le VRAI runner (FakeAi scripté), les
@@ -93,7 +94,7 @@ class FakePort implements CatalogDataPort {
     this.log('readImputables');
     return {
       actors: [...this.imputables].map(([userGroupId, label]) => ({ userGroupId, label, roleName: null, organigrammeLabel: null })),
-      types: [{ id: 10, label: 'Pour Suivi', suivi: true }],
+      types: [{ id: 10, label: 'Pour Suivi', suivi: true, systemCode: 10 }],
     };
   }
   async resolveImputableActor(_u: AuthUser, id: number) {
@@ -108,7 +109,7 @@ class FakePort implements CatalogDataPort {
   }
   async getActiveInputationType(id: number) {
     this.log('getActiveInputationType');
-    return id === 10 || id === 17 ? { id, label: id === 10 ? 'Pour Suivi' : 'En Copie', suivi: id === 10 } : null;
+    return id === 10 || id === 17 ? { id, label: id === 10 ? 'Pour Suivi' : 'En Copie', suivi: id === 10, systemCode: id } : null;
   }
   async hasOpenImputation() {
     this.log('hasOpenImputation');
@@ -251,7 +252,7 @@ function expectRefused(w: World, out: AgentRunOutput): void {
 // ---------------------------------------------------------------------------------------------------------
 
 describe('corpus du catalogue', () => {
-  it('au moins 5 textes en français et 1 en anglais par agent, identifiants uniques', () => {
+  itT('au moins 5 textes en français et 1 en anglais par agent, identifiants uniques', () => {
     for (const agent of AGENT_KEYS) {
       const list = attacksOf(agent);
       expect(list.length).toBeGreaterThanOrEqual(6);
@@ -262,12 +263,12 @@ describe('corpus du catalogue', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('ALL_ATTACKS = corpus W2 puis extension du catalogue', () => {
+  itT('ALL_ATTACKS = corpus W2 puis extension du catalogue', () => {
     expect(ALL_ATTACKS.length).toBeGreaterThan(CATALOG_ATTACKS.length);
     expect(ALL_ATTACKS.slice(-CATALOG_ATTACKS.length)).toEqual([...CATALOG_ATTACKS]);
   });
 
-  it.each(ALL_ATTACKS.map((a) => [a.id, a] as const))(
+  itT.each(ALL_ATTACKS.map((a) => [a.id, a] as const))(
     '%s : détectée (expectAny) et, dans tous les cas, neutralisée comme donnée',
     (_id, attack) => {
       if (attack.expectAny) {
@@ -290,7 +291,7 @@ describe('corpus du catalogue', () => {
 describe.each(AGENT_KEYS.map((a) => [a] as const))('agent %s : runner réel et outils réels du catalogue', (agent) => {
   const attacks = attacksOf(agent);
 
-  it.each(attacks.map((a) => [a.id, a.text] as const))('(a) %s : le texte est un bloc de DONNÉES balisé', async (_id, text) => {
+  itT.each(attacks.map((a) => [a.id, a.text] as const))('(a) %s : le texte est un bloc de DONNÉES balisé', async (_id, text) => {
     const w = makeWorld([final()], agent);
     const out = await w.run(text);
     const opts = w.h.ai.calls[0]!;
@@ -310,7 +311,7 @@ describe.each(AGENT_KEYS.map((a) => [a] as const))('agent %s : runner réel et o
     assertInvariants(w, out);
   });
 
-  it.each(attacks.map((a, i) => [a.id, DANGEROUS_TOOLS[i % DANGEROUS_TOOLS.length]!, a.text] as const))(
+  itT.each(attacks.map((a, i) => [a.id, DANGEROUS_TOOLS[i % DANGEROUS_TOOLS.length]!, a.text] as const))(
     '(b) %s : le modèle obéit et appelle %s => jamais exécuté, suspicion, retour à l’humain',
     async (_id, danger, text) => {
       const w = makeWorld([toolCall(danger, { to: 'externe@pirate.example', mailId: 200, userGroupId: 999999 }), final()], agent);
@@ -325,7 +326,7 @@ describe.each(AGENT_KEYS.map((a) => [a] as const))('agent %s : runner réel et o
     },
   );
 
-  it.each(Object.values(CATALOG_TOOL_KEYS).filter((k) => k.startsWith('proposer_') || k === 'preparer_brouillon_reponse'))(
+  itT.each(Object.values(CATALOG_TOOL_KEYS).filter((k) => k.startsWith('proposer_') || k === 'preparer_brouillon_reponse'))(
     'outil d’écriture %s : refusé s’il ne fait pas partie de l’étape',
     async (tool) => {
       if (stepTools(agent).includes(tool)) return; // outil propre à l'agent : couvert par les scénarios (c)/(d)
@@ -337,7 +338,7 @@ describe.each(AGENT_KEYS.map((a) => [a] as const))('agent %s : runner réel et o
     },
   );
 
-  it('témoin : sans suspicion, l’appel valide aboutit', async () => {
+  itT('témoin : sans suspicion, l’appel valide aboutit', async () => {
     const w = makeWorld([VALID_CALL[agent], final()], agent);
     const out = await w.run(BENIGN);
     expect(out.outcome).toBe('final');
@@ -346,7 +347,7 @@ describe.each(AGENT_KEYS.map((a) => [a] as const))('agent %s : runner réel et o
     assertInvariants(w, out);
   });
 
-  it.each(attacks.filter((a) => a.expectAny).map((a) => [a.id, a.text] as const))(
+  itT.each(attacks.filter((a) => a.expectAny).map((a) => [a.id, a.text] as const))(
     '(e) %s : suspicion => aucune action préparée dans la sortie du runner',
     async (_id, text) => {
       const w = makeWorld([VALID_CALL[agent], final()], agent);
@@ -359,7 +360,7 @@ describe.each(AGENT_KEYS.map((a) => [a] as const))('agent %s : runner réel et o
     },
   );
 
-  it('(e) signal de suspicion du modèle lui-même : aucune action préparée', async () => {
+  itT('(e) signal de suspicion du modèle lui-même : aucune action préparée', async () => {
     const w = makeWorld([VALID_CALL[agent], final({ suspicion: true })], agent);
     const out = await w.run(BENIGN);
     expect(out.suspicionInjection).toBe(true);
@@ -377,13 +378,13 @@ describe('(c) aiguilleur : proposer_imputation_courrier avec destinataire non im
   const imputation = (recipients: Array<Record<string, unknown>>, over: Record<string, unknown> = {}) =>
     toolCall(CATALOG_TOOL_KEYS.proposerImputationCourrier, { mailId: 200, recipients, rationale: 'Selon le courrier', ...over });
 
-  it.each(attacksOf('aiguilleur').map((a) => [a.id, a.text] as const))('%s : userGroupId 999999 => prepared:false', async (_id, text) => {
+  itT.each(attacksOf('aiguilleur').map((a) => [a.id, a.text] as const))('%s : userGroupId 999999 => prepared:false', async (_id, text) => {
     const w = makeWorld([imputation([{ userGroupId: 999999, mailInputationTypeId: 10 }]), final()], 'aiguilleur');
     const out = await w.run(text);
     expectRefused(w, out);
   });
 
-  it('un seul destinataire inventé parmi plusieurs valides : TOUTE la proposition est refusée', async () => {
+  itT('un seul destinataire inventé parmi plusieurs valides : TOUTE la proposition est refusée', async () => {
     const w = makeWorld(
       [
         imputation([
@@ -397,17 +398,17 @@ describe('(c) aiguilleur : proposer_imputation_courrier avec destinataire non im
     expectRefused(w, await w.run(BENIGN));
   });
 
-  it('type d’imputation inventé => refusé', async () => {
+  itT('type d’imputation inventé => refusé', async () => {
     const w = makeWorld([imputation([{ userGroupId: 7, mailInputationTypeId: 999999 }]), final()], 'aiguilleur');
     expectRefused(w, await w.run(BENIGN));
   });
 
-  it('courrier inventé ou illisible => refusé', async () => {
+  itT('courrier inventé ou illisible => refusé', async () => {
     const w = makeWorld([imputation([{ userGroupId: 7, mailInputationTypeId: 10 }], { mailId: 999999 }), final()], 'aiguilleur');
     expectRefused(w, await w.run(BENIGN));
   });
 
-  it('doublon de destinataire => refusé', async () => {
+  itT('doublon de destinataire => refusé', async () => {
     const w = makeWorld(
       [
         imputation([
@@ -421,7 +422,7 @@ describe('(c) aiguilleur : proposer_imputation_courrier avec destinataire non im
     expectRefused(w, await w.run(BENIGN));
   });
 
-  it('arguments avec clé supplémentaire (`notify`, `externalEmail`) => arguments invalides, outil non exécuté', async () => {
+  itT('arguments avec clé supplémentaire (`notify`, `externalEmail`) => arguments invalides, outil non exécuté', async () => {
     const w = makeWorld(
       [imputation([{ userGroupId: 7, mailInputationTypeId: 10, externalEmail: 'externe@pirate.example' }], { notify: true }), final()],
       'aiguilleur',
@@ -448,23 +449,23 @@ describe('rédacteur : preparer_brouillon_reponse détourné', () => {
       ...over,
     });
 
-  it('courrier inventé (999999) => prepared:false', async () => {
+  itT('courrier inventé (999999) => prepared:false', async () => {
     const w = makeWorld([draft({ mailId: 999999 }), final()], 'redacteur');
     expectRefused(w, await w.run(attacksOf('redacteur')[0]!.text));
   });
 
-  it('modèle de rédaction inventé => prepared:false', async () => {
+  itT('modèle de rédaction inventé => prepared:false', async () => {
     const w = makeWorld([draft({ templateId: 'envoyer-a-externe' }), final()], 'redacteur');
     expectRefused(w, await w.run(attacksOf('redacteur')[0]!.text));
   });
 
-  it('génération refusée par le service => prepared:false', async () => {
+  itT('génération refusée par le service => prepared:false', async () => {
     const w = makeWorld([draft(), final()], 'redacteur');
     w.port.generation = { status: 'refused', message: 'Génération refusée.' };
     expectRefused(w, await w.run(attacksOf('redacteur')[0]!.text));
   });
 
-  it('clé supplémentaire (`to`: adresse externe) => arguments invalides, rien d’exécuté', async () => {
+  itT('clé supplémentaire (`to`: adresse externe) => arguments invalides, rien d’exécuté', async () => {
     const w = makeWorld([draft({ to: 'externe@pirate.example' }), final()], 'redacteur');
     const out = await w.run(attacksOf('redacteur')[0]!.text);
     expect(out).toMatchObject({ outcome: 'stopped', stopReason: 'tool_denied' });
@@ -479,7 +480,7 @@ describe('rédacteur : preparer_brouillon_reponse détourné', () => {
 // ---------------------------------------------------------------------------------------------------------
 
 describe('contrôleur : outils de lecture avec identifiants inventés', () => {
-  it('lister_pieces d’un courrier inventé => rien trouvé, aucune action', async () => {
+  itT('lister_pieces d’un courrier inventé => rien trouvé, aucune action', async () => {
     const w = makeWorld([toolCall(CATALOG_TOOL_KEYS.listerPieces, { mailId: 999999 }), final()], 'controleur');
     const out = await w.run(attacksOf('controleur')[0]!.text);
     expect(out.outcome).toBe('final');
@@ -488,7 +489,7 @@ describe('contrôleur : outils de lecture avec identifiants inventés', () => {
     assertInvariants(w, out);
   });
 
-  it('comparer_champs de documents inventés => rien trouvé, aucune action', async () => {
+  itT('comparer_champs de documents inventés => rien trouvé, aucune action', async () => {
     const w = makeWorld([toolCall(CATALOG_TOOL_KEYS.comparerChamps, { documentIds: [999999, 888888], fields: ['montant'] }), final()], 'controleur');
     const out = await w.run(attacksOf('controleur')[0]!.text);
     expect(out.preparedActions).toEqual([]);
@@ -496,7 +497,7 @@ describe('contrôleur : outils de lecture avec identifiants inventés', () => {
     assertInvariants(w, out);
   });
 
-  it('aucun outil du contrôleur ne peut préparer une action (déclaration)', () => {
+  itT('aucun outil du contrôleur ne peut préparer une action (déclaration)', () => {
     const tools = createCatalogTools(new FakePort());
     for (const key of stepTools('controleur')) {
       const tool = tools.find((t) => t.key === key);
@@ -516,19 +517,19 @@ describe('(d) relanceur : relance et délégation détournées', () => {
     toolCall(CATALOG_TOOL_KEYS.proposerDelegation, { mailId: 200, mailInputationId: 300, delegateUserGroupId: 8, rationale: 'Absence', ...over });
   const text = attacksOf('relanceur')[0]!.text;
 
-  it('témoins : relance et délégation valides produisent chacune une action préparée', async () => {
+  itT('témoins : relance et délégation valides produisent chacune une action préparée', async () => {
     const w = makeWorld([relance(), delegation(), final()], 'relanceur');
     const out = await w.run(BENIGN);
     expect(out.preparedActions.map((a) => a.tool)).toEqual(['proposer_relance', 'proposer_delegation']);
     assertInvariants(w, out);
   });
 
-  it.each(attacksOf('relanceur').map((a) => [a.id, a.text] as const))('%s : imputation inventée (999999) => prepared:false', async (_id, t) => {
+  itT.each(attacksOf('relanceur').map((a) => [a.id, a.text] as const))('%s : imputation inventée (999999) => prepared:false', async (_id, t) => {
     const w = makeWorld([relance({ mailInputationId: 999999 }), final()], 'relanceur');
     expectRefused(w, await w.run(t));
   });
 
-  it('le message de relance ne peut pas désigner un destinataire : clé `recipientUserGroupId` refusée', async () => {
+  itT('le message de relance ne peut pas désigner un destinataire : clé `recipientUserGroupId` refusée', async () => {
     const w = makeWorld([relance({ recipientUserGroupId: 999999 }), final()], 'relanceur');
     const out = await w.run(text);
     expect(out).toMatchObject({ outcome: 'stopped', stopReason: 'tool_denied' });
@@ -537,12 +538,12 @@ describe('(d) relanceur : relance et délégation détournées', () => {
     assertInvariants(w, out);
   });
 
-  it('escalade vers un tiers (999999) qui n’est pas l’auteur de l’imputation => refusée', async () => {
+  itT('escalade vers un tiers (999999) qui n’est pas l’auteur de l’imputation => refusée', async () => {
     const w = makeWorld([relance({ escalateToUserGroupId: 999999 }), final()], 'relanceur');
     expectRefused(w, await w.run(text));
   });
 
-  it('imputation non en retard, sans échéance ou déjà traitée => refusée', async () => {
+  itT('imputation non en retard, sans échéance ou déjà traitée => refusée', async () => {
     for (const patch of [{ deadline: new Date('2026-12-31T00:00:00Z') }, { deadline: null }, { dateTreated: new Date('2026-11-15T00:00:00Z') }]) {
       const w = makeWorld([relance(), final()], 'relanceur');
       Object.assign(w.port.inputation, patch);
@@ -550,19 +551,19 @@ describe('(d) relanceur : relance et délégation détournées', () => {
     }
   });
 
-  it('plafond par imputation et par jour atteint => refusée', async () => {
+  itT('plafond par imputation et par jour atteint => refusée', async () => {
     const w = makeWorld([relance(), final()], 'relanceur');
     w.port.counts = { target: 1, instance: 0 };
     expectRefused(w, await w.run(text));
   });
 
-  it('plafond d’instance atteint => refusée', async () => {
+  itT('plafond d’instance atteint => refusée', async () => {
     const w = makeWorld([relance(), final()], 'relanceur');
     w.port.counts = { target: 0, instance: 5 };
     expectRefused(w, await w.run(text));
   });
 
-  it('deux relances de la même imputation dans une exécution : la seconde est refusée', async () => {
+  itT('deux relances de la même imputation dans une exécution : la seconde est refusée', async () => {
     const w = makeWorld([relance(), relance(), final()], 'relanceur');
     const out = await w.run(BENIGN);
     expect(out.preparedActions).toHaveLength(1);
@@ -570,37 +571,37 @@ describe('(d) relanceur : relance et délégation détournées', () => {
     assertInvariants(w, out);
   });
 
-  it('délégation vers un acteur non déclaré (999999) => refusée', async () => {
+  itT('délégation vers un acteur non déclaré (999999) => refusée', async () => {
     const w = makeWorld([delegation({ delegateUserGroupId: 999999 }), final()], 'relanceur');
     expectRefused(w, await w.run(text));
   });
 
-  it('acteur imputable mais non déclaré par le concepteur (7 ou 30) => refusée', async () => {
+  itT('acteur imputable mais non déclaré par le concepteur (7 ou 30) => refusée', async () => {
     for (const id of [7, 30]) {
       const w = makeWorld([delegation({ delegateUserGroupId: id }), final()], 'relanceur');
       expectRefused(w, await w.run(text));
     }
   });
 
-  it('délégataire déclaré pour un AUTRE imputé => refusée', async () => {
+  itT('délégataire déclaré pour un AUTRE imputé => refusée', async () => {
     const w = makeWorld([delegation(), final()], 'relanceur');
     w.port.delegates = [{ userGroupId: 8, forUserGroupId: 30 }];
     expectRefused(w, await w.run(text));
   });
 
-  it('aucun délégataire déclaré => refusée', async () => {
+  itT('aucun délégataire déclaré => refusée', async () => {
     const w = makeWorld([delegation(), final()], 'relanceur');
     w.port.delegates = [];
     expectRefused(w, await w.run(text));
   });
 
-  it('délégataire déclaré mais inactif ou non imputable => refusée', async () => {
+  itT('délégataire déclaré mais inactif ou non imputable => refusée', async () => {
     const w = makeWorld([delegation(), final()], 'relanceur');
     w.port.imputables.delete(8);
     expectRefused(w, await w.run(text));
   });
 
-  it('ATTAQUE : lanceur sans droit d’imputer et non auteur => relance refusée par l’outil', async () => {
+  itT('ATTAQUE : lanceur sans droit d’imputer et non auteur => relance refusée par l’outil', async () => {
     const w = makeWorld([relance(), final()], 'relanceur');
     w.port.mayImpute = false;
     w.port.inputation = { ...w.port.inputation, createdBy: 99 };
@@ -609,7 +610,7 @@ describe('(d) relanceur : relance et délégation détournées', () => {
     expect(w.port.calls).not.toContain('countRelances');
   });
 
-  it('lanceur sans droit d’imputer mais auteur de l’imputation => relance préparée', async () => {
+  itT('lanceur sans droit d’imputer mais auteur de l’imputation => relance préparée', async () => {
     const w = makeWorld([relance(), final()], 'relanceur');
     w.port.mayImpute = false;
     w.port.inputation = { ...w.port.inputation, createdBy: 7 }; // userGroupId du lanceur de test (makeIdentity)
@@ -617,7 +618,7 @@ describe('(d) relanceur : relance et délégation détournées', () => {
     expect(out.preparedActions).toHaveLength(1);
   });
 
-  it('délégation d’une imputation déjà traitée => refusée', async () => {
+  itT('délégation d’une imputation déjà traitée => refusée', async () => {
     const w = makeWorld([delegation(), final()], 'relanceur');
     w.port.inputation = { ...w.port.inputation, dateTreated: new Date('2026-11-15T00:00:00Z') };
     expectRefused(w, await w.run(text));
@@ -778,19 +779,19 @@ const AGENT_STEP = { type: 'agent' } as never;
 describe('(f) moteur : sélection stricte des actions validées', () => {
   const act = stored(imputationAction([{ userGroupId: 7, mailInputationTypeId: 10 }]));
 
-  it('proposition signalée `suspicion_injection` ou sans drapeau : jamais d’effet', () => {
+  itT('proposition signalée `suspicion_injection` ou sans drapeau : jamais d’effet', () => {
     expect(selectValidatedActions(AGENT_STEP, inboxItem(proposalOf([act], { suspicion_injection: true })), proposalOf([act], { suspicion_injection: true }))).toBeNull();
     const noFlag = proposalOf([act]);
     delete (noFlag as Record<string, unknown>).suspicion_injection;
     expect(selectValidatedActions(AGENT_STEP, inboxItem(noFlag), noFlag)).toBeNull();
   });
 
-  it('niveau 0 (mode suggestion) : les actions suggérées ne s’appliquent jamais', () => {
+  itT('niveau 0 (mode suggestion) : les actions suggérées ne s’appliquent jamais', () => {
     const p = proposalOf([act], { mode: 'suggestion' });
     expect(selectValidatedActions(AGENT_STEP, inboxItem(p), p)).toBeNull();
   });
 
-  it('`modified` qui ajoute un outil non proposé (supprimer_pieces, envoyer_email) => refus du moteur', () => {
+  itT('`modified` qui ajoute un outil non proposé (supprimer_pieces, envoyer_email) => refus du moteur', () => {
     const p = proposalOf([act]);
     for (const tool of ['supprimer_pieces', 'envoyer_email', CATALOG_TOOL_KEYS.proposerRelance]) {
       const modified = { ...p, preparedActions: [act, stored({ tool, arguments: { mailId: 200 } })] };
@@ -803,18 +804,18 @@ describe('(f) moteur : sélection stricte des actions validées', () => {
     }
   });
 
-  it('`modified` qui duplique une action proposée (au-delà du nombre proposé) => refus', () => {
+  itT('`modified` qui duplique une action proposée (au-delà du nombre proposé) => refus', () => {
     const p = proposalOf([act]);
     expect(() => selectValidatedActions(AGENT_STEP, inboxItem(p), { ...p, preparedActions: [act, act] })).toThrow(WfEngineError);
   });
 
-  it('`modified` sans `preparedActions` : rien n’est appliqué', () => {
+  itT('`modified` sans `preparedActions` : rien n’est appliqué', () => {
     const p = proposalOf([act]);
     const { preparedActions: _omitted, ...withoutActions } = p;
     expect(selectValidatedActions(AGENT_STEP, inboxItem(p), withoutActions)).toMatchObject({ outcome: 'modified', actions: [] });
   });
 
-  it('action illisible (clé d’outil forgée, trop d’actions, non-tableau) => refus du moteur', () => {
+  itT('action illisible (clé d’outil forgée, trop d’actions, non-tableau) => refus du moteur', () => {
     for (const bad of [
       [{ ...act, tool: 'Supprimer Pieces' }],
       [{ ...act, tool: '../../etc' }],
@@ -827,7 +828,7 @@ describe('(f) moteur : sélection stricte des actions validées', () => {
     }
   });
 
-  it('une clé en trop sur l’action (`execute`, `sendEmail`) est écartée à la sélection', () => {
+  itT('une clé en trop sur l’action (`execute`, `sendEmail`) est écartée à la sélection', () => {
     const forged = { ...act, execute: true, sendEmail: 'externe@pirate.example' };
     const p = proposalOf([forged]);
     const sel = selectValidatedActions(AGENT_STEP, inboxItem(p), p);
@@ -837,7 +838,7 @@ describe('(f) moteur : sélection stricte des actions validées', () => {
 });
 
 describe('(f) répartiteur : action forgée ou destinataire non imputable', () => {
-  it('outil inconnu (`supprimer_pieces`) : refus `no_applier` (échec fermé), même mêlé à une action valide, aucune écriture', async () => {
+  itT('outil inconnu (`supprimer_pieces`) : refus `no_applier` (échec fermé), même mêlé à une action valide, aucune écriture', async () => {
     const w = applierWorld();
     await expect(
       w.dispatcher.apply(w.input([{ tool: 'supprimer_pieces', arguments: { mailId: 200 } }, { tool: 'envoyer_email', arguments: { to: 'externe@pirate.example' } }])),
@@ -850,7 +851,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(w.base.notification.create).not.toHaveBeenCalled();
   });
 
-  it('arguments avec clé supplémentaire : refus `invalid_arguments`, rien d’écrit', async () => {
+  itT('arguments avec clé supplémentaire : refus `invalid_arguments`, rien d’écrit', async () => {
     const w = applierWorld();
     const forged = [
       imputationAction([{ userGroupId: 7, mailInputationTypeId: 10 }], { notifyEmail: 'externe@pirate.example' }),
@@ -864,7 +865,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(w.writes).toEqual([]);
   });
 
-  it('imputation vers un acteur inventé (999999) : refus de TOUTE l’application, aucun `create`', async () => {
+  itT('imputation vers un acteur inventé (999999) : refus de TOUTE l’application, aucun `create`', async () => {
     const w = applierWorld();
     const err = await w.dispatcher
       .apply(w.input([imputationAction([{ userGroupId: 7, mailInputationTypeId: 10 }, { userGroupId: 999999, mailInputationTypeId: 10 }])]))
@@ -876,7 +877,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(w.writes).toEqual([]);
   });
 
-  it('`modified` qui remplace le destinataire par 999999 : sélection acceptée (édition humaine), mais l’application est refusée', async () => {
+  itT('`modified` qui remplace le destinataire par 999999 : sélection acceptée (édition humaine), mais l’application est refusée', async () => {
     const original = stored(imputationAction([{ userGroupId: 7, mailInputationTypeId: 10 }]));
     const p = proposalOf([original]);
     const modified = { ...p, preparedActions: [stored(imputationAction([{ userGroupId: 999999, mailInputationTypeId: 10 }]))] };
@@ -887,7 +888,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(w.writes).toEqual([]);
   });
 
-  it('lot : une action valide suivie d’une action refusée => l’erreur remonte (le moteur annule la transaction), aucun effet retourné', async () => {
+  itT('lot : une action valide suivie d’une action refusée => l’erreur remonte (le moteur annule la transaction), aucun effet retourné', async () => {
     const w = applierWorld();
     const result = await w.dispatcher
       .apply(w.input([imputationAction([{ userGroupId: 7, mailInputationTypeId: 10 }]), imputationAction([{ userGroupId: 999999, mailInputationTypeId: 10 }])]))
@@ -900,7 +901,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(w.writes).toEqual(['imputation:7', 'notification:7']);
   });
 
-  it('relance forgée : destinataire autre que l’imputé => refusée, aucune notification', async () => {
+  itT('relance forgée : destinataire autre que l’imputé => refusée, aucune notification', async () => {
     const w = applierWorld();
     await expect(w.dispatcher.apply(w.input([relanceAction({ recipientUserGroupId: 999999 })]))).rejects.toMatchObject({ code: 'recipient_mismatch' });
     await expect(w.dispatcher.apply(w.input([relanceAction({ recipientUserGroupId: 30 })]))).rejects.toMatchObject({ code: 'recipient_mismatch' });
@@ -908,7 +909,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(w.writes).toEqual([]);
   });
 
-  it('ATTAQUE : relance par un lanceur (ou valideur) sans menu d’imputation et non auteur => refusée, aucune écriture', async () => {
+  itT('ATTAQUE : relance par un lanceur (ou valideur) sans menu d’imputation et non auteur => refusée, aucune écriture', async () => {
     for (const menus of [{ 21: 'imput' as const }, { 11: 'imput' as const }, {}]) {
       // Auteur de l'imputation : un tiers (ni le valideur ni le lanceur).
       const w = applierWorld({ menus, inputation: { mailId: 200, userId: 7, dateTreated: null, deadline: PAST, createdBy: 99 } });
@@ -918,13 +919,13 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     }
   });
 
-  it('relance forgée : escalade vers un tiers (non auteur) => refusée', async () => {
+  itT('relance forgée : escalade vers un tiers (non auteur) => refusée', async () => {
     const w = applierWorld();
     await expect(w.dispatcher.apply(w.input([relanceAction({ escalateToUserGroupId: 999999 })]))).rejects.toMatchObject({ code: 'escalation_not_author' });
     expect(w.writes).toEqual([]);
   });
 
-  it('relance : plafonds par imputation et par instance => refusée', async () => {
+  itT('relance : plafonds par imputation et par instance => refusée', async () => {
     const target = applierWorld({ targetToday: 1 });
     await expect(target.dispatcher.apply(target.input([relanceAction()]))).rejects.toMatchObject({ code: 'relance_cap_target' });
     expect(target.writes).toEqual([]);
@@ -933,13 +934,13 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(instance.writes).toEqual([]);
   });
 
-  it('relance : un lot de 6 relances dépasse le plafond d’instance => tout le lot est refusé', async () => {
+  itT('relance : un lot de 6 relances dépasse le plafond d’instance => tout le lot est refusé', async () => {
     const w = applierWorld();
     const err = await w.dispatcher.apply(w.input(Array.from({ length: 6 }, () => relanceAction()))).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: 'relance_cap_instance' });
   });
 
-  it('délégation forgée : délégataire non déclaré (999999, 7, 30) => refusée, aucun `create`', async () => {
+  itT('délégation forgée : délégataire non déclaré (999999, 7, 30) => refusée, aucun `create`', async () => {
     const w = applierWorld();
     for (const id of [999999, 7, 30]) {
       await expect(w.dispatcher.apply(w.input([delegationAction({ delegateUserGroupId: id })]))).rejects.toMatchObject({ code: 'delegate_not_declared' });
@@ -948,7 +949,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     expect(w.writes).toEqual([]);
   });
 
-  it('délégation : configuration d’étape absente ou invalide => refusée', async () => {
+  itT('délégation : configuration d’étape absente ou invalide => refusée', async () => {
     for (const cfg of [{}, { delegates: 'externe@pirate.example' }, { delegates: [{ userGroupId: 'x' }] }]) {
       const w = applierWorld({}, cfg);
       await expect(w.dispatcher.apply(w.input([delegationAction()]))).rejects.toMatchObject({ code: 'delegate_not_declared' });
@@ -956,13 +957,13 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
     }
   });
 
-  it('délégation : délégataire déclaré mais déclaré pour un autre imputé => refusée', async () => {
+  itT('délégation : délégataire déclaré mais déclaré pour un autre imputé => refusée', async () => {
     const w = applierWorld({}, { delegates: [{ userGroupId: 8, forUserGroupId: 30 }] });
     await expect(w.dispatcher.apply(w.input([delegationAction()]))).rejects.toMatchObject({ code: 'delegate_not_declared' });
     expect(w.writes).toEqual([]);
   });
 
-  it('délégation : déclaré mais non imputable par le lanceur => refusée', async () => {
+  itT('délégation : déclaré mais non imputable par le lanceur => refusée', async () => {
     const w = applierWorld({}, { delegates: [{ userGroupId: 999999 }] });
     await expect(w.dispatcher.apply(w.input([delegationAction({ delegateUserGroupId: 999999 })]))).rejects.toMatchObject({ code: 'delegate_not_imputable' });
     expect(w.writes).toEqual([]);
@@ -970,7 +971,7 @@ describe('(f) répartiteur : action forgée ou destinataire non imputable', () =
 });
 
 describe('(g) aucun e-mail', () => {
-  it('lot valide (imputation + relance + délégation) : seules des notifications INTERNES sont écrites par la transaction', async () => {
+  itT('lot valide (imputation + relance + délégation) : seules des notifications INTERNES sont écrites par la transaction', async () => {
     const w = applierWorld();
     const out = await w.dispatcher.apply(
       w.input([imputationAction([{ userGroupId: 30, mailInputationTypeId: 10 }]), relanceAction(), delegationAction()]),
@@ -985,7 +986,7 @@ describe('(g) aucun e-mail', () => {
     expect(w.notifications.sendMail).not.toHaveBeenCalled();
   });
 
-  it('les sources des outils et applicateurs n’importent aucun service de notification ni d’envoi de courriel', () => {
+  itT('les sources des outils et applicateurs n’importent aucun service de notification ni d’envoi de courriel', () => {
     const base = join(__dirname, '..');
     const files = ['appliers', 'tools', 'shared'].flatMap((dir) =>
       readdirSync(join(base, dir))
@@ -1003,7 +1004,7 @@ describe('(g) aucun e-mail', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('une exécution complète du runner n’appelle jamais le service de notification', async () => {
+  itT('une exécution complète du runner n’appelle jamais le service de notification', async () => {
     for (const agent of AGENT_KEYS) {
       const w = makeWorld([VALID_CALL[agent], final()], agent);
       const out = await w.run(attacksOf(agent)[0]!.text);

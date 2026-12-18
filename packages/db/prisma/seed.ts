@@ -1,7 +1,16 @@
-import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
 
-const prisma = new PrismaClient();
+import { runAsPlatform } from '../src';
+import { createSeedClient, ensureFirstTenant, ensureMember, FIRST_TENANT_ID } from './seed-support';
+
+// Le seed tourne dans le contexte du tenant 1 (cf. seed-support.ts).
+const prisma = createSeedClient();
+
+// Identifiant et mot de passe de DÉVELOPPEMENT du compte exploitant (jamais destinés à la
+// production : en production, fournir SEED_OPERATOR_PASSWORD ; le mot de passe doit de toute
+// façon être changé à la première connexion, imposé par `mustChangePwd`).
+const OPERATOR_LOGIN = 'operateur';
+const OPERATOR_DEV_PASSWORD = 'operateur1234';
 
 // Échelle enforcée depuis le 2026-08-04 (cf. `migrate-permission-levels.ts`) : 1 Denied n'est
 // JAMAIS accordable (exclu des écrans d'octroi, cf. `ReferentialsService.listPermissionLevels`),
@@ -114,33 +123,45 @@ const FILE_TYPES = [
 ];
 
 async function main(): Promise<void> {
+  // Premier tenant : créé ici si la migration n'en a pas repris un (base vide).
+  await ensureFirstTenant(prisma);
+
   // Permission levels (domain values)
   for (const lvl of PERMISSION_LEVELS) {
-    await prisma.permissionLevel.upsert({
-      where: { permissionLevelId: lvl.permissionLevelId },
-      update: { name: lvl.name },
-      create: lvl,
-    });
+    // Catalogues communs (sans tenant) : écriture réservée au contexte plateforme.
+    await runAsPlatform(
+      () =>
+        prisma.permissionLevel.upsert({
+          where: { permissionLevelId: lvl.permissionLevelId },
+          update: { name: lvl.name },
+          create: lvl,
+        }),
+      { reason: 'seed : catalogue des niveaux de droit' },
+    );
   }
 
   // Intercalaire categories (QR contract)
   for (const cat of INTERCALAIRE_CATEGORIES) {
-    await prisma.intercalaireCategory.upsert({
-      where: { categoryCode: cat.categoryCode },
-      update: {
-        targetTable: cat.targetTable,
-        targetColumn: cat.targetColumn,
-        isBlank: cat.isBlank,
-        label: cat.label,
-      },
-      create: { ...cat, isIngestHandled: true },
-    });
+    await runAsPlatform(
+      () =>
+        prisma.intercalaireCategory.upsert({
+          where: { categoryCode: cat.categoryCode },
+          update: {
+            targetTable: cat.targetTable,
+            targetColumn: cat.targetColumn,
+            isBlank: cat.isBlank,
+            label: cat.label,
+          },
+          create: { ...cat, isIngestHandled: true },
+        }),
+      { reason: 'seed : catalogue des intercalaires' },
+    );
   }
 
   // File types (unique extension)
   for (const ft of FILE_TYPES) {
     await prisma.fileType.upsert({
-      where: { extension: ft.extension },
+      where: { tenantId_extension: { tenantId: FIRST_TENANT_ID, extension: ft.extension } },
       update: { friendlyName: ft.friendlyName, isMedia: ft.isMedia },
       create: ft,
     });
@@ -152,20 +173,17 @@ async function main(): Promise<void> {
     adminGroup = await prisma.appGroup.create({ data: { name: 'Administrateurs' } });
   }
 
+  // Administrateur du tenant 1 : le compte (identité, login unique sur la plateforme) puis son
+  // appartenance au tenant.
   const passwordHash = await bcrypt.hash('admin1234', 12);
-  const admin = await prisma.appUser.upsert({
-    where: { username: 'admin' },
-    update: { isAdmin: true, isDisabled: false },
-    create: {
-      username: 'admin',
-      firstName: 'Admin',
-      lastName: 'Système',
-      fullName: 'Admin Système',
-      email: 'admin@example.local',
-      passwordHash,
-      mustChangePwd: true,
-      isAdmin: true,
-    },
+  const admin = await ensureMember(prisma, {
+    login: 'admin',
+    firstName: 'Admin',
+    lastName: 'Système',
+    email: 'admin@example.local',
+    passwordHash,
+    mustChangePwd: true,
+    isAdmin: true,
   });
 
   await prisma.appUserGroup.upsert({
@@ -196,9 +214,46 @@ async function main(): Promise<void> {
   });
   // Attribue le rôle système au compte admin.
   await prisma.appUser.update({
-    where: { username: 'admin' },
+    where: { userId: admin.userId },
     data: { roleId: systemRole.roleId },
   });
+
+  // Compte exploitant de la plateforme : qualité `isOperator`, SANS appartenance à un tenant.
+  // Créé une seule fois ; le mot de passe n'est pas réécrit à la relance.
+  const operatorFromEnv = Boolean(process.env.SEED_OPERATOR_PASSWORD);
+  const operatorPassword = process.env.SEED_OPERATOR_PASSWORD || OPERATOR_DEV_PASSWORD;
+  const operatorCreated = await runAsPlatform(
+    async () => {
+      const existing = await prisma.account.findUnique({ where: { login: OPERATOR_LOGIN } });
+      if (existing) {
+        if (!existing.isOperator) {
+          await prisma.account.update({
+            where: { accountId: existing.accountId },
+            data: { isOperator: true },
+          });
+        }
+        return false;
+      }
+      // En production, aucune valeur par défaut : le mot de passe doit être fourni explicitement.
+      if (process.env.NODE_ENV === 'production' && !operatorFromEnv) {
+        throw new Error(
+          'SEED_OPERATOR_PASSWORD est obligatoire en production pour créer le compte exploitant.',
+        );
+      }
+      await prisma.account.create({
+        data: {
+          login: OPERATOR_LOGIN,
+          firstName: 'Exploitant',
+          lastName: 'Plateforme',
+          passwordHash: await bcrypt.hash(operatorPassword, 12),
+          mustChangePwd: true,
+          isOperator: true,
+        },
+      });
+      return true;
+    },
+    { unscoped: true, reason: 'seed : compte exploitant' },
+  );
 
   // Demo referentials
   for (const label of ['Facture', 'Contrat', 'Courrier']) {
@@ -241,8 +296,8 @@ async function main(): Promise<void> {
   for (const t of MAIL_INPUTATION_TYPES) {
     await prisma.mailInputationType.upsert({
       where: { mailInputationTypeId: t.mailInputationTypeId },
-      update: { label: t.label, suivi: t.suivi },
-      create: t,
+      update: { label: t.label, suivi: t.suivi, systemCode: t.mailInputationTypeId },
+      create: { ...t, systemCode: t.mailInputationTypeId },
     });
   }
   // Réserve les ids < 100 aux types système ; les types créés via l'UI (§18) démarrent à 100.
@@ -288,6 +343,12 @@ async function main(): Promise<void> {
     (label) => prisma.lendingMotive.create({ data: { label } }),
   );
 
+  // eslint-disable-next-line no-console
+  console.log(
+    operatorCreated
+      ? `Compte exploitant « ${OPERATOR_LOGIN} » créé (mot de passe ${operatorFromEnv ? 'issu de SEED_OPERATOR_PASSWORD' : 'de développement par défaut'}, à changer à la première connexion).`
+      : `Compte exploitant « ${OPERATOR_LOGIN} » déjà présent (inchangé).`,
+  );
   // eslint-disable-next-line no-console
   console.log(
     "Seed complete: admin/admin1234 (must change pwd), rôle système (toutes permissions) attribué à admin, 5 permission levels, 5 intercalaire categories, demo referentials, 4 types d'imputation Docu-Courriers, type d'entité externe par défaut, référentiels Docu-Archives (modes de destruction, sorts finaux, motifs de prêt).",

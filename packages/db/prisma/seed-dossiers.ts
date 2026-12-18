@@ -17,9 +17,9 @@
  * `/{idParent}/{id}/` à la profondeur 1. Toute divergence casserait le calcul de sous-arbre
  * (suppression en cascade, déplacement), qui s'appuie sur `path LIKE '<ancêtre>%'`.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 interface Racine {
   label: string;

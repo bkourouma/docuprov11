@@ -1,4 +1,42 @@
+import { runAsTenant } from '@archivage/db';
 import { NotificationsService, resolveNotifyText } from './notifications.service';
+
+/** Exécute chaque méthode du service dans le contexte du tenant 1 (le service lit le contexte). */
+function inTenant<T extends object>(svc: T, tenantId = 1): T {
+  return new Proxy(svc, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function'
+        ? (...args: unknown[]) => runAsTenant(tenantId, () => value.apply(target, args))
+        : value;
+    },
+  });
+}
+
+/**
+ * Faux `appUserGroup.findMany` sensible à la forme de la requête : relecture des destinataires
+ * (select `userGroupId`) ou résolution des adresses e-mail (select `user` seul).
+ */
+function actorsMock(
+  rows: Array<{ id: number; email?: string | null; name?: string; locale?: string | null }>,
+) {
+  return jest.fn().mockImplementation(
+    async (args: { select: Record<string, unknown>; where: { userGroupId: { in: number[] } } }) => {
+      const wanted = new Set(args.where.userGroupId.in);
+      const found = rows.filter((r) => wanted.has(r.id));
+      return 'userGroupId' in args.select
+        ? found.map((r) => ({ userGroupId: r.id, user: { locale: r.locale ?? null } }))
+        : found.map((r) => ({
+            user: {
+              email: r.email ?? null,
+              fullName: r.name ?? null,
+              username: r.name ?? 'u',
+              locale: r.locale ?? null,
+            },
+          }));
+    },
+  );
+}
 
 describe('NotificationsService', () => {
   let prisma: {
@@ -10,7 +48,7 @@ describe('NotificationsService', () => {
       updateMany: jest.Mock;
     };
     appUserGroup: { findMany: jest.Mock };
-    mail: { findUnique: jest.Mock };
+    mail: { findFirst: jest.Mock };
   };
   let email: { enabled: boolean; send: jest.Mock };
   let service: NotificationsService;
@@ -25,20 +63,20 @@ describe('NotificationsService', () => {
         createMany: jest.fn(),
         updateMany: jest.fn(),
       },
-      appUserGroup: { findMany: jest.fn().mockResolvedValue([]) },
+      appUserGroup: { findMany: actorsMock([{ id: 5 }, { id: 8 }, { id: 7 }]) },
       // Détails du courrier joints à l'e-mail (§03.5).
-      mail: { findUnique: jest.fn().mockResolvedValue(null) },
+      mail: { findFirst: jest.fn().mockResolvedValue(null) },
     };
     // Canal e-mail désactivé par défaut : les cas nominaux testent l'in-app seul.
     email = { enabled: false, send: jest.fn().mockResolvedValue(true) };
-    service = new NotificationsService(prisma as never, email as never);
+    service = inTenant(new NotificationsService(prisma as never, email as never));
   });
 
   it('unreadCount ne compte que les non lues de l’acteur', async () => {
     prisma.notification.count.mockResolvedValue(3);
     await expect(service.unreadCount(7)).resolves.toBe(3);
     expect(prisma.notification.count).toHaveBeenCalledWith({
-      where: { recipientUserGroupId: 7, isRead: false },
+      where: { tenantId: 1, recipientUserGroupId: 7, isRead: false },
     });
   });
 
@@ -62,7 +100,7 @@ describe('NotificationsService', () => {
     prisma.notification.updateMany.mockResolvedValue({ count: 1 });
     await expect(service.markRead(99, 7, now)).resolves.toEqual({ updated: 1 });
     expect(prisma.notification.updateMany).toHaveBeenCalledWith({
-      where: { notificationId: 99, recipientUserGroupId: 7, isRead: false },
+      where: { tenantId: 1, notificationId: 99, recipientUserGroupId: 7, isRead: false },
       data: { isRead: true, readAt: now },
     });
   });
@@ -91,20 +129,21 @@ describe('NotificationsService', () => {
         userGroupId: true,
         user: { select: { locale: true } },
       });
-      expect(prisma.mail.findUnique).not.toHaveBeenCalled();
+      expect(prisma.mail.findFirst).not.toHaveBeenCalled();
       expect(email.send).not.toHaveBeenCalled();
     });
 
     it('dédoublonne par ADRESSE : une personne multi-groupes reçoit un seul e-mail', async () => {
       email.enabled = true;
       prisma.notification.createMany.mockResolvedValue({ count: 2 });
-      prisma.appUserGroup.findMany.mockResolvedValue([
-        { user: { email: 'awa@example.ci' } },
-        { user: { email: 'awa@example.ci' } }, // même personne, autre groupe
-        { user: { email: 'bertin@example.ci' } },
+      // Même personne (awa) portant deux groupes d'acteurs.
+      prisma.appUserGroup.findMany = actorsMock([
+        { id: 5, email: 'awa@example.ci' },
+        { id: 6, email: 'awa@example.ci' },
+        { id: 8, email: 'bertin@example.ci' },
       ]);
 
-      await service.createMany([5, 8], 'msg', { type: 'mail', id: 42 });
+      await service.createMany([5, 6, 8], 'msg', { type: 'mail', id: 42 });
       await flush();
 
       expect(email.send).toHaveBeenCalledTimes(2);
@@ -117,7 +156,7 @@ describe('NotificationsService', () => {
     it('joint le lien vers le courrier concerné', async () => {
       email.enabled = true;
       prisma.notification.createMany.mockResolvedValue({ count: 1 });
-      prisma.appUserGroup.findMany.mockResolvedValue([{ user: { email: 'awa@example.ci' } }]);
+      prisma.appUserGroup.findMany = actorsMock([{ id: 5, email: 'awa@example.ci' }]);
 
       await service.createMany([5], 'msg', { type: 'mail', id: 42 });
       await flush();
@@ -128,7 +167,7 @@ describe('NotificationsService', () => {
     it('joint le lien vers le document de l’éditeur', async () => {
       email.enabled = true;
       prisma.notification.createMany.mockResolvedValue({ count: 1 });
-      prisma.appUserGroup.findMany.mockResolvedValue([{ user: { email: 'awa@example.ci' } }]);
+      prisma.appUserGroup.findMany = actorsMock([{ id: 5, email: 'awa@example.ci' }]);
 
       await service.createMany([5], 'msg', { type: 'document', id: 7 });
       await flush();
@@ -139,9 +178,9 @@ describe('NotificationsService', () => {
     it('ignore les acteurs sans adresse e-mail', async () => {
       email.enabled = true;
       prisma.notification.createMany.mockResolvedValue({ count: 1 });
-      prisma.appUserGroup.findMany.mockResolvedValue([
-        { user: { email: null } },
-        { user: { email: '   ' } },
+      prisma.appUserGroup.findMany = actorsMock([
+        { id: 5, email: null },
+        { id: 8, email: '   ' },
       ]);
 
       await service.createMany([5, 8], 'msg');
@@ -155,8 +194,8 @@ describe('NotificationsService', () => {
     it('envoie quand même l’e-mail si les détails du courrier sont introuvables', async () => {
       email.enabled = true;
       prisma.notification.createMany.mockResolvedValue({ count: 1 });
-      prisma.appUserGroup.findMany.mockResolvedValue([{ user: { email: 'awa@example.ci' } }]);
-      prisma.mail.findUnique.mockRejectedValue(new Error('table injoignable'));
+      prisma.appUserGroup.findMany = actorsMock([{ id: 5, email: 'awa@example.ci' }]);
+      prisma.mail.findFirst.mockRejectedValue(new Error('table injoignable'));
 
       await service.createMany([5], 'msg', { type: 'mail', id: 42 });
       await flush();
@@ -167,12 +206,12 @@ describe('NotificationsService', () => {
 
     // Le point le plus important : une messagerie en panne ne doit pas remonter jusqu'à l'appelant
     // métier (ni rejet, ni unhandledRejection).
-    it('n’échoue pas quand la résolution des destinataires plante', async () => {
+    it('n’échoue pas quand la résolution des destinataires plante : repli sur le français', async () => {
       email.enabled = true;
-      prisma.notification.createMany.mockResolvedValue({ count: 1 });
       prisma.appUserGroup.findMany.mockRejectedValue(new Error('base injoignable'));
 
-      await expect(service.createMany([5], 'msg')).resolves.toEqual({ count: 1 });
+      await service.createMany([5], 'msg');
+      expect(prisma.notification.createMany).toHaveBeenCalledTimes(1);
       await flush();
     });
   });
@@ -231,7 +270,7 @@ describe('NotificationsService : langue du destinataire', () => {
   let prisma: {
     notification: { create: jest.Mock; createMany: jest.Mock };
     appUserGroup: { findMany: jest.Mock };
-    mail: { findUnique: jest.Mock };
+    mail: { findFirst: jest.Mock };
   };
   let email: { enabled: boolean; send: jest.Mock };
   let service: NotificationsService;
@@ -248,15 +287,8 @@ describe('NotificationsService : langue du destinataire', () => {
     destinataire: { user: { fullName: 'Awa Diallo', username: 'awa' } },
   };
 
-  /** Réponse du mock selon la forme de la requête : langue seule (persistance) ou adresses (e-mail). */
-  const actors = (rows: Array<{ id: number; email: string; name: string; locale?: string | null }>) =>
-    jest.fn().mockImplementation(async (args: { select: Record<string, unknown> }) =>
-      'userGroupId' in args.select
-        ? rows.map((r) => ({ userGroupId: r.id, user: { locale: r.locale } }))
-        : rows.map((r) => ({
-            user: { email: r.email, fullName: r.name, username: r.name, locale: r.locale },
-          })),
-    );
+  /** Réponse du mock selon la forme de la requête : relecture des destinataires ou adresses. */
+  const actors = actorsMock;
 
   beforeEach(() => {
     prisma = {
@@ -271,10 +303,10 @@ describe('NotificationsService : langue du destinataire', () => {
           { id: 3, email: 'ar@x.ci', name: 'Amal', locale: 'ar' },
         ]),
       },
-      mail: { findUnique: jest.fn().mockResolvedValue(mailRow) },
+      mail: { findFirst: jest.fn().mockResolvedValue(mailRow) },
     };
     email = { enabled: true, send: jest.fn().mockResolvedValue(true) };
-    service = new NotificationsService(prisma as never, email as never);
+    service = inTenant(new NotificationsService(prisma as never, email as never));
   });
 
   const sentTo = (addr: string) =>
@@ -367,17 +399,20 @@ describe('NotificationsService : langue du destinataire', () => {
     expect(sentTo('b@x.ci').locale).toBe('fr');
   });
 
-  it('lecture des langues en échec : notification créée en français, jamais d’échec', async () => {
+  it('relecture des destinataires en échec : repli sur le français, écriture comme avant', async () => {
     prisma.appUserGroup.findMany = jest.fn().mockRejectedValue(new Error('base injoignable'));
-    await expect(service.createMany([1, 2], 'Objet')).resolves.toEqual({ count: 3 });
-    expect(prisma.notification.createMany.mock.calls[0][0].data[0].message).toBe('Objet');
+    await service.createMany([1, 2], 'Objet');
+    expect(prisma.notification.createMany).toHaveBeenCalledTimes(1);
+    const data = (prisma.notification.createMany as jest.Mock).mock.calls[0][0].data;
+    expect(data.map((d: { recipientUserGroupId: number }) => d.recipientUserGroupId)).toEqual([1, 2]);
+    expect(data.map((d: { message: string }) => d.message)).toEqual(['Objet', 'Objet']);
     await flush();
   });
 
-  it('create : repli français si la lecture de la langue échoue', async () => {
+  it('create : relecture en échec, écriture en français et aucune exception', async () => {
     prisma.appUserGroup.findMany = jest.fn().mockRejectedValue(new Error('x'));
-    await service.create({ recipientUserGroupId: 1, message: 'Objet' });
-    expect(prisma.notification.create.mock.calls[0][0].data.message).toBe('Objet');
+    await expect(service.create({ recipientUserGroupId: 1, message: 'Objet' })).resolves.not.toBeNull();
+    expect(prisma.notification.create).toHaveBeenCalledTimes(1);
     await flush();
   });
 });

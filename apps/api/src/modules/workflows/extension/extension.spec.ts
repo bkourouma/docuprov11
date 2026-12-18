@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import { currentTenantId, runAsPlatform, runAsTenant } from '@archivage/db';
 
 // `@archivage/mailer` (dépendance d'EmailService) n'est pas compilé dans cet espace de travail : le service de
 // notifications est remplacé par un double, seule son interface compte ici.
@@ -9,6 +10,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { WfEngineEvent, WfExecutorContext, WorkflowEngineApi } from '../engine/engine.types';
 import type { PrincipalService } from '../principal.service';
 import { WfEngineError } from '../engine/engine.types';
+import { inTenant } from '../tenant-test-kit';
 import { createGenerationSuggestionExecutor } from './generation-suggester';
 import { SubjectAccessRegistry } from './subject-access';
 import { WorkflowTriggerStarterService } from './trigger-starter';
@@ -25,7 +27,7 @@ const ev = (over: Partial<WfEngineEvent> = {}): WfEngineEvent => ({
 
 describe('WorkflowEventsPublisher', () => {
   it('appelle tous les écouteurs ; l’échec de l’un est ignoré', async () => {
-    const pub = new WorkflowEventsPublisher();
+    const pub = inTenant(new WorkflowEventsPublisher());
     const bad = jest.fn().mockRejectedValue(new Error('boom'));
     const good = jest.fn();
     pub.subscribe(bad);
@@ -35,7 +37,7 @@ describe('WorkflowEventsPublisher', () => {
   });
 
   it('un écouteur synchrone qui lève est ignoré ; se désabonner fonctionne ; liste vide = rien', async () => {
-    const pub = new WorkflowEventsPublisher();
+    const pub = inTenant(new WorkflowEventsPublisher());
     const l = jest.fn(() => {
       throw new Error('sync');
     });
@@ -50,10 +52,29 @@ describe('WorkflowEventsPublisher', () => {
   });
 });
 
+interface DirectoryRow {
+  userGroupId: number;
+  user?: { locale: string };
+}
+interface FindManyArgs {
+  take?: number;
+  where: { groupId?: number; user?: Record<string, unknown> };
+}
+
 describe('WorkflowNotificationsListener', () => {
   function setup() {
     const notifications = { create: jest.fn().mockResolvedValue({}) };
-    const prisma = { appUserGroup: { findMany: jest.fn() } };
+    // Annuaire du tenant 1 : seuls les identifiants listés existent (les autres sont inconnus du tenant).
+    const known = new Set([1, 2, 3, 7, 50]);
+    const prisma = {
+      appUserGroup: {
+        findMany: jest.fn(async (args: { where: { userGroupId?: { in: number[] } }; take?: number }): Promise<DirectoryRow[]> =>
+          (args.where.userGroupId?.in ?? [])
+            .filter((id) => known.has(id))
+            .map((id) => ({ userGroupId: id, user: { locale: 'fr' } })),
+        ),
+      },
+    };
     const publisher = new WorkflowEventsPublisher();
     const listener = new WorkflowNotificationsListener(
       publisher,
@@ -61,7 +82,7 @@ describe('WorkflowNotificationsListener', () => {
       prisma as unknown as PrismaService,
     );
     listener.onModuleInit();
-    return { notifications, prisma, publisher, listener };
+    return { notifications, prisma, publisher: inTenant(publisher), listener: inTenant(listener), raw: listener, known };
   }
 
   it('s’abonne à l’initialisation et notifie un utilisateur assigné (targetType/targetId)', async () => {
@@ -85,9 +106,9 @@ describe('WorkflowNotificationsListener', () => {
 
   it('étend un groupe à ses membres actifs, plafonné et dédoublonné', async () => {
     const t = setup();
-    t.prisma.appUserGroup.findMany.mockResolvedValue([{ userGroupId: 1 }, { userGroupId: 2 }, { userGroupId: 2 }]);
+    t.prisma.appUserGroup.findMany.mockResolvedValueOnce([{ userGroupId: 1 }, { userGroupId: 2 }, { userGroupId: 2 }]);
     await t.listener.handle([ev({ type: 'task.delegated', assignee: { groupId: 4 } })]);
-    const args = t.prisma.appUserGroup.findMany.mock.calls[0][0];
+    const args = t.prisma.appUserGroup.findMany.mock.calls[0]![0] as FindManyArgs;
     expect(args.take).toBe(MAX_NOTIFIED_MEMBERS);
     expect(args.where).toMatchObject({ groupId: 4, user: { isDisabled: false } });
     expect(t.notifications.create).toHaveBeenCalledTimes(2);
@@ -96,9 +117,9 @@ describe('WorkflowNotificationsListener', () => {
 
   it('étend un rôle actif à ses membres actifs (plafond)', async () => {
     const t = setup();
-    t.prisma.appUserGroup.findMany.mockResolvedValue([{ userGroupId: 3 }]);
+    t.prisma.appUserGroup.findMany.mockResolvedValueOnce([{ userGroupId: 3 }]);
     await t.listener.handle([ev({ assignee: { roleId: 9 } })]);
-    const args = t.prisma.appUserGroup.findMany.mock.calls[0][0];
+    const args = t.prisma.appUserGroup.findMany.mock.calls[0]![0] as FindManyArgs;
     expect(args.take).toBe(MAX_NOTIFIED_MEMBERS);
     expect(args.where.user).toMatchObject({ roleId: 9, isDisabled: false, role: { isActive: true } });
     expect(t.notifications.create).toHaveBeenCalledTimes(1);
@@ -130,7 +151,7 @@ describe('WorkflowNotificationsListener', () => {
 
   it('une notification en échec n’empêche ni les autres ni l’action', async () => {
     const t = setup();
-    t.prisma.appUserGroup.findMany.mockResolvedValue([{ userGroupId: 1 }, { userGroupId: 2 }]);
+    t.prisma.appUserGroup.findMany.mockResolvedValueOnce([{ userGroupId: 1 }, { userGroupId: 2 }]);
     t.notifications.create.mockRejectedValueOnce(new Error('smtp'));
     await expect(t.listener.handle([ev({ assignee: { groupId: 4 } })])).resolves.toBeUndefined();
     expect(t.notifications.create).toHaveBeenCalledTimes(2);
@@ -144,6 +165,74 @@ describe('WorkflowNotificationsListener', () => {
       { type: 'instance.completed', instanceId: '1', startedBy: 50 },
     ]);
     expect(t.notifications.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WorkflowNotificationsListener : isolation par tenant', () => {
+  function build() {
+    const notifications = { create: jest.fn().mockResolvedValue({}) };
+    const tenants: number[] = [];
+    // Annuaire par tenant : le tenant 1 ne connaît que 7, le tenant 2 que 70.
+    const directory: Record<number, number[]> = { 1: [7], 2: [70] };
+    const prisma = {
+      appUserGroup: {
+        findMany: jest.fn(async (args: { where: { userGroupId?: { in: number[] } } }) => {
+          tenants.push(currentTenantId());
+          const known = directory[currentTenantId()] ?? [];
+          return (args.where.userGroupId?.in ?? [])
+            .filter((id) => known.includes(id))
+            .map((id) => ({ userGroupId: id, user: { locale: 'fr' } }));
+        }),
+      },
+    };
+    const listener = new WorkflowNotificationsListener(
+      new WorkflowEventsPublisher(),
+      notifications as unknown as NotificationsService,
+      prisma as unknown as PrismaService,
+    );
+    return { notifications, listener, tenants };
+  }
+
+  it('un destinataire absent du tenant courant n’est jamais notifié', async () => {
+    const t = build();
+    await runAsTenant(1, () => t.listener.handle([ev({ assignee: { userGroupId: 70 } })]));
+    expect(t.notifications.create).not.toHaveBeenCalled();
+    await runAsTenant(1, () => t.listener.handle([ev({ assignee: { userGroupId: 7 } })]));
+    expect(t.notifications.create).toHaveBeenCalledTimes(1);
+    expect(t.notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientUserGroupId: 7 }));
+  });
+
+  it('le lanceur d’une instance d’un autre tenant n’est pas notifié', async () => {
+    const t = build();
+    await runAsTenant(2, () => t.listener.handle([{ type: 'instance.completed', instanceId: '1', startedBy: 7 }]));
+    expect(t.notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('chaque lecture s’exécute dans le tenant de l’événement', async () => {
+    const t = build();
+    await runAsTenant(2, () => t.listener.handle([ev({ assignee: { userGroupId: 70 } })]));
+    expect(new Set(t.tenants)).toEqual(new Set([2]));
+    expect(t.notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientUserGroupId: 70 }));
+  });
+
+  it('hors contexte tenant (y compris plateforme) : rien n’est notifié ni lu', async () => {
+    const t = build();
+    await t.listener.handle([ev({ assignee: { userGroupId: 7 } })]);
+    await runAsPlatform(() => t.listener.handle([ev({ assignee: { userGroupId: 7 } })]));
+    expect(t.notifications.create).not.toHaveBeenCalled();
+    expect(t.tenants).toEqual([]);
+  });
+
+  it('l’éditeur d’événements diffuse dans le contexte du tenant et ne diffuse rien hors contexte', async () => {
+    const pub = new WorkflowEventsPublisher();
+    const seen: number[] = [];
+    pub.subscribe(() => {
+      seen.push(currentTenantId());
+    });
+    await pub.publish([ev()]);
+    expect(seen).toEqual([]);
+    await runAsTenant(3, () => pub.publish([ev()]));
+    expect(seen).toEqual([3]);
   });
 });
 

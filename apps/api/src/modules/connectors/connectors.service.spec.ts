@@ -16,6 +16,7 @@ import {
   type ConnectorDefinition,
   type SourceConnector,
 } from '@archivage/connectors';
+import { runAsTenant } from '@archivage/db';
 import { GED_CONNECTOR_JOB } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 import { ConnectorsService } from './connectors.service';
@@ -28,6 +29,22 @@ const KEY_B = Buffer.alloc(32, 9).toString('base64');
 const ENV_A = { GED_CONNECTOR_KEY: KEY_A, GED_CONNECTOR_KEY_ID: 'k1' };
 
 const admin: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 5 };
+
+/** Tenant de la requête : en API, le middleware ouvre ce contexte pour les routes authentifiées. */
+const TENANT = 1;
+
+/** Chaque méthode du service s'exécute dans le contexte du tenant `tenantId`. */
+function inTenant<T extends object>(target: T, tenantId: number = TENANT): T {
+  return new Proxy(target, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r) as unknown;
+      return typeof v === 'function'
+        ? (...args: unknown[]) =>
+            runAsTenant(tenantId, () => (v as (...a: unknown[]) => unknown).apply(t, args))
+        : v;
+    },
+  });
+}
 const adminSansGroupe: AuthUser = { ...admin, userGroupId: null };
 
 /** Comportement du connecteur factice, piloté test par test. */
@@ -162,6 +179,8 @@ function setup(opts: SetupOptions = {}) {
       count: jest.fn().mockResolvedValue(0),
       findFirst: jest.fn().mockResolvedValue(null),
     },
+    // Aucune racine attribuée au tenant : dossiers partagés et hôtes internes refusés.
+    connectorRoot: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const audit = { dataChange: jest.fn().mockResolvedValue(undefined) };
   const queue = {
@@ -170,10 +189,12 @@ function setup(opts: SetupOptions = {}) {
   };
   const registry = new ConnectorRegistry();
   registry.register(definition);
-  const service = new ConnectorsService(prisma as never, audit as never, registry, queue as never, {
-    env: opts.env ?? ENV_A,
-    testTimeoutMs: opts.testTimeoutMs,
-  });
+  const service = inTenant(
+    new ConnectorsService(prisma as never, audit as never, registry, queue as never, {
+      env: opts.env ?? ENV_A,
+      testTimeoutMs: opts.testTimeoutMs,
+    }),
+  );
   return { service, prisma, audit, queue };
 }
 
@@ -957,7 +978,12 @@ describe('ConnectorsService', () => {
         itemRow({
           state: 6,
           duplicateOfId: BigInt(5),
-          duplicateOf: { gedSourceItemId: BigInt(5), name: 'orig.pdf', connectorId: 2 },
+          duplicateOf: {
+            gedSourceItemId: BigInt(5),
+            name: 'orig.pdf',
+            connectorId: 2,
+            tenantId: TENANT,
+          },
         }),
       );
       const item = await service.getItem(1, 9);
@@ -1048,16 +1074,19 @@ describe('ConnectorsService — types OAuth (lot 2b)', () => {
         findMany: jest.fn(() => Promise.resolve([{ userGroupId: 5 }])),
       },
       dossier: { findUnique: jest.fn() },
+      connectorRoot: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const audit = { dataChange: jest.fn().mockResolvedValue(undefined) };
     const registry = new ConnectorRegistry();
     registry.register(oauthDefinition);
-    const service = new ConnectorsService(
-      prisma as never,
-      audit as never,
-      registry,
-      { add: jest.fn(), getJob: jest.fn() } as never,
-      { env: ENV_A },
+    const service = inTenant(
+      new ConnectorsService(
+        prisma as never,
+        audit as never,
+        registry,
+        { add: jest.fn(), getJob: jest.fn() } as never,
+        { env: ENV_A },
+      ),
     );
     return { service, prisma };
   }

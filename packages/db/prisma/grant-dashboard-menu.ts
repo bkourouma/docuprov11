@@ -18,9 +18,9 @@
  * SÛRETÉ. Idempotent (unique sur `[roleId, menuKey]`), réversible, et il n'écrit QUE cette clé :
  * aucune autre permission n'est touchée.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 const CLE_TABLEAU_DE_BORD = '/courriers/tableau-de-bord';
 const CLES_SUIVI = ['/courriers/suivi', '/courriers/suivi-dc'];

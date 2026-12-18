@@ -7,6 +7,7 @@ import {
   type IntercalairePayload,
 } from '@archivage/qr';
 import { TesseractOcr, shouldOcr } from '@archivage/ocr';
+import { logger } from '../logger';
 import type { OpeningCategory, PageClassification } from './segment';
 
 export interface IncomingFile {
@@ -19,6 +20,30 @@ export interface PageStream {
   pageText: Map<string, string>;
   /** pdf-lib documents indexed by fileIndex, for assembling per-document PDFs. */
   sources: PDFDocument[];
+  /**
+   * Pages d'ouverture dont la cible n'existe pas dans le tenant de l'acquisition : traitées comme
+   * des pages sans QR (classées « content », texte extrait) et reportées ici pour le rapport du lot.
+   */
+  rejectedQr: RejectedQr[];
+}
+
+export interface RejectedQr {
+  fileIndex: number;
+  pageIndex: number;
+  category: OpeningCategory;
+  /**
+   * Raison générique : l'identifiant de la cible n'est volontairement ni conservé ni journalisé
+   * (il pourrait désigner un objet d'un autre tenant).
+   */
+  reason: 'target_not_found';
+}
+
+export interface PageStreamOptions {
+  /**
+   * Vérifie qu'une cible de QR d'ouverture existe DANS LE TENANT de l'acquisition. Absent : toutes
+   * les cibles sont acceptées (comportement historique). Les catégories BLANK ne sont pas vérifiées.
+   */
+  targetExists?: (category: OpeningCategory, id: number) => Promise<boolean>;
 }
 
 export function pageKey(fileIndex: number, pageIndex: number): string {
@@ -42,10 +67,12 @@ export async function buildPageStream(
   tesseractLang: string,
   onFileProcessed?: (filesDone: number) => void | Promise<void>,
   tesseractDataPath?: string,
+  options: PageStreamOptions = {},
 ): Promise<PageStream> {
   const sources: PDFDocument[] = [];
   const classifications: PageClassification[] = [];
   const pageText = new Map<string, string>();
+  const rejectedQr: RejectedQr[] = [];
   const ocr = new TesseractOcr(tesseractLang, tesseractDataPath);
 
   try {
@@ -61,8 +88,28 @@ export async function buildPageStream(
           width: rendered.width,
           height: rendered.height,
         });
-        const intercalaire = firstIntercalaire(decoded);
+        let intercalaire = firstIntercalaire(decoded);
         const page = { fileIndex, pageIndex };
+
+        if (
+          intercalaire &&
+          isOpeningCategory(intercalaire.category) &&
+          options.targetExists &&
+          !(await options.targetExists(intercalaire.category as OpeningCategory, intercalaire.id))
+        ) {
+          // Cible absente du tenant : la page est traitée comme une page sans QR.
+          rejectedQr.push({
+            fileIndex,
+            pageIndex,
+            category: intercalaire.category as OpeningCategory,
+            reason: 'target_not_found',
+          });
+          logger.warn(
+            { fileIndex, pageIndex, category: intercalaire.category },
+            'QR rejeté : cible introuvable',
+          );
+          intercalaire = null;
+        }
 
         if (intercalaire && intercalaire.category === 'BLANK') {
           classifications.push({ kind: 'blank', page });
@@ -92,5 +139,5 @@ export async function buildPageStream(
     await ocr.dispose();
   }
 
-  return { classifications, pageText, sources };
+  return { classifications, pageText, sources, rejectedQr };
 }

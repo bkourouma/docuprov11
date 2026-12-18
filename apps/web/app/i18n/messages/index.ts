@@ -22,6 +22,12 @@ import search from './search';
 import shared from './shared';
 import shell from './shell';
 import viewer from './viewer';
+import tenantAdmin from './tenant-admin';
+import tenantAuth from './tenant-auth';
+import tenantPublic from './tenant-public';
+import tenantUsers from './tenant-users';
+import platformAdmin from './platform-admin';
+import platformConsole from './platform-console';
 import workflows from './workflows';
 
 /**
@@ -53,6 +59,12 @@ export const zones = {
   assistant,
   viewer,
   mail,
+  'tenant-auth': tenantAuth,
+  'tenant-public': tenantPublic,
+  'tenant-users': tenantUsers,
+  'tenant-admin': tenantAdmin,
+  'platform-console': platformConsole,
+  'platform-admin': platformAdmin,
 } satisfies Record<string, Messages>;
 
 export type ZoneName = keyof typeof zones;

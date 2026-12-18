@@ -1,3 +1,4 @@
+import { itT, TENANT_1, TENANT_2 } from '../tenant-test';
 import { NotFoundException } from '@nestjs/common';
 import { MailStatus, MailType } from '@archivage/types';
 import type { AuthUser } from '../../auth/auth.types';
@@ -8,8 +9,8 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { SemanticSearchService } from '../../semantic-search/semantic-search.service';
 import { AgentDataAdapter } from './agent-data.adapter';
 
-const user: AuthUser = { userId: 5, username: 'u', isAdmin: false, userGroupId: 50 };
-const admin: AuthUser = { userId: 1, username: 'a', isAdmin: true, userGroupId: 10 };
+const user: AuthUser = { userId: 5, username: 'u', isAdmin: false, userGroupId: 50, tenantId: TENANT_1 };
+const admin: AuthUser = { userId: 1, username: 'a', isAdmin: true, userGroupId: 10, tenantId: TENANT_1 };
 
 function mailRow(over: Record<string, unknown> = {}) {
   return {
@@ -57,7 +58,7 @@ function build() {
 }
 
 describe('AgentDataAdapter.searchDocuments', () => {
-  it('délègue à la recherche AVEC l’utilisateur lanceur, dédoublonne et borne', async () => {
+  itT('délègue à la recherche AVEC l’utilisateur lanceur, dédoublonne et borne', async () => {
     const { adapter, search } = build();
     search.search.mockResolvedValue({
       mode: 'semantic',
@@ -75,7 +76,7 @@ describe('AgentDataAdapter.searchDocuments', () => {
     ]);
   });
 
-  it('identité machine ou sans acteur : rien, sans appeler la recherche', async () => {
+  itT('identité machine ou sans acteur : rien, sans appeler la recherche', async () => {
     const { adapter, search } = build();
     expect(await adapter.searchDocuments({ ...user, isScanAgent: true }, 'x', 3)).toEqual([]);
     expect(await adapter.searchDocuments({ ...user, userGroupId: null }, 'x', 3)).toEqual([]);
@@ -89,7 +90,7 @@ describe('AgentDataAdapter.readDocument', () => {
     overview: 'Résumé', dossierLabel: 'Dossier secret', excerpts: ['a'.repeat(50), 'b'.repeat(50)],
   };
 
-  it('charge via DraftingContextService avec l’utilisateur, borne le texte, n’expose pas le dossier', async () => {
+  itT('charge via DraftingContextService avec l’utilisateur, borne le texte, n’expose pas le dossier', async () => {
     const { adapter, drafting } = build();
     drafting.load.mockResolvedValue([ctxDoc]);
     const out = await adapter.readDocument(user, 9, 60);
@@ -101,19 +102,19 @@ describe('AgentDataAdapter.readDocument', () => {
     expect(out?.documentId).toBe(9);
   });
 
-  it('404 (canAccess faux, inexistant, épuré) => null', async () => {
+  itT('404 (canAccess faux, inexistant, épuré) => null', async () => {
     const { adapter, drafting } = build();
     drafting.load.mockRejectedValue(new NotFoundException('Document introuvable'));
     await expect(adapter.readDocument(user, 9, 100)).resolves.toBeNull();
   });
 
-  it('une autre erreur est relancée (échec fermé côté appelant)', async () => {
+  itT('une autre erreur est relancée (échec fermé côté appelant)', async () => {
     const { adapter, drafting } = build();
     drafting.load.mockRejectedValue(new Error('base indisponible'));
     await expect(adapter.readDocument(user, 9, 100)).rejects.toThrow('base indisponible');
   });
 
-  it('identité machine => null sans lecture', async () => {
+  itT('identité machine => null sans lecture', async () => {
     const { adapter, drafting } = build();
     await expect(adapter.readDocument({ ...user, isScanAgent: true }, 9, 100)).resolves.toBeNull();
     expect(drafting.load).not.toHaveBeenCalled();
@@ -121,14 +122,14 @@ describe('AgentDataAdapter.readDocument', () => {
 });
 
 describe('AgentDataAdapter.readMail', () => {
-  it('périmètre none => null, sans lire le courrier', async () => {
+  itT('périmètre none => null, sans lire le courrier', async () => {
     const { adapter, mails } = build();
     mails.mailScope.mockResolvedValue('none');
     await expect(adapter.readMail(user, 12, 100)).resolves.toBeNull();
     expect(mails.getById).not.toHaveBeenCalled();
   });
 
-  it('périmètre all : lisible, texte borné, pièces filtrées par canAccess', async () => {
+  itT('périmètre all : lisible, texte borné, pièces filtrées par canAccess', async () => {
     const { adapter, mails, documents } = build();
     mails.getById.mockResolvedValue(mailRow());
     const out = await adapter.readMail(user, 12, 20);
@@ -142,13 +143,13 @@ describe('AgentDataAdapter.readMail', () => {
     expect(documents.canAccess).toHaveBeenCalledWith(2, user);
   });
 
-  it('courrier introuvable (404) => null', async () => {
+  itT('courrier introuvable (404) => null', async () => {
     const { adapter, mails } = build();
     mails.getById.mockRejectedValue(new NotFoundException('Courrier introuvable'));
     await expect(adapter.readMail(user, 12, 100)).resolves.toBeNull();
   });
 
-  it('départ encore en rédaction => null ; arrivée en rédaction => lisible', async () => {
+  itT('départ encore en rédaction => null ; arrivée en rédaction => lisible', async () => {
     const { adapter, mails } = build();
     mails.getById.mockResolvedValue(mailRow({ mailType: MailType.Depart, status: MailStatus.Redaction }));
     await expect(adapter.readMail(user, 12, 100)).resolves.toBeNull();
@@ -157,28 +158,28 @@ describe('AgentDataAdapter.readMail', () => {
   });
 
   describe('périmètre imputed', () => {
-    it('imputation adressée à l’acteur => lisible', async () => {
+    itT('imputation adressée à l’acteur => lisible', async () => {
       const { adapter, mails } = build();
       mails.mailScope.mockResolvedValue('imputed');
       mails.getById.mockResolvedValue(mailRow({ inputations: [{ userId: 50 }] }));
       await expect(adapter.readMail(user, 12, 100)).resolves.not.toBeNull();
     });
 
-    it('imputation d’un autre acteur, pas destinataire => null', async () => {
+    itT('imputation d’un autre acteur, pas destinataire => null', async () => {
       const { adapter, mails } = build();
       mails.mailScope.mockResolvedValue('imputed');
       mails.getById.mockResolvedValue(mailRow({ inputations: [{ userId: 99 }], destinataireExpediteur: 77 }));
       await expect(adapter.readMail(user, 12, 100)).resolves.toBeNull();
     });
 
-    it('destinataire nommé => lisible', async () => {
+    itT('destinataire nommé => lisible', async () => {
       const { adapter, mails } = build();
       mails.mailScope.mockResolvedValue('imputed');
       mails.getById.mockResolvedValue(mailRow({ destinataireExpediteur: 50 }));
       await expect(adapter.readMail(user, 12, 100)).resolves.not.toBeNull();
     });
 
-    it('destinataire-rôle : porteur du rôle => lisible, autre rôle => null', async () => {
+    itT('destinataire-rôle : porteur du rôle => lisible, autre rôle => null', async () => {
       const { adapter, mails, prisma } = build();
       mails.mailScope.mockResolvedValue('imputed');
       mails.getById.mockResolvedValue(mailRow({ destinataireRoleId: 4 }));
@@ -190,21 +191,21 @@ describe('AgentDataAdapter.readMail', () => {
   });
 
   describe('confidentialité', () => {
-    it('rang utilisateur >= rang requis => lisible', async () => {
+    itT('rang utilisateur >= rang requis => lisible', async () => {
       const { adapter, mails, prisma } = build();
       mails.getById.mockResolvedValue(mailRow({ confidentialite: { label: 'Confidentiel' } }));
       prisma.confidentialite.findFirst.mockResolvedValue({ rank: 2 });
       await expect(adapter.readMail(user, 12, 100)).resolves.toMatchObject({ confidentialiteLabel: 'Confidentiel' });
     });
 
-    it('rang utilisateur insuffisant => null', async () => {
+    itT('rang utilisateur insuffisant => null', async () => {
       const { adapter, mails, prisma } = build();
       mails.getById.mockResolvedValue(mailRow({ confidentialite: { label: 'Secret' } }));
       prisma.confidentialite.findFirst.mockResolvedValue({ rank: 3 });
       await expect(adapter.readMail(user, 12, 100)).resolves.toBeNull();
     });
 
-    it('utilisateur sans niveau => null', async () => {
+    itT('utilisateur sans niveau => null', async () => {
       const { adapter, mails, prisma } = build();
       mails.getById.mockResolvedValue(mailRow({ confidentialite: { label: 'Confidentiel' } }));
       prisma.confidentialite.findFirst.mockResolvedValue({ rank: 0 });
@@ -212,14 +213,14 @@ describe('AgentDataAdapter.readMail', () => {
       await expect(adapter.readMail(user, 12, 100)).resolves.toBeNull();
     });
 
-    it('niveau de courrier sans équivalent documentaire => null (échec fermé)', async () => {
+    itT('niveau de courrier sans équivalent documentaire => null (échec fermé)', async () => {
       const { adapter, mails, prisma } = build();
       mails.getById.mockResolvedValue(mailRow({ confidentialite: { label: 'Inconnu' } }));
       prisma.confidentialite.findFirst.mockResolvedValue(null);
       await expect(adapter.readMail(user, 12, 100)).resolves.toBeNull();
     });
 
-    it('administrateur exclu du contrôle', async () => {
+    itT('administrateur exclu du contrôle', async () => {
       const { adapter, mails, prisma } = build();
       mails.getById.mockResolvedValue(mailRow({ confidentialite: { label: 'Secret' } }));
       await expect(adapter.readMail(admin, 12, 100)).resolves.not.toBeNull();
@@ -229,7 +230,7 @@ describe('AgentDataAdapter.readMail', () => {
 });
 
 describe('AgentDataAdapter.targetExists', () => {
-  it('user : acteur actif seulement', async () => {
+  itT('user : acteur actif seulement', async () => {
     const { adapter, prisma } = build();
     prisma.appUserGroup.findUnique.mockResolvedValue({ user: { isDisabled: false } });
     await expect(adapter.targetExists('user', 7)).resolves.toBe(true);
@@ -239,12 +240,36 @@ describe('AgentDataAdapter.targetExists', () => {
     await expect(adapter.targetExists('user', 7)).resolves.toBe(false);
   });
 
-  it('role : rôle actif seulement ; identifiant invalide => false', async () => {
+  itT('role : rôle actif seulement ; identifiant invalide => false', async () => {
     const { adapter, prisma } = build();
     prisma.role.findUnique.mockResolvedValue({ isActive: true });
     await expect(adapter.targetExists('role', 3)).resolves.toBe(true);
     prisma.role.findUnique.mockResolvedValue({ isActive: false });
     await expect(adapter.targetExists('role', 3)).resolves.toBe(false);
     await expect(adapter.targetExists('role', 0)).resolves.toBe(false);
+  });
+});
+
+describe('AgentDataAdapter : identité du lanceur et tenant', () => {
+  const noTenant: AuthUser = { userId: 5, username: 'u', isAdmin: false, userGroupId: 50 };
+  const otherTenant: AuthUser = { ...user, tenantId: TENANT_2 };
+
+  itT('identité sans tenantId ou d’un autre tenant : refusée (aucun accès, aucune lecture)', async () => {
+    const { adapter, search, documents, mails } = build();
+    for (const who of [noTenant, otherTenant]) {
+      await expect(adapter.searchDocuments(who, 'contrat', 2)).resolves.toEqual([]);
+      await expect(adapter.readDocument(who, 1, 60)).resolves.toBeNull();
+      await expect(adapter.readMail(who, 12, 20)).resolves.toBeNull();
+    }
+    expect(search.search).not.toHaveBeenCalled();
+    expect(documents.canAccess).not.toHaveBeenCalled();
+    expect(mails.getById).not.toHaveBeenCalled();
+  });
+
+  itT('identité du tenant courant : acceptée', async () => {
+    const { adapter, search } = build();
+    search.search.mockResolvedValue({ mode: 'semantic', hits: [] });
+    await expect(adapter.searchDocuments(user, 'contrat', 2)).resolves.toEqual([]);
+    expect(search.search).toHaveBeenCalledTimes(1);
   });
 });

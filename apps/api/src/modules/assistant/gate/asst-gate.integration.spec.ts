@@ -1,12 +1,15 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient, type ExtendedPrismaClient } from '@archivage/db';
 import { AgentGateService } from '../../workflow-agents/budget/agent-gate.service';
+import { ensureTenantGlobalBudgetRow } from '../../workflow-agents/budget/wf-budget-global-row';
 import { AsstError } from '../assistant.contracts';
+import { assertDisposableDatabase, createIntegrationTenant, dropIntegrationTenant, inTenant } from '../testing/integration-tenant';
 import { AsstGateService } from './asst-gate.service';
 
 // Intégration de la porte de coût de l'assistant sur une VRAIE base PostgreSQL JETABLE : vrai AgentGateService,
-// vrai client Prisma. Ne s'exécute que si WF_TEST_DATABASE_URL est définie (JAMAIS la base de développement).
-// À lancer avec `--runInBand` : la ligne budgétaire globale `wf_budget` est PARTAGÉE (sauvegardée avant, restaurée
-// après, jamais laissée en arrêt d'urgence). Utilisateurs de test : 9 100 001 et suivants (lignes supprimées à la fin).
+// client Prisma ÉTENDU (cloisonnement actif). Ne s'exécute que si WF_TEST_DATABASE_URL est définie (JAMAIS la base
+// de développement). Un tenant NEUF est créé pour la suite (sa ligne budgétaire globale est créée à la demande) et
+// supprimé à la fin ; chaque test s'exécute dans le contexte de ce tenant. Un second tenant sert aux contrôles
+// d'isolation. Utilisateurs de test : 9 100 001 et suivants.
 
 const url = process.env.WF_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -15,19 +18,24 @@ const title = url
   : 'Porte de coût de l’assistant — intégration PostgreSQL (IGNORÉ : définir WF_TEST_DATABASE_URL)';
 
 const USER_BASE = 9_100_001;
-const USER_MAX = 9_100_999;
 const usage = (cost: number, tokens = 100) => ({ promptTokens: tokens, completionTokens: 0, cost });
 
 suite(title, () => {
   jest.setTimeout(120_000);
 
-  let prisma: PrismaClient;
+  let prisma: ExtendedPrismaClient;
   let gate: AsstGateService;
-  let initialGlobal: Awaited<ReturnType<PrismaClient['wfBudget']['findFirst']>> = null;
+  let T = 0;
+  let OTHER = 0;
+  /** Test exécuté dans le contexte du tenant de la suite. */
+  const tit = (name: string, fn: () => Promise<void>): void => {
+    it(name, () => inTenant(T, fn));
+  };
   let seq = 0;
   const nextUser = (): number => USER_BASE + seq++;
 
   const resetGlobal = async (over: { cap?: number | null; stop?: boolean } = {}): Promise<void> => {
+    await ensureTenantGlobalBudgetRow(prisma);
     await prisma.wfBudget.updateMany({
       where: { definitionId: null },
       data: {
@@ -67,15 +75,11 @@ suite(title, () => {
   };
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error(
-        'WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.',
-      );
-    }
-    prisma = new PrismaClient({ datasourceUrl: url });
+    assertDisposableDatabase(url);
+    prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
-    await prisma.wfBudget.createMany({ data: [{ definitionId: null }], skipDuplicates: true });
-    initialGlobal = await prisma.wfBudget.findFirst({ where: { definitionId: null } });
+    T = await createIntegrationTenant(prisma, 'asst-gate');
+    OTHER = await createIntegrationTenant(prisma, 'asst-gate-b');
     const ai = { getEffectiveConfig: () => Promise.resolve({ mode: 1 }) };
     gate = new AsstGateService(prisma as never, new AgentGateService(prisma as never, ai as never));
   });
@@ -84,34 +88,17 @@ suite(title, () => {
     delete process.env.ASST_USER_DAILY_CAP_AMOUNT;
     delete process.env.ASST_USER_DAILY_CAP_TOKENS;
     gate.now = () => new Date();
-    await resetGlobal();
+    await inTenant(T, () => resetGlobal());
   });
 
   afterAll(async () => {
     if (!prisma) return;
-    await prisma.asstUserBudget.deleteMany({
-      where: { userId: { gte: USER_BASE, lte: USER_MAX } },
-    });
-    if (initialGlobal) {
-      await prisma.wfBudget.updateMany({
-        where: { definitionId: null },
-        data: {
-          periodKind: initialGlobal.periodKind,
-          periodStart: initialGlobal.periodStart,
-          capAmount: initialGlobal.capAmount,
-          consumedAmount: initialGlobal.consumedAmount,
-          consumedTokens: initialGlobal.consumedTokens,
-          emergencyStop: initialGlobal.emergencyStop,
-          emergencyStopAt: initialGlobal.emergencyStopAt,
-          emergencyStopBy: initialGlobal.emergencyStopBy,
-          emergencyStopReason: initialGlobal.emergencyStopReason,
-        },
-      });
-    }
+    await dropIntegrationTenant(prisma, T);
+    await dropIntegrationTenant(prisma, OTHER);
     await prisma.$disconnect();
   });
 
-  it('(a)(b) assertRunnable passe ; reserve débite la ligne globale et l’utilisateur, sans ligne pour la définition 0', async () => {
+  tit('(a)(b) assertRunnable passe ; reserve débite la ligne globale et l’utilisateur, sans ligne pour la définition 0', async () => {
     const u = nextUser();
     await expect(gate.assertRunnable(u)).resolves.toBeUndefined();
     await gate.reserve(u, usage(10, 100));
@@ -122,7 +109,7 @@ suite(title, () => {
     expect(await prisma.wfBudget.count({ where: { definitionId: 0 } })).toBe(0);
   });
 
-  it('(c) arrêt d’urgence global : assistant_unavailable, rien de réservé', async () => {
+  tit('(c) arrêt d’urgence global : assistant_unavailable, rien de réservé', async () => {
     const u = nextUser();
     await resetGlobal({ stop: true });
     expect(await codeOf(gate.assertRunnable(u))).toBe('assistant_unavailable');
@@ -131,7 +118,7 @@ suite(title, () => {
     expect(await userRow(u)).toEqual([expect.objectContaining({ amount: 0, tokens: 0, calls: 0 })]);
   });
 
-  it('(d) plafond global : budget_exceeded et réservation utilisateur compensée', async () => {
+  tit('(d) plafond global : budget_exceeded et réservation utilisateur compensée', async () => {
     const [u1, u2] = [nextUser(), nextUser()];
     await resetGlobal({ cap: 15 });
     await gate.reserve(u1, usage(10));
@@ -142,7 +129,7 @@ suite(title, () => {
     ]);
   });
 
-  it('(e) settle et release ajustent la ligne globale et l’utilisateur ; idempotents', async () => {
+  tit('(e) settle et release ajustent la ligne globale et l’utilisateur ; idempotents', async () => {
     const u = nextUser();
     const r1 = await gate.reserve(u, usage(10, 100));
     const r2 = await gate.reserve(u, usage(6, 60));
@@ -156,7 +143,7 @@ suite(title, () => {
     ]);
   });
 
-  it('userCap : ligne absente = consommation 0 et plafonds de configuration', async () => {
+  tit('userCap : ligne absente = consommation 0 et plafonds de configuration', async () => {
     const u = nextUser();
     process.env.ASST_USER_DAILY_CAP_AMOUNT = '77';
     expect(await gate.userCap(u)).toEqual({
@@ -167,7 +154,7 @@ suite(title, () => {
     });
   });
 
-  it('réservations CONCURRENTES : exactement N réussissent, consommation = N x estimation', async () => {
+  tit('réservations CONCURRENTES : exactement N réussissent, consommation = N x estimation', async () => {
     const u = nextUser();
     process.env.ASST_USER_DAILY_CAP_AMOUNT = '70'; // 7 appels de 10
     const results = await Promise.all(
@@ -186,7 +173,7 @@ suite(title, () => {
     expect(await globalRow()).toEqual({ amount: 70, tokens: 70 });
   });
 
-  it('plafond de jetons', async () => {
+  tit('plafond de jetons', async () => {
     const u = nextUser();
     process.env.ASST_USER_DAILY_CAP_AMOUNT = 'none';
     process.env.ASST_USER_DAILY_CAP_TOKENS = '250';
@@ -199,7 +186,7 @@ suite(title, () => {
     expect(await globalRow()).toEqual({ amount: 2, tokens: 200 });
   });
 
-  it('remise à zéro par jour : une ligne par jour UTC, séparées', async () => {
+  tit('remise à zéro par jour : une ligne par jour UTC, séparées', async () => {
     const u = nextUser();
     process.env.ASST_USER_DAILY_CAP_AMOUNT = '10';
     gate.now = () => new Date('2031-03-01T23:59:59Z');
@@ -219,5 +206,17 @@ suite(title, () => {
     expect(await gate.userCap(u, new Date('2031-03-01T12:00:00Z'))).toMatchObject({
       consumedAmount: 10,
     });
+  });
+
+  tit('isolation : la consommation d’un tenant est invisible dans l’autre', async () => {
+    const u = nextUser();
+    await gate.reserve(u, usage(10, 100));
+    expect(await userRow(u)).toHaveLength(1);
+    await inTenant(OTHER, async () => {
+      expect(await prisma.asstUserBudget.count({ where: { userId: u } })).toBe(0);
+      expect(await gate.userCap(u)).toMatchObject({ consumedAmount: 0, consumedTokens: 0 });
+      expect((await prisma.wfBudget.findMany({ where: { definitionId: null } })).every((b) => Number(b.consumedAmount) === 0)).toBe(true);
+    });
+    expect(await globalRow()).toEqual({ amount: 10, tokens: 100 });
   });
 });

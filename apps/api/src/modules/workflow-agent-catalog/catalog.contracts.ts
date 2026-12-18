@@ -73,8 +73,14 @@ export const RELANCE_MESSAGE_MAX = 500;
 /** Taille maximale du brouillon (HTML) porté par une action préparée. */
 export const DRAFT_HTML_MAX_CHARS = 20_000;
 
-/** Types d'imputation du référentiel `mail_inputation_type` (valeurs figées du seed courriers). */
-export const MAIL_INPUTATION_TYPE_IDS = { validationDG: 5, pourSuivi: 10, validationDirection: 14, enCopie: 17 } as const;
+/**
+ * CODES SYSTÈME (`mail_inputation_type.system_code`) des types d'imputation figés. Ce ne sont PAS des
+ * identifiants : le référentiel est propre à chaque tenant et ses identifiants sont des SERIAL globaux.
+ * L'identifiant réel se résout par code dans le tenant courant.
+ */
+export const MAIL_INPUTATION_SYSTEM_CODES = { validationDG: 5, pourSuivi: 10, validationDirection: 14, enCopie: 17 } as const;
+/** @deprecated Ancien nom de `MAIL_INPUTATION_SYSTEM_CODES` : ces valeurs sont des codes, jamais des identifiants. */
+export const MAIL_INPUTATION_TYPE_IDS = MAIL_INPUTATION_SYSTEM_CODES;
 
 // ---------------------------------------------------------------------------
 // Arguments des actions PRÉPARÉES (WfPreparedAction.arguments), relus STRICTEMENT par les applicateurs

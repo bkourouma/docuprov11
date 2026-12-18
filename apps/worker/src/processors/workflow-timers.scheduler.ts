@@ -1,12 +1,14 @@
 // Docu-Flow W1 — planification BullMQ des minuteries : tick répétable toutes les 15 s (idempotent) + tick
 // immédiat au démarrage (rescan après redémarrage : minuteries échues pendant l'arrêt, baux expirés).
+// Multi-tenant : le tick répétable ne porte pas de tenant (tick global : chaque tenant actif, un contexte chacun) ;
+// un job portant `tenantId` ne traite que ce tenant, et seulement s'il est actif. Un tenantId invalide fait échouer le job.
 import { type ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { PrismaClient } from '@prisma/client';
 import { WF_TIMERS_QUEUE } from '../queue';
 import {
   createWorkflowTimersProcessor,
   defaultWorkerId,
-  type RunDueTimersResult,
+  type WorkflowTimersTickResult,
   type WorkflowTimersDeps,
   type WorkflowTimersLog,
 } from './workflow-timers.processor';
@@ -17,7 +19,7 @@ const TICK_JOB = 'wf-timers-tick';
 
 export interface WorkflowTimersHandle {
   queue: Queue;
-  worker: Worker<unknown, RunDueTimersResult>;
+  worker: Worker<unknown, WorkflowTimersTickResult>;
 }
 
 /**
@@ -48,14 +50,14 @@ export async function startWorkflowTimers(
   );
 
   const processor = createWorkflowTimersProcessor(prisma, { ...deps, workerId, log });
-  const worker = new Worker<unknown, RunDueTimersResult>(WF_TIMERS_QUEUE, async () => processor(), {
+  const worker = new Worker<unknown, WorkflowTimersTickResult>(WF_TIMERS_QUEUE, async (job) => processor(job.data), {
     connection,
     concurrency: 1,
   });
   worker.on('ready', () => logger.info({ workerId }, 'wf-timers worker ready'));
   worker.on('completed', (job, res) => {
     // Un tick sans minuterie échue est le cas nominal : débogage seulement.
-    if (res.claimed > 0) logger.info({ jobId: job.id, ...res }, 'wf-timers tick');
+    if (res.claimed > 0 || res.tenantsFailed > 0 || res.markedOverdue > 0) logger.info({ jobId: job.id, ...res }, 'wf-timers tick');
     else logger.debug({ jobId: job.id }, 'wf-timers tick sans minuterie');
   });
   worker.on('failed', (job, err) =>

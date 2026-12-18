@@ -258,9 +258,9 @@ export class CatalogDataAdapter implements CatalogDataPort {
     if (!Number.isSafeInteger(id) || id < 1) return null;
     const row = await this.prisma.mailInputationType.findFirst({
       where: { mailInputationTypeId: id, isActive: true },
-      select: { mailInputationTypeId: true, label: true, suivi: true },
+      select: { mailInputationTypeId: true, label: true, suivi: true, systemCode: true },
     });
-    return row ? { id: row.mailInputationTypeId, label: row.label, suivi: row.suivi } : null;
+    return row ? { id: row.mailInputationTypeId, label: row.label, suivi: row.suivi, systemCode: row.systemCode } : null;
   }
 
   async hasOpenImputation(mailId: number, userGroupId: number, typeId: number): Promise<boolean> {
@@ -274,9 +274,9 @@ export class CatalogDataAdapter implements CatalogDataPort {
     const rows = await this.prisma.mailInputationType.findMany({
       where: { isActive: true },
       orderBy: { mailInputationTypeId: 'asc' },
-      select: { mailInputationTypeId: true, label: true, suivi: true },
+      select: { mailInputationTypeId: true, label: true, suivi: true, systemCode: true },
     });
-    return rows.map((r) => ({ id: r.mailInputationTypeId, label: r.label, suivi: r.suivi }));
+    return rows.map((r) => ({ id: r.mailInputationTypeId, label: r.label, suivi: r.suivi, systemCode: r.systemCode }));
   }
 
   // -------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import type { AuthUser } from '../../auth/auth.types';
 import { TEMPLATE_KEYS } from '../catalog.contracts';
 import { ALL_TEMPLATES } from './data';
 import { TEMPLATE_NAME_MAX_RETRIES, TemplatesService } from './templates.service';
+import { itT } from '../test-support/tenant-it';
 
 jest.mock('../eval/aiguilleur.eval', () => jest.requireActual('./test-support/mock-eval').loadEvalOrFake('aiguilleur'), { virtual: true });
 jest.mock('../eval/redacteur.eval', () => jest.requireActual('./test-support/mock-eval').loadEvalOrFake('redacteur'), { virtual: true });
@@ -37,7 +38,7 @@ function build(opts: { takenNames?: string[]; upsertError?: Error } = {}) {
 }
 
 describe('TemplatesService.list', () => {
-  it('projette exactement { key, name, description, agentKey, tags } pour chaque modèle', () => {
+  itT('projette exactement { key, name, description, agentKey, tags } pour chaque modèle', () => {
     const { service } = build();
     const list = service.list();
     expect(list).toHaveLength(ALL_TEMPLATES.length);
@@ -49,13 +50,13 @@ describe('TemplatesService.list', () => {
 });
 
 describe('TemplatesService.instantiate', () => {
-  it('clé inconnue : 404, rien n’est créé', async () => {
+  itT('clé inconnue : 404, rien n’est créé', async () => {
     const { service, definitions } = build();
     await expect(service.instantiate('inconnu', undefined, actor)).rejects.toBeInstanceOf(NotFoundException);
     expect(definitions.create).not.toHaveBeenCalled();
   });
 
-  it('modèle agent : brouillon, jeu d’évaluation et cas, configuration « suggère » liée au jeu, sans run ni autorisation', async () => {
+  itT('modèle agent : brouillon, jeu d’évaluation et cas, configuration « suggère » liée au jeu, sans run ni autorisation', async () => {
     const { service, definitions, evals, audit } = build();
     const template = ALL_TEMPLATES.find((t) => t.key === TEMPLATE_KEYS.aiguilleur)!;
 
@@ -105,7 +106,7 @@ describe('TemplatesService.instantiate', () => {
     expect(entry.newValue).not.toContain(template.graph.steps[0]!.name);
   });
 
-  it('modèle sans IA : brouillon seulement (ni jeu d’évaluation ni configuration d’agent)', async () => {
+  itT('modèle sans IA : brouillon seulement (ni jeu d’évaluation ni configuration d’agent)', async () => {
     const { service, definitions, evals, audit } = build();
     await service.instantiate(TEMPLATE_KEYS.circuitVisaDocument, 'Visa du service', actor);
     expect((definitions.create.mock.calls[0]![0] as { name: string }).name).toBe('Visa du service');
@@ -114,7 +115,7 @@ describe('TemplatesService.instantiate', () => {
     expect(audit.dataChange).toHaveBeenCalledTimes(1);
   });
 
-  it('collision de nom : réessaie avec « (2) », « (3) »', async () => {
+  itT('collision de nom : réessaie avec « (2) », « (3) »', async () => {
     const base = ALL_TEMPLATES.find((t) => t.key === TEMPLATE_KEYS.demandeAvecChecklist)!.name;
     const { service, definitions } = build({ takenNames: [base, `${base} (2)`] });
     await service.instantiate(TEMPLATE_KEYS.demandeAvecChecklist, undefined, actor);
@@ -122,7 +123,7 @@ describe('TemplatesService.instantiate', () => {
     expect(names).toEqual([base, `${base} (2)`, `${base} (3)`]);
   });
 
-  it('collision persistante : 409 après 5 nouvelles tentatives, sans archivage (rien n’a été créé)', async () => {
+  itT('collision persistante : 409 après 5 nouvelles tentatives, sans archivage (rien n’a été créé)', async () => {
     const base = 'Mon workflow';
     const names = [base, ...Array.from({ length: TEMPLATE_NAME_MAX_RETRIES }, (_, i) => `${base} (${i + 2})`)];
     const { service, definitions } = build({ takenNames: names });
@@ -131,7 +132,7 @@ describe('TemplatesService.instantiate', () => {
     expect(definitions.archive).not.toHaveBeenCalled();
   });
 
-  it('le suffixe respecte la longueur maximale du nom', async () => {
+  itT('le suffixe respecte la longueur maximale du nom', async () => {
     const long = 'a'.repeat(200);
     const { service, definitions } = build({ takenNames: [long] });
     await service.instantiate(TEMPLATE_KEYS.circuitVisaDocument, long, actor);
@@ -140,7 +141,7 @@ describe('TemplatesService.instantiate', () => {
     expect(second.endsWith(' (2)')).toBe(true);
   });
 
-  it('outil absent ou désactivé (422 de la configuration) : brouillon archivé et erreur relancée telle quelle', async () => {
+  itT('outil absent ou désactivé (422 de la configuration) : brouillon archivé et erreur relancée telle quelle', async () => {
     const err = new UnprocessableEntityException('Outils inconnus ou désactivés : lire_organigramme_imputable.');
     const { service, definitions, audit } = build({ upsertError: err });
     await expect(service.instantiate(TEMPLATE_KEYS.aiguilleur, undefined, actor)).rejects.toBe(err);
@@ -148,14 +149,14 @@ describe('TemplatesService.instantiate', () => {
     expect(audit.dataChange).not.toHaveBeenCalled();
   });
 
-  it('un échec de l’archivage de nettoyage ne masque pas l’erreur d’origine', async () => {
+  itT('un échec de l’archivage de nettoyage ne masque pas l’erreur d’origine', async () => {
     const err = new UnprocessableEntityException('Outils inconnus ou désactivés : x.');
     const { service, definitions } = build({ upsertError: err });
     definitions.archive.mockRejectedValueOnce(new Error('base indisponible'));
     await expect(service.instantiate(TEMPLATE_KEYS.relanceur, undefined, actor)).rejects.toBe(err);
   });
 
-  it('un échec du jeu d’évaluation archive aussi le brouillon', async () => {
+  itT('un échec du jeu d’évaluation archive aussi le brouillon', async () => {
     const { service, definitions, evals } = build();
     const err = new Error('échec jeu');
     evals.createSet.mockRejectedValueOnce(err);
@@ -164,7 +165,7 @@ describe('TemplatesService.instantiate', () => {
     expect(definitions.upsertAgentConfig).not.toHaveBeenCalled();
   });
 
-  it('un échec du journal d’audit ne fait pas échouer l’instanciation', async () => {
+  itT('un échec du journal d’audit ne fait pas échouer l’instanciation', async () => {
     const { service, definitions, audit } = build();
     audit.dataChange.mockRejectedValueOnce(new Error('audit indisponible'));
     await expect(service.instantiate(TEMPLATE_KEYS.circuitVisaDocument, undefined, actor)).resolves.toEqual({ definitionId: 42 });

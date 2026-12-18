@@ -12,6 +12,7 @@ import {
   type GovernancePiiFinding,
   type GovernanceSensitivityOutput,
 } from '@archivage/types';
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import type { EffectiveAiConfig } from './ai-config';
 import type { DecisionLogEntry } from './ai-decision-log';
 import {
@@ -560,5 +561,40 @@ describe('idempotence', () => {
       { confidentialiteId: 7, label: 'Restreint', rank: 1 },
     ];
     expect((await analyzeDocument(10, h.deps)).created).toHaveLength(1);
+  });
+});
+
+describe('cloisonnement par tenant (doublure du magasin)', () => {
+  // Deux tenants portent la MÊME empreinte : le magasin (SQL filtré par tenant) ne renvoie que les
+  // candidats du tenant courant. Le moteur ne compare que ce que le magasin lui donne.
+  const CATALOGUE: Record<number, Array<{ documentId: number; createdAt: Date; method: 'file_hash' }>> = {
+    701: [{ documentId: 2, createdAt: OLD, method: 'file_hash' }],
+    702: [],
+  };
+
+  it('une empreinte identique dans un autre tenant n’est jamais rapprochée', async () => {
+    const seen: number[] = [];
+    const run = async (tenantId: number) => {
+      const h = harness({ doc: baseDoc({ ocrTexts: [] }) });
+      h.deps.findExactDuplicates = async () => {
+        seen.push(currentTenantId());
+        return CATALOGUE[currentTenantId()] ?? [];
+      };
+      const r = await runAsTenant(tenantId, () => analyzeDocument(10, h.deps));
+      return { r, h };
+    };
+    const a = await run(701);
+    const b = await run(702);
+    expect(kindsOf(a.r)).toEqual(['duplicate_exact']);
+    expect(dupOutputs(a.h)[0]).toMatchObject({ originalDocumentId: 2, duplicateDocumentId: 10 });
+    expect(kindsOf(b.r)).toEqual([]);
+    expect(dupOutputs(b.h)).toEqual([]);
+    expect(seen).toEqual([701, 702]);
+  });
+
+  it('le moteur propose seulement : aucune application automatique, quel que soit le tenant', async () => {
+    const h = harness({ doc: baseDoc({ ocrTexts: [] }), exact: [{ documentId: 2, createdAt: OLD, method: 'file_hash' }] });
+    await runAsTenant(702, () => analyzeDocument(10, h.deps));
+    expect(h.decisions.every((d) => d.status === GedAiDecisionStatus.Proposee)).toBe(true);
   });
 });

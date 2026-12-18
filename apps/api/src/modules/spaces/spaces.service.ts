@@ -127,6 +127,8 @@ function isUniqueViolation(e: unknown): boolean {
   return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'P2002';
 }
 
+const DUPLICATE_LABEL_MESSAGE = 'Un espace actif porte déjà ce libellé';
+
 function iso(d: Date | null): string | null {
   return d ? d.toISOString() : null;
 }
@@ -134,6 +136,10 @@ function iso(d: Date | null): string | null {
 /**
  * Espaces GED : regroupements de documents sans déplacement (le classement reste celui du
  * document).
+ *
+ * Cloisonnement par tenant : toutes les lectures et écritures passent par le client Prisma étendu,
+ * dans le contexte du tenant de la requête ; un espace, un document ou un utilisateur d'un autre
+ * tenant est « introuvable », exactement comme un identifiant inexistant.
  *
  * Contrôle d'accès APPLICATIF, refus par défaut, décidé par `resolveSpaceAccess` (domaine pur) :
  * un espace non visible répond 404 (son existence n'est pas révélée), un espace visible sans le
@@ -366,15 +372,21 @@ export class SpacesService {
       );
     }
     const actor: SpaceActor = { userGroupIds: [user.userGroupId], roleId: null, isAdmin: false };
-    const space = await this.prisma.gedSpace.create({
-      data: {
-        label: dto.label,
-        description: dto.description ?? null,
-        kind: dto.kind,
-        ownerUserGroupId: user.userGroupId,
-      },
-      select: spaceSelect(actor),
-    });
+    let space: SpaceRow;
+    try {
+      space = await this.prisma.gedSpace.create({
+        data: {
+          label: dto.label,
+          description: dto.description ?? null,
+          kind: dto.kind,
+          ownerUserGroupId: user.userGroupId,
+        },
+        select: spaceSelect(actor),
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException(DUPLICATE_LABEL_MESSAGE);
+      throw e;
+    }
     await this.writeAudit(user, `space:${space.gedSpaceId}`, `created:kind=${space.kind}`);
     return this.toSummary(space, this.decide(space, actor));
   }
@@ -404,7 +416,8 @@ export class SpacesService {
   async getPublished(slug: string, user: AuthUser): Promise<GedSpaceDetail> {
     if (!isValidSlug(slug)) throw new NotFoundException('Publication introuvable');
     const actor = await this.resolveActor(user);
-    const space = await this.prisma.gedSpace.findUnique({
+    // Le slug est unique PAR tenant : la recherche est bornée au tenant courant par l'extension du socle.
+    const space = await this.prisma.gedSpace.findFirst({
       where: { publicationSlug: slug },
       select: spaceSelect(actor),
     });
@@ -453,7 +466,12 @@ export class SpacesService {
     }
     if (fields.length === 0) return this.toSummary(space, decision);
 
-    await this.prisma.gedSpace.update({ where: { gedSpaceId: spaceId }, data });
+    try {
+      await this.prisma.gedSpace.update({ where: { gedSpaceId: spaceId }, data });
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException(DUPLICATE_LABEL_MESSAGE);
+      throw e;
+    }
     await this.writeAudit(
       user,
       `space:${spaceId}`,
@@ -741,8 +759,13 @@ export class SpacesService {
     user: AuthUser,
   ): Promise<GedSpaceDocumentRow> {
     await this.authorize(spaceId, user, 'contribute');
-    // Inexistant ou non accessible : même réponse, pour ne pas révéler l'existence du document.
-    if (!(await this.documents.canAccess(dto.documentId, user))) {
+    // R1 : l'identifiant vient du client ; le document est relu dans le tenant courant. Inexistant,
+    // d'un autre tenant ou non accessible : même réponse, pour ne pas révéler son existence.
+    const document = await this.prisma.document.findFirst({
+      where: { documentId: dto.documentId },
+      select: { documentId: true },
+    });
+    if (!document || !(await this.documents.canAccess(dto.documentId, user))) {
       throw new NotFoundException('Document introuvable');
     }
     const existing = await this.prisma.gedSpaceDocument.findUnique({

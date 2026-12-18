@@ -1,3 +1,4 @@
+import { requireTenantContext } from '@archivage/db';
 import type { AuthUser } from '../../auth/auth.types';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SubjectActor } from '../../workflows/extension/subject-access';
@@ -17,46 +18,49 @@ export function parseSubjectId(subjectId: string): number | null {
 }
 
 /**
- * Charge l'acteur depuis la base. Renvoie null (refus) si le compte-groupe n'existe pas, si le compte est
- * désactivé, ou si un `userId` fourni diffère de celui de la base.
+ * Charge l'acteur depuis la base, DANS le tenant courant : le compte-groupe puis l'utilisateur sont relus par deux
+ * requêtes cloisonnées (jamais atteints par une relation à partir d'un identifiant non vérifié). Renvoie null
+ * (refus) si le compte-groupe ou l'utilisateur n'existe pas dans ce tenant, si le compte est désactivé, ou si un
+ * `userId` fourni diffère de celui de la base. Hors contexte tenant : refus par exception.
  */
 export async function loadActor(prisma: PrismaService, actor: SubjectActor): Promise<LoadedActor | null> {
+  requireTenantContext();
   if (!Number.isInteger(actor?.userGroupId) || actor.userGroupId <= 0) return null;
-  const row = await prisma.appUserGroup.findUnique({
+  const group = await prisma.appUserGroup.findUnique({
     where: { userGroupId: actor.userGroupId },
+    select: { userId: true },
+  });
+  if (!group) return null;
+  const user = await prisma.appUser.findUnique({
+    where: { userId: group.userId },
     select: {
       userId: true,
-      user: {
-        select: {
-          userId: true,
-          username: true,
-          isAdmin: true,
-          isDisabled: true,
-          roleId: true,
-          role: { select: { isActive: true } },
-        },
-      },
+      username: true,
+      isAdmin: true,
+      isDisabled: true,
+      roleId: true,
+      role: { select: { isActive: true } },
     },
   });
-  if (!row || !row.user || row.user.isDisabled) return null;
-  if (actor.userId !== undefined && actor.userId !== row.user.userId) return null;
+  if (!user || user.isDisabled) return null;
+  if (actor.userId !== undefined && actor.userId !== user.userId) return null;
   return {
     authUser: {
-      userId: row.user.userId,
-      username: row.user.username,
-      isAdmin: row.user.isAdmin,
+      userId: user.userId,
+      username: user.username,
+      isAdmin: user.isAdmin,
       userGroupId: actor.userGroupId,
     },
-    activeRoleId: row.user.roleId != null && row.user.role?.isActive ? row.user.roleId : null,
+    activeRoleId: user.roleId != null && user.role?.isActive ? user.roleId : null,
   };
 }
 
-/** Le compte-groupe existe et son compte n'est pas désactivé. */
+/** Le compte-groupe existe dans le tenant courant et son compte n'est pas désactivé. */
 export async function isUserGroupActive(prisma: PrismaService, userGroupId: number | null): Promise<boolean> {
+  requireTenantContext();
   if (userGroupId == null) return false;
-  const row = await prisma.appUserGroup.findUnique({
-    where: { userGroupId },
-    select: { user: { select: { isDisabled: true } } },
-  });
-  return !!row && !!row.user && !row.user.isDisabled;
+  const group = await prisma.appUserGroup.findUnique({ where: { userGroupId }, select: { userId: true } });
+  if (!group) return false;
+  const user = await prisma.appUser.findUnique({ where: { userId: group.userId }, select: { isDisabled: true } });
+  return !!user && !user.isDisabled;
 }

@@ -1,4 +1,8 @@
 // Lot 3 — consommateur de la file `ged-embedding` : indexation sémantique (segments + embeddings).
+// Cloisonnement par tenant : le handler s'exécute dans le contexte du tenant du job (`tenantProcessor`,
+// cf. `index.ts`). Lectures, SQL brut (`embedding-store`) et réglage IA (`embedding-provider`) se limitent
+// donc au tenant courant ; les jobs enfilés ici héritent du `tenantId` du contexte (file estampillée).
+// Le rattrapage planifié est éclaté par tenant en amont : `sweep` ne parcourt que le tenant courant.
 // Journalisation : compteurs et identifiants UNIQUEMENT — jamais de texte de document, de vecteur ni de clé.
 import type { Job } from 'bullmq';
 import type { PrismaClient } from '@prisma/client';
@@ -35,6 +39,11 @@ export type GedEmbeddingBulkResult =
   | { disabled: false; queued: number };
 
 export type EmbeddingJobResult = GedEmbeddingResult | GedEmbeddingBulkResult;
+
+/** Résultat de l'éclatement du rattrapage planifié : nombre de jobs `sweep` créés (un par tenant actif). */
+export interface EmbeddingFanOutResult {
+  fanOut: number;
+}
 
 /** Sous-ensemble de `Queue` BullMQ utilisé ici (injectable : testable sans Redis). */
 export interface EmbeddingQueueLike {

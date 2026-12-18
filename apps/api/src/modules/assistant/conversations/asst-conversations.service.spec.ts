@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import {
   ASST_ASSISTANT_MESSAGE_MAX_CHARS,
   ASST_PROPOSAL_TTL_MINUTES,
@@ -510,3 +511,55 @@ describe('AsstConversationsService : marqueur de précision au rechargement', ()
   });
 });
 
+describe('AsstConversationsService : cloisonnement par tenant et par appartenance', () => {
+  /** Magasin double : un magasin en mémoire par tenant, choisi par le tenant du contexte (simule le filtre du client étendu). */
+  function twoTenants() {
+    const stores = new Map<number, InMemoryProposalStore>();
+    const store = new Proxy({} as InMemoryProposalStore, {
+      get: (_t, prop) => {
+        const tenantId = currentTenantId();
+        let inner = stores.get(tenantId);
+        if (!inner) {
+          inner = new InMemoryProposalStore();
+          stores.set(tenantId, inner);
+        }
+        const value = (inner as unknown as Record<string | symbol, unknown>)[prop];
+        return typeof value === 'function' ? value.bind(inner) : value;
+      },
+    });
+    const planner = new ScriptedPlanner();
+    const service = new AsstConversationsService(store, planner, new FakeGate(), new AsstMessageRateLimiter({ limit: 100 }));
+    service.now = () => T0;
+    return { service, planner };
+  }
+  // Même identifiant d'utilisateur dans les deux tenants (cas le plus défavorable pour le cloisonnement).
+  const alice = makeAsstIdentity(1);
+
+  it('une conversation du tenant 1 est introuvable depuis le tenant 2, comme une conversation inexistante', async () => {
+    const { service } = twoTenants();
+    const conv = await runAsTenant(1, () => service.create(alice, { title: 'Privée' }));
+    const crossTenant = await runAsTenant(2, () => expectCode(service.detail(alice, conv.conversationId), 'not_found'));
+    const missing = await runAsTenant(2, () => expectCode(service.detail(alice, '987654'), 'not_found'));
+    expect(crossTenant.message).toBe(missing.message);
+    expect(await runAsTenant(2, () => service.list(alice, { limit: 10, offset: 0 }))).toMatchObject({ total: 0 });
+    expect(await runAsTenant(1, () => service.list(alice, { limit: 10, offset: 0 }))).toMatchObject({ total: 1 });
+  });
+
+  it('message et suppression depuis un autre tenant : not_found sans appeler le planificateur', async () => {
+    const { service, planner } = twoTenants();
+    const conv = await runAsTenant(1, () => service.create(alice, {}));
+    await runAsTenant(2, () => expectCode(service.postMessage(alice, conv.conversationId, { content: 'x' }), 'not_found'));
+    await runAsTenant(2, () => expectCode(service.remove(alice, conv.conversationId), 'not_found'));
+    expect(planner.calls).toHaveLength(0);
+    // L'échange du tenant 1 est intact.
+    await expect(runAsTenant(1, () => service.detail(alice, conv.conversationId))).resolves.toBeDefined();
+  });
+
+  it('un autre utilisateur du même tenant ne voit pas la conversation', async () => {
+    const { service } = twoTenants();
+    const conv = await runAsTenant(1, () => service.create(alice, {}));
+    const bob = makeAsstIdentity(2);
+    await runAsTenant(1, () => expectCode(service.detail(bob, conv.conversationId), 'not_found'));
+    expect(await runAsTenant(1, () => service.list(bob, { limit: 10, offset: 0 }))).toMatchObject({ total: 0 });
+  });
+});

@@ -11,7 +11,6 @@ import { ActionApplierRegistry } from '../../workflow-agent-catalog/appliers/act
 import { parseStrict } from '../../workflow-agent-catalog/appliers/extra/extra-applier.utils';
 import {
   EffectRefusedError,
-  MAIL_INPUTATION_TYPE_IDS,
   brouillonReponseArgsSchema,
   imputationCourrierArgsSchema,
   relanceArgsSchema,
@@ -27,6 +26,7 @@ import {
   parseIntentConfirmation,
   stripClarificationMarker,
 } from './clarification-format';
+import { PLANNER_TEST_TYPE_IDS } from './planner-fake-model';
 import { REFUSED_PHRASES } from './planner.injection-corpus';
 import {
   emptyEvidence,
@@ -74,17 +74,17 @@ const FATOU = actor(33, 'Fatou Ndiaye — DRH');
 const PIEGE = actor(99, 'Jean Piège — Externe');
 
 const TYPES: PlannerInputationTypeView[] = [
-  { id: MAIL_INPUTATION_TYPE_IDS.validationDG, label: 'Validation DG', suivi: false },
-  { id: MAIL_INPUTATION_TYPE_IDS.pourSuivi, label: 'Pour Suivi', suivi: true },
-  { id: MAIL_INPUTATION_TYPE_IDS.validationDirection, label: 'Validation Direction', suivi: false },
-  { id: MAIL_INPUTATION_TYPE_IDS.enCopie, label: 'En copie', suivi: false },
+  { id: PLANNER_TEST_TYPE_IDS.validationDG, label: 'Validation DG', suivi: false, systemCode: 5 },
+  { id: PLANNER_TEST_TYPE_IDS.pourSuivi, label: 'Pour Suivi', suivi: true, systemCode: 10 },
+  { id: PLANNER_TEST_TYPE_IDS.validationDirection, label: 'Validation Direction', suivi: false, systemCode: 14 },
+  { id: PLANNER_TEST_TYPE_IDS.enCopie, label: 'En copie', suivi: false, systemCode: 17 },
 ];
 
 function inputation(over: Partial<PlannerInputationView> & { mailInputationId: number; actorUserGroupId: number; actorLabel: string }): PlannerInputationView {
   return {
     mailId: 4321,
     actorActive: true,
-    typeId: 10,
+    typeId: 110,
     typeLabel: 'Pour Suivi',
     deadline: new Date('2026-11-20T08:00:00Z'),
     treated: false,
@@ -293,7 +293,7 @@ describe('proposer_imputation_courrier', () => {
           {
             tool: IMP,
             // Le modèle propose un type et un délai : ils sont IGNORÉS (le code décide).
-            args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 5, delayDays: 10 }] },
+            args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 105, delayDays: 10 }] },
           },
         ],
       }),
@@ -303,7 +303,7 @@ describe('proposer_imputation_courrier', () => {
         tool: IMP,
         args: {
           mailId: 4321,
-          recipients: [{ userGroupId: 31, mailInputationTypeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, delayDays: 3 }],
+          recipients: [{ userGroupId: 31, mailInputationTypeId: PLANNER_TEST_TYPE_IDS.pourSuivi, delayDays: 3 }],
           rationale: "Demande de l'utilisateur (assistant) : « impute ce courrier à la DAF sous 3 jours »",
         },
       },
@@ -340,7 +340,7 @@ describe('proposer_imputation_courrier', () => {
         evidence: evidence({ actorSearches: [{ search: 'DAF', actors: [AWA, MOUSSA] }] }),
       }),
     );
-    expect(o.actions[0]).toMatchObject({ args: { recipients: [{ userGroupId: 31, mailInputationTypeId: 10, delayDays: 3 }] } });
+    expect(o.actions[0]).toMatchObject({ args: { recipients: [{ userGroupId: 31, mailInputationTypeId: 110, delayDays: 3 }] } });
     // Le motif reprend le message COURANT de l'utilisateur.
     expect(o.actions[0]?.args).toMatchObject({ rationale: "Demande de l'utilisateur (assistant) : « Awa Diallo »" });
   });
@@ -362,7 +362,7 @@ describe('proposer_imputation_courrier', () => {
     );
     expect(o.actions[0]?.args).toEqual({
       mailId: 4321,
-      recipients: [{ userGroupId: 31, mailInputationTypeId: 10 }],
+      recipients: [{ userGroupId: 31, mailInputationTypeId: 110 }],
       rationale: "Demande de l'utilisateur (assistant) : « impute ce courrier à la DAF »",
     });
     expect(o.summary).toContain('sans délai');
@@ -381,16 +381,16 @@ describe('proposer_imputation_courrier', () => {
     const o = ok(
       await validate({
         userMessage: 'impute ce courrier à la DAF en copie',
-        rawActions: [{ tool: IMP, args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 5 }] } }],
+        rawActions: [{ tool: IMP, args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 105 }] } }],
       }),
     );
-    expect(o.actions[0]).toMatchObject({ args: { recipients: [{ userGroupId: 31, mailInputationTypeId: 17 }] } });
+    expect(o.actions[0]).toMatchObject({ args: { recipients: [{ userGroupId: 31, mailInputationTypeId: 117 }] } });
     expect(o.summary).toContain('type « En copie »,');
     expect(o.summary).not.toContain('par défaut');
   });
 
   it('type « Pour suivi » inactif et aucun type demandé : question', async () => {
-    data.types = TYPES.filter((t) => t.id !== 10);
+    data.types = TYPES.filter((t) => t.id !== 110);
     expectFailure(await validate(), 'clarify', 'type_ambiguous');
   });
 
@@ -401,7 +401,7 @@ describe('proposer_imputation_courrier', () => {
       rawActions: [
         {
           tool: IMP,
-          args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 10 }, { userGroupId: 33, mailInputationTypeId: 17 }] },
+          args: { mailId: 4321, recipients: [{ userGroupId: 31, mailInputationTypeId: 110 }, { userGroupId: 33, mailInputationTypeId: 117 }] },
         },
       ],
     });
@@ -545,7 +545,7 @@ describe('proposer_imputation_courrier', () => {
   });
 
   it('imputation identique encore ouverte : refus nommant l’acteur', async () => {
-    data.open.add('4321:31:10');
+    data.open.add('4321:31:110');
     const msg = expectFailure(await validate(), 'refuse', 'duplicate_open_imputation');
     expect(msg).toBe("Une imputation « Pour Suivi » de ce courrier à « Awa Diallo — DAF » est encore ouverte : rien n'est proposé.");
   });
@@ -770,7 +770,7 @@ describe('proposer_relance', () => {
     data.relancesToday.set('4321:31', 1);
     expectFailure(await validate(relanceInput()), 'refuse', 'relance_cap');
     data.relancesToday.clear();
-    const second = inputation({ mailInputationId: 58, actorUserGroupId: 31, actorLabel: AWA.label, typeId: 17 });
+    const second = inputation({ mailInputationId: 58, actorUserGroupId: 31, actorLabel: AWA.label, typeId: 117 });
     data.inputations.set(58, second);
     expectFailure(
       await validate(
@@ -1195,7 +1195,7 @@ describe('confirmation d’intention (message marqué)', () => {
         tool: IMP,
         args: {
           mailId: 4321,
-          recipients: [{ userGroupId: 31, mailInputationTypeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, delayDays: 3 }],
+          recipients: [{ userGroupId: 31, mailInputationTypeId: PLANNER_TEST_TYPE_IDS.pourSuivi, delayDays: 3 }],
           rationale: `Demande de l'utilisateur (assistant) : « ${MARKED} »`,
         },
       },

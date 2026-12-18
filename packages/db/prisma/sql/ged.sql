@@ -12,15 +12,20 @@
 -- (image pgvector/pgvector:pg16 en dev). Le CREATE EXTENSION exige le droit CREATE sur la base
 -- (pgvector est une extension « trusted » à partir de PostgreSQL 13 si son .control le déclare ;
 -- sinon, un superutilisateur doit l'installer une fois).
+--
+-- SOCLE MULTI-TENANT (2026-12-18) : ce fichier décrit l'état COURANT. Les unicités, les lignes par
+-- défaut et les garde-fous qui comparent des lignes entre elles sont désormais propres à chaque
+-- tenant ; la migration 20261218120000_multi_tenant a fait la conversion d'une base existante (la
+-- migration 20261120120000_add_ged_ia_foundations garde l'ancien texte, mono-tenant). À exécuter APRÈS
+-- prisma/sql/platform.sql.
 -- ============================================================================
 
 -- 0) Extension pgvector.
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- 1) ged_ai_setting : ligne unique, états, masquage obligatoire en cloud.
-DO $$ BEGIN
-  ALTER TABLE "ged_ai_setting" ADD CONSTRAINT "ck_ged_ai_setting_singleton" CHECK ("ged_ai_setting_id" = 1);
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- 1) ged_ai_setting : une ligne par tenant (unique sur tenant_id, déclaré en Prisma), états, masquage
+--    obligatoire en cloud. L'ancien CHECK de ligne unique (`ck_ged_ai_setting_singleton`) a été retiré
+--    par le socle multi-tenant.
 DO $$ BEGIN
   ALTER TABLE "ged_ai_setting" ADD CONSTRAINT "ck_ged_ai_setting_mode" CHECK ("mode" IN (0, 1, 2));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -36,8 +41,11 @@ DO $$ BEGIN
   ALTER TABLE "ged_ai_setting" ADD CONSTRAINT "ck_ged_ai_setting_dimension" CHECK ("embedding_dimension" > 0 AND "timeout_seconds" > 0);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
--- Ligne par défaut : IA DÉSACTIVÉE (aucun appel, aucune donnée sortante tant que le client n'a pas choisi).
-INSERT INTO "ged_ai_setting" ("ged_ai_setting_id", "mode") VALUES (1, 0) ON CONFLICT DO NOTHING;
+-- Ligne par défaut de chaque tenant qui n'en a pas : IA DÉSACTIVÉE (aucun appel, aucune donnée sortante
+-- tant que le tenant n'a pas choisi).
+INSERT INTO "ged_ai_setting" ("tenant_id", "mode")
+SELECT t."tenant_id", 0 FROM "tenant" t
+ WHERE NOT EXISTS (SELECT 1 FROM "ged_ai_setting" s WHERE s."tenant_id" = t."tenant_id");
 
 -- 2) ged_ai_masking_rule.
 DO $$ BEGIN

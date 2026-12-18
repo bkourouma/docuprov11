@@ -1,14 +1,23 @@
 // Docu-Flow W3 - balayages d'échéances et de seuils (Prisma et émetteur simulés).
+import { runAsTenant } from '@archivage/db';
 import {
   readLeadHours,
   readThreshold,
-  runDeadlineSweep,
-  runThresholdSweep,
-  runWorkflowSweeps,
+  runDeadlineSweep as runDeadlineSweepInContext,
+  runThresholdSweep as runThresholdSweepInContext,
+  runWorkflowSweeps as runWorkflowSweepsInContext,
   createSweepCursors,
   resetSweepCursors,
 } from './workflow-deadlines.processor';
 import type { WfEventPayload } from './workflow-deadlines.events';
+
+// Les balayages s'exécutent dans le contexte d'UN tenant (le tick l'ouvre) : les tests directs le font ici.
+const runDeadlineSweep = (...args: Parameters<typeof runDeadlineSweepInContext>) =>
+  runAsTenant(1, () => runDeadlineSweepInContext(...args));
+const runThresholdSweep = (...args: Parameters<typeof runThresholdSweepInContext>) =>
+  runAsTenant(1, () => runThresholdSweepInContext(...args));
+const runWorkflowSweeps = (...args: Parameters<typeof runWorkflowSweepsInContext>) =>
+  runAsTenant(1, () => runWorkflowSweepsInContext(...args));
 
 const NOW = new Date('2026-11-21T10:00:00.000Z');
 const HOUR = 3_600_000;

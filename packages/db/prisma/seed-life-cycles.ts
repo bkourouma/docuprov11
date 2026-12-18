@@ -65,9 +65,9 @@
  * Idempotent : upsert sur `document_type_id` (unique) — un réglage déjà modifié à la main sera
  * cependant ramené à ces valeurs par défaut si ce script est relancé.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 type Sort = 'Destruction' | 'Versement aux archives';
 

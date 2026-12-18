@@ -1,6 +1,7 @@
 -- ============================================================================
 -- Assistant qui agit — vérification rejouable des contraintes et déclencheurs de asst.sql.
--- Prérequis : les 4 tables asst_* et le SQL brut (migration 20261122120000_add_assistant_foundations).
+-- Prérequis : les 4 tables asst_* et le SQL brut (migration 20261122120000_add_assistant_foundations),
+-- puis le socle multi-tenant (migration 20261218120000_multi_tenant).
 -- Exécution (le script s'arrête à la première erreur, puis ANNULE tout : aucune donnée n'est conservée) :
 --   psql -v ON_ERROR_STOP=1 -f packages/db/prisma/sql/asst.checks.sql <base>
 -- Chaque cas affiche « OK : ... » ; à la fin « TOUS LES CAS PASSENT ». Un écart lève une exception.
@@ -70,6 +71,20 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Jeu d'essai --------------------------------------------------------------------------------------
+-- Socle multi-tenant : chaque ligne exige un tenant. Le jeu d'essai crée le sien et le pose comme
+-- valeur par défaut des tables asst_* LE TEMPS DE LA TRANSACTION (annulée à la fin) : les cas
+-- ci-dessous restent écrits sans tenant.
+INSERT INTO "tenant" ("name", "slug") VALUES ('Essai assistant', 'essai-assistant');
+DO $$
+DECLARE v_tenant integer;
+BEGIN
+  SELECT "tenant_id" INTO STRICT v_tenant FROM "tenant" WHERE "slug" = 'essai-assistant';
+  EXECUTE format('ALTER TABLE "asst_conversation" ALTER COLUMN "tenant_id" SET DEFAULT %s', v_tenant);
+  EXECUTE format('ALTER TABLE "asst_message" ALTER COLUMN "tenant_id" SET DEFAULT %s', v_tenant);
+  EXECUTE format('ALTER TABLE "asst_proposal" ALTER COLUMN "tenant_id" SET DEFAULT %s', v_tenant);
+  EXECUTE format('ALTER TABLE "asst_user_budget" ALTER COLUMN "tenant_id" SET DEFAULT %s', v_tenant);
+END $$;
+
 INSERT INTO "asst_conversation" ("asst_conversation_id", "user_id", "user_group_id", "title", "page_context")
 VALUES (900001, 9001, 9101, 'Essai', '{"route":"/documents"}');
 INSERT INTO "asst_message" ("asst_message_id", "conversation_id", "role", "content", "position")
