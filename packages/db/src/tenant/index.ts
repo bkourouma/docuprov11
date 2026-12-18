@@ -50,3 +50,12 @@ export {
   type MembershipAuthRow,
   type MembershipIdentitySync,
 } from './auth-memberships';
+// Console de l'exploitant : agrégats et administrateurs d'un tenant (lectures étroites, FR-040).
+export {
+  readTenantAdmins,
+  readTenantUsageCounters,
+  TENANT_ADMINS_SQL,
+  TENANT_COUNTERS_SQL,
+  type TenantAdminSummary,
+  type TenantUsageCounters,
+} from './console-reads';

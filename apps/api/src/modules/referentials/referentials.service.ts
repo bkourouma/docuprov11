@@ -20,6 +20,21 @@ import type {
   UpdatePlanDto,
 } from './referentials.dto';
 
+/** Violation d'unicité Prisma (P2002), levée en cas de concurrence malgré la relecture préalable. */
+function isUniqueViolation(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'P2002';
+}
+
+/** Exécute une écriture et traduit un conflit d'unicité en `ConflictException` (message existant). */
+async function mapUnique<T>(write: () => Promise<T>, message: string): Promise<T> {
+  try {
+    return await write();
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new ConflictException(message);
+    throw e;
+  }
+}
+
 @Injectable()
 export class ReferentialsService {
   constructor(
@@ -38,7 +53,10 @@ export class ReferentialsService {
       select: { documentTypeId: true },
     });
     if (dup) throw new ConflictException('Un type de document actif porte déjà ce libellé');
-    return this.prisma.documentType.create({ data: { label: input.label, code: input.code ?? null } });
+    return mapUnique(
+      () => this.prisma.documentType.create({ data: { label: input.label, code: input.code ?? null } }),
+      'Un type de document actif porte déjà ce libellé',
+    );
   }
 
   async updateDocumentType(documentTypeId: number, input: UpdateDocumentTypeDto) {
@@ -52,10 +70,15 @@ export class ReferentialsService {
       select: { documentTypeId: true },
     });
     if (dup) throw new ConflictException('Un type de document actif porte déjà ce libellé');
-    return this.prisma.documentType.update({ where: { documentTypeId }, data: { label: input.label } });
+    return mapUnique(
+      () => this.prisma.documentType.update({ where: { documentTypeId }, data: { label: input.label } }),
+      'Un type de document actif porte déjà ce libellé',
+    );
   }
 
   async deactivateDocumentType(documentTypeId: number) {
+    const node = await this.prisma.documentType.findFirst({ where: { documentTypeId }, select: { documentTypeId: true } });
+    if (!node) throw new NotFoundException('Type de document introuvable');
     await this.prisma.documentType.update({ where: { documentTypeId }, data: { isActive: false } });
     return { deactivated: true };
   }
@@ -101,7 +124,10 @@ export class ReferentialsService {
     if (dup) throw new ConflictException('Un niveau de confidentialité actif porte déjà ce libellé');
     const max = await this.prisma.confidentialite.aggregate({ _max: { rank: true } });
     const rank = (max._max.rank ?? -10) + 10;
-    return this.prisma.confidentialite.create({ data: { label: input.label, rank } });
+    return mapUnique(
+      () => this.prisma.confidentialite.create({ data: { label: input.label, rank } }),
+      'Un niveau de confidentialité actif porte déjà ce libellé',
+    );
   }
 
   async updateConfidentialite(confidentialiteId: number, input: UpdateConfidentialiteDto) {
@@ -115,10 +141,18 @@ export class ReferentialsService {
       select: { confidentialiteId: true },
     });
     if (dup) throw new ConflictException('Un niveau de confidentialité actif porte déjà ce libellé');
-    return this.prisma.confidentialite.update({ where: { confidentialiteId }, data: { label: input.label } });
+    return mapUnique(
+      () => this.prisma.confidentialite.update({ where: { confidentialiteId }, data: { label: input.label } }),
+      'Un niveau de confidentialité actif porte déjà ce libellé',
+    );
   }
 
   async deactivateConfidentialite(confidentialiteId: number) {
+    const node = await this.prisma.confidentialite.findFirst({
+      where: { confidentialiteId },
+      select: { confidentialiteId: true },
+    });
+    if (!node) throw new NotFoundException('Niveau de confidentialité introuvable');
     await this.prisma.confidentialite.update({ where: { confidentialiteId }, data: { isActive: false } });
     return { deactivated: true };
   }
@@ -158,9 +192,13 @@ export class ReferentialsService {
     const ext = input.extension.startsWith('.') ? input.extension : `.${input.extension}`;
     const dup = await this.prisma.fileType.findUnique({ where: { tenantId_extension: { tenantId: currentTenantId(), extension: ext } } });
     if (dup) throw new ConflictException('Cette extension existe déjà');
-    return this.prisma.fileType.create({
-      data: { extension: ext, friendlyName: input.friendlyName, isMedia: input.isMedia ?? false },
-    });
+    return mapUnique(
+      () =>
+        this.prisma.fileType.create({
+          data: { extension: ext, friendlyName: input.friendlyName, isMedia: input.isMedia ?? false },
+        }),
+      'Cette extension existe déjà',
+    );
   }
 
   // ---- Hierarchies (plan / location / dossier) -----------------------------
@@ -321,15 +359,19 @@ export class ReferentialsService {
     if (dup) throw new ConflictException('Un dossier actif porte déjà ce libellé');
 
     const { parentPath, depth } = await this.resolveParent('dossier', input.parentId);
-    const node = await this.prisma.dossier.create({
-      data: {
-        label: input.label,
-        code: input.code ?? null,
-        parentId: input.parentId ?? null,
-        depth,
-        path: '/',
-      },
-    });
+    const node = await mapUnique(
+      () =>
+        this.prisma.dossier.create({
+          data: {
+            label: input.label,
+            code: input.code ?? null,
+            parentId: input.parentId ?? null,
+            depth,
+            path: '/',
+          },
+        }),
+      'Un dossier actif porte déjà ce libellé',
+    );
     return this.prisma.dossier.update({
       where: { dossierId: node.dossierId },
       data: { path: this.hierarchy.childPath(parentPath, node.dossierId) },
@@ -381,13 +423,17 @@ export class ReferentialsService {
       });
       if (dup) throw new ConflictException('Un dossier actif porte déjà ce libellé');
     }
-    return this.prisma.dossier.update({
-      where: { dossierId },
-      data: {
-        ...(input.label !== undefined ? { label: input.label } : {}),
-        ...(input.code !== undefined ? { code: input.code } : {}),
-      },
-    });
+    return mapUnique(
+      () =>
+        this.prisma.dossier.update({
+          where: { dossierId },
+          data: {
+            ...(input.label !== undefined ? { label: input.label } : {}),
+            ...(input.code !== undefined ? { code: input.code } : {}),
+          },
+        }),
+      'Un dossier actif porte déjà ce libellé',
+    );
   }
 
   /** Soft-delete a dossier and its whole subtree (keeps children from orphaning). */
@@ -428,6 +474,10 @@ export class ReferentialsService {
 
   // ---- Permission grants ----------------------------------------------------
   async grantDocumentPermission(input: GrantDocumentPermissionDto) {
+    // Clés étrangères fournies par l'appelant : relues dans le tenant courant avant toute écriture.
+    await this.assertDocumentExists(input.documentId);
+    await this.assertUserGroupExists(input.userGroupId);
+    await this.assertPermissionLevelExists(input.permissionLevelId);
     return this.prisma.documentPermission.upsert({
       where: {
         documentId_userGroupId_permissionLevelId: {
@@ -441,7 +491,19 @@ export class ReferentialsService {
     });
   }
 
-  grantTypePermission(input: GrantTypePermissionDto) {
+  async grantTypePermission(input: GrantTypePermissionDto) {
+    // Clés étrangères fournies par l'appelant : relues dans le tenant courant avant toute écriture.
+    const type = await this.prisma.documentType.findFirst({
+      where: { documentTypeId: input.documentTypeId },
+      select: { documentTypeId: true },
+    });
+    if (!type) throw new NotFoundException('Type de document introuvable');
+    await this.assertPermissionLevelExists(input.permissionLevelId);
+    if (input.roleId != null) {
+      const role = await this.prisma.role.findFirst({ where: { roleId: input.roleId }, select: { roleId: true } });
+      if (!role) throw new NotFoundException('Rôle introuvable');
+    }
+    if (input.userGroupId != null) await this.assertUserGroupExists(input.userGroupId);
     return this.prisma.documentTypePermission.create({
       data: {
         documentTypeId: input.documentTypeId,
@@ -542,6 +604,25 @@ export class ReferentialsService {
       label: p.label,
       documentTypeIds: byPlan.get(p.planId) ?? [],
     }));
+  }
+
+  private async assertDocumentExists(documentId: number): Promise<void> {
+    const doc = await this.prisma.document.findFirst({ where: { documentId }, select: { documentId: true } });
+    if (!doc) throw new NotFoundException('Document introuvable');
+  }
+
+  private async assertUserGroupExists(userGroupId: number): Promise<void> {
+    const actor = await this.prisma.appUserGroup.findFirst({ where: { userGroupId }, select: { userGroupId: true } });
+    if (!actor) throw new NotFoundException('Utilisateur introuvable');
+  }
+
+  /** Catalogue COMMUN (partagé entre tenants) : simple vérification d'existence. */
+  private async assertPermissionLevelExists(permissionLevelId: number): Promise<void> {
+    const level = await this.prisma.permissionLevel.findFirst({
+      where: { permissionLevelId },
+      select: { permissionLevelId: true },
+    });
+    if (!level) throw new NotFoundException('Niveau de droit introuvable');
   }
 
   private async resolveParent(

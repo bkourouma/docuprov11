@@ -25,6 +25,7 @@ import { GovernanceModule } from './modules/governance/governance.module';
 // --- fin Lot 5 ---
 import { IntercalairesModule } from './modules/intercalaires/intercalaires.module';
 import { ParametresModule } from './modules/parametres/parametres.module';
+import { PlatformModule } from './modules/platform/platform.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { ReferentialsModule } from './modules/referentials/referentials.module';
@@ -69,6 +70,7 @@ import { HealthController } from './health.controller';
     AuditModule,
     QueueModule,
     AuthModule,
+    PlatformModule, // lot B : console de l'exploitant, clés d'agent
     AccountModule,
     InvitationsModule,
     AccessInquiriesModule,

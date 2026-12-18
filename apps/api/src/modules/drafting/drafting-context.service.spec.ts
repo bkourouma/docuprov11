@@ -79,6 +79,12 @@ function setup(opts: { docs: FakeDoc[]; allowed: number[]; chunks?: Record<numbe
   const prisma = {
     document: { findMany: documentFindMany },
     gedDocumentChunk: { findMany: chunkFindMany },
+    // Dossier relu dans le tenant : connu dès qu'un document y est rattaché.
+    dossier: {
+      findFirst: jest.fn(async (args: { where: { dossierId: number } }) =>
+        [...docs.values()].some((d) => d.dossierId === args.where.dossierId) ? { dossierId: args.where.dossierId } : null,
+      ),
+    },
   } as unknown as PrismaService;
   const service = new DraftingContextService(prisma, { canAccess } as unknown as DocumentsService);
   return { service, documentFindMany, chunkFindMany, canAccess };
