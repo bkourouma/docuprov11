@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { access, mkdir, unlink, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { basename, extname, join, resolve, sep } from 'node:path';
+import { currentTenantId, getTenantContext, runAsPlatform, runAsTenant } from '@archivage/db';
 import {
   brandFromRow,
   loadInlineLogo,
@@ -21,11 +22,17 @@ export interface UploadedLogo {
   size: number;
 }
 
-/** Sous-dossier des ressources de marque sous ARCHIVES (à côté de `_courriers-scans`). */
+/** Sous-dossier des ressources de marque, DANS le dossier du tenant : `<ARCHIVES_PATH>/<tenantId>/_branding`. */
 const BRANDING_DIR = '_branding';
 
-/** Nom de fichier FIXE : un seul logo à la fois, on écrase toujours le même. */
+/** Nom de fichier FIXE : un seul logo à la fois par tenant, on écrase toujours le même. */
 const LOGO_BASENAME = 'email-logo';
+
+/** Identifiant court d'un tenant : minuscules, chiffres, tirets ; 63 caractères au plus. */
+const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Réponse unique pour tout refus d'accès au logo : aucun indice sur la cause. */
+const LOGO_NOT_FOUND = 'Logo introuvable';
 
 /**
  * Formats acceptés. Le SVG est refusé sciemment : il peut contenir du script, il serait servi
@@ -55,27 +62,58 @@ export interface EmailTemplateSettingResponse extends EmailBrandRow {
   updatedAt: Date | null;
 }
 
+/** Cible de service d'un logo (chemin du fichier + type MIME). */
+export interface LogoTarget {
+  filePath: string;
+  contentType: string;
+}
+
 /**
  * Paramétrage de l'identité des e-mails de notification (§03.5).
  *
  * Auparavant portée par les variables `MAIL_ORG_NAME` / `MAIL_LOGO_URL`, ce
  * qui imposait un accès au serveur et un redémarrage pour corriger un simple libellé. Le
- * paramétrage vit désormais en base, sur une LIGNE UNIQUE (CHECK `= 1`), et les variables
- * d'environnement subsistent comme REPLI : un déploiement existant garde son identité tant que
- * personne n'a rien saisi.
+ * paramétrage vit désormais en base, sur UNE LIGNE PAR TENANT (clé unique = tenantId), et les
+ * variables d'environnement subsistent comme REPLI : un déploiement existant garde son identité
+ * tant que personne n'a rien saisi.
  *
  * Aucune valeur n'est inventée. Un champ vide est stocké `null` et le gabarit l'omet — ce qui rend
  * l'écran de paramétrage sûr à laisser incomplet.
+ *
+ * Toutes les méthodes (sauf `getLogoTargetBySlug`) s'exécutent dans le contexte
+ * du tenant courant.
  */
 @Injectable()
 export class EmailTemplateService {
+  private readonly listeners: Array<(tenantId: number) => void> = [];
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
   ) {}
 
-  private get brandingDir(): string {
-    return join(this.config.getOrThrow<string>('ARCHIVES_PATH'), BRANDING_DIR);
+  /**
+   * Abonnement aux changements de réglages d'un tenant (texte ou logo). `EmailService` s'en sert
+   * pour vider le cache d'identité de CE tenant ; un écouteur défaillant ne fait jamais échouer
+   * l'enregistrement.
+   */
+  onSettingsChanged(listener: (tenantId: number) => void): void {
+    this.listeners.push(listener);
+  }
+
+  private notifyChanged(tenantId: number): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(tenantId);
+      } catch {
+        /* le cache expirera de lui-même (TTL) */
+      }
+    }
+  }
+
+  /** Dossier des ressources de marque d'un tenant : `<ARCHIVES_PATH>/<tenantId>/_branding`. */
+  private brandingDirFor(tenantId: number): string {
+    return join(this.config.getOrThrow<string>('ARCHIVES_PATH'), String(tenantId), BRANDING_DIR);
   }
 
   /**
@@ -91,9 +129,10 @@ export class EmailTemplateService {
     };
   }
 
-  /** Ligne de paramétrage, ou `null` si personne n'a encore rien saisi. */
+  /** Ligne de paramétrage du tenant courant, ou `null` si personne n'a encore rien saisi. */
   private findRow() {
     return this.prisma.emailTemplateSetting.findFirst({
+      where: { tenantId: currentTenantId() },
       select: { ...BRAND_SELECT, logoOriginalName: true, updatedAt: true },
     });
   }
@@ -113,42 +152,53 @@ export class EmailTemplateService {
 
   /** Identité TEXTE prête pour le gabarit — repli d'environnement fusionné champ par champ. */
   async brand(): Promise<BrandConfig> {
-    const row = await this.prisma.emailTemplateSetting.findFirst({ select: BRAND_SELECT });
+    const row = await this.prisma.emailTemplateSetting.findFirst({
+      where: { tenantId: currentTenantId() },
+      select: BRAND_SELECT,
+    });
     return brandFromRow(row, this.envFallback);
   }
 
   /**
-   * Logo à embarquer dans l'e-mail (pièce jointe CID). Lit le fichier déposé sous ARCHIVES. `null`
-   * si aucun logo local : l'e-mail retombe alors sur le logo d'environnement s'il y en a un.
+   * Logo à embarquer dans l'e-mail (pièce jointe CID). Lit le fichier déposé dans le dossier du
+   * tenant courant. `null` si aucun logo local : l'e-mail retombe alors sur le logo d'environnement
+   * s'il y en a un. Aucun repli vers un dossier commun à plusieurs tenants.
    */
   async inlineLogo(): Promise<InlineLogo | null> {
-    const row = await this.prisma.emailTemplateSetting.findFirst({ select: { logoFileName: true } });
-    return loadInlineLogo(this.brandingDir, row?.logoFileName ?? null);
+    const tenantId = currentTenantId();
+    const row = await this.prisma.emailTemplateSetting.findFirst({
+      where: { tenantId },
+      select: { logoFileName: true },
+    });
+    const name = this.safeLogoName(row?.logoFileName);
+    return name ? loadInlineLogo(this.brandingDirFor(tenantId), name) : null;
   }
 
   /**
-   * Enregistre le paramétrage. `upsert` sur l'identifiant constant 1 : la ligne peut ne pas exister
-   * (base vierge), et le CHECK garantit qu'il n'y en aura jamais d'autre.
+   * Enregistre le paramétrage du tenant courant. `upsert` sur `tenantId` : la ligne peut ne pas
+   * exister (premier enregistrement), et la clé unique garantit une seule ligne par tenant.
    *
    * Seules les clés PRÉSENTES dans la requête sont écrites — un formulaire partiel (l'onglet
    * « Coordonnées » seul, par exemple) ne doit pas effacer les champs qu'il n'affiche pas.
    */
   async update(dto: UpdateEmailTemplateDto, user: AuthUser): Promise<EmailTemplateSettingResponse> {
     const data = Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined));
+    const tenantId = currentTenantId();
 
     await this.prisma.emailTemplateSetting.upsert({
-      where: { emailTemplateSettingId: 1 },
-      create: { emailTemplateSettingId: 1, ...data, updatedBy: user.userGroupId },
+      where: { tenantId },
+      create: { tenantId, ...data, updatedBy: user.userGroupId },
       update: { ...data, updatedBy: user.userGroupId },
     });
+    this.notifyChanged(tenantId);
     return this.get();
   }
 
   /**
-   * Dépôt du logo. Le fichier porte un nom FIXE (`email-logo.<ext>`) : un seul logo à la fois, on
-   * écrase toujours le même. L'ancien binaire est supprimé lorsque l'extension change, pour ne pas
-   * laisser deux logos concurrents dans le dossier. Le logo est ensuite EMBARQUÉ dans chaque e-mail
-   * (pièce jointe CID) — il n'a besoin d'aucune URL publique pour s'afficher.
+   * Dépôt du logo. Le fichier porte un nom FIXE (`email-logo.<ext>`) dans le dossier du tenant : un
+   * seul logo à la fois, on écrase toujours le même. L'ancien binaire est supprimé lorsque
+   * l'extension change, pour ne pas laisser deux logos concurrents dans le dossier. Le logo est
+   * ensuite EMBARQUÉ dans chaque e-mail (pièce jointe CID) — il n'a besoin d'aucune URL publique.
    */
   async uploadLogo(
     file: UploadedLogo | undefined,
@@ -169,22 +219,26 @@ export class EmailTemplateService {
       );
     }
 
+    const tenantId = currentTenantId();
+    const dir = this.brandingDirFor(tenantId);
     const previous = await this.prisma.emailTemplateSetting.findFirst({
+      where: { tenantId },
       select: { logoFileName: true },
     });
 
     const fileName = `${LOGO_BASENAME}${ext}`;
-    await mkdir(this.brandingDir, { recursive: true });
-    await writeFile(join(this.brandingDir, fileName), file.buffer);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, fileName), file.buffer);
 
-    if (previous?.logoFileName && previous.logoFileName !== fileName) {
-      await unlink(join(this.brandingDir, previous.logoFileName)).catch(() => undefined);
+    const previousName = this.safeLogoName(previous?.logoFileName);
+    if (previousName && previousName !== fileName) {
+      await unlink(join(dir, previousName)).catch(() => undefined);
     }
 
     await this.prisma.emailTemplateSetting.upsert({
-      where: { emailTemplateSettingId: 1 },
+      where: { tenantId },
       create: {
-        emailTemplateSettingId: 1,
+        tenantId,
         logoFileName: fileName,
         logoOriginalName: file.originalname?.slice(0, 260) ?? null,
         updatedBy: user.userGroupId,
@@ -196,43 +250,90 @@ export class EmailTemplateService {
       },
     });
 
+    this.notifyChanged(tenantId);
     return this.get();
   }
 
   /** Retire le logo local. Le logo d'environnement éventuel reprend alors le relais dans les e-mails. */
   async deleteLogo(user: AuthUser): Promise<EmailTemplateSettingResponse> {
+    const tenantId = currentTenantId();
     const row = await this.prisma.emailTemplateSetting.findFirst({
+      where: { tenantId },
       select: { logoFileName: true },
     });
     if (row?.logoFileName) {
-      await unlink(join(this.brandingDir, row.logoFileName)).catch(() => undefined);
+      const name = this.safeLogoName(row.logoFileName);
+      if (name) await unlink(join(this.brandingDirFor(tenantId), name)).catch(() => undefined);
       await this.prisma.emailTemplateSetting.update({
-        where: { emailTemplateSettingId: 1 },
+        where: { tenantId },
         data: { logoFileName: null, logoOriginalName: null, updatedBy: user.userGroupId },
       });
+      this.notifyChanged(tenantId);
     }
     return this.get();
   }
 
   /**
-   * Cible du service du logo, pour l'APERÇU de l'écran de paramétrage. Les e-mails, eux, embarquent
-   * le logo (CID) et ne passent pas par cette route ; elle ne sert donc plus qu'à l'admin qui
-   * visualise sa configuration.
+   * Nom de fichier relu de la base, accepté seulement s'il s'agit d'un simple nom (sans dossier)
+   * d'extension reconnue ; `null` sinon. Le nom écrit par `uploadLogo` est toujours de la forme
+   * `email-logo.<ext>`.
    */
-  async getLogoTarget(): Promise<{ filePath: string; contentType: string }> {
+  private safeLogoName(fileName: string | null | undefined): string | null {
+    const name = fileName?.trim();
+    if (!name || basename(name) !== name) return null;
+    return ACCEPTED_LOGO[extname(name).toLowerCase()] ? name : null;
+  }
+
+  /**
+   * Cible du logo du tenant `tenantId` : ligne relue sous le contexte de ce tenant, fichier vérifié
+   * dans le dossier de CE tenant. 404 générique dans tous les cas d'absence.
+   */
+  private async logoTargetOf(tenantId: number): Promise<LogoTarget> {
     const row = await this.prisma.emailTemplateSetting.findFirst({
+      where: { tenantId },
       select: { logoFileName: true },
     });
-    if (!row?.logoFileName) throw new NotFoundException('Aucun logo paramétré');
+    const name = this.safeLogoName(row?.logoFileName);
+    if (!name) throw new NotFoundException(LOGO_NOT_FOUND);
 
-    const filePath = join(this.brandingDir, row.logoFileName);
-    // Le binaire a pu disparaître du disque (restauration partielle, purge) : un 404 est plus juste
-    // qu'une erreur de lecture, et le client mail se contentera d'omettre l'image.
+    const dir = resolve(this.brandingDirFor(tenantId));
+    const filePath = resolve(dir, name);
+    if (!filePath.startsWith(dir + sep)) throw new NotFoundException(LOGO_NOT_FOUND);
+    // Le binaire a pu disparaître du disque (restauration partielle, purge) : même 404, le client
+    // mail se contentera d'omettre l'image.
     await access(filePath).catch(() => {
-      throw new NotFoundException('Logo introuvable sur le disque');
+      throw new NotFoundException(LOGO_NOT_FOUND);
     });
+    return { filePath, contentType: ACCEPTED_LOGO[extname(name).toLowerCase()] };
+  }
 
-    const ext = extname(row.logoFileName).toLowerCase();
-    return { filePath, contentType: ACCEPTED_LOGO[ext] ?? 'application/octet-stream' };
+  /**
+   * Cible du logo du tenant de la SESSION (aperçu de l'écran de paramétrage). Sans contexte tenant
+   * (appel public sans identifiant court), même 404 que pour un logo absent.
+   */
+  async getLogoTarget(): Promise<LogoTarget> {
+    const ctx = getTenantContext();
+    if (!ctx) throw new NotFoundException(LOGO_NOT_FOUND);
+    return this.logoTargetOf(ctx.tenantId);
+  }
+
+  /**
+   * Cible du logo public d'un tenant désigné par son identifiant court. Seul le modèle Tenant
+   * (tenantId, status, slug) est lu en contexte plateforme ; la ligne de réglage et le fichier le
+   * sont ensuite sous le contexte de ce tenant. Identifiant mal formé ou inconnu, tenant non actif,
+   * logo absent : une seule et même réponse 404.
+   */
+  async getLogoTargetBySlug(slug: string): Promise<LogoTarget> {
+    if (typeof slug !== 'string' || slug.length > 63 || !SLUG_PATTERN.test(slug)) {
+      throw new NotFoundException(LOGO_NOT_FOUND);
+    }
+    const tenant = await runAsPlatform(() =>
+      this.prisma.tenant.findFirst({
+        where: { slug },
+        select: { tenantId: true, status: true, slug: true },
+      }),
+    );
+    if (!tenant || tenant.status !== 'active') throw new NotFoundException(LOGO_NOT_FOUND);
+    return runAsTenant(tenant.tenantId, () => this.logoTargetOf(tenant.tenantId));
   }
 }

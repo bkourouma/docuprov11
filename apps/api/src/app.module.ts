@@ -12,7 +12,9 @@ import { AiModule } from './modules/ai/ai.module';
 import { ConnectorsModule } from './modules/connectors/connectors.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { ArchivesModule } from './modules/archives/archives.module';
+import { AccountModule } from './modules/account/account.module';
 import { AuditModule } from './modules/audit/audit.module';
+import { InvitationsModule } from './modules/invitations/invitations.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CollabModule } from './modules/collab/collab.module';
 import { JwtAuthGuard } from './modules/auth/jwt-auth.guard';
@@ -23,6 +25,7 @@ import { GovernanceModule } from './modules/governance/governance.module';
 // --- fin Lot 5 ---
 import { IntercalairesModule } from './modules/intercalaires/intercalaires.module';
 import { ParametresModule } from './modules/parametres/parametres.module';
+import { PlatformModule } from './modules/platform/platform.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { ReferentialsModule } from './modules/referentials/referentials.module';
@@ -67,6 +70,9 @@ import { HealthController } from './health.controller';
     AuditModule,
     QueueModule,
     AuthModule,
+    PlatformModule, // lot B : console de l'exploitant, clés d'agent
+    AccountModule,
+    InvitationsModule,
     AccessInquiriesModule,
     AcquisitionModule,
     AnalyticsModule,
