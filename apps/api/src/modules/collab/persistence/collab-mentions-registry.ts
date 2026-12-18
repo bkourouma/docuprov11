@@ -16,7 +16,7 @@ export interface MentionRegistry {
 }
 
 /**
- * Registre SERVEUR des mentions déjà notifiées : `ARCHIVES/collab/<id>.mentions.json`, HORS du
+ * Registre SERVEUR des mentions déjà notifiées : `ARCHIVES/<tenantId>/collab/<id>.mentions.json`, HORS du
  * Y.Doc (un écrivain ne peut ni le réécrire pour faire re-notifier, ni le vider ou le remplir pour
  * faire taire une notification). Le chemin n'est construit que depuis l'entier de document validé
  * (`safeDocumentId`) ; écriture atomique (fichier temporaire puis `rename`) ; taille bornée.

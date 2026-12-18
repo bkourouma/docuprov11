@@ -6,9 +6,11 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Queue } from 'bullmq';
+import { currentTenantId } from '@archivage/db';
 import {
   GED_AI_DISABLED_MESSAGE,
   GED_EMBEDDING_JOBS,
@@ -162,7 +164,7 @@ export class SemanticSearchService {
     this.assertAdmin(user);
     if (!(await this.ai.status()).enabled) return { disabled: true, message: t(GED_AI_DISABLED_MESSAGE) };
     const data: GedEmbeddingBulkJobData = { requestedBy: user.userGroupId };
-    await this.queue.add(GED_EMBEDDING_JOBS.reindexAll, data, this.jobOptions('reindex-all'));
+    await this.queue.add(GED_EMBEDDING_JOBS.reindexAll, data, this.jobOptions(`reindex-all-${currentTenantId()}`));
     return { queued: true };
   }
 
@@ -171,6 +173,12 @@ export class SemanticSearchService {
     user: AuthUser,
   ): Promise<DisabledResult | { queued: true }> {
     this.assertAdmin(user);
+    // R1 : l'identifiant vient du client, il est relu dans le tenant courant (introuvable sinon).
+    const document = await this.prisma.document.findFirst({
+      where: { documentId },
+      select: { documentId: true },
+    });
+    if (!document) throw new NotFoundException('Document introuvable');
     if (!(await this.ai.status()).enabled) return { disabled: true, message: t(GED_AI_DISABLED_MESSAGE) };
     const data: GedEmbeddingDocumentJobData = { documentId, requestedBy: user.userGroupId };
     await this.queue.add(
@@ -184,7 +192,7 @@ export class SemanticSearchService {
   // --- Internes --------------------------------------------------------------------------------
 
   /**
-   * `jobId` stable (sans ':') : une demande identique en cours n'est pas dupliquée. Les jobs
+   * `jobId` stable (sans « : »), propre au tenant pour la réindexation complète : une demande identique en cours n'est pas dupliquée. Les jobs
    * terminés sont supprimés aussitôt (sinon leur id bloquerait toute nouvelle demande) ; les
    * échecs sont conservés 5 min au plus (100 au maximum), pendant lesquelles le même id est refusé.
    */

@@ -135,6 +135,10 @@ function iso(d: Date | null): string | null {
  * Espaces GED : regroupements de documents sans déplacement (le classement reste celui du
  * document).
  *
+ * Cloisonnement par tenant : toutes les lectures et écritures passent par le client Prisma étendu,
+ * dans le contexte du tenant de la requête ; un espace, un document ou un utilisateur d'un autre
+ * tenant est « introuvable », exactement comme un identifiant inexistant.
+ *
  * Contrôle d'accès APPLICATIF, refus par défaut, décidé par `resolveSpaceAccess` (domaine pur) :
  * un espace non visible répond 404 (son existence n'est pas révélée), un espace visible sans le
  * droit requis répond 403.
@@ -741,8 +745,13 @@ export class SpacesService {
     user: AuthUser,
   ): Promise<GedSpaceDocumentRow> {
     await this.authorize(spaceId, user, 'contribute');
-    // Inexistant ou non accessible : même réponse, pour ne pas révéler l'existence du document.
-    if (!(await this.documents.canAccess(dto.documentId, user))) {
+    // R1 : l'identifiant vient du client ; le document est relu dans le tenant courant. Inexistant,
+    // d'un autre tenant ou non accessible : même réponse, pour ne pas révéler son existence.
+    const document = await this.prisma.document.findFirst({
+      where: { documentId: dto.documentId },
+      select: { documentId: true },
+    });
+    if (!document || !(await this.documents.canAccess(dto.documentId, user))) {
       throw new NotFoundException('Document introuvable');
     }
     const existing = await this.prisma.gedSpaceDocument.findUnique({

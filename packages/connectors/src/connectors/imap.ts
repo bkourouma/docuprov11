@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { GedSourceMode } from '@archivage/types';
 import { extensionOf } from '../limits';
-import { assertPublicHost } from '../ssrf';
+import { assertPublicHost, parseAllowList } from '../ssrf';
 import {
   ConnectorItemRejectedError,
   type ChangePage,
@@ -23,6 +23,14 @@ export const IMAP_CONNECTOR_TYPE = 'imap';
 
 /** Image plus petite que ceci = logo / signature de mail, pas un document. */
 const SIGNATURE_IMAGE_MAX_BYTES = 10 * 1024;
+
+/**
+ * Hôtes internes autorisés, lus dans l'env fourni par l'appelant (celui du tenant) : jamais dans
+ * l'environnement du processus. Env absent = aucun hôte interne.
+ */
+function allowedInternalHosts(deps: Pick<ConnectorDeps, 'env'>): string[] {
+  return parseAllowList(deps.env?.GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS);
+}
 
 const configSchema = z
   .object({
@@ -103,7 +111,10 @@ class ImapConnector implements SourceConnector {
     this.user = creds.user;
     this.password = creds.password;
     this.factory =
-      ctx.deps.imap ?? createDefaultImapClientFactory({ resolveHost: ctx.deps.resolveHost });
+      ctx.deps.imap ?? createDefaultImapClientFactory({
+        resolveHost: ctx.deps.resolveHost,
+        allowInternal: allowedInternalHosts(ctx.deps),
+      });
     this.allowed = new Set(ctx.limits.allowedExtensions.map((e) => e.toLowerCase()));
   }
 
@@ -276,7 +287,10 @@ export const imapConnector: ConnectorDefinition = {
     const parsed = configSchema.parse(config);
     // Garde SSRF : le serveur ne doit pas être poussé à joindre son réseau interne. Tous les ports
     // sont admis ; c'est l'adresse résolue qui fait foi.
-    await assertPublicHost(parsed.host, { resolve: deps.resolveHost });
+    await assertPublicHost(parsed.host, {
+      resolve: deps.resolveHost,
+      allowInternal: allowedInternalHosts(deps),
+    });
   },
   create(ctx: ConnectorContext): SourceConnector {
     return new ImapConnector(ctx);

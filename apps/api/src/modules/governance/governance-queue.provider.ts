@@ -2,6 +2,7 @@ import type { Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { type ConnectionOptions, Queue } from 'bullmq';
 import IORedis from 'ioredis';
+import { withTenantStamp } from '../queue/tenant-queue';
 import { GED_GOVERNANCE_QUEUE } from '@archivage/types';
 
 /** Jeton d'injection de la file `ged-governance` (analyses de gouvernance, consommées par le worker). */
@@ -21,7 +22,8 @@ export const governanceQueueProvider: Provider = {
       connection: connection as unknown as ConnectionOptions,
     });
     connections.set(queue, connection);
-    return queue;
+    // Tout job enfilé porte le tenant du contexte courant (FR-017).
+    return withTenantStamp(queue);
   },
 };
 

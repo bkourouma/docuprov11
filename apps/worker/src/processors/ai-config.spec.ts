@@ -1,7 +1,9 @@
+import { runAsTenant } from '@archivage/db';
 import { GedAiMode } from '@archivage/types';
 import {
   AiConfigurationError,
   loadAiConfig,
+  readOperatorAiConfig,
   resolveAiApiKey,
   resolveEffectiveConfig,
   type AiSettingRow,
@@ -119,8 +121,8 @@ describe('resolveEffectiveConfig', () => {
     });
     // Repli implicite (référence vide) autorisé dans ce seul cas.
     expect(resolveEffectiveConfig(cloudRow({ apiKeyRef: null }), ENV).apiKey).toBe('sk-test');
-    // Endpoint vide => défaut OpenAI.
-    expect(resolveEffectiveConfig(cloudRow({ endpoint: null }), ENV).apiKey).toBe('sk-test');
+    // Endpoint non fixé par l'exploitant : adresse OpenAI par défaut, mais la clé commune n'est pas utilisée.
+    expect(resolveEffectiveConfig(cloudRow({ endpoint: null }), ENV).apiKey).toBeNull();
   });
 
   it('références GED_AI_* valables en local, cloud tiers et OpenAI', () => {
@@ -150,42 +152,81 @@ describe('resolveEffectiveConfig', () => {
     expect(resolveEffectiveConfig(row(), {}).threshold).toBeNull();
   });
 
-  it('local : endpoint de la ligne, sinon variable, sinon Ollama', () => {
-    expect(
-      resolveEffectiveConfig(row({ endpoint: null }), {
+  it('local : endpoint de la ligne uniquement', () => {
+    expect(resolveEffectiveConfig(row(), {}).endpoint).toBe('http://ia.local/v1');
+  });
+
+  it('mode cloud sans fournisseur fixé par l\'exploitant => IA désactivée, aucun repli', () => {
+    for (const provider of [null, '', '  ']) {
+      const cfg = resolveEffectiveConfig(cloudRow({ provider }), { ...ENV, GED_AI_API_KEY: 'k' });
+      expect(cfg).toMatchObject({
+        mode: GedAiMode.Desactivee,
+        provider: null,
+        endpoint: '',
+        apiKey: null,
+        threshold: null,
+      });
+    }
+  });
+
+  it('mode local sans point d\'accès fixé par l\'exploitant => IA désactivée, aucun repli', () => {
+    for (const endpoint of [null, '']) {
+      const cfg = resolveEffectiveConfig(row({ endpoint }), {
         GED_AI_LOCAL_ENDPOINT: 'http://gpu:8000/v1',
-      }).endpoint,
-    ).toBe('http://gpu:8000/v1');
-    expect(resolveEffectiveConfig(row({ endpoint: null }), {}).endpoint).toBe(
-      'http://localhost:11434/v1',
-    );
+        GED_AI_API_KEY: 'k',
+      });
+      expect(cfg).toMatchObject({ mode: GedAiMode.Desactivee, endpoint: '', apiKey: null });
+    }
+  });
+
+  it('la clé commune exige fournisseur ET point d\'accès fixés', () => {
+    const env = { GED_AI_API_KEY: 'commune' };
+    expect(resolveEffectiveConfig(row(), env).apiKey).toBe('commune');
+    expect(resolveEffectiveConfig(row({ provider: null }), env).apiKey).toBeNull();
+    expect(
+      resolveEffectiveConfig(cloudRow({ endpoint: null, apiKeyRef: 'GED_AI_PERSO' }), {
+        GED_AI_PERSO: 'k',
+      }).apiKey,
+    ).toBeNull();
   });
 });
 
 describe('loadAiConfig', () => {
-  const prismaWith = (found: AiSettingRow | null) => {
-    const findFirst = jest.fn().mockResolvedValue(found);
-    return { prisma: { gedAiSetting: { findFirst } } as never, findFirst };
+  /** Faux Prisma : une ligne par tenant, lue uniquement par `where: { tenantId }`. */
+  const prismaWith = (rows: Record<number, AiSettingRow | null>) => {
+    const findUnique = jest.fn(({ where, select }: { where: { tenantId?: number }; select: Record<string, boolean> }) => {
+      if (where.tenantId === undefined) throw new Error('lecture sans tenantId');
+      const found = rows[where.tenantId] ?? null;
+      if (!found) return Promise.resolve(null);
+      const picked = Object.fromEntries(Object.keys(select).map((k) => [k, (found as never)[k]]));
+      return Promise.resolve(picked);
+    });
+    return { prisma: { gedAiSetting: { findUnique } } as never, findUnique };
+  };
+  const load = (
+    rows: Record<number, AiSettingRow | null>,
+    env: Record<string, string> = {},
+    tenantId = 1,
+  ) => {
+    const { prisma, findUnique } = prismaWith(rows);
+    return { findUnique, run: () => runAsTenant(tenantId, () => loadAiConfig(prisma, env)) };
   };
 
   it('ligne absente : désactivé, seuil null (même avec OPENAI_API_KEY)', async () => {
-    const { prisma, findFirst } = prismaWith(null);
-    const cfg = await loadAiConfig(prisma, { OPENAI_API_KEY: 'sk' });
-    expect(cfg).toMatchObject({ mode: GedAiMode.Desactivee, threshold: null, apiKey: null });
-    expect(findFirst).toHaveBeenCalledTimes(1);
+    const { run, findUnique } = load({ 1: null }, { OPENAI_API_KEY: 'sk' });
+    expect(await run()).toMatchObject({ mode: GedAiMode.Desactivee, threshold: null, apiKey: null });
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(findUnique.mock.calls[0]?.[0].where).toEqual({ tenantId: 1 });
   });
 
   it('mode 0 : désactivé, seuil null', async () => {
-    const { prisma } = prismaWith(row({ mode: 0, autoApplyThreshold: 0.5 }));
-    expect(await loadAiConfig(prisma, {})).toMatchObject({
-      mode: GedAiMode.Desactivee,
-      threshold: null,
-    });
+    const { run } = load({ 1: row({ mode: 0, autoApplyThreshold: 0.5 }) });
+    expect(await run()).toMatchObject({ mode: GedAiMode.Desactivee, threshold: null });
   });
 
   it('local : endpoint et seuil Decimal de la ligne', async () => {
-    const { prisma } = prismaWith(row({ autoApplyThreshold: { toString: () => '0.850' } }));
-    expect(await loadAiConfig(prisma, {})).toMatchObject({
+    const { run } = load({ 1: row({ autoApplyThreshold: { toString: () => '0.850' } }) });
+    expect(await run()).toMatchObject({
       mode: GedAiMode.Locale,
       endpoint: 'http://ia.local/v1',
       threshold: 0.85,
@@ -194,33 +235,79 @@ describe('loadAiConfig', () => {
   });
 
   it('cloud : clé résolue depuis l’environnement fourni', async () => {
-    const { prisma } = prismaWith(
-      row({
-        mode: 2,
-        provider: 'openai',
-        endpoint: 'https://api.openai.com/v1',
-        apiKeyRef: 'OPENAI_API_KEY',
-        autoApplyThreshold: { toString: () => '0.9' },
-      }),
+    const { run } = load(
+      {
+        1: row({
+          mode: 2,
+          provider: 'openai',
+          endpoint: 'https://api.openai.com/v1',
+          apiKeyRef: 'OPENAI_API_KEY',
+          autoApplyThreshold: { toString: () => '0.9' },
+        }),
+      },
+      { OPENAI_API_KEY: 'sk-1' },
     );
-    expect(await loadAiConfig(prisma, { OPENAI_API_KEY: 'sk-1' })).toMatchObject({
-      mode: GedAiMode.Cloud,
-      apiKey: 'sk-1',
-      threshold: 0.9,
-    });
+    expect(await run()).toMatchObject({ mode: GedAiMode.Cloud, apiKey: 'sk-1', threshold: 0.9 });
   });
 
   it('cloud tiers + OPENAI_API_KEY : rejette avec AiConfigurationError', async () => {
-    const { prisma } = prismaWith(
-      row({
-        mode: 2,
-        provider: 'openai',
-        endpoint: 'https://x.test/v1',
-        apiKeyRef: 'OPENAI_API_KEY',
-      }),
+    const { run } = load(
+      {
+        1: row({ mode: 2, provider: 'openai', endpoint: 'https://x.test/v1', apiKeyRef: 'OPENAI_API_KEY' }),
+      },
+      { OPENAI_API_KEY: 'sk-1' },
     );
-    await expect(loadAiConfig(prisma, { OPENAI_API_KEY: 'sk-1' })).rejects.toBeInstanceOf(
-      AiConfigurationError,
-    );
+    await expect(run()).rejects.toBeInstanceOf(AiConfigurationError);
+  });
+
+  describe('isolation entre deux tenants', () => {
+    const rows = () => ({
+      1: row({ mode: 1, endpoint: 'http://a.local/v1', model: 'modele-a', timeoutSeconds: 10 }),
+      2: row({ mode: 0, endpoint: 'http://b.local/v1', model: 'modele-b', timeoutSeconds: 99 }),
+    });
+
+    it('chaque job lit la ligne de son tenant, jamais celle d’un autre', async () => {
+      const { prisma, findUnique } = prismaWith(rows());
+      const a = await runAsTenant(1, () => loadAiConfig(prisma, {}));
+      const b = await runAsTenant(2, () => loadAiConfig(prisma, {}));
+      expect(a).toMatchObject({ mode: GedAiMode.Locale, endpoint: 'http://a.local/v1', model: 'modele-a', timeoutSeconds: 10 });
+      expect(b).toMatchObject({ mode: GedAiMode.Desactivee });
+      for (const [arg] of findUnique.mock.calls) {
+        expect([{ tenantId: 1 }, { tenantId: 2 }]).toContainEqual(arg.where);
+      }
+    });
+
+    it('la configuration exploitante d\'un tenant ne sert jamais à un autre (cloud sans fournisseur, local sans adresse)', async () => {
+      const { prisma } = prismaWith({
+        1: row({ mode: 2, provider: 'openai', endpoint: 'https://api.openai.com/v1', apiKeyRef: 'OPENAI_API_KEY' }),
+        2: row({ mode: 2, provider: null }),
+        3: row({ mode: 1, endpoint: null }),
+      });
+      const env = { OPENAI_API_KEY: 'sk-1', GED_AI_LOCAL_ENDPOINT: 'http://gpu:8000/v1' };
+      expect(await runAsTenant(1, () => loadAiConfig(prisma, env))).toMatchObject({ mode: GedAiMode.Cloud, apiKey: 'sk-1' });
+      expect(await runAsTenant(2, () => loadAiConfig(prisma, env))).toMatchObject({ mode: GedAiMode.Desactivee, apiKey: null });
+      expect(await runAsTenant(3, () => loadAiConfig(prisma, env))).toMatchObject({ mode: GedAiMode.Desactivee, endpoint: '' });
+    });
+
+    it('pas de cache : une modification de la ligne est vue au job suivant', async () => {
+      const data = rows();
+      const { prisma } = prismaWith(data);
+      expect((await runAsTenant(1, () => loadAiConfig(prisma, {}))).timeoutSeconds).toBe(10);
+      data[1].timeoutSeconds = 77;
+      expect((await runAsTenant(1, () => loadAiConfig(prisma, {}))).timeoutSeconds).toBe(77);
+      expect((await runAsTenant(2, () => loadAiConfig(prisma, {}))).timeoutSeconds).toBe(99);
+    });
+
+    it('sans contexte tenant et sans tenant explicite, la lecture est refusée', async () => {
+      const { prisma } = prismaWith(rows());
+      await expect(loadAiConfig(prisma, {})).rejects.toThrow();
+    });
+
+    it('readOperatorAiConfig lit la part exploitant du tenant demandé', async () => {
+      const { prisma } = prismaWith(rows());
+      await expect(readOperatorAiConfig(prisma, 1)).resolves.toMatchObject({ model: 'modele-a' });
+      await expect(readOperatorAiConfig(prisma, 2)).resolves.toMatchObject({ model: 'modele-b' });
+      await expect(readOperatorAiConfig(prisma, 3)).resolves.toBeNull();
+    });
   });
 });
