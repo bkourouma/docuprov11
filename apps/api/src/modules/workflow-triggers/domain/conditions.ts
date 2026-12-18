@@ -5,7 +5,7 @@ import {
   WF_TRIGGER_DEFAULT_LIMITS,
   WF_TRIGGER_LIMIT_CEILING,
   WF_TRIGGER_OPS,
-  type WfDomainEvent,
+  type WfDomainEventInput,
   type WfParseResult,
   type WfTriggerCondition,
   type WfTriggerConditions,
@@ -154,7 +154,7 @@ export function resolveLimits(conditions: Pick<WfTriggerConditions, 'limits'>): 
 }
 
 /** Contexte d'évaluation : champs structurés de l'événement uniquement. */
-export function buildMatchContext(event: WfDomainEvent): Record<string, unknown> {
+export function buildMatchContext(event: WfDomainEventInput): Record<string, unknown> {
   return {
     event: { type: event.type, subjectType: event.subjectType, subjectId: event.subjectId, occurredAt: event.occurredAt },
     subject: { ...event.fields },
@@ -162,7 +162,7 @@ export function buildMatchContext(event: WfDomainEvent): Record<string, unknown>
 }
 
 /** Toutes les conditions `match` sont vraies (liste vide = vrai), avec l'évaluateur du moteur. */
-export function matchesConditions(conditions: Pick<WfTriggerConditions, 'match'>, event: WfDomainEvent): boolean {
+export function matchesConditions(conditions: Pick<WfTriggerConditions, 'match'>, event: WfDomainEventInput): boolean {
   const context = buildMatchContext(event);
   return conditions.match.every((c) => evaluateCondition({ field: c.field, op: c.op, value: c.value }, context));
 }

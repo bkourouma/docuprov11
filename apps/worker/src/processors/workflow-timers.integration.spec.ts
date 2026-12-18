@@ -6,7 +6,12 @@
 // un message explicite : la cible d'escalade y exigerait de vraies lignes d'utilisateurs, non fournies par ce test.
 // Le journal `wf_event_log` est append-only : les données créées ne sont pas nettoyées (base jetable).
 import { PrismaClient } from '@prisma/client';
-import { runDueTimers } from './workflow-timers.processor';
+import { runAsTenant } from '@archivage/db';
+import { runDueTimers as runDueTimersInContext } from './workflow-timers.processor';
+
+// Contexte du tenant 1 (la base de test doit le contenir) : le traitement des minuteries l'exige.
+const runDueTimers = (...a: Parameters<typeof runDueTimersInContext>) =>
+  runAsTenant(1, () => runDueTimersInContext(...a));
 
 const url = process.env.WF_TEST_DATABASE_URL;
 const describeDb = url ? describe : describe.skip;

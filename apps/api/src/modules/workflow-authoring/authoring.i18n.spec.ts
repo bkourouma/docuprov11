@@ -127,7 +127,7 @@ describe('i18n — messages d’erreur', () => {
     guard.clock = () => 1_000_000;
     const http = {
       switchToHttp: () => ({
-        getRequest: () => ({ user: { userId: 1, username: 'u', isAdmin: false, userGroupId: 1 } }),
+        getRequest: () => ({ user: { userId: 1, username: 'u', isAdmin: false, userGroupId: 1, tenantId: 1 } }),
         getResponse: () => ({ setHeader: jest.fn() }),
       }),
     } as unknown as ExecutionContext;

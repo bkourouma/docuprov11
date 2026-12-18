@@ -11,6 +11,10 @@
 // Tout est tolérant aux pannes : une erreur sur un déclencheur est journalisée et n'empêche pas les autres ;
 // un balayage ne lève jamais. Journalisation : compteurs et identifiants, jamais de donnée métier.
 // SQL : valeurs toujours en paramètres ; seuls l'opérateur et les colonnes sont composés, depuis des TABLES BLANCHES.
+// Multi-tenant : un balayage s'exécute dans le contexte d'UN tenant (`runAsTenant`) ; toute table tenant du SQL brut
+// porte `sqlTenantFilter`. Le tick (`createWorkflowSweepsProcessor`) traite un tenant ciblé ou chaque tenant actif,
+// séquentiellement, avec des curseurs distincts par tenant ; un tenant suspendu n'est jamais traité.
+import { sqlTenantFilter } from '@archivage/db';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import {
   emitWorkflowEvent,
@@ -20,6 +24,12 @@ import {
   type ThresholdRow,
   type WfEventPayload,
 } from './workflow-deadlines.events';
+import {
+  dateInWindows,
+  loadSuspensionWindows,
+  runTickForTenants,
+  type SuspensionWindow,
+} from './workflow-suspension';
 
 export const WF_SWEEP_LIMITS = {
   /** Déclencheurs évalués par balayage et par type. */
@@ -257,6 +267,7 @@ export async function runDeadlineSweep(
   emit: EmitFn = emitWorkflowEvent,
   log: WorkflowSweepLog = silentLog,
   cursors: SweepCursors = defaultCursors,
+  suspensions: readonly SuspensionWindow[] = [],
 ): Promise<SweepResult> {
   const result: SweepResult = { triggers: 0, scanned: 0, emitted: 0, errors: 0 };
   let triggers: TriggerRow[];
@@ -297,7 +308,8 @@ export async function runDeadlineSweep(
                m.destinataire_expediteur AS "destinataireUserGroupId",
                m.date_butoire AS "dateButoire"
           FROM mail m
-         WHERE m.is_deleted = false
+         WHERE ${sqlTenantFilter('m')}
+           AND m.is_deleted = false
            AND m.date_traited IS NULL
            AND m.date_butoire IS NOT NULL
            AND m.date_butoire <= ${horizon}
@@ -306,7 +318,8 @@ export async function runDeadlineSweep(
            ${cursorSql}
            AND NOT EXISTS (
              SELECT 1 FROM wf_instance i
-              WHERE i.definition_id = ${trigger.definitionId}
+              WHERE ${sqlTenantFilter('i')}
+                AND i.definition_id = ${trigger.definitionId}
                 AND i.idempotency_key = 'trg:' || ${String(triggerId)}::text || ':deadline.reached:mail:'
                     || m.mail_id::text || ':' || to_char(m.date_butoire AT TIME ZONE 'UTC', 'YYYY-MM-DD')
            )
@@ -320,7 +333,12 @@ export async function runDeadlineSweep(
       result.scanned += batch.length;
       for (const row of batch) {
         try {
-          emit(mailDeadlinePayload(row, now, triggerId));
+          // Échéance arrivée à terme pendant une suspension : signalée, avec la même clé d'occurrence (une émission).
+          emit(
+            mailDeadlinePayload(row, now, triggerId, {
+              duringSuspension: dateInWindows(row.dateButoire, suspensions),
+            }),
+          );
           result.emitted += 1;
         } catch (err) {
           result.errors += 1;
@@ -398,8 +416,10 @@ export async function runThresholdSweep(
                CAST(v.value AS bigint) AS "value"
           FROM document_metadata_value v
           JOIN metadata md ON md.metadata_id = v.metadata_id AND md.data_type = ${META_DATA_TYPE_INTEGER}
-          JOIN document d ON d.document_id = v.document_id
-         WHERE v.metadata_id = ${config.metaDataId}
+                          AND ${sqlTenantFilter('md')}
+          JOIN document d ON d.document_id = v.document_id AND ${sqlTenantFilter('d')}
+         WHERE ${sqlTenantFilter('v')}
+           AND v.metadata_id = ${config.metaDataId}
            AND v.value ~ '^-?[0-9]{1,15}$'
            AND (CASE WHEN v.value ~ '^-?[0-9]{1,15}$' THEN CAST(v.value AS bigint) END) ${Prisma.raw(sqlOp)} CAST(${config.value} AS bigint)
            AND d.document_state <> ${PURGED_DOCUMENT_STATE}
@@ -407,7 +427,8 @@ export async function runThresholdSweep(
            ${cursorSql}
            AND NOT EXISTS (
              SELECT 1 FROM wf_instance i
-              WHERE i.definition_id = ${trigger.definitionId}
+              WHERE ${sqlTenantFilter('i')}
+                AND i.definition_id = ${trigger.definitionId}
                 AND i.idempotency_key = 'trg:' || ${String(triggerId)}::text || ':threshold.crossed:document:'
                     || d.document_id::text
            )
@@ -445,17 +466,81 @@ export interface WorkflowSweepsResult {
   thresholds: SweepResult;
 }
 
-/** Exécute les deux balayages l'un après l'autre. Ne lève jamais. */
+/** Exécute les deux balayages l'un après l'autre, dans le contexte tenant courant. Ne lève jamais. */
 export async function runWorkflowSweeps(
   prisma: PrismaLike,
   now: Date,
   emit: EmitFn = emitWorkflowEvent,
   log: WorkflowSweepLog = silentLog,
   cursors: SweepCursors = defaultCursors,
+  suspensions: readonly SuspensionWindow[] = [],
 ): Promise<WorkflowSweepsResult> {
-  const deadlines = await runDeadlineSweep(prisma, now, emit, log, cursors).catch(() => failed());
+  const deadlines = await runDeadlineSweep(prisma, now, emit, log, cursors, suspensions).catch(() => failed());
   const thresholds = await runThresholdSweep(prisma, now, emit, log, cursors).catch(() => failed());
   return { deadlines, thresholds };
+}
+
+/** Résultat d'un tick : balayages additionnés sur les tenants traités. */
+export interface WorkflowSweepsTickResult extends WorkflowSweepsResult {
+  tenants: number;
+  tenantsSkipped: number;
+  tenantsFailed: number;
+}
+
+export interface WorkflowSweepsDeps {
+  emit?: EmitFn;
+  log?: WorkflowSweepLog;
+  clock?: () => Date;
+}
+
+const addSweep = (a: SweepResult, b: SweepResult): SweepResult => ({
+  triggers: a.triggers + b.triggers,
+  scanned: a.scanned + b.scanned,
+  emitted: a.emitted + b.emitted,
+  errors: a.errors + b.errors,
+});
+
+/**
+ * Un tick. Donnée du job : `{ tenantId }` -> ce tenant seulement (ignoré s'il n'est plus actif) ; vide -> chaque
+ * tenant actif, séquentiellement, dans son propre contexte (un échec n'arrête pas les autres). Les curseurs sont
+ * tenus PAR TENANT : les curseurs d'un tenant ne sont jamais élagués ni lus par un autre.
+ */
+export function createWorkflowSweepsProcessor(
+  prisma: PrismaClient,
+  deps: WorkflowSweepsDeps = {},
+): (data?: unknown) => Promise<WorkflowSweepsTickResult> {
+  const emit = deps.emit ?? emitWorkflowEvent;
+  const log = deps.log ?? silentLog;
+  const clock = deps.clock ?? (() => new Date());
+  const cursorsByTenant = new Map<number, SweepCursors>();
+  return async (data?: unknown) => {
+    const { results, summary } = await runTickForTenants(
+      prisma,
+      data,
+      async (tenantId) => {
+        let cursors = cursorsByTenant.get(tenantId);
+        if (!cursors) {
+          cursors = createSweepCursors();
+          cursorsByTenant.set(tenantId, cursors);
+        }
+        return runWorkflowSweeps(prisma, clock(), emit, log, cursors, await loadSuspensionWindows(prisma));
+      },
+      log,
+    );
+    let deadlines: SweepResult = { triggers: 0, scanned: 0, emitted: 0, errors: 0 };
+    let thresholds: SweepResult = { triggers: 0, scanned: 0, emitted: 0, errors: 0 };
+    for (const r of results) {
+      deadlines = addSweep(deadlines, r.deadlines);
+      thresholds = addSweep(thresholds, r.thresholds);
+    }
+    return {
+      deadlines,
+      thresholds,
+      tenants: summary.tenants,
+      tenantsSkipped: summary.skipped,
+      tenantsFailed: summary.failed,
+    };
+  };
 }
 
 const failed = (): SweepResult => ({ triggers: 0, scanned: 0, emitted: 0, errors: 1 });

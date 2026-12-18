@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isWfTriggerEventType } from '@archivage/types';
 import { WF_TRIGGER_IDEMPOTENCY_PREFIX } from '../../workflows/extension/trigger-idempotency';
-import type { WfDomainEvent, WfFieldValue, WfParseResult } from './contracts';
+import type { WfDomainEventInput, WfFieldValue, WfParseResult } from './contracts';
 import { STRING_FIELD_PATTERN, WF_EVENT_CATALOG } from './event-catalog';
 
 // Événements métier : validation (aussi pour les jobs venus du worker, donc NON fiables), clé d'idempotence,
@@ -19,6 +19,8 @@ const rawEventSchema = z
     occurredAt: z.string().max(40),
     occurrenceKey: z.string().regex(OCCURRENCE_PATTERN).optional(),
     triggerId: z.number().int().positive().max(2_147_483_647).optional(),
+    tenantId: z.number().int().positive().max(2_147_483_647).optional(),
+    duringSuspension: z.boolean().optional(),
   })
   .strict();
 
@@ -27,7 +29,7 @@ const rawEventSchema = z
  * du catalogue SEULEMENT (un champ inconnu est refusé, jamais ignoré en silence), valeurs du bon genre, chaînes
  * conformes à `STRING_FIELD_PATTERN`. Un champ `null` est conservé (valeur absente).
  */
-export function parseDomainEvent(raw: unknown): WfParseResult<WfDomainEvent> {
+export function parseDomainEvent(raw: unknown): WfParseResult<WfDomainEventInput> {
   const parsed = rawEventSchema.safeParse(raw);
   if (!parsed.success) {
     return { ok: false, issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'événement'} : ${i.message}`) };
@@ -63,7 +65,7 @@ export function parseDomainEvent(raw: unknown): WfParseResult<WfDomainEvent> {
   }
   if (issues.length > 0) return { ok: false, issues };
 
-  const event: WfDomainEvent = {
+  const event: WfDomainEventInput = {
     type: e.type,
     subjectType: e.subjectType,
     subjectId: e.subjectId,
@@ -72,6 +74,8 @@ export function parseDomainEvent(raw: unknown): WfParseResult<WfDomainEvent> {
   };
   if (e.occurrenceKey) event.occurrenceKey = e.occurrenceKey;
   if (e.triggerId) event.triggerId = e.triggerId;
+  if (e.tenantId) event.tenantId = e.tenantId;
+  if (e.duringSuspension === true) event.duringSuspension = true;
   return { ok: true, value: event };
 }
 
@@ -80,13 +84,13 @@ export function parseDomainEvent(raw: unknown): WfParseResult<WfDomainEvent> {
  * plus. Le préfixe `trg:` est réservé (refusé sur la route publique). Le balayage du worker recalcule la MÊME
  * clé (`workflow-deadlines.keys.ts`) : toute modification doit être reportée des deux côtés.
  */
-export function triggerIdempotencyKey(triggerId: number, event: WfDomainEvent): string {
+export function triggerIdempotencyKey(triggerId: number, event: WfDomainEventInput): string {
   const base = `${WF_TRIGGER_IDEMPOTENCY_PREFIX}${triggerId}:${event.type}:${event.subjectType}:${event.subjectId}`;
   return event.occurrenceKey ? `${base}:${event.occurrenceKey}` : base;
 }
 
 /** Données de lancement (`context.input`) : métadonnées de l'événement et champs structurés, jamais de texte libre. */
-export function buildInstanceInput(triggerId: number, event: WfDomainEvent): Record<string, unknown> {
+export function buildInstanceInput(triggerId: number, event: WfDomainEventInput): Record<string, unknown> {
   return {
     trigger: { id: triggerId, eventType: event.type },
     event: {
@@ -124,7 +128,7 @@ export interface MailEventSource {
   dateButoire?: Date | string | null;
 }
 
-export function mailArrivedEvent(mail: MailEventSource, opts: { hasDocument?: boolean; now?: Date } = {}): WfDomainEvent {
+export function mailArrivedEvent(mail: MailEventSource, opts: { hasDocument?: boolean; now?: Date } = {}): WfDomainEventInput {
   const dateButoire = isoOrNull(mail.dateButoire);
   return {
     type: 'mail.arrived',
@@ -163,7 +167,7 @@ export interface DocumentEventSource {
 export function documentDepositedEvent(
   doc: DocumentEventSource,
   opts: { source: 'acquisition' | 'fusion' | 'externe' | 'editeur' | 'scan'; pageCount?: number | null; now?: Date },
-): WfDomainEvent {
+): WfDomainEventInput {
   return {
     type: 'document.deposited',
     subjectType: 'document',

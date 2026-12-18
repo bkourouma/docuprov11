@@ -1,3 +1,4 @@
+import { sqlTenantFilter } from '@archivage/db';
 import { Prisma } from '@prisma/client';
 
 /** Sous-ensemble du client transactionnel nécessaire aux verrous de ligne. */
@@ -10,15 +11,15 @@ export type LockDb = Pick<Prisma.TransactionClient, '$queryRaw'>;
  * attend la fin de la première, puis relit les lignes validées : plafonds et doublons sont alors fiables.
  *
  * ORDRE FIXE à respecter partout : courrier PUIS imputation (évite les interblocages).
- * Requêtes paramétrées (`Prisma.sql`), jamais de concaténation. Un identifiant inconnu ne verrouille rien
- * (aucune erreur : le contrôle d'existence reste à l'appelant).
+ * Requêtes paramétrées (`Prisma.sql`), jamais de concaténation. Chaque requête est bornée au tenant courant : un identifiant inconnu ou d'un autre tenant ne
+ * verrouille rien (aucune erreur : le contrôle d'existence reste à l'appelant). Hors contexte tenant : échec.
  */
 export async function lockMailRow(db: LockDb, mailId: number): Promise<void> {
-  await db.$queryRaw(Prisma.sql`SELECT mail_id FROM mail WHERE mail_id = ${mailId} FOR UPDATE`);
+  await db.$queryRaw(Prisma.sql`SELECT mail_id FROM mail WHERE ${sqlTenantFilter()} AND mail_id = ${mailId} FOR UPDATE`);
 }
 
 export async function lockMailInputationRow(db: LockDb, mailInputationId: number): Promise<void> {
   await db.$queryRaw(
-    Prisma.sql`SELECT mail_inputation_id FROM mail_inputation WHERE mail_inputation_id = ${mailInputationId} FOR UPDATE`,
+    Prisma.sql`SELECT mail_inputation_id FROM mail_inputation WHERE ${sqlTenantFilter()} AND mail_inputation_id = ${mailInputationId} FOR UPDATE`,
   );
 }

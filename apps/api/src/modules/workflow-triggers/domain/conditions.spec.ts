@@ -157,6 +157,7 @@ describe('resolveLimits', () => {
 
 function event(fields: WfDomainEvent['fields']): WfDomainEvent {
   return {
+    tenantId: 1,
     type: 'mail.arrived',
     subjectType: 'mail',
     subjectId: '42',

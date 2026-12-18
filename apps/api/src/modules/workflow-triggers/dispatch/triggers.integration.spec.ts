@@ -28,6 +28,9 @@ const title = url
   : 'Déclencheurs workflow — intégration PostgreSQL (IGNORÉ : définir WF_TEST_DATABASE_URL vers une base jetable)';
 
 /** Base d'identifiants propre à cette exécution : la base jetable peut contenir les données d'exécutions précédentes. */
+/** Tenant de la base jetable (migrée) : les lignes insérées par le client brut portent explicitement leur tenant. */
+const TENANT = Number(process.env.WF_TEST_TENANT_ID ?? 1);
+
 const RUN = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
 
 suite(title, () => {
@@ -57,7 +60,7 @@ suite(title, () => {
     events = new WorkflowEventsPublisher();
     engine = new WorkflowEngine(prisma, { directory: principals });
 
-    const group = await prisma.appGroup.create({ data: { name: `wf-trg-${RUN}` } });
+    const group = await prisma.appGroup.create({ data: { tenantId: TENANT, name: `wf-trg-${RUN}` } });
     groupId = group.groupId;
     activeAdmin = await createUserGroup(`wf-trg-admin-${RUN}`, false);
     disabledAdmin = await createUserGroup(`wf-trg-off-${RUN}`, true);
@@ -77,9 +80,9 @@ suite(title, () => {
 
   async function createUserGroup(username: string, isDisabled: boolean): Promise<number> {
     const user = await prisma.appUser.create({
-      data: { username, firstName: 'Test', lastName: 'Declencheur', isAdmin: true, isDisabled },
+      data: { tenantId: TENANT, username, firstName: 'Test', lastName: 'Declencheur', isAdmin: true, isDisabled },
     });
-    const ug = await prisma.appUserGroup.create({ data: { userId: user.userId, groupId } });
+    const ug = await prisma.appUserGroup.create({ data: { tenantId: TENANT, userId: user.userId, groupId } });
     return ug.userGroupId;
   }
 
@@ -100,9 +103,10 @@ suite(title, () => {
     };
     expect(validateWorkflowGraph(graph).issues).toEqual([]);
     seq += 1;
-    const def = await prisma.wfDefinition.create({ data: { name: `wf-trg-${Date.now()}-${seq}`, status: 1 } });
+    const def = await prisma.wfDefinition.create({ data: { tenantId: TENANT, name: `wf-trg-${Date.now()}-${seq}`, status: 1 } });
     await prisma.wfDefinitionVersion.create({
       data: {
+        tenantId: TENANT,
         definitionId: def.wfDefinitionId,
         versionNumber: 1,
         status: 1,
@@ -118,6 +122,7 @@ suite(title, () => {
     seq += 1;
     const t = await prisma.wfTrigger.create({
       data: {
+        tenantId: TENANT,
         definitionId,
         name: `trg-${RUN}-${seq}`,
         eventType: 'mail.arrived',
@@ -166,11 +171,13 @@ suite(title, () => {
   }
 
   const nextMail = (): number => RUN + 100_000 + (seq += 1);
-  const mailEvent = (mailId: number): WfDomainEvent =>
-    mailArrivedEvent(
+  const mailEvent = (mailId: number): WfDomainEvent => ({
+    tenantId: TENANT,
+    ...mailArrivedEvent(
       { mailId, mailType: 0, status: 1, mailNatureId: 3, confidentialiteId: 2 },
       { hasDocument: true, now: new Date() },
-    );
+    ),
+  });
   const mailEventForTrigger = (mailId: number): WfDomainEvent => ({ ...mailEvent(mailId), triggerId: currentTrigger });
   const instancesOf = (definitionId: number) => prisma.wfInstance.findMany({ where: { definitionId } });
 
@@ -268,7 +275,7 @@ suite(title, () => {
     const definitionId = await publish();
     await createTrigger(definitionId, activeAdmin);
     const { dispatcher } = makeDispatcher();
-    const budget = await prisma.wfBudget.create({ data: { definitionId, emergencyStop: true, emergencyStopAt: new Date() } });
+    const budget = await prisma.wfBudget.create({ data: { tenantId: TENANT, definitionId, emergencyStop: true, emergencyStopAt: new Date() } });
     try {
       const out = await dispatcher.handle(mailEventForTrigger(nextMail()));
       expect(out[0]!.status).toBe('stopped');
@@ -288,6 +295,7 @@ suite(title, () => {
     for (let i = 0; i < 5; i += 1) {
       await prisma.wfInstance.create({
         data: {
+          tenantId: TENANT,
           definitionId,
           definitionVersionId: version.wfDefinitionVersionId,
           status: 3,

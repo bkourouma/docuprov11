@@ -6,9 +6,9 @@ import type { PrismaClient } from '@prisma/client';
 import { WF_DEADLINES_QUEUE, WF_EVENTS_QUEUE } from '../queue';
 import { initWorkflowEventEmitter } from './workflow-deadlines.events';
 import {
-  runWorkflowSweeps,
+  createWorkflowSweepsProcessor,
   type WorkflowSweepLog,
-  type WorkflowSweepsResult,
+  type WorkflowSweepsTickResult,
 } from './workflow-deadlines.processor';
 
 export const WF_DEADLINES_TICK_EVERY_MS = 5 * 60_000;
@@ -18,7 +18,7 @@ const TICK_JOB = 'wf-deadlines-tick';
 export interface WorkflowDeadlinesHandle {
   queue: Queue;
   eventsQueue: Queue;
-  worker: Worker<unknown, WorkflowSweepsResult>;
+  worker: Worker<unknown, WorkflowSweepsTickResult>;
 }
 
 export async function startWorkflowDeadlines(
@@ -48,16 +48,18 @@ export async function startWorkflowDeadlines(
     { jobId: `${TICK_JOB}-boot-${Date.now()}`, removeOnComplete: true, removeOnFail: 100 },
   );
 
-  const worker = new Worker<unknown, WorkflowSweepsResult>(
+  // Tick global (sans tenant) : chaque tenant actif, un contexte chacun ; `job.data.tenantId` : ce tenant seulement.
+  const processor = createWorkflowSweepsProcessor(prisma, { log: sweepLog });
+  const worker = new Worker<unknown, WorkflowSweepsTickResult>(
     WF_DEADLINES_QUEUE,
-    async () => runWorkflowSweeps(prisma, new Date(), undefined, sweepLog),
+    async (job) => processor(job.data),
     { connection, concurrency: 1 },
   );
   worker.on('ready', () => logger.info('wf-deadlines worker ready'));
   worker.on('completed', (job, res) => {
     const emitted = res.deadlines.emitted + res.thresholds.emitted;
     const errors = res.deadlines.errors + res.thresholds.errors;
-    if (emitted > 0 || errors > 0) logger.info({ jobId: job.id, ...res }, 'wf-deadlines balayage');
+    if (emitted > 0 || errors > 0 || res.tenantsFailed > 0) logger.info({ jobId: job.id, ...res }, 'wf-deadlines balayage');
     else logger.debug({ jobId: job.id }, 'wf-deadlines balayage sans événement');
   });
   worker.on('failed', (job, err) =>

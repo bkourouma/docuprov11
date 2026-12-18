@@ -6,11 +6,18 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import {
   createSweepCursors,
-  runDeadlineSweep,
-  runThresholdSweep,
+  runDeadlineSweep as runDeadlineSweepInContext,
+  runThresholdSweep as runThresholdSweepInContext,
 } from './workflow-deadlines.processor';
 import { triggerIdempotencyKey } from './workflow-deadlines.keys';
 import type { WfEventPayload } from './workflow-deadlines.events';
+import { runAsTenant } from '@archivage/db';
+
+// Les balayages s'exécutent dans le contexte d'un tenant (tenant 1 pour ces tests, dont la base doit le contenir).
+const runDeadlineSweep = (...a: Parameters<typeof runDeadlineSweepInContext>) =>
+  runAsTenant(1, () => runDeadlineSweepInContext(...a));
+const runThresholdSweep = (...a: Parameters<typeof runThresholdSweepInContext>) =>
+  runAsTenant(1, () => runThresholdSweepInContext(...a));
 
 const url = process.env.WF_TEST_DATABASE_URL;
 const describeDb = url ? describe : describe.skip;

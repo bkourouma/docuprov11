@@ -1,4 +1,10 @@
 import { ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import {
+  currentTenantId,
+  isPlatformContext,
+  requireTenantContext,
+  TenantContextMissingError,
+} from '@archivage/db';
 import { WF_EVAL_ACCURACY_FLOOR } from '@archivage/types';
 import type { AuthUser } from '../../auth/auth.types';
 import {
@@ -10,6 +16,7 @@ import {
 } from '../agent.contracts';
 import type { LoadedAgentConfig } from '../agent-config.loader';
 import { EVAL_MAX_ACTIVE_CASES, EvalService } from './eval.service';
+import { itT } from '../tenant-test';
 
 const NOW = new Date('2026-11-21T10:00:00.000Z');
 const actor: AuthUser = { userId: 1, username: 'conceptrice', isAdmin: false, userGroupId: 10, fullName: 'Conceptrice' };
@@ -118,6 +125,8 @@ interface Options {
   /** Lignes `wf_agent_config` de la version la plus récente (étapes agent). */
   agentConfigs?: { stepKey: string; evalSetId: number | null }[];
   eligibility?: (versionId: number, stepKey: string) => { eligible: boolean; reason?: string };
+  /** Tenants connus de la plateforme (défaut : le tenant 1, actif). */
+  tenants?: { tenantId: number; status: string }[];
 }
 
 function build(opts: Options = {}) {
@@ -264,6 +273,12 @@ function build(opts: Options = {}) {
         return Promise.resolve(r ? { ...r } : null);
       }),
     },
+    // Tenants actifs (non suspendus) : le filtre `status: 'active'` de la requête est appliqué par le double.
+    tenant: {
+      findMany: jest.fn(({ where }: { where: { status: string } }) =>
+        Promise.resolve((opts.tenants ?? [{ tenantId: 1, status: 'active' }]).filter((t) => t.status === where.status).map((t) => ({ tenantId: t.tenantId }))),
+      ),
+    },
     $queryRaw: jest.fn(() => Promise.resolve([])),
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(holder.tx)),
   };
@@ -298,14 +313,14 @@ const manyCases = (n: number, over: Partial<CaseRow> = {}): Partial<CaseRow>[] =
 const failing: Partial<CaseRow> = { expected: { result: { classe: 'devis' } } };
 
 describe('EvalService : jeux', () => {
-  it('createSet : seuil par défaut 0,9, créateur journalisé', async () => {
+  itT('createSet : seuil par défaut 0,9, créateur journalisé', async () => {
     const { service, audit } = build();
     const dto = await service.createSet({ definitionId: 5, name: 'Nouveau', stepKey: 'tri' }, actor);
     expect(dto).toMatchObject({ definitionId: 5, minAccuracy: '0.900', stepKey: 'tri', createdBy: 10 });
     expect(audit.dataChange).toHaveBeenCalledWith(expect.objectContaining({ objectRef: `wf_eval_set:${dto.wfEvalSetId}` }));
   });
 
-  it('plancher : un seuil < 0,8 est refusé en 422 à la création (0,7999 aussi), 0,8 accepté', async () => {
+  itT('plancher : un seuil < 0,8 est refusé en 422 à la création (0,7999 aussi), 0,8 accepté', async () => {
     const { service } = build();
     for (const minAccuracy of [0, 0.5, 0.799]) {
       await expect(service.createSet({ definitionId: 5, name: 'x', minAccuracy }, actor)).rejects.toBeInstanceOf(
@@ -315,25 +330,25 @@ describe('EvalService : jeux', () => {
     await expect(service.createSet({ definitionId: 5, name: 'x', minAccuracy: WF_EVAL_ACCURACY_FLOOR }, actor)).resolves.toBeDefined();
   });
 
-  it('plancher : jamais abaissé sous 0,8 à la modification (422), même sans étape autonome', async () => {
+  itT('plancher : jamais abaissé sous 0,8 à la modification (422), même sans étape autonome', async () => {
     const { service, prisma } = build();
     await expect(service.updateSet(1, { minAccuracy: 0.5 }, actor)).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(prisma.wfEvalSet.update).not.toHaveBeenCalled();
   });
 
-  it('abaisser (au-dessus du plancher) un jeu lié à une étape autonome : 409 ; le relever reste permis', async () => {
+  itT('abaisser (au-dessus du plancher) un jeu lié à une étape autonome : 409 ; le relever reste permis', async () => {
     const { service, prisma } = build({ autonomousLinked: 1 });
     await expect(service.updateSet(1, { minAccuracy: 0.85 }, actor)).rejects.toBeInstanceOf(ConflictException);
     expect(prisma.wfEvalSet.update).not.toHaveBeenCalled();
     await expect(service.updateSet(1, { minAccuracy: 0.95 }, actor)).resolves.toMatchObject({ minAccuracy: '0.950' });
   });
 
-  it('abaisser un jeu non lié à une étape autonome est permis (au-dessus du plancher)', async () => {
+  itT('abaisser un jeu non lié à une étape autonome est permis (au-dessus du plancher)', async () => {
     const { service } = build();
     await expect(service.updateSet(1, { minAccuracy: 0.85 }, actor)).resolves.toMatchObject({ minAccuracy: '0.850' });
   });
 
-  it('désactiver un jeu lié à une configuration autonome : 409 ; sinon permis ; réactiver toujours permis', async () => {
+  itT('désactiver un jeu lié à une configuration autonome : 409 ; sinon permis ; réactiver toujours permis', async () => {
     const linked = build({ autonomousLinked: 2 });
     await expect(linked.service.updateSet(1, { isActive: false }, actor)).rejects.toBeInstanceOf(ConflictException);
     const free = build();
@@ -342,7 +357,7 @@ describe('EvalService : jeux', () => {
     await expect(inactiveLinked.service.updateSet(1, { isActive: true }, actor)).resolves.toMatchObject({ isActive: true });
   });
 
-  it('definitionId est immuable : une valeur différente est refusée (422), la même est ignorée', async () => {
+  itT('definitionId est immuable : une valeur différente est refusée (422), la même est ignorée', async () => {
     const { service, prisma } = build();
     await expect(service.updateSet(1, { definitionId: 9 }, actor)).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(prisma.wfEvalSet.update).not.toHaveBeenCalled();
@@ -352,7 +367,7 @@ describe('EvalService : jeux', () => {
     }
   });
 
-  it('stepKey : doit être une étape agent d’une version du workflow (422), sinon 404 pour un workflow inconnu', async () => {
+  itT('stepKey : doit être une étape agent d’une version du workflow (422), sinon 404 pour un workflow inconnu', async () => {
     const { service } = build();
     await expect(service.createSet({ definitionId: 5, name: 'x', stepKey: 'revue' }, actor)).rejects.toBeInstanceOf(
       UnprocessableEntityException,
@@ -365,14 +380,14 @@ describe('EvalService : jeux', () => {
     await expect(service.updateSet(1, { stepKey: null }, actor)).resolves.toMatchObject({ stepKey: null });
   });
 
-  it('liste filtrée par workflow, lecture d’un jeu inconnu : 404', async () => {
+  itT('liste filtrée par workflow, lecture d’un jeu inconnu : 404', async () => {
     const { service } = build({ sets: [{}, { definitionId: 9 }] });
     expect(await service.listSets()).toHaveLength(2);
     expect(await service.listSets(9)).toHaveLength(1);
     await expect(service.getSet(999)).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('identité machine ou sans groupe : refusée sur toute écriture et tout run', async () => {
+  itT('identité machine ou sans groupe : refusée sur toute écriture et tout run', async () => {
     const { service } = build({ cases: manyCases(1) });
     await expect(service.createSet({ definitionId: 5, name: 'x' }, machine)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.updateSet(1, { name: 'x' }, machine)).rejects.toBeInstanceOf(ForbiddenException);
@@ -387,7 +402,7 @@ describe('EvalService : jeux', () => {
 describe('EvalService : cas', () => {
   const valid = { label: 'Facture', input: {}, expected: { result: { classe: 'facture' } } };
 
-  it('ajoute un cas (poids 1 par défaut, ordre à la suite) sans mettre son contenu dans le journal', async () => {
+  itT('ajoute un cas (poids 1 par défaut, ordre à la suite) sans mettre son contenu dans le journal', async () => {
     const { service, audit } = build({ cases: manyCases(2) });
     const dto = await service.addCase(1, { ...valid, input: { untrusted: [{ label: 'M', origin: 'mail', text: 'TEXTE-SENSIBLE' }] } }, actor);
     expect(dto).toMatchObject({ evalSetId: 1, weight: 1, isActive: true });
@@ -395,27 +410,27 @@ describe('EvalService : cas', () => {
     expect(JSON.stringify(audit.dataChange.mock.calls)).not.toContain('TEXTE-SENSIBLE');
   });
 
-  it('plafond de 500 cas actifs : le 501e est refusé (422) ; un cas désactivé ne compte pas', async () => {
+  itT('plafond de 500 cas actifs : le 501e est refusé (422) ; un cas désactivé ne compte pas', async () => {
     const { service } = build({ cases: manyCases(EVAL_MAX_ACTIVE_CASES) });
     await expect(service.addCase(1, valid, actor)).rejects.toBeInstanceOf(UnprocessableEntityException);
     const lighter = build({ cases: [...manyCases(EVAL_MAX_ACTIVE_CASES - 1), { isActive: false }] });
     await expect(lighter.service.addCase(1, valid, actor)).resolves.toBeDefined();
   });
 
-  it('la réactivation d’un cas respecte aussi le plafond', async () => {
+  itT('la réactivation d’un cas respecte aussi le plafond', async () => {
     const { service } = build({ cases: [...manyCases(EVAL_MAX_ACTIVE_CASES), { isActive: false }] });
     await expect(service.updateCase(1, EVAL_MAX_ACTIVE_CASES + 1, { isActive: true }, actor)).rejects.toBeInstanceOf(
       UnprocessableEntityException,
     );
   });
 
-  it('refuse un cas dépassant 64 Kio (service, en plus de zod)', async () => {
+  itT('refuse un cas dépassant 64 Kio (service, en plus de zod)', async () => {
     const { service } = build();
     const huge = { untrusted: Array.from({ length: 4 }, () => ({ label: 'L', origin: 'document' as const, text: 'x'.repeat(20_000) })) };
     await expect(service.addCase(1, { ...valid, input: huge }, actor)).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
-  it('supprimer = désactiver (ligne conservée, idempotent) ; la liste par défaut ne montre que les cas actifs', async () => {
+  itT('supprimer = désactiver (ligne conservée, idempotent) ; la liste par défaut ne montre que les cas actifs', async () => {
     const { service, cases } = build({ cases: manyCases(3) });
     const dto = await service.removeCase(1, 2, actor);
     expect(dto.isActive).toBe(false);
@@ -426,14 +441,14 @@ describe('EvalService : cas', () => {
     await expect(service.removeCase(1, 999, actor)).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('modifie un cas d’un autre jeu : introuvable', async () => {
+  itT('modifie un cas d’un autre jeu : introuvable', async () => {
     const { service } = build({ cases: [{ evalSetId: 2 }] });
     await expect(service.updateCase(1, 1, { label: 'x' }, actor)).rejects.toBeInstanceOf(NotFoundException);
   });
 });
 
 describe('EvalService : evalContext', () => {
-  it('le contexte du cas est transmis au runner (scope.evalContext) ; absent si le cas n’en a pas', async () => {
+  itT('le contexte du cas est transmis au runner (scope.evalContext) ; absent si le cas n’en a pas', async () => {
     const { service, calls } = build({
       cases: [
         { input: { context: { delegates: [{ userGroupId: 8 }] } } },
@@ -448,19 +463,19 @@ describe('EvalService : evalContext', () => {
 });
 
 describe('EvalService : getEligibilityStatus', () => {
-  it('workflow inexistant : 404', async () => {
+  itT('workflow inexistant : 404', async () => {
     const { service } = build();
     await expect(service.getEligibilityStatus(404)).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('workflow sans version : 422 en français', async () => {
+  itT('workflow sans version : 422 en français', async () => {
     const { service } = build();
     const err = await service.getEligibilityStatus(7).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnprocessableEntityException);
     expect((err as Error).message).toBe('Ce workflow n’a encore aucune version.');
   });
 
-  it('aucune étape agent : steps vide, dernière version', async () => {
+  itT('aucune étape agent : steps vide, dernière version', async () => {
     const { service, eligibility } = build();
     await expect(service.getEligibilityStatus(5)).resolves.toEqual({
       definitionId: 5,
@@ -471,7 +486,7 @@ describe('EvalService : getEligibilityStatus', () => {
     expect(eligibility.check).not.toHaveBeenCalled();
   });
 
-  it('étapes triées par clé : éligible (reason null) et non éligible (raison du service), sans écriture', async () => {
+  itT('étapes triées par clé : éligible (reason null) et non éligible (raison du service), sans écriture', async () => {
     const { service, eligibility, audit, prisma } = build({
       agentConfigs: [
         { stepKey: 'tri', evalSetId: 1 },
@@ -496,7 +511,7 @@ describe('EvalService : getEligibilityStatus', () => {
 });
 
 describe('EvalService : runs', () => {
-  it('renvoie IMMÉDIATEMENT le run « en cours » ; le runner n’est appelé qu’en arrière-plan', async () => {
+  itT('renvoie IMMÉDIATEMENT le run « en cours » ; le runner n’est appelé qu’en arrière-plan', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));
     const { service, runner, runs } = build({ cases: manyCases(2), script: async () => (await gate, runnerOutput()) });
@@ -509,7 +524,7 @@ describe('EvalService : runs', () => {
     expect(runs[0]).toMatchObject({ status: 1, passed: true });
   });
 
-  it('refuse une version d’un AUTRE workflow (422), ignore la dernière version par défaut sinon', async () => {
+  itT('refuse une version d’un AUTRE workflow (422), ignore la dernière version par défaut sinon', async () => {
     const { service, runs } = build({ cases: manyCases(1) });
     await expect(service.runSet(1, { definitionVersionId: 90 }, actor)).rejects.toThrow(
       'Un jeu lié à une version ne change pas de workflow.',
@@ -525,7 +540,7 @@ describe('EvalService : runs', () => {
     await service.whenIdle();
   });
 
-  it('étape : celle du jeu, sinon le paramètre, sinon 422 ; non agent => 422', async () => {
+  itT('étape : celle du jeu, sinon le paramètre, sinon 422 ; non agent => 422', async () => {
     const bound = build({ cases: manyCases(1) });
     await bound.service.runSet(1, {}, actor);
     await bound.service.whenIdle();
@@ -542,18 +557,18 @@ describe('EvalService : runs', () => {
     await expect(notAgent.service.runSet(1, {}, actor)).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
-  it('aucun cas actif : 422 (total_cases > 0), aucun run créé ; seuls les cas inactifs ne comptent pas', async () => {
+  itT('aucun cas actif : 422 (total_cases > 0), aucun run créé ; seuls les cas inactifs ne comptent pas', async () => {
     const { service, runs } = build({ cases: [{ isActive: false }] });
     await expect(service.runSet(1, {}, actor)).rejects.toThrow('Aucun cas actif');
     expect(runs).toHaveLength(0);
   });
 
-  it('jeu désactivé : aucun run', async () => {
+  itT('jeu désactivé : aucun run', async () => {
     const { service } = build({ cases: manyCases(1), sets: [{ isActive: false }] });
     await expect(service.runSet(1, {}, actor)).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
-  it('identité de l’acteur (jamais celle d’un autre) ; identité refusée => 403 sans run', async () => {
+  itT('identité de l’acteur (jamais celle d’un autre) ; identité refusée => 403 sans run', async () => {
     const ok = build({ cases: manyCases(1) });
     await ok.service.runSet(1, {}, actor);
     await ok.service.whenIdle();
@@ -565,7 +580,7 @@ describe('EvalService : runs', () => {
     expect(refused.runs).toHaveLength(0);
   });
 
-  it('exécute en mode dry_run avec la configuration chargée (outils, seuil, autonomie) et l’entrée du cas', async () => {
+  itT('exécute en mode dry_run avec la configuration chargée (outils, seuil, autonomie) et l’entrée du cas', async () => {
     const { service, calls } = build({
       cases: [
         {
@@ -603,7 +618,7 @@ describe('EvalService : runs', () => {
     ]);
   });
 
-  it('exécution SÉQUENTIELLE : jamais deux cas en même temps', async () => {
+  itT('exécution SÉQUENTIELLE : jamais deux cas en même temps', async () => {
     let active = 0;
     let peak = 0;
     const { service } = build({
@@ -622,7 +637,7 @@ describe('EvalService : runs', () => {
   });
 
   describe('résultat du run', () => {
-    it('réussi : cohérence total / passés / précision / seuil figé / empreinte / coût, sans contenu de document', async () => {
+    itT('réussi : cohérence total / passés / précision / seuil figé / empreinte / coût, sans contenu de document', async () => {
       const { service, runs } = build({
         cases: [...manyCases(9), failing],
         script: () => runnerOutput({}, 0.0123),
@@ -654,14 +669,14 @@ describe('EvalService : runs', () => {
       expect(JSON.stringify(row.results)).not.toContain('facture');
     });
 
-    it('échec : sous le seuil, passed = false mais le run est terminé (statut 1)', async () => {
+    itT('échec : sous le seuil, passed = false mais le run est terminé (statut 1)', async () => {
       const { service, runs } = build({ cases: [...manyCases(8), failing, failing] });
       await service.runSet(1, {}, actor);
       await service.whenIdle();
       expect(runs[0]).toMatchObject({ status: 1, totalCases: 10, passedCases: 8, accuracy: '0.800', passed: false });
     });
 
-    it('arrondi limite : 399/499 = 0,7996 ne réussit PAS à 0,8 (affiché 0,800) ; 4/5 = 0,8 réussit', async () => {
+    itT('arrondi limite : 399/499 = 0,7996 ne réussit PAS à 0,8 (affiché 0,800) ; 4/5 = 0,8 réussit', async () => {
       const limit = { sets: [{ minAccuracy: '0.800' }] };
       const below = build({ ...limit, cases: [...manyCases(399), ...manyCases(100, failing)] });
       await below.service.runSet(1, {}, actor);
@@ -674,7 +689,7 @@ describe('EvalService : runs', () => {
       expect(exact.runs[0]).toMatchObject({ status: 1, totalCases: 5, passedCases: 4, accuracy: '0.800', passed: true });
     });
 
-    it('seuil figé au lancement : max(seuil du jeu, plancher), même si le jeu change ensuite', async () => {
+    itT('seuil figé au lancement : max(seuil du jeu, plancher), même si le jeu change ensuite', async () => {
       const { service, runs, sets } = build({ cases: manyCases(1), sets: [{ minAccuracy: '0.800' }] });
       await service.runSet(1, {}, actor);
       sets[0]!.minAccuracy = '0.990'; // modifié après coup : le run garde son seuil
@@ -687,7 +702,7 @@ describe('EvalService : runs', () => {
       expect(old.runs[0]!.requiredAccuracy).toBe('0.800');
     });
 
-    it('le poids ne change pas la précision (comptage des cas)', async () => {
+    itT('le poids ne change pas la précision (comptage des cas)', async () => {
       const { service, runs } = build({
         cases: [{ weight: 1 }, { weight: 1 }, { weight: 1 }, { weight: 1 }, { ...failing, weight: 100 }],
         sets: [{ minAccuracy: '0.800' }],
@@ -697,7 +712,7 @@ describe('EvalService : runs', () => {
       expect(runs[0]).toMatchObject({ passedCases: 4, totalCases: 5, accuracy: '0.800', passed: true });
     });
 
-    it('cas illisible en base : compté comme échoué, run non interrompu', async () => {
+    itT('cas illisible en base : compté comme échoué, run non interrompu', async () => {
       const { service, runs, runner } = build({ cases: [{ expected: {} }, {}], sets: [{ minAccuracy: '0.800' }] });
       await service.runSet(1, {}, actor);
       await service.whenIdle();
@@ -705,7 +720,7 @@ describe('EvalService : runs', () => {
       expect(runs[0]).toMatchObject({ status: 1, totalCases: 2, passedCases: 1, passed: false });
     });
 
-    it('arrêt non interrupteur (sortie invalide) : cas échoué ou réussi selon l’attendu, run terminé', async () => {
+    itT('arrêt non interrupteur (sortie invalide) : cas échoué ou réussi selon l’attendu, run terminé', async () => {
       const { service, runs } = build({
         cases: [{ expected: { returnsToHuman: true } }, {}],
         script: (_i, n) => (n === 1 ? stopped('invalid_output') : runnerOutput()),
@@ -718,7 +733,7 @@ describe('EvalService : runs', () => {
       expect(runs[0]).toMatchObject({ status: 1, passedCases: 2, passed: true });
     });
 
-    it('returnsToHuman = disposition « return_to_human » (confiance sous le seuil)', async () => {
+    itT('returnsToHuman = disposition « return_to_human » (confiance sous le seuil)', async () => {
       const { service, runs } = build({
         cases: [{ expected: { returnsToHuman: true } }],
         script: () => runnerOutput({ confidence: 0.5 }),
@@ -742,7 +757,7 @@ describe('EvalService : runs', () => {
       'provider_error',
     ];
 
-    it.each(reasons)('%s : statut 2, passed = false, message clair, jamais de réussite partielle', async (reason) => {
+    itT.each(reasons)('%s : statut 2, passed = false, message clair, jamais de réussite partielle', async (reason) => {
       const { service, runs, runner } = build({
         cases: manyCases(5),
         script: (_i, n) => (n === 3 ? stopped(reason) : runnerOutput({}, 0.01)),
@@ -759,7 +774,7 @@ describe('EvalService : runs', () => {
       expect((row.results as { cases: unknown[] }).cases).toHaveLength(2);
     });
 
-    it('exception inattendue du runner : statut 2, message générique sans le détail de l’erreur', async () => {
+    itT('exception inattendue du runner : statut 2, message générique sans le détail de l’erreur', async () => {
       const { service, runs } = build({
         cases: manyCases(2),
         script: () => {
@@ -773,7 +788,7 @@ describe('EvalService : runs', () => {
     });
   });
 
-  it('un run terminé n’est JAMAIS modifié : l’écriture finale est un UPDATE conditionnel sur le statut 0', async () => {
+  itT('un run terminé n’est JAMAIS modifié : l’écriture finale est un UPDATE conditionnel sur le statut 0', async () => {
     let releaseRunner: () => void = () => undefined;
     const held = new Promise<void>((r) => (releaseRunner = r));
     const slow = build({ cases: manyCases(1), script: async () => (await held, runnerOutput()) });
@@ -789,7 +804,7 @@ describe('EvalService : runs', () => {
     }
   });
 
-  it('audit : création et fin du run, objectRef wf_eval_run:<id>, sans contenu', async () => {
+  itT('audit : création et fin du run, objectRef wf_eval_run:<id>, sans contenu', async () => {
     const { service, audit, runs } = build({ cases: manyCases(1) });
     await service.runSet(1, {}, actor);
     await service.whenIdle();
@@ -798,7 +813,7 @@ describe('EvalService : runs', () => {
     expect(JSON.stringify(audit.dataChange.mock.calls)).not.toContain('SECRET-CONTENU');
   });
 
-  it('une panne d’audit ne bloque ni le run ni sa clôture', async () => {
+  itT('une panne d’audit ne bloque ni le run ni sa clôture', async () => {
     const { service, audit, runs } = build({ cases: manyCases(1) });
     audit.dataChange.mockRejectedValue(new Error('audit down'));
     await service.runSet(1, {}, actor);
@@ -806,7 +821,7 @@ describe('EvalService : runs', () => {
     expect(runs[0]).toMatchObject({ status: 1, passed: true });
   });
 
-  it('lecture : détail d’un run par identifiant décimal ; liste sans le détail des cas ; identifiant invalide : 404', async () => {
+  itT('lecture : détail d’un run par identifiant décimal ; liste sans le détail des cas ; identifiant invalide : 404', async () => {
     const { service, runs } = build({ cases: manyCases(1) });
     const created = await service.runSet(1, {}, actor);
     await service.whenIdle();
@@ -822,7 +837,7 @@ describe('EvalService : runs', () => {
 });
 
 describe('EvalService : failStaleRuns', () => {
-  it('passe en erreur les runs en cours depuis plus d’une heure, jamais les récents ni les terminés', async () => {
+  itT('passe en erreur les runs en cours depuis plus d’une heure, jamais les récents ni les terminés', async () => {
     const { service, runs } = build({ cases: manyCases(1) });
     const base = {
       evalSetId: 1,
@@ -852,6 +867,7 @@ describe('EvalService : failStaleRuns', () => {
     expect(runs[2]).toMatchObject({ status: 1, passed: true });
   });
 
+  // Au démarrage il n'existe AUCUN contexte : ces tests s'exécutent donc sans contexte tenant.
   it('onApplicationBootstrap ne lève jamais et ne bloque pas le démarrage, même si la base échoue', async () => {
     const { service, prisma } = build();
     prisma.wfEvalRun.updateMany.mockRejectedValueOnce(new Error('base indisponible'));
@@ -859,10 +875,87 @@ describe('EvalService : failStaleRuns', () => {
     await expect(service.whenIdle()).resolves.toBeUndefined();
   });
 
+  it('onApplicationBootstrap ne lève jamais même si la liste des tenants est illisible', async () => {
+    const { service, prisma } = build();
+    prisma.tenant.findMany.mockRejectedValueOnce(new Error('base indisponible'));
+    expect(() => service.onApplicationBootstrap()).not.toThrow();
+    await expect(service.whenIdle()).resolves.toBeUndefined();
+    expect(prisma.wfEvalRun.updateMany).not.toHaveBeenCalled();
+  });
+
   it('onApplicationBootstrap lance bien la clôture des runs périmés', async () => {
     const { service, prisma } = build();
     service.onApplicationBootstrap();
     await service.whenIdle();
     expect(prisma.wfEvalRun.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  describe('balayage par tenant', () => {
+    it('liste les tenants actifs en contexte plateforme, puis traite chacun dans son propre contexte', async () => {
+      const seen: Array<{ tenantId: number }> = [];
+      const { service, prisma } = build({
+        tenants: [
+          { tenantId: 1, status: 'active' },
+          { tenantId: 2, status: 'active' },
+          { tenantId: 3, status: 'active' },
+        ],
+      });
+      let listedInPlatform = false;
+      prisma.tenant.findMany.mockImplementationOnce(() => {
+        listedInPlatform = isPlatformContext();
+        return Promise.resolve([{ tenantId: 1 }, { tenantId: 2 }, { tenantId: 3 }]);
+      });
+      prisma.wfEvalRun.updateMany.mockImplementation(() => {
+        seen.push({ tenantId: currentTenantId() });
+        return Promise.resolve({ count: 0 });
+      });
+      await service.failStaleRunsForActiveTenants();
+      expect(listedInPlatform).toBe(true);
+      expect(prisma.tenant.findMany).toHaveBeenCalledWith({ where: { status: 'active' }, select: { tenantId: true } });
+      expect(seen).toEqual([{ tenantId: 1 }, { tenantId: 2 }, { tenantId: 3 }]);
+    });
+
+    it('un tenant suspendu n’est pas traité', async () => {
+      const seen: number[] = [];
+      const { service, prisma } = build({
+        tenants: [
+          { tenantId: 1, status: 'active' },
+          { tenantId: 2, status: 'suspended' },
+        ],
+      });
+      prisma.wfEvalRun.updateMany.mockImplementation(() => {
+        seen.push(currentTenantId());
+        return Promise.resolve({ count: 0 });
+      });
+      await service.failStaleRunsForActiveTenants();
+      expect(seen).toEqual([1]);
+    });
+
+    it('l’échec d’un tenant n’interrompt pas les autres et le total cumule les tenants traités', async () => {
+      const seen: number[] = [];
+      const { service, prisma } = build({
+        tenants: [
+          { tenantId: 1, status: 'active' },
+          { tenantId: 2, status: 'active' },
+          { tenantId: 3, status: 'active' },
+        ],
+      });
+      prisma.wfEvalRun.updateMany.mockImplementation(() => {
+        const id = currentTenantId();
+        seen.push(id);
+        return id === 2 ? Promise.reject(new Error('échec')) : Promise.resolve({ count: 1 });
+      });
+      await expect(service.failStaleRunsForActiveTenants()).resolves.toBe(2);
+      expect(seen).toEqual([1, 2, 3]);
+    });
+
+    it('failStaleRuns exige un contexte tenant (échec fermé hors contexte)', async () => {
+      const { service, prisma } = build();
+      prisma.wfEvalRun.updateMany.mockImplementation(() => {
+        requireTenantContext();
+        return Promise.resolve({ count: 0 });
+      });
+      await expect(service.failStaleRuns()).rejects.toBeInstanceOf(TenantContextMissingError);
+    });
   });
 });

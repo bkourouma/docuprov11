@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { getTenantContext, runAsTenant } from '@archivage/db';
 import { WF_EVENT_BUS_MAX_PENDING, type WfDomainEvent } from '../domain/contracts';
 import { parseDomainEvent } from '../domain/events';
 
@@ -32,7 +33,13 @@ export class WorkflowEventBus {
     };
   }
 
-  /** Émet un événement sans jamais lever ni attendre. Renvoie `true` si l'événement a été accepté. */
+  /**
+   * Émet un événement sans jamais lever ni attendre. Renvoie `true` si l'événement a été accepté.
+   *
+   * Le tenant est FIGÉ à l'émission : `event.tenantId` s'il est fourni, sinon le tenant du contexte courant. Si
+   * l'événement porte un tenant différent de celui du contexte, ou si aucun tenant n'est déterminable, il est
+   * refusé (journalisé, non pris). Le traitement différé rouvre ce tenant pour chaque écouteur.
+   */
   emit(event: unknown): boolean {
     try {
       const parsed = parseDomainEvent(event);
@@ -40,13 +47,25 @@ export class WorkflowEventBus {
         this.logger.warn(`événement workflow invalide ignoré : ${parsed.issues.join('; ')}`);
         return false;
       }
+      const contextTenantId = getTenantContext()?.tenantId;
+      const explicitTenantId = parsed.value.tenantId;
+      if (explicitTenantId !== undefined && contextTenantId !== undefined && explicitTenantId !== contextTenantId) {
+        this.logger.warn(`événement workflow ${parsed.value.type} refusé : tenant incohérent avec le contexte`);
+        return false;
+      }
+      const tenantId = explicitTenantId ?? contextTenantId;
+      if (tenantId === undefined) {
+        this.logger.warn(`événement workflow ${parsed.value.type} refusé : aucun tenant (hors contexte tenant)`);
+        return false;
+      }
+      const value: WfDomainEvent = { ...parsed.value, tenantId };
       if (this.pending.length >= WF_EVENT_BUS_MAX_PENDING) {
         this.logger.error(
           `file d'événements workflow pleine (${WF_EVENT_BUS_MAX_PENDING}) : événement ${parsed.value.type} abandonné`,
         );
         return false;
       }
-      this.pending.push(parsed.value);
+      this.pending.push(value);
       if (!this.draining) {
         this.draining = true;
         setImmediate(() => void this.drain());
@@ -64,7 +83,8 @@ export class WorkflowEventBus {
       for (let event = this.pending.shift(); event; event = this.pending.shift()) {
         for (const listener of [...this.listeners]) {
           try {
-            await listener(event);
+            // Contexte tenant rouvert à partir du tenant capturé à l'émission : jamais celui du drainage.
+            await runAsTenant(event.tenantId, () => listener(event));
           } catch (err) {
             this.logger.error(
               `écouteur d'événements workflow en échec (ignoré) : ${err instanceof Error ? err.message : String(err)}`,

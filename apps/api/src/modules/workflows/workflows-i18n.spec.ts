@@ -10,6 +10,7 @@ import type { PrismaService } from '../prisma/prisma.service';
 import { WfEngineError } from './engine/engine.types';
 import { WorkflowEventsPublisher } from './extension/workflow-events';
 import { WorkflowNotificationsListener } from './extension/workflow-notifications.listener';
+import { inTenant } from './tenant-test-kit';
 import { toHttpException } from './workflow-errors';
 
 /** Réponse JSON produite par le filtre global pour `err`, dans la langue `locale`. */
@@ -54,10 +55,12 @@ describe('WorkflowNotificationsListener : langue du destinataire', () => {
         ),
       },
     };
-    const listener = new WorkflowNotificationsListener(
-      new WorkflowEventsPublisher(),
-      notifications as unknown as NotificationsService,
-      prisma as unknown as PrismaService,
+    const listener = inTenant(
+      new WorkflowNotificationsListener(
+        new WorkflowEventsPublisher(),
+        notifications as unknown as NotificationsService,
+        prisma as unknown as PrismaService,
+      ),
     );
     return { notifications, listener };
   }

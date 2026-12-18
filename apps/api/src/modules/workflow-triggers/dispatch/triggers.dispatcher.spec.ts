@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException, Logger } from '@nestjs/common';
+import { currentTenantId, runAsTenant, TenantContextMissingError } from '@archivage/db';
 import type { AuditService } from '../../audit/audit.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SubjectAccessRegistry } from '../../workflows/extension/subject-access';
@@ -12,6 +13,7 @@ import { TriggerFailureTracker } from './trigger-failure-tracker';
 import { WorkflowTriggerDispatcher } from './triggers.dispatcher';
 
 interface FakeTrigger {
+  tenantId: number;
   wfTriggerId: number;
   definitionId: number;
   eventType: string;
@@ -40,9 +42,12 @@ function makeHarness() {
   const instances: FakeInstance[] = [];
   const audits: Array<Record<string, unknown>> = [];
   const starts: WfTriggerStartInput[] = [];
+  const rawQueries: Array<{ sql: string; values: unknown[] }> = [];
+  const startTenants: number[] = [];
 
   const addTrigger = (over: Partial<FakeTrigger> = {}): FakeTrigger => {
     const t: FakeTrigger = {
+      tenantId: 1,
       wfTriggerId: triggers.length + 1,
       definitionId: 50,
       eventType: 'mail.arrived',
@@ -64,6 +69,7 @@ function makeHarness() {
           triggers
             .filter(
               (t) =>
+                t.tenantId === currentTenantId() &&
                 t.isActive === where.isActive &&
                 t.eventType === where.eventType &&
                 (where.wfTriggerId === undefined || t.wfTriggerId === where.wfTriggerId),
@@ -74,16 +80,20 @@ function makeHarness() {
         ),
       ),
       updateMany: jest.fn(({ where, data }: { where: { wfTriggerId: number; isActive: boolean }; data: { isActive: boolean } }) => {
-        const hit = triggers.filter((t) => t.wfTriggerId === where.wfTriggerId && t.isActive === where.isActive);
+        const hit = triggers.filter(
+          (t) => t.tenantId === currentTenantId() && t.wfTriggerId === where.wfTriggerId && t.isActive === where.isActive,
+        );
         hit.forEach((t) => {
           t.isActive = data.isActive;
         });
         return Promise.resolve({ count: hit.length });
       }),
     },
-    // touchLastFired : UPDATE direct de last_fired_at (jamais updated_at). Valeurs : date, id.
-    $executeRaw: jest.fn((_strings: TemplateStringsArray, at: Date, id: number) => {
-      const t = triggers.find((x) => x.wfTriggerId === id);
+    // touchLastFired : UPDATE direct de last_fired_at (jamais updated_at). Valeurs liées : date, id, tenant.
+    $executeRaw: jest.fn((query: { sql: string; values: unknown[] }) => {
+      rawQueries.push(query);
+      const [at, id, tenantId] = query.values as [Date, number, number];
+      const t = triggers.find((x) => x.wfTriggerId === id && x.tenantId === tenantId);
       if (t) t.lastFiredAt = at;
       return Promise.resolve(t ? 1 : 0);
     }),
@@ -126,6 +136,7 @@ function makeHarness() {
   const starter = {
     start: jest.fn((input: WfTriggerStartInput) => {
       starts.push(input);
+      startTenants.push(currentTenantId());
       const existing = instances.find((i) => i.definitionId === input.definitionId && i.idempotencyKey === input.idempotencyKey);
       if (existing) return Promise.resolve({ created: false, instance: { wfInstanceId: existing.wfInstanceId } });
       seq += 1;
@@ -160,6 +171,8 @@ function makeHarness() {
     instances,
     audits,
     starts,
+    startTenants,
+    rawQueries,
     addTrigger,
     prisma,
     principals,
@@ -174,6 +187,7 @@ function makeHarness() {
       now += ms;
     },
     event: (over: Partial<WfDomainEvent> = {}, mailId = 42): WfDomainEvent => ({
+      tenantId: 1,
       ...mailArrivedEvent({ mailId, mailType: 0, status: 1, mailNatureId: 3, confidentialiteId: 2 }, { now: new Date(T0), hasDocument: true }),
       ...over,
     }),
@@ -240,7 +254,7 @@ describe('WorkflowTriggerDispatcher', () => {
     expect(out[0]!.status).toBe('invalid_config');
     expect(h.starter.start).not.toHaveBeenCalled();
     expect(h.audit.dataChange).toHaveBeenCalledTimes(1);
-    expect(h.tracker.count(t.wfTriggerId)).toBe(1);
+    expect(h.tracker.count(1, t.wfTriggerId)).toBe(1);
   });
 
   it("rejeu : 'duplicate' sans appel au starter, sans journal, sans compter pour le plafond", async () => {
@@ -263,7 +277,7 @@ describe('WorkflowTriggerDispatcher', () => {
     h.starter.start.mockResolvedValueOnce({ created: false, instance: { wfInstanceId: '7' } } as never);
     const out = await h.dispatcher.handle(h.event());
     expect(out[0]).toEqual({ triggerId: 1, status: 'duplicate', instanceId: '7' });
-    expect(h.tracker.count(1)).toBe(0);
+    expect(h.tracker.count(1, 1)).toBe(0);
   });
 
   it('plafond atteint : aucun lancement, journal rate-limité, pas un échec, pas de désactivation', async () => {
@@ -275,7 +289,7 @@ describe('WorkflowTriggerDispatcher', () => {
     expect(h.instances).toHaveLength(2);
     // Une seule entrée de journal malgré trois refus (rate-limit 5 min).
     expect(h.audits.filter((a) => a.oldValue === 'cap_reached')).toHaveLength(1);
-    expect(h.tracker.count(t.wfTriggerId)).toBe(0);
+    expect(h.tracker.count(1, t.wfTriggerId)).toBe(0);
     expect(h.triggers[0]!.isActive).toBe(true);
   });
 
@@ -298,7 +312,7 @@ describe('WorkflowTriggerDispatcher', () => {
     expect(out[0]!.status).toBe('launcher_inactive');
     expect(h.starter.start).not.toHaveBeenCalled();
     expect(h.audits.filter((a) => a.oldValue === 'launcher_inactive')).toHaveLength(1);
-    expect(h.tracker.count(t.wfTriggerId)).toBe(1);
+    expect(h.tracker.count(1, t.wfTriggerId)).toBe(1);
     expect(h.subjects.assertAccess).not.toHaveBeenCalled();
   });
 
@@ -310,7 +324,7 @@ describe('WorkflowTriggerDispatcher', () => {
       expect((await h.dispatcher.handle(h.event({}, 100 + i)))[0]!.status).toBe('subject_denied');
     }
     expect(h.starter.start).not.toHaveBeenCalled();
-    expect(h.tracker.count(t.wfTriggerId)).toBe(0);
+    expect(h.tracker.count(1, t.wfTriggerId)).toBe(0);
     expect(h.triggers[0]!.isActive).toBe(true);
     expect(h.audits.filter((a) => a.oldValue === 'subject_denied')).toHaveLength(1);
   });
@@ -324,7 +338,7 @@ describe('WorkflowTriggerDispatcher', () => {
       new ForbiddenException("Le compte d'exécution du déclencheur n'est pas autorisé à lancer des workflows."),
     );
     expect((await h.dispatcher.handle(h.event({}, 2)))[0]!.status).toBe('launcher_inactive');
-    expect(h.tracker.count(t.wfTriggerId)).toBe(0);
+    expect(h.tracker.count(1, t.wfTriggerId)).toBe(0);
   });
 
   it("arrêt d'urgence (global ou par workflow) : aucun lancement, pas un échec", async () => {
@@ -336,7 +350,7 @@ describe('WorkflowTriggerDispatcher', () => {
     }
     expect(h.gate.isStopped).toHaveBeenCalledWith(50);
     expect(h.starter.start).not.toHaveBeenCalled();
-    expect(h.tracker.count(t.wfTriggerId)).toBe(0);
+    expect(h.tracker.count(1, t.wfTriggerId)).toBe(0);
     expect(h.triggers[0]!.isActive).toBe(true);
     // Barrière levée : le déclencheur repart.
     h.gate.isStopped.mockResolvedValue(false);
@@ -351,7 +365,7 @@ describe('WorkflowTriggerDispatcher', () => {
     expect(out[0]!.status).toBe('stopped');
     expect(Logger.prototype.error).toHaveBeenCalled();
     expect(h.starter.start).not.toHaveBeenCalled();
-    expect(h.tracker.count(1)).toBe(0);
+    expect(h.tracker.count(1, 1)).toBe(0);
   });
 
   it("désactivation automatique après N échecs consécutifs (lanceur inactif), puis plus aucun lancement", async () => {
@@ -384,10 +398,10 @@ describe('WorkflowTriggerDispatcher', () => {
     h.addTrigger();
     h.principals.canLaunch.mockResolvedValue(false);
     for (let i = 1; i < WF_TRIGGER_MAX_CONSECUTIVE_FAILURES; i += 1) await h.dispatcher.handle(h.event({}, i));
-    expect(h.tracker.count(1)).toBe(WF_TRIGGER_MAX_CONSECUTIVE_FAILURES - 1);
+    expect(h.tracker.count(1, 1)).toBe(WF_TRIGGER_MAX_CONSECUTIVE_FAILURES - 1);
     h.principals.canLaunch.mockResolvedValue(true);
     expect((await h.dispatcher.handle(h.event({}, 200)))[0]!.status).toBe('started');
-    expect(h.tracker.count(1)).toBe(0);
+    expect(h.tracker.count(1, 1)).toBe(0);
   });
 
   it("réactivation par un humain (updatedAt change) : le compteur repart de zéro", async () => {
@@ -395,11 +409,11 @@ describe('WorkflowTriggerDispatcher', () => {
     const t = h.addTrigger();
     h.principals.canLaunch.mockResolvedValue(false);
     for (let i = 1; i < WF_TRIGGER_MAX_CONSECUTIVE_FAILURES; i += 1) await h.dispatcher.handle(h.event({}, i));
-    expect(h.tracker.count(1)).toBe(WF_TRIGGER_MAX_CONSECUTIVE_FAILURES - 1);
+    expect(h.tracker.count(1, 1)).toBe(WF_TRIGGER_MAX_CONSECUTIVE_FAILURES - 1);
     // Un humain modifie le déclencheur.
     t.updatedAt = new Date(T0 + 1000);
     expect((await h.dispatcher.handle(h.event({}, 300)))[0]!.status).toBe('launcher_inactive');
-    expect(h.tracker.count(1)).toBe(1);
+    expect(h.tracker.count(1, 1)).toBe(1);
     expect(h.triggers[0]!.isActive).toBe(true);
   });
 
@@ -482,7 +496,7 @@ describe('WorkflowTriggerDispatcher', () => {
     h.starter.start.mockRejectedValue(new ConflictException('non publiée'));
     const out = await h.dispatcher.handle(h.event());
     expect(out[0]!.status).toBe('definition_unavailable');
-    expect(h.tracker.count(1)).toBe(1);
+    expect(h.tracker.count(1, 1)).toBe(1);
     expect(h.audits.filter((a) => a.oldValue === 'definition_unavailable')).toHaveLength(1);
   });
 
@@ -493,7 +507,7 @@ describe('WorkflowTriggerDispatcher', () => {
     const out = await h.dispatcher.handle(h.event());
     expect(out[0]!.status).toBe('error');
     expect(Logger.prototype.error).toHaveBeenCalled();
-    expect(h.tracker.count(1)).toBe(1);
+    expect(h.tracker.count(1, 1)).toBe(1);
   });
 
   it("l'échec de mise à jour de lastFiredAt est ignoré", async () => {
@@ -533,7 +547,7 @@ describe('WorkflowTriggerDispatcher', () => {
     h.prisma.wfInstance.findFirst.mockRejectedValueOnce(new Error('db'));
     await expect(h.dispatcher.handle(h.event())).resolves.toEqual([{ triggerId: 1, status: 'error' }]);
     // Une panne de base n'est pas un échec du déclencheur.
-    expect(h.tracker.count(1)).toBe(0);
+    expect(h.tracker.count(1, 1)).toBe(0);
     expect(h.triggers[0]!.isActive).toBe(true);
   });
 
@@ -609,5 +623,133 @@ describe('WorkflowTriggerDispatcher', () => {
     h.bus.emit(h.event({}, 2));
     await h.bus.idle();
     expect(h.starter.start).toHaveBeenCalledTimes(1);
+  });
+
+  describe('cloisonnement par tenant', () => {
+    it("un événement du tenant 1 ne déclenche pas le déclencheur du tenant 2", async () => {
+      const h = makeHarness();
+      const t1 = h.addTrigger({ tenantId: 1 });
+      const t2 = h.addTrigger({ tenantId: 2 });
+      const out = await h.dispatcher.handle(h.event({ tenantId: 1 }));
+      expect(out).toEqual([{ triggerId: t1.wfTriggerId, status: 'started', instanceId: '101' }]);
+      expect(h.starts.map((x) => x.triggerId)).toEqual([t1.wfTriggerId]);
+      const out2 = await h.dispatcher.handle(h.event({ tenantId: 2 }, 43));
+      expect(out2).toEqual([{ triggerId: t2.wfTriggerId, status: 'started', instanceId: '102' }]);
+      expect(h.startTenants).toEqual([1, 2]);
+    });
+
+    it("le démarrage d'instance et la barrière d'arrêt s'exécutent dans le tenant de l'événement", async () => {
+      const h = makeHarness();
+      h.addTrigger({ tenantId: 2 });
+      const seen: number[] = [];
+      h.gate.isStopped.mockImplementation(() => {
+        seen.push(currentTenantId());
+        return Promise.resolve(false);
+      });
+      // L'appelant est dans un autre contexte : celui de l'événement prime.
+      await runAsTenant(1, () => h.dispatcher.handle(h.event({ tenantId: 2 })));
+      expect(seen).toEqual([2]);
+      expect(h.startTenants).toEqual([2]);
+    });
+
+    it('le traitement différé du bus rouvre le tenant capturé à l\'émission', async () => {
+      const h = makeHarness();
+      h.addTrigger({ tenantId: 1 });
+      h.addTrigger({ tenantId: 2 });
+      h.dispatcher.onModuleInit();
+      const { tenantId: _omit, ...input } = h.event({}, 7);
+      runAsTenant(2, () => h.bus.emit(input));
+      await h.bus.idle();
+      expect(h.startTenants).toEqual([2]);
+      expect(h.starts[0]!.triggerId).toBe(2);
+      h.dispatcher.onModuleDestroy();
+    });
+
+    it("la mise à jour de last_fired_at lie le tenant courant en paramètre et ne touche pas un autre tenant", async () => {
+      const h = makeHarness();
+      const t1 = h.addTrigger({ tenantId: 1 });
+      const t2 = h.addTrigger({ tenantId: 2 });
+      await h.dispatcher.handle(h.event({ tenantId: 2 }));
+      expect(h.rawQueries).toHaveLength(1);
+      const q = h.rawQueries[0]!;
+      expect(q.sql).toContain('"tenant_id" = ?');
+      expect(q.values).toEqual([new Date(T0), t2.wfTriggerId, 2]);
+      expect(t2.lastFiredAt).toEqual(new Date(T0));
+      expect(t1.lastFiredAt).toBeNull();
+    });
+
+    it("l'écriture brute de last_fired_at échoue hors contexte tenant (sans lever vers l'appelant)", async () => {
+      const h = makeHarness();
+      const trigger = h.addTrigger();
+      const touch = (h.dispatcher as unknown as { touchLastFired(t: number, tr: unknown): Promise<void> }).touchLastFired.bind(
+        h.dispatcher,
+      );
+      await expect(touch(1, { wfTriggerId: trigger.wfTriggerId })).resolves.toBeUndefined();
+      expect(h.prisma.$executeRaw).not.toHaveBeenCalled();
+      expect(Logger.prototype.warn).toHaveBeenCalled();
+      expect(() => currentTenantId()).toThrow(TenantContextMissingError);
+    });
+
+    it("la série d'échecs d'un tenant ne désactive pas le déclencheur de même numéro d'un autre tenant", async () => {
+      const h = makeHarness();
+      const t1 = h.addTrigger({ tenantId: 1, wfTriggerId: 7 });
+      const t2 = h.addTrigger({ tenantId: 2, wfTriggerId: 7 });
+      h.principals.canLaunch.mockResolvedValue(false);
+      for (let i = 1; i < WF_TRIGGER_MAX_CONSECUTIVE_FAILURES; i += 1) await h.dispatcher.handle(h.event({ tenantId: 1 }, i));
+      expect(h.tracker.count(1, 7)).toBe(WF_TRIGGER_MAX_CONSECUTIVE_FAILURES - 1);
+      expect(h.tracker.count(2, 7)).toBe(0);
+      const last = await h.dispatcher.handle(h.event({ tenantId: 1 }, 99));
+      expect(last[0]!.status).toBe('auto_disabled');
+      expect(t1.isActive).toBe(false);
+      expect(t2.isActive).toBe(true);
+    });
+
+    it('le journal rate-limité est cloisonné par tenant', async () => {
+      const h = makeHarness();
+      h.addTrigger({ tenantId: 1, wfTriggerId: 7 });
+      h.addTrigger({ tenantId: 2, wfTriggerId: 7 });
+      h.principals.canLaunch.mockResolvedValue(false);
+      await h.dispatcher.handle(h.event({ tenantId: 1 }));
+      await h.dispatcher.handle(h.event({ tenantId: 2 }));
+      expect(h.audits.filter((a) => a.oldValue === 'launcher_inactive')).toHaveLength(2);
+    });
+
+    it('événement sans tenant exploitable : ignoré sans lever, aucun déclencheur lu', async () => {
+      const h = makeHarness();
+      h.addTrigger();
+      const bad = { ...h.event(), tenantId: undefined } as unknown as WfDomainEvent;
+      await expect(h.dispatcher.handle(bad)).resolves.toEqual([]);
+      expect(h.prisma.wfTrigger.findMany).not.toHaveBeenCalled();
+      expect(h.starter.start).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('événement arrivé à terme pendant une suspension (duringSuspension)', () => {
+    it("ne démarre aucune instance, n'évalue aucun déclencheur et journalise une seule fois sans donnée métier", async () => {
+      const h = makeHarness();
+      h.addTrigger();
+      const ev = h.event({ duringSuspension: true, occurrenceKey: 'SECRET-OCC' });
+      expect(await h.dispatcher.handle(ev)).toEqual([]);
+      expect(await h.dispatcher.handle(ev)).toEqual([]);
+      expect(h.prisma.wfTrigger.findMany).not.toHaveBeenCalled();
+      expect(h.starter.start).not.toHaveBeenCalled();
+      expect(h.audits).toHaveLength(1);
+      expect(h.audits[0]).toMatchObject({ objectRef: 'wf_event:mail.arrived:mail:42', oldValue: 'held_during_suspension' });
+      expect(JSON.stringify(h.audits)).not.toContain('SECRET-OCC');
+    });
+
+    it('un autre objet est journalisé à part ; un tenant différent aussi', async () => {
+      const h = makeHarness();
+      await h.dispatcher.handle(h.event({ duringSuspension: true }, 1));
+      await h.dispatcher.handle(h.event({ duringSuspension: true }, 2));
+      await h.dispatcher.handle(h.event({ duringSuspension: true, tenantId: 2 }, 2));
+      expect(h.audits).toHaveLength(3);
+    });
+
+    it('duringSuspension: false se comporte comme un événement normal', async () => {
+      const h = makeHarness();
+      h.addTrigger();
+      expect((await h.dispatcher.handle(h.event({ duringSuspension: false })))[0]!.status).toBe('started');
+    });
   });
 });

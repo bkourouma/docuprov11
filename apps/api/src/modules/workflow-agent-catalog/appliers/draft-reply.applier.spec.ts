@@ -5,6 +5,7 @@ import type { CollabDocumentsService } from '../../collab/documents/collab-docum
 import type { PrismaService } from '../../prisma/prisma.service';
 import { EffectRefusedError, type ApplierContext } from '../catalog.contracts';
 import { DraftReplyApplier, DraftReplyBaseApplier, plainTextToHtml } from './draft-reply.applier';
+import { itT } from '../test-support/tenant-it';
 
 // Le vrai service tire l'éditeur (ESM) : inutile ici, on n'utilise qu'un faux.
 jest.mock('../../collab/documents/collab-documents.service', () => ({ CollabDocumentsService: class {} }));
@@ -82,7 +83,7 @@ const validArgs = { templateId: 'attestation', label: 'Réponse', draftHtml: '<p
 describe('DraftReplyApplier', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('cas nominal : crée le document au nom du valideur, effet sans contenu', async () => {
+  itT('cas nominal : crée le document au nom du valideur, effet sans contenu', async () => {
     const { draft, collab } = build();
     const { ctx, rights } = makeCtx();
     const res = await draft.apply(ctx, draft.parse({ ...validArgs, mailId: 3 }));
@@ -95,14 +96,14 @@ describe('DraftReplyApplier', () => {
     expect(typeof res.compensate).toBe('function');
   });
 
-  it('espace de repli : ctx.input.draftSpaceId', async () => {
+  itT('espace de repli : ctx.input.draftSpaceId', async () => {
     const { draft, collab } = build();
     const { ctx } = makeCtx({ input: { draftSpaceId: 5 } });
     await draft.apply(ctx, draft.parse({ ...validArgs, spaceId: undefined }));
     expect(collab.createDocumentFromHtml).toHaveBeenCalledWith(5, 'Réponse', '<p>Bonjour</p>', validator);
   });
 
-  it.each([[undefined], [-3], [0], ['5'], [1.5]])('aucun espace utilisable (draftSpaceId=%p) : refus explicite', async (v) => {
+  itT.each([[undefined], [-3], [0], ['5'], [1.5]])('aucun espace utilisable (draftSpaceId=%p) : refus explicite', async (v) => {
     const { draft, collab } = build();
     const { ctx } = makeCtx({ input: { draftSpaceId: v } });
     await expect(draft.apply(ctx, draft.parse({ ...validArgs, spaceId: undefined }))).rejects.toThrow(
@@ -111,7 +112,7 @@ describe('DraftReplyApplier', () => {
     expect(collab.createDocumentFromHtml).not.toHaveBeenCalled();
   });
 
-  it('arguments invalides : clé en trop, id négatif, sans valeur dans le message', () => {
+  itT('arguments invalides : clé en trop, id négatif, sans valeur dans le message', () => {
     const { draft } = build();
     expect(() => draft.parse({ ...validArgs, extra: 'secret-contenu' })).toThrow(EffectRefusedError);
     expect(() => draft.parse({ ...validArgs, spaceId: -1 })).toThrow(EffectRefusedError);
@@ -123,14 +124,14 @@ describe('DraftReplyApplier', () => {
     }
   });
 
-  it('modèle inconnu : refus', async () => {
+  itT('modèle inconnu : refus', async () => {
     const { draft, collab } = build();
     const { ctx } = makeCtx();
     await expect(draft.apply(ctx, draft.parse({ ...validArgs, templateId: 'inexistant' }))).rejects.toThrow('modèle de rédaction inconnu');
     expect(collab.createDocumentFromHtml).not.toHaveBeenCalled();
   });
 
-  it('courrier illisible : refus relayé, rien créé', async () => {
+  itT('courrier illisible : refus relayé, rien créé', async () => {
     const { draft, collab } = build();
     const { ctx } = makeCtx({
       rights: { requireMailReadable: jest.fn(async () => { throw new EffectRefusedError('Courrier illisible'); }) },
@@ -139,40 +140,40 @@ describe('DraftReplyApplier', () => {
     expect(collab.createDocumentFromHtml).not.toHaveBeenCalled();
   });
 
-  it('le LANCEUR ne peut pas contribuer (le valideur le peut) : refus désignant le lanceur', async () => {
+  itT('le LANCEUR ne peut pas contribuer (le valideur le peut) : refus désignant le lanceur', async () => {
     const { draft, collab } = build();
     const { ctx } = makeCtx({ tx: makeTx(10, []) });
     await expect(draft.apply(ctx, draft.parse(validArgs))).rejects.toThrow('lanceur ne peut pas contribuer');
     expect(collab.createDocumentFromHtml).not.toHaveBeenCalled();
   });
 
-  it('membre en simple lecture : refus', async () => {
+  itT('membre en simple lecture : refus', async () => {
     const { draft } = build();
     const { ctx } = makeCtx({ tx: makeTx(10, [{ userGroupId: 20, roleId: null, permission: 0 }]) });
     await expect(draft.apply(ctx, draft.parse(validArgs))).rejects.toThrow('lanceur ne peut pas contribuer');
   });
 
-  it('espace inexistant : refus', async () => {
+  itT('espace inexistant : refus', async () => {
     const { draft } = build();
     const { ctx } = makeCtx();
     await expect(draft.apply(ctx, draft.parse({ ...validArgs, spaceId: 6 }))).rejects.toThrow('valideur ne peut pas contribuer');
   });
 
-  it('le VALIDEUR seul refusé : message désigne le valideur', async () => {
+  itT('le VALIDEUR seul refusé : message désigne le valideur', async () => {
     const { draft, collab } = build();
     const { ctx } = makeCtx({ tx: makeTx(20, []) }); // propriétaire = lanceur, valideur sans droit
     await expect(draft.apply(ctx, draft.parse(validArgs))).rejects.toThrow('valideur ne peut pas contribuer');
     expect(collab.createDocumentFromHtml).not.toHaveBeenCalled();
   });
 
-  it('droit refusé par le service : EffectRefusedError sans contenu', async () => {
+  itT('droit refusé par le service : EffectRefusedError sans contenu', async () => {
     const { draft, collab } = build();
     collab.createDocumentFromHtml.mockRejectedValueOnce(new ForbiddenException('Droit de contribution requis sur cet espace'));
     const { ctx } = makeCtx();
     await expect(draft.apply(ctx, draft.parse(validArgs))).rejects.toBeInstanceOf(EffectRefusedError);
   });
 
-  it('doublon dans le lot : un seul document créé', async () => {
+  itT('doublon dans le lot : un seul document créé', async () => {
     const { draft, collab } = build();
     const { ctx } = makeCtx();
     const args = draft.parse(validArgs);
@@ -183,7 +184,7 @@ describe('DraftReplyApplier', () => {
     expect(second.compensate).toBeUndefined();
   });
 
-  it('compensation : supprime le document, idempotente, ne lève jamais', async () => {
+  itT('compensation : supprime le document, idempotente, ne lève jamais', async () => {
     const { draft, prisma } = build();
     const { ctx } = makeCtx();
     const res = await draft.apply(ctx, draft.parse(validArgs));
@@ -194,7 +195,7 @@ describe('DraftReplyApplier', () => {
     expect(removeMock).toHaveBeenCalledWith(1, 'ydoc');
   });
 
-  it('compensation : n échoue jamais même si la base est en erreur', async () => {
+  itT('compensation : n échoue jamais même si la base est en erreur', async () => {
     const { draft, prisma } = build();
     prisma.document.findUnique.mockRejectedValueOnce(new Error('base indisponible'));
     const { ctx } = makeCtx();
@@ -206,7 +207,7 @@ describe('DraftReplyApplier', () => {
 describe('DraftReplyBaseApplier', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('convertit le texte brut en HTML échappé, objet = titre', async () => {
+  itT('convertit le texte brut en HTML échappé, objet = titre', async () => {
     const { base, collab } = build();
     const { ctx } = makeCtx({ input: { draftSpaceId: 5 } });
     const res = await base.apply(ctx, base.parse({ subject: 'Objet', bodyText: 'Bonjour <b>Madame</b> & Monsieur\nligne 2\n\nSecond "bloc"' }));
@@ -219,7 +220,7 @@ describe('DraftReplyBaseApplier', () => {
     expect(res.effects[0]).toEqual({ tool: 'proposer_reponse', summary: { documentId: 77, spaceId: 5, templateId: null } });
   });
 
-  it('sans espace : refus ; arguments invalides refusés', async () => {
+  itT('sans espace : refus ; arguments invalides refusés', async () => {
     const { base } = build();
     const { ctx } = makeCtx();
     await expect(base.apply(ctx, base.parse({ subject: 'S', bodyText: 'T' }))).rejects.toThrow('Aucun espace de destination');
@@ -227,7 +228,7 @@ describe('DraftReplyBaseApplier', () => {
     expect(() => base.parse({ subject: 'S', bodyText: 'T', mailId: -1 })).toThrow(EffectRefusedError);
   });
 
-  it('le lanceur doit pouvoir contribuer aussi', async () => {
+  itT('le lanceur doit pouvoir contribuer aussi', async () => {
     const { base, collab } = build();
     const { ctx } = makeCtx({ input: { draftSpaceId: 5 }, tx: makeTx(10, []) });
     await expect(base.apply(ctx, base.parse({ subject: 'S', bodyText: 'T' }))).rejects.toThrow('lanceur ne peut pas contribuer');
@@ -236,7 +237,7 @@ describe('DraftReplyBaseApplier', () => {
 });
 
 describe('plainTextToHtml', () => {
-  it('échappe et segmente', () => {
+  itT('échappe et segmente', () => {
     expect(plainTextToHtml('a\r\n\r\n\r\nb')).toBe('<p>a</p><p>b</p>');
     expect(plainTextToHtml("<script>alert('x')</script>")).toBe('<p>&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;</p>');
   });

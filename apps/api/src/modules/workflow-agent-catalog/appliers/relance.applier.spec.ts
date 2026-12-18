@@ -5,6 +5,7 @@ import type { AuthUser } from '../../auth/auth.types';
 import { EffectRefusedError, type ApplierContext } from '../catalog.contracts';
 import { RELANCE_MESSAGE_PREFIX } from '../shared/relance-cap';
 import { RELANCE_BATCH_COUNT_KEY, RelanceApplier } from './relance.applier';
+import { itT } from '../test-support/tenant-it';
 
 const validator: AuthUser = { userId: 1, username: 'val', isAdmin: false, userGroupId: 10 };
 const launcher: AuthUser = { userId: 2, username: 'lan', isAdmin: false, userGroupId: 20 };
@@ -108,7 +109,7 @@ function setup(over: Partial<FakeState> = {}, ctxOver: { scratch?: Map<string, u
 const validArgs = { mailId: 3, mailInputationId: 50, recipientUserGroupId: 30, message: 'Merci de traiter ce courrier.' };
 
 describe('RelanceApplier', () => {
-  it('cas nominal : notification interne préfixée, lastReminderSent, effet sans contenu', async () => {
+  itT('cas nominal : notification interne préfixée, lastReminderSent, effet sans contenu', async () => {
     const { applier, ctx, tx, rights } = setup();
     const res = await applier.apply(ctx, applier.parse(validArgs));
     expect(rights.requireMailReadable).toHaveBeenCalledWith(3);
@@ -123,57 +124,57 @@ describe('RelanceApplier', () => {
     expect(ctx.scratch.get(RELANCE_BATCH_COUNT_KEY)).toBe(1);
   });
 
-  it('verrous de ligne : courrier PUIS imputation, avant lecture de l imputation et avant tout comptage', async () => {
+  itT('verrous de ligne : courrier PUIS imputation, avant lecture de l imputation et avant tout comptage', async () => {
     const { applier, ctx, tx } = setup();
     await applier.apply(ctx, applier.parse(validArgs));
     expect(tx.order.slice(0, 3)).toEqual(['lock:mail', 'lock:inputation', 'read:inputation']);
     expect(tx.order.indexOf('lock:inputation')).toBeLessThan(tx.order.indexOf('count:target'));
     expect(tx.order.indexOf('lock:inputation')).toBeLessThan(tx.order.indexOf('count:instance'));
     const locks = tx.$queryRaw.mock.calls.filter(([q]) => /FOR UPDATE/.test(q.sql));
-    expect(locks.map(([q]) => q.values)).toEqual([[3], [50]]);
-    expect(locks[0][0].sql).toMatch(/FROM mail WHERE mail_id = \? FOR UPDATE/);
-    expect(locks[1][0].sql).toMatch(/FROM mail_inputation WHERE mail_inputation_id = \? FOR UPDATE/);
+    expect(locks.map(([q]) => q.values)).toEqual([[1, 3], [1, 50]]);
+    expect(locks[0][0].sql).toMatch(/FROM mail WHERE "tenant_id" = \? AND mail_id = \? FOR UPDATE/);
+    expect(locks[1][0].sql).toMatch(/FROM mail_inputation WHERE "tenant_id" = \? AND mail_inputation_id = \? FOR UPDATE/);
   });
 
-  it('verrous : pris même si le plafond refuse ensuite (verrou avant comptage), jamais après une écriture', async () => {
+  itT('verrous : pris même si le plafond refuse ensuite (verrou avant comptage), jamais après une écriture', async () => {
     const { applier, ctx, tx } = setup({ targetToday: 1 });
     await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toMatchObject({ code: 'relance_cap_target' });
     expect(tx.order.indexOf('lock:inputation')).toBeLessThan(tx.order.indexOf('count:target'));
   });
 
-  it('jamais d e-mail : le module n importe aucun service de notification et n écrit que par tx.notification', () => {
+  itT('jamais d e-mail : le module n importe aucun service de notification et n écrit que par tx.notification', () => {
     const src = readFileSync(join(__dirname, 'relance.applier.ts'), 'utf8');
     expect(src).not.toMatch(/notifications\.service|NotificationsService|MailService|nodemailer/i);
   });
 
-  it('escalade vers l auteur de l imputation : deuxième notification interne', async () => {
+  itT('escalade vers l auteur de l imputation : deuxième notification interne', async () => {
     const { applier, ctx, tx } = setup();
     const res = await applier.apply(ctx, applier.parse({ ...validArgs, escalateToUserGroupId: 11 }));
     expect(tx.created.map((n) => n.recipientUserGroupId)).toEqual([30, 11]);
     expect(res.effects[0].summary).toMatchObject({ escalated: true });
   });
 
-  it('escalade vers un tiers libre : refus, rien écrit', async () => {
+  itT('escalade vers un tiers libre : refus, rien écrit', async () => {
     const { applier, ctx, tx } = setup();
     await expect(applier.apply(ctx, applier.parse({ ...validArgs, escalateToUserGroupId: 12 }))).rejects.toThrow('auteur de l’imputation');
     expect(tx.created).toHaveLength(0);
     expect(tx.mailInputation.update).not.toHaveBeenCalled();
   });
 
-  it('arguments invalides : clé en trop, id négatif, message vide', () => {
+  itT('arguments invalides : clé en trop, id négatif, message vide', () => {
     const { applier } = setup();
     expect(() => applier.parse({ ...validArgs, email: 'a@b.c' })).toThrow(EffectRefusedError);
     expect(() => applier.parse({ ...validArgs, mailId: -1 })).toThrow(EffectRefusedError);
     expect(() => applier.parse({ ...validArgs, message: '   ' })).toThrow(EffectRefusedError);
   });
 
-  it('courrier non lisible (valideur ou lanceur) : refus relayé, rien écrit', async () => {
+  itT('courrier non lisible (valideur ou lanceur) : refus relayé, rien écrit', async () => {
     const { applier, ctx, tx } = setup({}, { rights: { requireMailReadable: jest.fn(async () => { throw new EffectRefusedError('Courrier non lisible par le lanceur.'); }) } });
     await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toThrow('non lisible par le lanceur');
     expect(tx.created).toHaveLength(0);
   });
 
-  it.each([
+  itT.each([
     ['imputation inconnue', { inputation: null }, 'imputation introuvable'],
     ['autre courrier', { inputation: { mailId: 4, userId: 30, dateTreated: null, deadline: LATE, createdBy: 11 } }, 'imputation introuvable'],
     ['déjà traitée', { inputation: { mailId: 3, userId: 30, dateTreated: NOW, deadline: LATE, createdBy: 11 } }, 'déjà traitée'],
@@ -192,52 +193,52 @@ describe('RelanceApplier', () => {
   describe('droit de relancer (valideur et lanceur)', () => {
     const byAuthor = { mailId: 3, userId: 30, dateTreated: null, deadline: LATE, createdBy: 10 };
 
-    it('valideur sans menu mais auteur de l imputation : accepté', async () => {
+    itT('valideur sans menu mais auteur de l imputation : accepté', async () => {
       const { applier, ctx } = setup({ menus: { 1: undefined, 2: 'imput' }, inputation: byAuthor });
       await expect(applier.apply(ctx, applier.parse(validArgs))).resolves.toBeDefined();
     });
 
-    it('administrateur sans rôle : accepté', async () => {
+    itT('administrateur sans rôle : accepté', async () => {
       const { applier, ctx } = setup({ menus: { 1: 'admin', 2: 'admin' } });
       await expect(applier.apply(ctx, applier.parse(validArgs))).resolves.toBeDefined();
     });
 
-    it('valideur sans menu et non auteur : refus nommant le valideur', async () => {
+    itT('valideur sans menu et non auteur : refus nommant le valideur', async () => {
       const { applier, ctx, tx } = setup({ menus: { 1: undefined, 2: 'imput' } });
       await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toThrow('le valideur n’a ni le droit d’imputer');
       expect(tx.created).toHaveLength(0);
     });
 
-    it('lanceur sans menu et non auteur : refus nommant le lanceur', async () => {
+    itT('lanceur sans menu et non auteur : refus nommant le lanceur', async () => {
       const { applier, ctx, tx } = setup({ menus: { 1: 'imput', 2: undefined } });
       await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toThrow('le lanceur n’a ni le droit d’imputer');
       expect(tx.created).toHaveLength(0);
     });
 
-    it('valideur auteur mais lanceur sans menu : refus (jamais plus que le lanceur)', async () => {
+    itT('valideur auteur mais lanceur sans menu : refus (jamais plus que le lanceur)', async () => {
       const { applier, ctx } = setup({ menus: { 1: undefined, 2: undefined }, inputation: byAuthor });
       await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toThrow('le lanceur');
     });
   });
 
-  it('plafond par cible : déjà relancé aujourd hui => refus', async () => {
+  itT('plafond par cible : déjà relancé aujourd hui => refus', async () => {
     const { applier, ctx, tx } = setup({ targetToday: 1 });
     await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toThrow('plafond quotidien atteint pour cet imputé');
     expect(tx.created).toHaveLength(0);
   });
 
-  it('plafond par instance : 5 relances déjà journalisées => refus', async () => {
+  itT('plafond par instance : 5 relances déjà journalisées => refus', async () => {
     const { applier, ctx, tx } = setup({ instanceToday: 5 });
     await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toMatchObject({ code: 'relance_cap_instance' });
     expect(tx.created).toHaveLength(0);
   });
 
-  it('plafond du lot : journal (3) + lot (2) = 5 => refus', async () => {
+  itT('plafond du lot : journal (3) + lot (2) = 5 => refus', async () => {
     const { applier, ctx } = setup({ instanceToday: 3 }, { scratch: new Map([[RELANCE_BATCH_COUNT_KEY, 2]]) });
     await expect(applier.apply(ctx, applier.parse(validArgs))).rejects.toMatchObject({ code: 'relance_cap_instance' });
   });
 
-  it('plafond du lot : la 5e relance du lot passe, la 6e est refusée (messages explicables)', async () => {
+  itT('plafond du lot : la 5e relance du lot passe, la 6e est refusée (messages explicables)', async () => {
     const scratch = new Map<string, unknown>();
     const results: unknown[] = [];
     let refused: unknown;
@@ -254,7 +255,7 @@ describe('RelanceApplier', () => {
     expect((refused as Error).message).toContain('Tout le lot est annulé');
   });
 
-  it('messages de refus : aucun contenu de courrier ni message de relance', async () => {
+  itT('messages de refus : aucun contenu de courrier ni message de relance', async () => {
     const { applier, ctx } = setup({ targetToday: 1 });
     try {
       await applier.apply(ctx, applier.parse({ ...validArgs, message: 'CONTENU-SENSIBLE' }));
@@ -274,7 +275,7 @@ describe('RelanceApplier : langue du destinataire de la copie (i18n)', () => {
     return tx.created.map((n) => n.message);
   };
 
-  it.each<Locale>(['en', 'ar'])('mention de copie en %s, préfixe de relance inchangé', async (locale) => {
+  itT.each<Locale>(['en', 'ar'])('mention de copie en %s, préfixe de relance inchangé', async (locale) => {
     const reader = jest.fn(async () => new Map<number, Locale>([[11, locale]]));
     const [first, second] = await run(reader);
     expect(reader).toHaveBeenCalledWith([11]);
@@ -284,7 +285,7 @@ describe('RelanceApplier : langue du destinataire de la copie (i18n)', () => {
     if (locale === 'ar') expect(second).toMatch(/[؀-ۿ]/);
   });
 
-  it('lecture en échec ou absente : repli français, aucune erreur', async () => {
+  itT('lecture en échec ou absente : repli français, aucune erreur', async () => {
     const expected = [
       `${RELANCE_MESSAGE_PREFIX}Merci de traiter ce courrier.`,
       `${RELANCE_MESSAGE_PREFIX}Merci de traiter ce courrier. ${COPY}`,

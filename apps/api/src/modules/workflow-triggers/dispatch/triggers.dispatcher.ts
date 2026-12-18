@@ -8,6 +8,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
+import { Prisma, runAsTenant, sqlTenantFilter } from '@archivage/db';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SubjectAccessRegistry } from '../../workflows/extension/subject-access';
@@ -99,9 +100,25 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
     this.unsubscribe = null;
   }
 
-  /** Évalue tous les déclencheurs concernés par l'événement, un par un. Ne lève jamais. */
+  /**
+   * Évalue tous les déclencheurs concernés par l'événement, un par un, dans le contexte du tenant de l'événement
+   * (jamais celui de l'appelant). Ne lève jamais.
+   */
   async handle(event: WfDomainEvent): Promise<DispatchOutcome[]> {
+    try {
+      return await runAsTenant(event.tenantId, () => this.handleInTenant(event));
+    } catch (err) {
+      this.logger.error(`événement ${event?.type} ignoré : contexte tenant impossible (${errMessage(err)})`);
+      return [];
+    }
+  }
+
+  private async handleInTenant(event: WfDomainEvent): Promise<DispatchOutcome[]> {
     const outcomes: DispatchOutcome[] = [];
+    if (event.duringSuspension === true) {
+      await this.holdForDecision(event);
+      return outcomes;
+    }
     let triggers: TriggerRow[];
     try {
       triggers = await this.prisma.wfTrigger.findMany({
@@ -139,6 +156,24 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
     return outcomes;
   }
 
+  /**
+   * Échéance arrivée à terme PENDANT une suspension du tenant : AUCUNE instance n'est démarrée automatiquement.
+   * L'événement est journalisé une fois (identifiants seulement, aucune donnée métier) dans le journal d'audit du
+   * tenant, que ses administrateurs consultent, pour décision humaine. Option la plus prudente et réversible : rien
+   * n'est lancé, rien n'est perdu, l'administrateur relance s'il le souhaite.
+   */
+  private async holdForDecision(event: WfDomainEvent): Promise<void> {
+    const ref = `${event.type}:${event.subjectType}:${event.subjectId}`;
+    const key = `${event.tenantId}:suspension:${ref}:${event.occurrenceKey ?? ''}`;
+    const now = this.clock();
+    if (this.journalSeen.has(key)) return;
+    if (this.journalSeen.size >= JOURNAL_MAX_KEYS) this.journalSeen.clear();
+    this.journalSeen.set(key, now);
+    const message = `Événement ${event.type} (${event.subjectType} n° ${event.subjectId}) arrivé à terme pendant la suspension du tenant : aucun workflow lancé automatiquement, décision d'un administrateur requise.`;
+    this.logger.warn(message);
+    await this.writeAuditRef(`wf_event:${ref}`, 'held_during_suspension', message);
+  }
+
   // -------------------------------------------------------------------------
 
   private async dispatchOne(trigger: TriggerRow, event: WfDomainEvent): Promise<DispatchOutcome> {
@@ -147,13 +182,13 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
       instanceId === undefined ? { triggerId: id, status } : { triggerId: id, status, instanceId };
 
     // 2. Un humain a modifié ou réactivé le déclencheur : la série d'échecs repart de zéro.
-    this.tracker.observe(id, trigger.updatedAt.getTime());
+    this.tracker.observe(event.tenantId, id, trigger.updatedAt.getTime());
 
     // 3. Configuration invalide : échec compté.
     const parsed = parseTriggerConditions(event.type, trigger.conditions);
     if (!parsed.ok) {
-      await this.journal(id, 'invalid_config', `Déclencheur n° ${id} : conditions invalides (${parsed.issues.length} anomalie(s)).`);
-      return out(await this.recordFailure(trigger, 'invalid_config', 'invalid_config'));
+      await this.journal(event.tenantId, id, 'invalid_config', `Déclencheur n° ${id} : conditions invalides (${parsed.issues.length} anomalie(s)).`);
+      return out(await this.recordFailure(event.tenantId, trigger, 'invalid_config', 'invalid_config'));
     }
     const conditions = parsed.value;
 
@@ -163,7 +198,7 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
     // 5. Arrêt d'urgence (fail-closed si la barrière est en panne). Pas un échec du déclencheur.
     try {
       if (await this.gate.isStopped(trigger.definitionId)) {
-        await this.journal(id, 'stopped', `Déclencheur n° ${id} : lancement bloqué par l'arrêt d'urgence.`, false);
+        await this.journal(event.tenantId, id, 'stopped', `Déclencheur n° ${id} : lancement bloqué par l'arrêt d'urgence.`, false);
         return out('stopped');
       }
     } catch (err) {
@@ -198,6 +233,7 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
     const launched = await this.prisma.wfInstance.count({ where: { triggerId: id, startedAt: { gte: since } } });
     if (launched >= limits.maxLaunches) {
       await this.journal(
+        event.tenantId,
         id,
         'cap_reached',
         `Déclencheur n° ${id} : plafond de ${limits.maxLaunches} lancement(s) par ${limits.windowMinutes} min atteint.`,
@@ -208,8 +244,8 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
     // 9. Le lanceur existe, est actif et possède le menu Lancer. Échec compté.
     const runAs = trigger.runAsUserGroupId;
     if (!(await this.principals.canLaunch(runAs))) {
-      await this.journal(id, 'launcher_inactive', `Déclencheur n° ${id} : le compte d'exécution n° ${runAs} ne peut pas lancer de workflow.`);
-      return out(await this.recordFailure(trigger, 'launcher_inactive', 'launcher_inactive'));
+      await this.journal(event.tenantId, id, 'launcher_inactive', `Déclencheur n° ${id} : le compte d'exécution n° ${runAs} ne peut pas lancer de workflow.`);
+      return out(await this.recordFailure(event.tenantId, trigger, 'launcher_inactive', 'launcher_inactive'));
     }
 
     // 10. Accès du lanceur à l'objet. Pas une panne du déclencheur : aucun échec compté.
@@ -222,42 +258,46 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
 
     // 11. Lancement.
     try {
-      const result = await this.starter.start({
-        definitionId: trigger.definitionId,
-        startedBy: runAs,
-        idempotencyKey: key,
-        triggerId: id,
-        subjectType: event.subjectType,
-        subjectId: event.subjectId,
-        context: buildInstanceInput(id, event),
-      });
+      const result = await runAsTenant(event.tenantId, () =>
+        this.starter.start({
+          definitionId: trigger.definitionId,
+          startedBy: runAs,
+          idempotencyKey: key,
+          triggerId: id,
+          subjectType: event.subjectType,
+          subjectId: event.subjectId,
+          context: buildInstanceInput(id, event),
+        }),
+      );
       if (!result.created) return out('duplicate', result.instance.wfInstanceId);
-      this.tracker.success(id);
-      await this.touchLastFired(trigger);
+      this.tracker.success(event.tenantId, id);
+      await this.touchLastFired(event.tenantId, trigger);
       return out('started', result.instance.wfInstanceId);
     } catch (err) {
       if (err instanceof ConflictException) {
         await this.journal(
+          event.tenantId,
           id,
           'definition_unavailable',
           `Déclencheur n° ${id} : définition n° ${trigger.definitionId} indisponible (non publiée ou conflit).`,
         );
-        return out(await this.recordFailure(trigger, 'definition_unavailable', 'definition_unavailable'));
+        return out(await this.recordFailure(event.tenantId, trigger, 'definition_unavailable', 'definition_unavailable'));
       }
       if (err instanceof ForbiddenException) {
         if (/compte d'exécution/i.test(err.message)) {
-          await this.journal(id, 'launcher_inactive', `Déclencheur n° ${id} : le compte d'exécution n° ${runAs} a été refusé au lancement.`);
+          await this.journal(event.tenantId, id, 'launcher_inactive', `Déclencheur n° ${id} : le compte d'exécution n° ${runAs} a été refusé au lancement.`);
           return out('launcher_inactive');
         }
         return out(await this.subjectDenied(id, event));
       }
       this.logger.error(`déclencheur n° ${id} : échec du lancement : ${errMessage(err)}`);
-      return out(await this.recordFailure(trigger, 'error', 'error'));
+      return out(await this.recordFailure(event.tenantId, trigger, 'error', 'error'));
     }
   }
 
   private async subjectDenied(id: number, event: WfDomainEvent): Promise<DispatchStatus> {
     await this.journal(
+      event.tenantId,
       id,
       'subject_denied',
       `Déclencheur n° ${id} : accès refusé à l'objet ${event.subjectType} n° ${event.subjectId} pour le compte d'exécution.`,
@@ -266,9 +306,14 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
   }
 
   /** Compte un échec ; au seuil, désactive le déclencheur. Renvoie le statut final du résultat. */
-  private async recordFailure(trigger: TriggerRow, reason: string, status: DispatchStatus): Promise<DispatchStatus> {
-    this.tracker.fail(trigger.wfTriggerId, reason);
-    if (this.tracker.reached(trigger.wfTriggerId)) return this.disable(trigger, reason);
+  private async recordFailure(
+    tenantId: number,
+    trigger: TriggerRow,
+    reason: string,
+    status: DispatchStatus,
+  ): Promise<DispatchStatus> {
+    this.tracker.fail(tenantId, trigger.wfTriggerId, reason);
+    if (this.tracker.reached(tenantId, trigger.wfTriggerId)) return this.disable(trigger, reason);
     return status;
   }
 
@@ -287,11 +332,14 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
     return 'auto_disabled';
   }
 
-  private async touchLastFired(trigger: TriggerRow): Promise<void> {
+  private async touchLastFired(tenantId: number, trigger: TriggerRow): Promise<void> {
     try {
       // Écriture ciblée sur `last_fired_at` : `updated_at` n'est JAMAIS touché (un lancement n'est pas une modification
       // humaine, et une modification humaine concurrente ne doit ni être écrasée ni perdre le reset du compteur).
-      await this.prisma.$executeRaw`UPDATE "wf_trigger" SET "last_fired_at" = ${new Date(this.clock())} WHERE "wf_trigger_id" = ${trigger.wfTriggerId}`;
+      // SQL brut : le tenant courant est lié en paramètre (jamais déduit du seul identifiant du déclencheur).
+      await this.prisma.$executeRaw(
+        Prisma.sql`UPDATE "wf_trigger" SET "last_fired_at" = ${new Date(this.clock())} WHERE "wf_trigger_id" = ${trigger.wfTriggerId} AND ${sqlTenantFilter()}`,
+      );
     } catch (err) {
       this.logger.warn(`déclencheur n° ${trigger.wfTriggerId} : lastFiredAt non mis à jour : ${errMessage(err)}`);
     }
@@ -301,9 +349,9 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
    * Journal d'audit + Logger, limité à une entrée par (déclencheur, nature) et par 5 minutes. Un échec du
    * journal ne remonte jamais.
    */
-  private async journal(triggerId: number, kind: string, message: string, audit = true): Promise<void> {
+  private async journal(tenantId: number, triggerId: number, kind: string, message: string, audit = true): Promise<void> {
     const now = this.clock();
-    const key = `${triggerId}:${kind}`;
+    const key = `${tenantId}:${triggerId}:${kind}`;
     const last = this.journalSeen.get(key);
     if (last !== undefined && now - last < JOURNAL_WINDOW_MS) return;
     if (this.journalSeen.size >= JOURNAL_MAX_KEYS) this.journalSeen.clear();
@@ -313,16 +361,21 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
   }
 
   private async writeAudit(triggerId: number, kind: string, message: string): Promise<void> {
+    await this.writeAuditRef(`wf_trigger:${triggerId}`, kind, message);
+  }
+
+  /** Écrit au journal du tenant COURANT (contexte posé par `handle`). */
+  private async writeAuditRef(objectRef: string, kind: string, message: string): Promise<void> {
     try {
       await this.audit.dataChange({
         userGroupId: null,
         actorFullName: ACTOR_NAME,
-        objectRef: `wf_trigger:${triggerId}`,
+        objectRef,
         oldValue: kind,
         newValue: message,
       });
     } catch (err) {
-      this.logger.error(`journal d'audit du déclencheur n° ${triggerId} impossible : ${errMessage(err)}`);
+      this.logger.error(`journal d'audit ${objectRef} impossible : ${errMessage(err)}`);
     }
   }
 }

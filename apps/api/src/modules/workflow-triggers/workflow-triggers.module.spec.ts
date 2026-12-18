@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import type { Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { runAsTenant } from '@archivage/db';
 import { AuditService } from '../audit/audit.service';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { MailsService } from '../courriers/mails.service';
@@ -79,8 +80,12 @@ describe('WorkflowTriggersModule : câblage', () => {
     const ref = await compile();
     ref.get(WorkflowTriggerDispatcher).onModuleInit();
     const bus = ref.get(WorkflowEventBus);
-    const accepted = bus.emit(documentDepositedEvent({ documentId: 5, documentTypeId: 2 }, { source: 'acquisition', pageCount: 3 }));
+    const accepted = runAsTenant(1, () =>
+      bus.emit(documentDepositedEvent({ documentId: 5, documentTypeId: 2 }, { source: 'acquisition', pageCount: 3 })),
+    );
     expect(accepted).toBe(true);
+    // Hors contexte tenant et sans tenantId, l'événement est refusé.
+    expect(bus.emit(documentDepositedEvent({ documentId: 6 }, { source: 'acquisition' }))).toBe(false);
     await bus.idle();
     expect(prisma.wfTrigger.findMany).toHaveBeenCalled();
     expect(starter.start).not.toHaveBeenCalled();

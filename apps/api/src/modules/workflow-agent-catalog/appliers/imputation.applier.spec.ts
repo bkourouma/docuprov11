@@ -3,6 +3,7 @@ import type { AuthUser } from '../../auth/auth.types';
 import { EffectRefusedError, type ApplierContext, type ApplierRights, type ImputableActorsPort } from '../catalog.contracts';
 import { IMPUTATION_MENU_KEYS } from './imputable-actors.service';
 import { ImputationBaseApplier, ImputationCourrierApplier, SCRATCH_IMPUTATIONS_CREATED } from './imputation.applier';
+import { itT } from '../test-support/tenant-it';
 
 const NOW = new Date('2026-11-22T09:00:00.000Z');
 const DAY = 24 * 3600 * 1000;
@@ -28,7 +29,7 @@ function setup(opts: {
   const order: string[] = [];
   const tx = {
     $queryRaw: jest.fn(async (query: { sql: string; values: unknown[] }) => {
-      order.push(/FROM mail WHERE mail_id = \? FOR UPDATE/.test(query.sql) ? `lock:mail:${String(query.values[0])}` : 'lock:unexpected');
+      order.push(/FROM mail WHERE "tenant_id" = \? AND mail_id = \? FOR UPDATE/.test(query.sql) ? `lock:mail:${String(query.values[1])}` : 'lock:unexpected');
       return [{ mail_id: 5 }];
     }),
     mail: { findFirst: jest.fn(async () => (opts.mail === undefined ? { mailId: 5, title: 'Demande de congé' } : opts.mail)) },
@@ -87,7 +88,7 @@ function setup(opts: {
 const args = (recipients: Array<Record<string, unknown>>) => ({ mailId: 5, recipients, rationale: 'Compétence du service' });
 
 describe('ImputationCourrierApplier', () => {
-  it('parse STRICT : clés inconnues, délai hors bornes, plus de 5 destinataires refusés', () => {
+  itT('parse STRICT : clés inconnues, délai hors bornes, plus de 5 destinataires refusés', () => {
     const { courrier } = setup();
     expect(courrier.toolKey).toBe('proposer_imputation_courrier');
     expect(courrier.sideEffect).toBe(1);
@@ -99,7 +100,7 @@ describe('ImputationCourrierApplier', () => {
     expect(courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 10 }]))).toMatchObject({ mailId: 5 });
   });
 
-  it('écrit par ctx.tx : imputation (auteur = valideur, échéances) puis notification in-app, effets sans contenu', async () => {
+  itT('écrit par ctx.tx : imputation (auteur = valideur, échéances) puis notification in-app, effets sans contenu', async () => {
     const { courrier, ctx, tx, rights, writes } = setup();
     const res = await courrier.apply(
       ctx,
@@ -133,7 +134,7 @@ describe('ImputationCourrierApplier', () => {
     expect(ctx.scratch.get(SCRATCH_IMPUTATIONS_CREATED)).toEqual([500, 501, 502]);
   });
 
-  it('imputation identique encore ouverte : pas de doublon (already_present)', async () => {
+  itT('imputation identique encore ouverte : pas de doublon (already_present)', async () => {
     const { courrier, ctx, tx } = setup({ existing: (w) => (w.userId === 30 ? { mailInputationId: 77 } : null) });
     const res = await courrier.apply(ctx, courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 10 }])));
     expect(tx.mailInputation.create).not.toHaveBeenCalled();
@@ -145,14 +146,14 @@ describe('ImputationCourrierApplier', () => {
     });
   });
 
-  it('verrou du courrier pris AVANT la recherche de doublon et avant toute création', async () => {
+  itT('verrou du courrier pris AVANT la recherche de doublon et avant toute création', async () => {
     const { courrier, ctx, order, tx } = setup();
     await courrier.apply(ctx, courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 10 }, { userGroupId: 31, mailInputationTypeId: 10 }])));
     expect(order).toEqual(['lock:mail:5', 'find-duplicate', 'create', 'find-duplicate', 'create']);
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
   });
 
-  it('un destinataire non imputable (par le valideur OU le lanceur) : refus de TOUTE l’action, rien écrit', async () => {
+  itT('un destinataire non imputable (par le valideur OU le lanceur) : refus de TOUTE l’action, rien écrit', async () => {
     for (const blocked of [validator, launcher]) {
       const { courrier, ctx, writes } = setup({ imputable: (u, id) => !(u === blocked && id === 31) });
       const p = courrier.apply(ctx, courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 10 }, { userGroupId: 31, mailInputationTypeId: 10 }])));
@@ -161,7 +162,7 @@ describe('ImputationCourrierApplier', () => {
     }
   });
 
-  it('type inactif ou inconnu, doublon dans l’action, courrier supprimé : refus, rien écrit', async () => {
+  itT('type inactif ou inconnu, doublon dans l’action, courrier supprimé : refus, rien écrit', async () => {
     const inactive = setup({ activeTypes: [{ mailInputationTypeId: 10, label: 'Pour Suivi' }] });
     await expect(
       inactive.courrier.apply(inactive.ctx, inactive.courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 14 }]))),
@@ -179,7 +180,7 @@ describe('ImputationCourrierApplier', () => {
     for (const s of [inactive, dup, gone]) expect(s.writes).toEqual([]);
   });
 
-  it('droits refusés (menu ou lecture du courrier) : levée avant toute lecture ou écriture', async () => {
+  itT('droits refusés (menu ou lecture du courrier) : levée avant toute lecture ou écriture', async () => {
     const noMenu = setup({
       rights: { requireAnyMenu: jest.fn(async () => Promise.reject(new EffectRefusedError('Le valideur n’a pas le droit.', 'menu_denied'))) },
     });
@@ -200,7 +201,7 @@ describe('ImputationCourrierApplier', () => {
 });
 
 describe('ImputationBaseApplier (outil de base proposer_imputation)', () => {
-  it('cible « user » : type rapproché par libellé (casse ignorée), sinon « Pour Suivi » (10)', async () => {
+  itT('cible « user » : type rapproché par libellé (casse ignorée), sinon « Pour Suivi » (10)', async () => {
     const matched = setup();
     const res = await matched.base.apply(
       matched.ctx,
@@ -218,7 +219,7 @@ describe('ImputationBaseApplier (outil de base proposer_imputation)', () => {
     expect(none.tx.mailInputation.create.mock.calls[0][0]).toMatchObject({ data: { mailInputationTypeId: 10 } });
   });
 
-  it('cible « role » : refus explicable ; arguments inconnus : refus', async () => {
+  itT('cible « role » : refus explicable ; arguments inconnus : refus', async () => {
     const { base, ctx, writes } = setup();
     await expect(base.apply(ctx, base.parse({ mailId: 5, target: { kind: 'role', id: 4 }, rationale: 'r' }))).rejects.toThrow(
       /rôle non prise en charge/,
@@ -239,7 +240,7 @@ describe('ImputationCourrierApplier : langue des destinataires (i18n)', () => {
     return tx.notification.create.mock.calls.map((c) => (c[0] as { data: { message: string } }).data.message);
   };
 
-  it('chaque destinataire reçoit sa langue, en une seule lecture groupée', async () => {
+  itT('chaque destinataire reçoit sa langue, en une seule lecture groupée', async () => {
     const reader = jest.fn(async () => new Map<number, Locale>([[30, 'en'], [31, 'ar']]));
     const messages = await run(reader);
     expect(reader).toHaveBeenCalledTimes(1);
@@ -250,7 +251,7 @@ describe('ImputationCourrierApplier : langue des destinataires (i18n)', () => {
     expect(messages[1]).toMatch(/[؀-ۿ]/);
   });
 
-  it('lecture en échec ou absente : repli français, aucune erreur', async () => {
+  itT('lecture en échec ou absente : repli français, aucune erreur', async () => {
     const failing = await run(jest.fn(async () => { throw new Error('db'); }));
     expect(failing).toEqual(['Courrier imputé : Demande de congé', 'Courrier imputé : Demande de congé']);
     expect(await run(undefined)).toEqual(failing);

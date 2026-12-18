@@ -9,6 +9,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { agentSpecHash, evalCasesHash } from './agent-spec-hash';
 import { DefinitionsService, canonicalJson, hashGraph } from './definitions.service';
 import type { WfTaskExecutorRegistry } from './engine/engine.types';
+import { inTenant } from './tenant-test-kit';
 
 const designer: AuthUser = { userId: 7, username: 'conc', isAdmin: false, userGroupId: 70 };
 const admin: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 10 };
@@ -131,7 +132,7 @@ function registry(agent: boolean): WfTaskExecutorRegistry {
 
 function setup(withAgentExecutor = false) {
   const prisma = makePrisma();
-  const service = new DefinitionsService(prisma as never, registry(withAgentExecutor));
+  const service = inTenant(new DefinitionsService(prisma as never, registry(withAgentExecutor)));
   return { prisma, service };
 }
 
@@ -373,7 +374,7 @@ describe('DefinitionsService.validateDraft', () => {
     await expect(withExec.service.validateDraft(5, designer)).resolves.toMatchObject({ ok: true });
 
     const prisma = makePrisma();
-    const bare = new DefinitionsService(prisma as never);
+    const bare = inTenant(new DefinitionsService(prisma as never));
     prisma.wfDefinition.findUnique.mockResolvedValue(defRow());
     prisma.wfDefinitionVersion.findFirst.mockResolvedValue(verRow({ graph: agentGraph() }));
     expect((await bare.validateDraft(5, designer)).ok).toBe(false);
@@ -1144,7 +1145,7 @@ describe('DefinitionsService : publication des étapes agent', () => {
 
   it('sans exécuteur « agent » : EXECUTOR_MISSING reste signalé', async () => {
     const prisma = makePrisma();
-    const service = new DefinitionsService(prisma as never, registry(false));
+    const service = inTenant(new DefinitionsService(prisma as never, registry(false)));
     prisma.wfDefinition.findUnique.mockResolvedValue(defRow());
     prisma.wfDefinitionVersion.findFirst.mockResolvedValue(verRow({ graph: graphWithAgent(agentSpecOf()) }));
     expect(codes(await service.validateDraft(5, designer))).toEqual(['EXECUTOR_MISSING']);
