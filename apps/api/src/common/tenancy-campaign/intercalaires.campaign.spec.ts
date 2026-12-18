@@ -1,5 +1,6 @@
 // Campagne d'étanchéité — module `intercalaires` : les catégories sont COMMUNES (même contenu pour
 // tous les tenants) ; les éléments listés et imprimés sont ceux du tenant courant uniquement.
+import { getPageCount } from '@archivage/pdf';
 import { IntercalairesModule } from '../../modules/intercalaires/intercalaires.module';
 import { IntercalairesService } from '../../modules/intercalaires/intercalaires.service';
 import { binaryParser, describeCampaign, expectIndistinguishable, expectIndistinguishableHttp } from './harness/index.fake';
@@ -35,12 +36,13 @@ describeCampaign({ module: 'intercalaires', title: 'intercalaires', modules: [In
       await expectIndistinguishable((id) => run('PLAN', [id]), other.plan.planId, { status: 400 });
       await expectIndistinguishable((id) => run('LOCALISATION', [id]), other.location.locationId, { status: 400 });
       // Sélection mixte : l'identifiant d'un autre tenant est ignoré comme un identifiant inexistant
-      // (les PDF portent des horodatages : on compare la taille, pas les octets).
+      // (les PDF portent des horodatages : on compare le nombre de pages, pas la taille ni les octets).
       const withForeign = await run('DOSSIER', [self.dossier.dossierId, other.dossier.dossierId]);
       const withMissing = await run('DOSSIER', [self.dossier.dossierId, 2_000_000_000]);
       s.noLeak(Buffer.from(withForeign), other, 'PDF mixte');
       s.check();
-      expect(withForeign.length).toBe(withMissing.length);
+      expect(await getPageCount(withForeign)).toBe(await getPageCount(withMissing));
+      expect(await getPageCount(withForeign)).toBe(await getPageCount(own));
     });
   });
 

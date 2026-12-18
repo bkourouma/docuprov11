@@ -32,7 +32,7 @@ export const CAMPAIGN_MODULES: Record<string, ModuleState> = {
     state: 'excluded',
     reason: "Authentification et sessions : couvert par ses propres tests d'intégration (auth.integration.spec.ts) ; exercé ici comme socle (jetons, gardes).",
   },
-  prisma: { state: 'excluded', reason: "Infrastructure d'accès aux données (PrismaService) ; son extension de cloisonnement est testée dans packages/db." },
+  prisma: { state: 'excluded', reason: "Infrastructure d'accès aux données (PrismaService) ; son extension de cloisonnement (client étendu) est testée dans apps/api/src/common/tenant/." },
   queue: { state: 'covered', specs: ['acquisition.campaign.spec.ts', 'ai.campaign.spec.ts'] },
 
   // --- Groupes 2 (H5-B) et 3 (H5-C) ---------------------------------------------

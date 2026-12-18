@@ -1,3 +1,7 @@
+// Tests : ce paquet n'a pas de script `test` ; son comportement est couvert par
+// apps/api/src/cli/reprise/storage-relocate.spec.ts et apps/api/src/modules/archives/tenant-file-store.spec.ts
+// (à lancer avec `pnpm --filter @archivage/api test`).
+//
 // Coffre de fichiers par tenant : ARCHIVES/<tenantId>/{fileId}{extension} (FR-015).
 //
 // Le contenu existant (installation d'origine = premier tenant) vit à plat sous la racine, sous la
@@ -218,7 +222,16 @@ async function moveDir(from: string, to: string): Promise<void> {
     await rename(from, to);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    const before = await listTree(from);
     await cp(from, to, { recursive: true });
+    const after = await listTree(to);
+    const same =
+      before.length === after.length && before.every((f, i) => f.relativePath === after[i]?.relativePath && f.bytes === after[i]?.bytes);
+    if (!same) {
+      // Copie incomplète : la source reste en place, la copie partielle est retirée.
+      await rm(to, { recursive: true, force: true });
+      throw new RelocateIntegrityError(to);
+    }
     await rm(from, { recursive: true, force: true });
   }
 }

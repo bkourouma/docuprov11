@@ -2,6 +2,7 @@
 // Vivent ici car le paquet storage n'a pas de lanceur de tests propre ; tout se passe dans un dossier temporaire.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,6 +17,15 @@ import {
   undoRelocations,
   type RelocateJournalEntry,
 } from '@archivage/storage';
+
+// Enveloppe de `node:fs/promises` : `rename` et `cp` restent réels sauf quand un test les remplace
+// (simulation d'une copie entre volumes).
+jest.mock('node:fs/promises', () => {
+  const actual = jest.requireActual('node:fs/promises');
+  return { ...actual, rename: jest.fn(actual.rename), cp: jest.fn(actual.cp) };
+});
+const renameMock = fsp.rename as jest.Mock;
+const cpMock = fsp.cp as jest.Mock;
 
 let root: string;
 beforeEach(async () => {
@@ -78,6 +88,38 @@ describe('relocateLegacyDir', () => {
 
   it('refuse une destination située dans l\'origine', async () => {
     await expect(relocateLegacyDir({ from: join(root, 'a'), to: join(root, 'a', 'b') })).rejects.toThrow(RangeError);
+  });
+});
+
+describe('relocateLegacyIncoming : copie entre volumes (EXDEV simulé)', () => {
+  const exdev = (): NodeJS.ErrnoException => Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+  const realRename = jest.requireActual('node:fs/promises').rename;
+  const realCp = jest.requireActual('node:fs/promises').cp;
+  afterEach(() => {
+    renameMock.mockImplementation(realRename);
+    cpMock.mockImplementation(realCp);
+  });
+
+  it('copie complète : la source est retirée après contrôle', async () => {
+    await put(join(root, '_incoming', '7', 'a.bin'), 'AAA');
+    renameMock.mockRejectedValue(exdev());
+    await relocateLegacyIncoming({ archivesRoot: root, tenantId: 1 });
+    expect(await readFile(join(root, '1', '_incoming', '7', 'a.bin'), 'utf8')).toBe('AAA');
+    expect(existsSync(join(root, '_incoming', '7'))).toBe(false);
+  });
+
+  it('copie incomplète : la source est conservée et la copie partielle retirée', async () => {
+    await put(join(root, '_incoming', '7', 'a.bin'), 'AAA');
+    await put(join(root, '_incoming', '7', 'b.bin'), 'BBB');
+    renameMock.mockRejectedValue(exdev());
+    cpMock.mockImplementation(async (from: string, to: string, opts: unknown) => {
+      await realCp(from, to, opts);
+      await rm(join(String(to), 'b.bin')); // simule un fichier non copié
+    });
+    await expect(relocateLegacyIncoming({ archivesRoot: root, tenantId: 1 })).rejects.toBeInstanceOf(RelocateIntegrityError);
+    expect(await readFile(join(root, '_incoming', '7', 'b.bin'), 'utf8')).toBe('BBB');
+    expect(await readFile(join(root, '_incoming', '7', 'a.bin'), 'utf8')).toBe('AAA');
+    expect(existsSync(join(root, '1', '_incoming', '7'))).toBe(false);
   });
 });
 

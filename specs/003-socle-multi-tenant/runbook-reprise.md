@@ -24,9 +24,12 @@ sauvegarde et n'envoie aucun e-mail ni aucune notification (FR-051).
 4. Dépendances installées et paquets construits (`pnpm install --frozen-lockfile`,
    `pnpm --filter @archivage/db prisma:generate`, `pnpm --filter "@archivage/api^..." build`).
 5. Un dossier de rapports inscriptible (`--report-dir`, défaut `./rapports-reprise`) : il reçoit le
-   rapport et le journal des déplacements. Le placer **hors** de `ARCHIVES`.
-6. Espace disque : les déplacements se font par renommage (instantané) sur un même volume ; en cas de
-   volumes différents, prévoir l'espace d'une copie temporaire du plus gros fichier.
+   rapport et le journal des déplacements. Le placer **hors** de `ARCHIVES` et, en production, **hors du dépôt** (`--report-dir`, par exemple `D:\reprise-rapports`) : les rapports contiennent des identifiants (`rapports-reprise/` est ignoré par Git, mais le dossier hors dépôt reste l'option recommandée).
+6. Espace disque : les déplacements se font par renommage (instantané) sur un même volume ; **même
+   volume recommandé** pour `ARCHIVES` et ses sous-dossiers. En cas de volumes différents, prévoir l'espace
+   d'une copie temporaire du plus gros fichier ; pour un dossier copié (dépôts d'acquisition), le décompte et
+   la taille des fichiers copiés sont contrôlés avant de retirer la source, sinon l'opération s'arrête sans
+   supprimer la source.
 
 ## 2. Commandes
 
