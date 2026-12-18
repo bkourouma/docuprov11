@@ -9,6 +9,7 @@ import type { AuthUser } from '../auth/auth.types';
 jest.mock('@archivage/db', () => ({
   ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
   currentTenantId: () => 1,
+  requireTenantContext: () => ({ tenantId: 1, userId: null, accountId: null, isOperator: false }),
 }));
 
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };

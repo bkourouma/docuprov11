@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { currentTenantId } from '@archivage/db';
+import { currentTenantId, TenantContextMissingError } from '@archivage/db';
 import { MAIL_INTL_TAGS, createMailTranslator } from '@archivage/mailer';
 import { localeOfUserRecord, tFor, type Locale } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
@@ -202,8 +202,9 @@ export class NotificationsService {
    * Destinataires relus dans le TENANT COURANT (`app_user_group`), avec leur langue
    * (`app_user.locale`). Un identifiant absent de la map est introuvable dans le tenant : il est
    * signalé par un avertissement (sans nommer d'autre tenant) et ne doit recevoir aucune
-   * notification. Ne rejette jamais : si la relecture échoue, la map est vide et rien n'est écrit —
-   * une notification ne doit pas faire échouer l'action métier.
+   * notification. Ne rejette jamais : si la relecture échoue (hors absence de contexte tenant), tous
+   * les destinataires demandés sont retenus en français — une notification ne doit pas faire
+   * échouer l'action métier.
    */
   private async recipientsInTenant(
     recipientUserGroupIds: readonly number[],
@@ -220,9 +221,17 @@ export class NotificationsService {
         }
       }
     } catch (e) {
+      if (e instanceof TenantContextMissingError) {
+        // Hors contexte tenant, toute écriture serait refusée : rien à écrire.
+        this.logger.warn('Notification ignorée : aucun contexte tenant.');
+        return out;
+      }
+      // Relecture impossible (panne ponctuelle) : on retombe sur le français et on écrit comme
+      // avant ; l'extension Prisma impose de toute façon le tenant courant à l'écriture.
       this.logger.warn(
-        `Destinataires de notification illisibles, notification ignorée : ${e instanceof Error ? e.message : String(e)}`,
+        `Destinataires de notification illisibles, repli sur le français : ${e instanceof Error ? e.message : String(e)}`,
       );
+      for (const id of recipientUserGroupIds) out.set(id, 'fr');
       return out;
     }
     const missing = recipientUserGroupIds.filter((id) => !out.has(id));

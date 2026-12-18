@@ -94,7 +94,7 @@ const SIMPLE_EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
 /** Assainit un nom d'affichage : sans saut de ligne, guillemet ni chevron, tronqué. */
 export function sanitizeFromName(name: string | undefined | null): string {
   return (name ?? '')
-    .replace(/[\r\n\u2028\u2029"<>]/g, ' ')
+    .replace(/[\r\n\u2028\u2029"<>\\]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, FROM_NAME_MAX)

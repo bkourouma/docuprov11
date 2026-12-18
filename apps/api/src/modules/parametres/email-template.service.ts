@@ -80,7 +80,7 @@ export interface LogoTarget {
  * Aucune valeur n'est inventée. Un champ vide est stocké `null` et le gabarit l'omet — ce qui rend
  * l'écran de paramétrage sûr à laisser incomplet.
  *
- * Toutes les méthodes (sauf `getLogoTargetBySlug` et `logoPublicUrl`) s'exécutent dans le contexte
+ * Toutes les méthodes (sauf `getLogoTargetBySlug`) s'exécutent dans le contexte
  * du tenant courant.
  */
 @Injectable()
@@ -114,15 +114,6 @@ export class EmailTemplateService {
   /** Dossier des ressources de marque d'un tenant : `<ARCHIVES_PATH>/<tenantId>/_branding`. */
   private brandingDirFor(tenantId: number): string {
     return join(this.config.getOrThrow<string>('ARCHIVES_PATH'), String(tenantId), BRANDING_DIR);
-  }
-
-  /**
-   * URL publique du logo d'un tenant, pour les gabarits d'e-mail qui ont besoin d'un lien (la route
-   * est publique : un client mail la télécharge sans session). Le préfixe global de l'API est `api`.
-   */
-  logoPublicUrl(slug: string): string {
-    const base = (this.config.get<string>('APP_BASE_URL') ?? '').replace(/\/$/, '');
-    return `${base}/api/parametres/email-template/logo/${encodeURIComponent(slug)}`;
   }
 
   /**

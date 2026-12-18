@@ -128,15 +128,6 @@ describe('EmailTemplateService : réglage par tenant', () => {
     });
   });
 
-  describe('logoPublicUrl', () => {
-    it('construit <APP_BASE_URL>/api/parametres/email-template/logo/<slug>', () => {
-      env.APP_BASE_URL = 'https://app.exemple.ci/';
-      expect(service.logoPublicUrl('alpha')).toBe(
-        'https://app.exemple.ci/api/parametres/email-template/logo/alpha',
-      );
-    });
-  });
-
   describe('getLogoTargetBySlug', () => {
     beforeEach(async () => {
       await as(1, () => service.uploadLogo(png('LOGO-A'), user));

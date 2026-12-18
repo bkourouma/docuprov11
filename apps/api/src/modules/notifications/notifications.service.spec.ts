@@ -206,12 +206,12 @@ describe('NotificationsService', () => {
 
     // Le point le plus important : une messagerie en panne ne doit pas remonter jusqu'à l'appelant
     // métier (ni rejet, ni unhandledRejection).
-    it('n’échoue pas quand la résolution des destinataires plante : rien n’est écrit', async () => {
+    it('n’échoue pas quand la résolution des destinataires plante : repli sur le français', async () => {
       email.enabled = true;
       prisma.appUserGroup.findMany.mockRejectedValue(new Error('base injoignable'));
 
-      await expect(service.createMany([5], 'msg')).resolves.toEqual({ count: 0 });
-      expect(prisma.notification.createMany).not.toHaveBeenCalled();
+      await service.createMany([5], 'msg');
+      expect(prisma.notification.createMany).toHaveBeenCalledTimes(1);
       await flush();
     });
   });
@@ -399,17 +399,20 @@ describe('NotificationsService : langue du destinataire', () => {
     expect(sentTo('b@x.ci').locale).toBe('fr');
   });
 
-  it('relecture des destinataires en échec : rien n’est écrit, jamais d’échec', async () => {
+  it('relecture des destinataires en échec : repli sur le français, écriture comme avant', async () => {
     prisma.appUserGroup.findMany = jest.fn().mockRejectedValue(new Error('base injoignable'));
-    await expect(service.createMany([1, 2], 'Objet')).resolves.toEqual({ count: 0 });
-    expect(prisma.notification.createMany).not.toHaveBeenCalled();
+    await service.createMany([1, 2], 'Objet');
+    expect(prisma.notification.createMany).toHaveBeenCalledTimes(1);
+    const data = (prisma.notification.createMany as jest.Mock).mock.calls[0][0].data;
+    expect(data.map((d: { recipientUserGroupId: number }) => d.recipientUserGroupId)).toEqual([1, 2]);
+    expect(data.map((d: { message: string }) => d.message)).toEqual(['Objet', 'Objet']);
     await flush();
   });
 
-  it('create : relecture en échec, aucune écriture et aucune exception', async () => {
+  it('create : relecture en échec, écriture en français et aucune exception', async () => {
     prisma.appUserGroup.findMany = jest.fn().mockRejectedValue(new Error('x'));
-    await expect(service.create({ recipientUserGroupId: 1, message: 'Objet' })).resolves.toBeNull();
-    expect(prisma.notification.create).not.toHaveBeenCalled();
+    await expect(service.create({ recipientUserGroupId: 1, message: 'Objet' })).resolves.not.toBeNull();
+    expect(prisma.notification.create).toHaveBeenCalledTimes(1);
     await flush();
   });
 });

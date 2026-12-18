@@ -48,6 +48,10 @@ describe('createMailer : expéditeur par tenant', () => {
     expect(sanitizeFromName('a'.repeat(300))).toHaveLength(100);
   });
 
+  it('retire aussi l’antislash du nom', () => {
+    expect(sanitizeFromName('Org\\ "A"\\')).toBe('Org A');
+  });
+
   it('un nom vide ou blanc laisse l’expéditeur d’origine', async () => {
     const msg = await sendWith({ from: 'DocuPro <noreply@x.ci>' }, { fromName: '  <> ' });
     expect(msg.from).toBe('DocuPro <noreply@x.ci>');

@@ -302,6 +302,11 @@ async function dispatchReminderEmails<T extends NotificationRow>(
  *
  * Le destinataire d'un Arrivée est un rôle (§05) : le rappel part alors à chacun de ses porteurs.
  * `notified` compte les notifications écrites (et non les courriers), comme runInputationReminders.
+ *
+ * CONTRAT : cette fonction balaie ELLE-MÊME tous les tenants actifs non suspendus (liste en
+ * contexte plateforme, puis `runAsTenant` par tenant, échec isolé par tenant). L'appelant l'invoque
+ * UNE SEULE FOIS par déclenchement, sans l'envelopper dans un balayage par tenant : sinon chaque
+ * tenant serait traité plusieurs fois et les rappels partiraient en double.
  */
 export async function runDateButoireReminders(
   prisma: PrismaClient,
@@ -429,6 +434,11 @@ async function resolveRoleRecipients(
  * Rappels d'échéance d'imputation (`mail-inputation-reminder-deadline`, chaque minute).
  * Notifie l'agent imputé **et** le créateur de l'imputation, puis horodate `lastReminderSent`
  * pour respecter l'intervalle anti-spam (§03.5).
+ *
+ * CONTRAT : cette fonction balaie ELLE-MÊME tous les tenants actifs non suspendus (liste en
+ * contexte plateforme, puis `runAsTenant` par tenant, échec isolé par tenant). L'appelant l'invoque
+ * UNE SEULE FOIS par déclenchement, sans l'envelopper dans un balayage par tenant : sinon chaque
+ * tenant serait traité plusieurs fois et les rappels partiraient en double.
  */
 export async function runInputationReminders(
   prisma: PrismaClient,

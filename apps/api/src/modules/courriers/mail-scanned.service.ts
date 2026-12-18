@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { DiskFileStore } from '@archivage/storage';
+import { tenantFileStore } from '../archives/tenant-file-store';
 import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
@@ -274,10 +274,7 @@ export class MailScannedDocumentsService {
       where: { version: { documentId } },
       select: { fileId: true },
     });
-    // Adaptateur PROVISOIRE (le lot C fournit TenantFileStore dans @archivage/storage) : même rangement
-    // ARCHIVES_PATH/<tenantId>/{fileId}{ext}, sans relecture de l'ancien rangement à plat.
-    // À remplacer par `tenantFileStore(this.config)` (modules/archives) après fusion du lot C.
-    const store = new DiskFileStore(join(this.archivesPath, String(currentTenantId())));
+    const store = tenantFileStore(this.config);
     await store.write(created.fileId, ext, buffer);
     this.emitDocumentDeposited(documentId, user.userGroupId);
     return documentId;
