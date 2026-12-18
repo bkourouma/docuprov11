@@ -94,7 +94,7 @@ class FakePort implements CatalogDataPort {
     this.log('readImputables');
     return {
       actors: [...this.imputables].map(([userGroupId, label]) => ({ userGroupId, label, roleName: null, organigrammeLabel: null })),
-      types: [{ id: 10, label: 'Pour Suivi', suivi: true }],
+      types: [{ id: 10, label: 'Pour Suivi', suivi: true, systemCode: 10 }],
     };
   }
   async resolveImputableActor(_u: AuthUser, id: number) {
@@ -109,7 +109,7 @@ class FakePort implements CatalogDataPort {
   }
   async getActiveInputationType(id: number) {
     this.log('getActiveInputationType');
-    return id === 10 || id === 17 ? { id, label: id === 10 ? 'Pour Suivi' : 'En Copie', suivi: id === 10 } : null;
+    return id === 10 || id === 17 ? { id, label: id === 10 ? 'Pour Suivi' : 'En Copie', suivi: id === 10, systemCode: id } : null;
   }
   async hasOpenImputation() {
     this.log('hasOpenImputation');

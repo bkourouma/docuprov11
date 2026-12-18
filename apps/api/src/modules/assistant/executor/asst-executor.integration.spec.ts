@@ -26,6 +26,7 @@ import { asstActionsHash } from './asst-actions-hash';
 import { AsstConfirmLimiter } from './asst-confirm-limiter';
 import { AsstExecutorService } from './asst-executor.service';
 import { PrismaTestProposalStore } from './testing/prisma-test-proposal-store';
+import { ensureSystemInputationTypes } from '../../courriers/system-inputation-types';
 
 // Test d'intégration PostgreSQL de l'exécuteur de propositions de l'assistant (lot A2) : vrai client Prisma, vrais
 // verrous de ligne, vrai déclencheur `asst_proposal_guard`, vrais applicateurs d'imputation et de relance, vraie
@@ -108,16 +109,8 @@ suite(title, () => {
   });
 
   async function setup(): Promise<void> {
-    // Référentiel des types d'imputation du tenant (identifiants attribués par la base).
-    for (const t of [
-      { label: 'Validation DG', suivi: false },
-      { label: 'Pour Suivi', suivi: true },
-      { label: 'Validation Direction', suivi: false },
-      { label: 'En copie', suivi: true },
-    ]) {
-      const row = await prisma.mailInputationType.create({ data: t });
-      if (t.label === 'Pour Suivi') suiviTypeId = row.mailInputationTypeId;
-    }
+    // Types d'imputation système du tenant (identifiants attribués par la base, résolus par code).
+    suiviTypeId = (await ensureSystemInputationTypes(prisma as never))[10];
 
     recipient = await makeActor('destinataire', ['/courriers/suivi-dc']);
     outsider = await makeActor('sans-courrier', ['/ged/recherche']);

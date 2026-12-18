@@ -147,9 +147,9 @@ export class AsstPlannerDataAdapter implements AsstPlannerDataPort {
       const rows = await this.prisma.mailInputationType.findMany({
         where: { isActive: true },
         orderBy: { mailInputationTypeId: 'asc' },
-        select: { mailInputationTypeId: true, label: true, suivi: true },
+        select: { mailInputationTypeId: true, label: true, suivi: true, systemCode: true },
       });
-      return rows.map((r) => ({ id: r.mailInputationTypeId, label: r.label, suivi: r.suivi }));
+      return rows.map((r) => ({ id: r.mailInputationTypeId, label: r.label, suivi: r.suivi, systemCode: r.systemCode }));
     } catch (err) {
       this.warn('liste des types d’imputation', err);
       return [];

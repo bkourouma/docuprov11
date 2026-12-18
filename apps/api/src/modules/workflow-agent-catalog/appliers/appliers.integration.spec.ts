@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client';
-import { createPrismaClient, runAsPlatform, runAsTenant, type ExtendedPrismaClient } from '@archivage/db';
+import { createPrismaClient, runAsTenant, type ExtendedPrismaClient } from '@archivage/db';
 import type { WfGraph } from '@archivage/types';
 import { MailsService } from '../../courriers/mails.service';
+import { ensureSystemInputationTypes } from '../../courriers/system-inputation-types';
 import { DocumentsService } from '../../documents/documents.service';
 import { AgentIdentityService } from '../../workflow-agents/identity/agent-identity.service';
 import { AgentDataAdapter } from '../../workflow-agents/tools/agent-data.adapter';
@@ -30,9 +31,8 @@ import { RelanceApplier } from './relance.applier';
 // moteur est en ajout seul : ses lignes restent). À lancer en série (`-i`).
 //
 // Client ÉTENDU (cloisonnement actif) comme en production, dans un tenant NEUF créé pour la suite : chaque test
-// s'exécute dans son contexte. Les types d'imputation du référentiel (identifiants figés 5, 10, 14, 17 attendus par
-// les applicateurs) sont créés dans ce tenant ; la clé primaire étant globale, les types laissés par une exécution
-// précédente (tenants d'essai « essai-appliers-… » seulement) sont retirés au préalable, et ceux de cette suite en fin.
+// s'exécute dans son contexte. Les types d'imputation système (codes 5, 10, 14, 17, résolus par code dans le
+// tenant) sont amorcés par `ensureSystemInputationTypes` ; leurs identifiants sont attribués par la base.
 
 const url = process.env.WF_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -51,7 +51,8 @@ suite(title, () => {
   const itT = (name: string, fn: () => Promise<void>): void => {
     it(name, () => runAsTenant(T, fn));
   };
-  const TYPE_IDS = [5, 10, 14, 17];
+  /** Identifiants réels des types système du tenant de la suite, par code système. */
+  let TYPE = {} as Record<5 | 10 | 14 | 17, number>;
   let engine: WorkflowEngine;
   let executors: WfExecutorRegistry;
   let seq = 0;
@@ -90,26 +91,12 @@ suite(title, () => {
     prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
     T = await createItTenant(prisma, 'appliers');
-    // Types laissés par une exécution précédente dans un tenant d'essai : retirés (clé primaire globale).
-    const old = await runAsPlatform(() =>
-      prisma.tenant.findMany({ where: { slug: { startsWith: 'essai-appliers-' }, tenantId: { not: T } }, select: { tenantId: true } }),
-    );
-    for (const { tenantId } of old) {
-      await runAsTenant(tenantId, () => prisma.mailInputationType.deleteMany({ where: { mailInputationTypeId: { in: TYPE_IDS } } }));
-    }
     await runAsTenant(T, setupFixtures);
   });
 
   async function setupFixtures(): Promise<void> {
-    // Référentiel des types d'imputation (valeurs figées du seed) du tenant de test.
-    await prisma.mailInputationType.createMany({
-      data: [
-        { mailInputationTypeId: 5, label: 'Validation DG', suivi: false },
-        { mailInputationTypeId: 10, label: 'Pour Suivi', suivi: true },
-        { mailInputationTypeId: 14, label: 'Validation Direction', suivi: false },
-        { mailInputationTypeId: 17, label: 'En copie', suivi: true },
-      ],
-    });
+    // Types d'imputation système du tenant de test (identifiants attribués par la base).
+    TYPE = await ensureSystemInputationTypes(prisma as never);
 
     const group = await prisma.appGroup.create({ data: { name: `${TAG} groupe` } });
     const role = async (name: string, menus: string[]) =>
@@ -160,7 +147,7 @@ suite(title, () => {
           await prisma.notification.deleteMany({ where: { targetType: 'mail', targetId: { in: mailIds } } });
           await prisma.mail.deleteMany({ where: { mailId: { in: mailIds } } }); // supprime aussi les imputations (cascade)
         }
-        await prisma.mailInputationType.deleteMany({ where: { mailInputationTypeId: { in: TYPE_IDS } } });
+        await prisma.mailInputationType.deleteMany({ where: { mailInputationTypeId: { in: Object.values(TYPE) } } });
       });
     }
     await prisma?.$disconnect();
@@ -206,7 +193,7 @@ suite(title, () => {
 
   const imputation = (mailId: number, userGroupId: number) => ({
     tool: 'proposer_imputation_courrier',
-    arguments: { mailId, recipients: [{ userGroupId, mailInputationTypeId: 10, instructions: 'Pour traitement' }], rationale: 'Compétence RH' },
+    arguments: { mailId, recipients: [{ userGroupId, mailInputationTypeId: TYPE[10], instructions: 'Pour traitement' }], rationale: 'Compétence RH' },
     sideEffect: 1,
     requiresValidation: true,
     preview: `Imputer le courrier ${mailId}`,
@@ -252,7 +239,7 @@ suite(title, () => {
 
     const rows = await imputationsOf(mailId);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ userId: ids.R.userGroupId, mailInputationTypeId: 10, createdBy: ids.V.userGroupId, dateTreated: null, deadline: null, instructions: 'Pour traitement' });
+    expect(rows[0]).toMatchObject({ userId: ids.R.userGroupId, mailInputationTypeId: TYPE[10], createdBy: ids.V.userGroupId, dateTreated: null, deadline: null, instructions: 'Pour traitement' });
     const notes = await prisma.notification.findMany({ where: { recipientUserGroupId: ids.R.userGroupId, targetType: 'mail', targetId: mailId } });
     expect(notes).toHaveLength(1);
     const mail = await prisma.mail.findUniqueOrThrow({ where: { mailId } });
@@ -416,7 +403,7 @@ suite(title, () => {
     await engine.completeTask({ taskId: item.taskId.toString(), principal: principal('V'), result: item.proposal as Record<string, unknown> });
     const rows = await imputationsOf(mailId);
     expect(rows).toHaveLength(1);
-    expect(rows[0].mailInputationTypeId).toBe(5);
+    expect(rows[0].mailInputationTypeId).toBe(TYPE[5]);
     expect(rows[0].deadline).not.toBeNull(); // validation DG : +2 jours par défaut
   });
 
@@ -457,7 +444,7 @@ suite(title, () => {
       data: {
         mailId,
         userId: over.userId ?? ids.R.userGroupId,
-        mailInputationTypeId: over.typeId ?? 10,
+        mailInputationTypeId: over.typeId ?? TYPE[10],
         createdBy: over.createdBy === undefined ? ids.V.userGroupId : over.createdBy,
         deadline: over.deadline === undefined ? new Date(Date.now() - 2 * DAY) : over.deadline,
         instructions: over.instructions === undefined ? 'Consignes' : over.instructions,
@@ -594,7 +581,7 @@ suite(title, () => {
     itT('cas nominal : nouvelle imputation (type, consignes, échéance repris), notification, source intacte, effet sans contenu', async () => {
       const mailId = await newMail();
       const deadline = new Date(Math.floor((Date.now() + 3 * DAY) / 1000) * 1000); // colonne timestamptz(0) : précision à la seconde
-      const src = await newInputation(mailId, { userId: ids.N.userGroupId, deadline, instructions: 'Voir pièce jointe', typeId: 17 });
+      const src = await newInputation(mailId, { userId: ids.N.userGroupId, deadline, instructions: 'Voir pièce jointe', typeId: TYPE[17] });
       const { instanceId, item } = await startWith([delegation(mailId, src.mailInputationId, ids.R.userGroupId)], {
         config: declared(ids.R.userGroupId, ids.N.userGroupId),
       });
@@ -603,7 +590,7 @@ suite(title, () => {
       const rows = await imputationsOf(mailId);
       expect(rows).toHaveLength(2);
       const created = rows.find((r) => r.mailInputationId !== src.mailInputationId)!;
-      expect(created).toMatchObject({ userId: ids.R.userGroupId, mailInputationTypeId: 17, instructions: 'Voir pièce jointe', createdBy: ids.V.userGroupId, dateTreated: null });
+      expect(created).toMatchObject({ userId: ids.R.userGroupId, mailInputationTypeId: TYPE[17], instructions: 'Voir pièce jointe', createdBy: ids.V.userGroupId, dateTreated: null });
       expect(created.deadline?.getTime()).toBe(deadline.getTime());
       expect(rows.find((r) => r.mailInputationId === src.mailInputationId)).toMatchObject({ userId: ids.N.userGroupId, dateTreated: null });
       const mail = await prisma.mail.findUniqueOrThrow({ where: { mailId } });
@@ -731,7 +718,7 @@ suite(title, () => {
     itT('(b) imputation en doublon : deux validations concurrentes vers le même acteur => UNE seule imputation', async () => {
       const mailId = await newMail();
       const imputer = new ImputationCourrierApplier(new ImputableActorsService(prisma as never));
-      const args = imputer.parse({ mailId, recipients: [{ userGroupId: ids.R.userGroupId, mailInputationTypeId: 10 }], rationale: 'Concurrence' });
+      const args = imputer.parse({ mailId, recipients: [{ userGroupId: ids.R.userGroupId, mailInputationTypeId: TYPE[10] }], rationale: 'Concurrence' });
       const [a, b] = await race((ctx) => imputer.apply(ctx, args));
       const statuses = [a, b].map((r) => (r.ok ? (r.v.effects[0].summary as { status: string }).status : 'refus'));
       expect(statuses).toEqual(['applied', 'already_present']);

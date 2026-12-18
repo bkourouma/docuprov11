@@ -34,6 +34,7 @@ import { AsstPlannerDataAdapter } from './planner/planner-data.adapter';
 import { FakeAiService, T, type FakeModelStep } from './planner/planner-fake-model';
 import { AsstProposalStoreService } from './store/asst-proposal-store.service';
 import { assertDisposableDatabase, createIntegrationTenant, dropIntegrationTenant, inTenant } from './testing/integration-tenant';
+import { ensureSystemInputationTypes } from '../courriers/system-inputation-types';
 
 // `DraftingService` tire l'éditeur collaboratif (ESM pur, non transformé par jest) : substitut vide, comme les suites voisines.
 jest.mock('../drafting/drafting.service', () => ({ DraftingService: class DraftingService {} }));
@@ -115,15 +116,8 @@ suite(title, () => {
   });
 
   async function setup(): Promise<void> {
-    // Référentiel des types d'imputation du tenant (identifiants attribués par la base).
-    for (const t of [
-      { label: 'Validation DG', suivi: false },
-      { label: 'Pour Suivi', suivi: true },
-      { label: 'Validation Direction', suivi: false },
-      { label: 'En copie', suivi: true },
-    ]) {
-      await prisma.mailInputationType.create({ data: t });
-    }
+    // Types d'imputation système du tenant (identifiants attribués par la base, résolus par code).
+    await ensureSystemInputationTypes(prisma as never);
     await ensureTenantGlobalBudgetRow(prisma);
 
     const p = prisma as never;

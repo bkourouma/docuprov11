@@ -1,5 +1,5 @@
 import { AsstActionTool, AsstMessageRole } from '@archivage/types';
-import { MAIL_INPUTATION_TYPE_IDS } from '../../workflow-agent-catalog/catalog.contracts';
+import { MAIL_INPUTATION_SYSTEM_CODES } from '../../workflow-agent-catalog/catalog.contracts';
 import { sanitizeText } from '../../workflow-agents/injection/untrusted';
 import {
   CLARIFICATION_INFO_SUFFIX,
@@ -1427,56 +1427,42 @@ export function mentionedMailIds(text: string): number[] {
 // Type d'imputation demandé
 // ---------------------------------------------------------------------------
 
-/** Alias reconnus pour les types figés du référentiel (en plus des libellés actifs). « fort » = sans ambiguïté. */
-const TYPE_ALIASES: ReadonlyArray<{ typeId: number; phrase: string; strong: boolean }> = [
-  { typeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, phrase: 'pour suivi', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, phrase: 'en suivi', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, phrase: 'suivi', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, phrase: 'follow up', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation dg', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation du dg', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation de la dg', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation par le dg', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation directeur general', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation du directeur general', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation de la direction generale', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'visa dg', strong: true },
+/** Alias reconnus pour les types système du référentiel, désignés par leur CODE système (en plus des libellés actifs). « fort » = sans ambiguïté. */
+const TYPE_ALIASES: ReadonlyArray<{ systemCode: number; phrase: string; strong: boolean }> = [
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.pourSuivi, phrase: 'pour suivi', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.pourSuivi, phrase: 'en suivi', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.pourSuivi, phrase: 'suivi', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.pourSuivi, phrase: 'follow up', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation dg', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation du dg', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation de la dg', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation par le dg', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation directeur general', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation du directeur general', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation de la direction generale', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'visa dg', strong: true },
   // « DG » seul peut désigner le DESTINATAIRE (« impute au DG ») : signal faible, jamais décisif à lui seul.
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'dg', strong: false },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDirection, phrase: 'validation direction', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDirection, phrase: 'validation de la direction', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDirection, phrase: 'validation du directeur', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDirection, phrase: 'visa direction', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.enCopie, phrase: 'en copie', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.enCopie, phrase: 'pour copie', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.enCopie, phrase: 'copie', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.enCopie, phrase: 'cc', strong: true },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.enCopie, phrase: 'in copy', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'dg', strong: false },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDirection, phrase: 'validation direction', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDirection, phrase: 'validation de la direction', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDirection, phrase: 'validation du directeur', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDirection, phrase: 'visa direction', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.enCopie, phrase: 'en copie', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.enCopie, phrase: 'pour copie', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.enCopie, phrase: 'copie', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.enCopie, phrase: 'cc', strong: true },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.enCopie, phrase: 'in copy', strong: true },
   // « validation » seule : DG ou Direction ? signal faible pour les deux.
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDG, phrase: 'validation', strong: false },
-  { typeId: MAIL_INPUTATION_TYPE_IDS.validationDirection, phrase: 'validation', strong: false },
-];
-
-/** Libellé normalisé des types figés du référentiel (même sens dans tous les tenants, identifiants propres à chacun). */
-const CANONICAL_TYPE_LABELS: ReadonlyArray<{ canonicalId: number; label: string }> = [
-  { canonicalId: MAIL_INPUTATION_TYPE_IDS.pourSuivi, label: 'pour suivi' },
-  { canonicalId: MAIL_INPUTATION_TYPE_IDS.validationDG, label: 'validation dg' },
-  { canonicalId: MAIL_INPUTATION_TYPE_IDS.validationDirection, label: 'validation direction' },
-  { canonicalId: MAIL_INPUTATION_TYPE_IDS.enCopie, label: 'en copie' },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG, phrase: 'validation', strong: false },
+  { systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDirection, phrase: 'validation', strong: false },
 ];
 
 /**
- * Identifiant, DANS LE TENANT COURANT, du type figé `canonicalId` : les identifiants de la table des types sont
- * attribués par tenant (seul le tenant d'origine porte 5/10/14/17). On retient le type ACTIF de même libellé, à
- * défaut celui qui porte l'identifiant figé ; sinon l'identifiant figé (type absent ou inactif : cas « ambigu »).
+ * Identifiant, DANS LE TENANT COURANT, du type système de code `systemCode` : le type ACTIF qui porte ce code.
+ * Aucun repli sur un identifiant figé : un tenant non amorcé (type absent ou inactif) renvoie `null`.
  */
-export function tenantTypeId(canonicalId: number, activeTypes: readonly PlannerInputationTypeView[]): number {
-  const wanted = CANONICAL_TYPE_LABELS.find((c) => c.canonicalId === canonicalId)?.label;
-  if (wanted) {
-    const byLabel = activeTypes.find((t) => normalizeWords(t.label, 400) === wanted);
-    if (byLabel) return byLabel.id;
-  }
-  return canonicalId;
+export function tenantTypeId(systemCode: number, activeTypes: readonly PlannerInputationTypeView[]): number | null {
+  return activeTypes.find((t) => t.systemCode === systemCode)?.id ?? null;
 }
 
 export interface TypeMentions {
@@ -1492,10 +1478,12 @@ export interface TypeMentions {
  * de la direction »). Les libellés des types ACTIFS (`activeTypes`) sont des désignations fortes.
  */
 export function detectTypeMentions(text: string, activeTypes: readonly PlannerInputationTypeView[]): TypeMentions {
-  const phrases: Array<{ typeId: number; phrase: string; strong: boolean }> = TYPE_ALIASES.map((a) => ({
-    ...a,
-    typeId: tenantTypeId(a.typeId, activeTypes),
-  }));
+  const phrases: Array<{ typeId: number; phrase: string; strong: boolean }> = [];
+  for (const a of TYPE_ALIASES) {
+    // Type système absent du tenant (non amorcé) : l'alias est ignoré.
+    const typeId = tenantTypeId(a.systemCode, activeTypes);
+    if (typeId !== null) phrases.push({ typeId, phrase: a.phrase, strong: a.strong });
+  }
   for (const t of activeTypes) {
     const phrase = normalizeWords(t.label, 400);
     if (phrase.length >= 3 && isSignificant(phrase)) phrases.push({ typeId: t.id, phrase, strong: true });
@@ -1528,7 +1516,8 @@ export type TypeDecision =
 /**
  * Type décidé par le CODE : mention explicite (message courant, à défaut l'historique), sinon « Pour suivi »
  * (HYPOTHÈSE MÉTIER par défaut) s'il est actif. Deux types forts, ou un signal faible seul : ambigu.
- * Un type cité mais inactif (absent de `activeTypes`) : ambigu (l'utilisateur doit choisir un type actif).
+ * Un type système absent ou inactif dans le tenant (non amorcé) : son alias est ignoré, sans repli sur un identifiant figé ;
+ * sans autre mention, le défaut est absent (`unavailable`) et l'utilisateur doit choisir un type actif.
  */
 export function decideInputationType(
   current: string,
@@ -1563,8 +1552,8 @@ export function decideInputationType(
   };
   const decided = evaluate([current]) ?? evaluate(previous);
   if (decided) return decided;
-  const defaultId = tenantTypeId(MAIL_INPUTATION_TYPE_IDS.pourSuivi, activeTypes);
-  if (activeIds.has(defaultId)) return { status: 'default', typeId: defaultId };
+  const defaultId = tenantTypeId(MAIL_INPUTATION_SYSTEM_CODES.pourSuivi, activeTypes);
+  if (defaultId !== null && activeIds.has(defaultId)) return { status: 'default', typeId: defaultId };
   return { status: 'unavailable' };
 }
 

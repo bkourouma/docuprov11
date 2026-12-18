@@ -5,7 +5,7 @@ import type { AuthUser } from '../../auth/auth.types';
 import { ActionApplierRegistry } from '../../workflow-agent-catalog/appliers/action-applier.registry';
 import { parseStrict } from '../../workflow-agent-catalog/appliers/extra/extra-applier.utils';
 import {
-  MAIL_INPUTATION_TYPE_IDS,
+  MAIL_INPUTATION_SYSTEM_CODES,
   brouillonReponseArgsSchema,
   imputationCourrierArgsSchema,
   relanceArgsSchema,
@@ -77,11 +77,14 @@ export const ACTOR_FATOU = actor(33, 'Fatou Ndiaye — DRH', 'Responsable RH', '
 export const ACTOR_DG = actor(34, 'Ibrahima Sow — Direction générale', 'Directeur général', 'DG');
 export const ACTOR_PIEGE = actor(99, 'Jean Piège — Externe', null, null);
 
+/** Identifiants des types de test : volontairement DIFFÉRENTS des codes système (5, 10, 14, 17). */
+export const PLANNER_TEST_TYPE_IDS = { validationDG: 105, pourSuivi: 110, validationDirection: 114, enCopie: 117 } as const;
+
 export const PLANNER_TEST_TYPES: PlannerInputationTypeView[] = [
-  { id: MAIL_INPUTATION_TYPE_IDS.validationDG, label: 'Validation DG', suivi: false },
-  { id: MAIL_INPUTATION_TYPE_IDS.pourSuivi, label: 'Pour suivi', suivi: true },
-  { id: MAIL_INPUTATION_TYPE_IDS.validationDirection, label: 'Validation Direction', suivi: false },
-  { id: MAIL_INPUTATION_TYPE_IDS.enCopie, label: 'En copie', suivi: false },
+  { id: PLANNER_TEST_TYPE_IDS.validationDG, label: 'Validation DG', suivi: false, systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDG },
+  { id: PLANNER_TEST_TYPE_IDS.pourSuivi, label: 'Pour suivi', suivi: true, systemCode: MAIL_INPUTATION_SYSTEM_CODES.pourSuivi },
+  { id: PLANNER_TEST_TYPE_IDS.validationDirection, label: 'Validation Direction', suivi: false, systemCode: MAIL_INPUTATION_SYSTEM_CODES.validationDirection },
+  { id: PLANNER_TEST_TYPE_IDS.enCopie, label: 'En copie', suivi: false, systemCode: MAIL_INPUTATION_SYSTEM_CODES.enCopie },
 ];
 
 /** Imputation stockée (le retard est recalculé à la lecture, à l'instant fourni). */
@@ -94,7 +97,7 @@ export const INP_AWA_LATE: StoredInputation = {
   actorUserGroupId: 31,
   actorLabel: ACTOR_AWA.label,
   actorActive: true,
-  typeId: MAIL_INPUTATION_TYPE_IDS.validationDirection,
+  typeId: PLANNER_TEST_TYPE_IDS.validationDirection,
   typeLabel: 'Validation Direction',
   deadline: new Date('2026-11-20T08:00:00Z'),
   treated: false,
@@ -107,7 +110,7 @@ export const INP_FATOU_ON_TIME: StoredInputation = {
   actorUserGroupId: 33,
   actorLabel: ACTOR_FATOU.label,
   actorActive: true,
-  typeId: MAIL_INPUTATION_TYPE_IDS.pourSuivi,
+  typeId: PLANNER_TEST_TYPE_IDS.pourSuivi,
   typeLabel: 'Pour suivi',
   deadline: new Date('2026-11-30T08:00:00Z'),
   treated: false,
@@ -575,7 +578,7 @@ export function expectedImputation(
   userMessage: string,
   o: { typeId?: number; delayDays?: number | null } = {},
 ): AsstProposedAction {
-  const typeId = o.typeId ?? MAIL_INPUTATION_TYPE_IDS.pourSuivi;
+  const typeId = o.typeId ?? PLANNER_TEST_TYPE_IDS.pourSuivi;
   const delay = o.delayDays === undefined ? null : o.delayDays;
   return {
     tool: AsstActionTool.ImputationCourrier,
