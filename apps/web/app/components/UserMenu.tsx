@@ -1,15 +1,21 @@
 'use client';
 
-import { cloneElement, type CSSProperties, type ReactElement } from 'react';
+import { cloneElement, useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import { useRouter } from 'next/navigation';
 import { Avatar, Divider, Dropdown, theme, type MenuProps } from 'antd';
 import { icons } from '../theme/icons';
 import { useT } from '../i18n/LocaleProvider';
+import { canOpenPlatform } from '../lib/tenant-session';
+import { TenantSwitcher, useSessionSwitch } from './TenantSwitcher';
 
 export interface ShellUser {
   username: string;
   fullName: string | null;
   isAdmin: boolean;
+  /** Organisation courante (`/auth/me`). */
+  tenant?: { tenantId: number; name: string; slug: string } | null;
+  /** Compte à plusieurs organisations actives : sélecteur d'organisation. */
+  multiTenant?: boolean;
 }
 
 function initials(me: ShellUser | null): string {
@@ -43,6 +49,13 @@ export function UserMenu({
   const { token } = theme.useToken();
   const onRail = variant === 'rail';
   const name = me?.fullName ?? me?.username ?? '—';
+  const tenantName = me?.tenant?.name ?? null;
+  const { openPlatform, busy } = useSessionSwitch();
+  // Indicateur posé à la connexion (lu côté navigateur seulement : l'entrée apparaît après hydratation).
+  const [platformEntry, setPlatformEntry] = useState(false);
+  useEffect(() => {
+    setPlatformEntry(canOpenPlatform());
+  }, [me]);
 
   const items: MenuProps['items'] = [
     {
@@ -51,7 +64,18 @@ export function UserMenu({
       label: t('Mon profil'),
       onClick: () => router.push('/profil'),
     },
-    { type: 'divider' },
+    ...(platformEntry
+      ? [
+          {
+            key: 'platform',
+            icon: <icons.settings size={16} strokeWidth={1.75} />,
+            label: t('Console exploitant'),
+            disabled: busy,
+            onClick: () => void openPlatform(),
+          },
+        ]
+      : []),
+    { type: 'divider' as const },
     {
       key: 'logout',
       icon: <icons.logout size={16} strokeWidth={1.75} />,
@@ -84,7 +108,16 @@ export function UserMenu({
                 {me.isAdmin ? ` · ${t('admin')}` : ''}
               </div>
             )}
+            {tenantName && (
+              <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
+                {t('Organisation : {name}', { name: tenantName })}
+              </div>
+            )}
           </div>
+          {/* Mobile : le sélecteur d'organisation vit dans ce menu (la barre du haut est trop courte). */}
+          {!onRail && me?.multiTenant && tenantName && (
+            <TenantSwitcher variant="list" currentName={tenantName} />
+          )}
           <Divider style={{ margin: 0 }} />
           {/* Le menu garde son comportement (clavier, focus) ; seule son ombre propre est
               retirée, le panneau qui l'enveloppe la porte déjà. */}

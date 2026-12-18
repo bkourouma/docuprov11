@@ -136,3 +136,15 @@ export function isAbortError(error: unknown): boolean {
     (error as { name?: unknown }).name === 'AbortError'
   );
 }
+
+/**
+ * Pages publiques ouvertes depuis un lien d'e-mail ou avant toute session : elles s'affichent
+ * nues (sans coque ni lecture de l'identité) et ne redirigent jamais une session déjà ouverte.
+ * Borne au segment : `/reset-password-x` n'en fait pas partie.
+ */
+export const PUBLIC_PATHS = ['/accept-invitation', '/reset-password', '/confirm-email'] as const;
+
+export function isPublicPath(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}

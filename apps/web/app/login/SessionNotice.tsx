@@ -2,30 +2,38 @@
 
 import { useEffect, useState } from 'react';
 import { Alert } from 'antd';
-import { parseLoginParams } from '../lib/session';
+import { parseLoginParams, parseLoginReason, type SessionReason } from '../lib/session';
+import { sessionNoticeFor } from '../lib/login-errors';
 import { useT } from '../i18n/LocaleProvider';
 
 /**
- * Avis « Votre session a expiré » de l'écran de connexion, affiché quand on y revient par
- * `/login?expired=1` (voir `handleSessionExpired`). Lit la requête côté client après
- * l'hydratation : pas de `useSearchParams`, donc pas de contrainte de rendu statique.
+ * Avis de l'écran de connexion quand on y revient par `/login?expired=1` (voir
+ * `handleSessionExpired`) : « session expirée », ou le motif précis (`?reason=`, liste blanche) :
+ * session fermée, compte désactivé, organisation suspendue, accès à l'organisation désactivé.
+ * Lit la requête côté client après l'hydratation : pas de `useSearchParams`, donc pas de
+ * contrainte de rendu statique.
  *
  * @example <SessionNotice />
  */
 export function SessionNotice() {
   const { t } = useT();
-  const [expired, setExpired] = useState(false);
+  const [state, setState] = useState<{ expired: boolean; reason: SessionReason | null }>({
+    expired: false,
+    reason: null,
+  });
   useEffect(() => {
-    setExpired(parseLoginParams(window.location.search).expired);
+    const search = window.location.search;
+    setState({ expired: parseLoginParams(search).expired, reason: parseLoginReason(search) });
   }, []);
-  if (!expired) return null;
+  const notice = sessionNoticeFor(state.expired, state.reason);
+  if (!notice) return null;
   return (
     <Alert
-      type="info"
+      type={notice.type}
       showIcon
       role="status"
-      message={t('Votre session a expiré.')}
-      description={t('Reconnectez-vous pour reprendre là où vous étiez.')}
+      message={t(notice.title)}
+      description={t(notice.description)}
       style={{ marginBottom: 16 }}
     />
   );

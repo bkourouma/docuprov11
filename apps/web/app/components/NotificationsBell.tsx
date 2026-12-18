@@ -6,6 +6,7 @@ import { Badge, Button, Dropdown, List, Spin, Tooltip, Typography } from 'antd';
 import { icons } from '../theme/icons';
 import { colors, radii, shadows } from '../theme/tokens';
 import { EmptyState } from './EmptyState';
+import { notificationIcon, notificationText } from './notification-display';
 import { LoadFailure } from './LoadFailure';
 import { useNotify } from './feedback';
 import { useT } from '../i18n/LocaleProvider';
@@ -188,14 +189,17 @@ export function NotificationsBell() {
                 activate();
               }
             };
+            const text = notificationText(n, t);
+            const iconName = notificationIcon(n.targetType);
+            const KindIcon = iconName ? icons[iconName] : null;
             const a11y = href
-              ? { role: 'link', tabIndex: 0, onKeyDown, 'aria-label': n.message }
+              ? { role: 'link', tabIndex: 0, onKeyDown, 'aria-label': text }
               : interactive
                 ? {
                     role: 'button',
                     tabIndex: 0,
                     onKeyDown,
-                    'aria-label': t('{message} — marquer comme lue', { message: n.message }),
+                    'aria-label': t('{message} — marquer comme lue', { message: text }),
                   }
                 : {};
             return (
@@ -213,7 +217,8 @@ export function NotificationsBell() {
                 <List.Item.Meta
                   title={
                     <Typography.Text style={{ fontWeight: n.isRead ? 400 : 600, fontSize: 13 }}>
-                      {n.message}
+                      {KindIcon && <KindIcon size={14} aria-hidden style={{ marginInlineEnd: 6, verticalAlign: '-2px' }} />}
+                      {text}
                     </Typography.Text>
                   }
                   description={

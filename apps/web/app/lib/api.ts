@@ -1,7 +1,7 @@
 import { acceptLanguageHeader } from '../i18n/locale-header';
 import { getTranslator } from '../i18n/translate';
 import type { TFunction, TnFunction } from '../i18n/types';
-import { handleSessionExpired, readSessionToken } from './session';
+import { handleSessionExpired, readSessionToken, type SessionReason } from './session';
 
 /**
  * Traducteur français par défaut des fonctions de ce module : le paramètre facultatif `t` des
@@ -241,14 +241,23 @@ export class ApiError extends Error {
   readonly fieldErrors?: Record<string, string[]>;
   /** Messages bruts du serveur, tels que reçus. */
   readonly serverMessages: string[];
+  /** `issues` additifs d'un refus 4xx (ex. cause exacte d'un refus d'ouverture de tenant), tels que reçus. */
+  readonly issues?: unknown[];
+  /** En-tête `Retry-After` brut d'un 429, s'il existe. */
+  readonly retryAfter?: string | null;
 
-  constructor(status: number, init: { message?: unknown; code?: string } = {}) {
+  constructor(
+    status: number,
+    init: { message?: unknown; code?: string; issues?: unknown[]; retryAfter?: string | null } = {},
+  ) {
     const serverMessages = toMessages(init.message);
     super(httpErrorMessage(status, serverMessages));
     this.name = 'ApiError';
     this.status = status;
     this.code = init.code;
     this.serverMessages = serverMessages;
+    this.issues = Array.isArray(init.issues) ? init.issues : undefined;
+    this.retryAfter = init.retryAfter ?? undefined;
     this.fieldErrors = status === 400 ? fieldErrorsOf(serverMessages) : undefined;
   }
 }
@@ -290,23 +299,62 @@ interface ErrorBody {
   message?: unknown;
   errorCode?: unknown;
   code?: unknown;
+  issues?: unknown;
+}
+
+/**
+ * Motif de sortie de session déduit d'un refus (`status` + `errorCode`), ou `undefined` s'il n'y a
+ * pas de motif précis (401 sans code : session expirée).
+ *
+ * - 401 SESSION_REVOKED / ACCOUNT_DISABLED : la session n'existe plus côté serveur ;
+ * - 403 TENANT_SUSPENDED / MEMBERSHIP_DISABLED : l'organisation courante est suspendue ou l'accès
+ *   désactivé EN COURS de session. Sur un appel qui vise une AUTRE organisation (changement de
+ *   tenant, `targetScoped`), ces deux codes décrivent la cible et ne ferment pas la session.
+ */
+export function sessionReasonFor(
+  status: number,
+  code: string | undefined,
+  targetScoped = false,
+): SessionReason | undefined {
+  if (status === 401) {
+    if (code === 'SESSION_REVOKED') return 'revoked';
+    if (code === 'ACCOUNT_DISABLED') return 'disabled';
+    return undefined;
+  }
+  if (status === 403 && !targetScoped) {
+    if (code === 'TENANT_SUSPENDED') return 'suspended';
+    if (code === 'MEMBERSHIP_DISABLED') return 'membership';
+  }
+  return undefined;
 }
 
 /**
  * Transforme une réponse non-2xx en `ApiError` (message du serveur lu, texte d'écran français).
  * Un 401 déclenche la sortie de session (`handleSessionExpired`), si la session en place est
- * encore celle de l'envoi. À utiliser par les clients qui appellent `fetch` eux-mêmes :
- * `if (!res.ok) throw await apiErrorFromResponse(res, sentToken)`.
+ * encore celle de l'envoi ; un 403 TENANT_SUSPENDED / MEMBERSHIP_DISABLED en cours de session
+ * aussi (voir `sessionReasonFor`), avec le motif correspondant. À utiliser par les clients qui
+ * appellent `fetch` eux-mêmes : `if (!res.ok) throw await apiErrorFromResponse(res, sentToken)`.
  *
  * @param sentToken jeton avec lequel la requête est partie (`readSessionToken()` lu avant l'envoi).
+ * @param opts.targetScoped l'appel vise une autre organisation que la session courante.
  */
-export async function apiErrorFromResponse(res: Response, sentToken: string | null): Promise<ApiError> {
-  if (res.status === 401) handleSessionExpired(sentToken);
+export async function apiErrorFromResponse(
+  res: Response,
+  sentToken: string | null,
+  opts: { targetScoped?: boolean } = {},
+): Promise<ApiError> {
   const raw: unknown = await res.json().catch(() => ({}));
   const body: ErrorBody = typeof raw === 'object' && raw !== null ? (raw as ErrorBody) : {};
   const code =
     typeof body.errorCode === 'string' ? body.errorCode : typeof body.code === 'string' ? body.code : undefined;
-  return new ApiError(res.status, { message: body.message, code });
+  const reason = sessionReasonFor(res.status, code, opts.targetScoped === true);
+  if (res.status === 401 || reason) handleSessionExpired(sentToken, reason);
+  return new ApiError(res.status, {
+    message: body.message,
+    code,
+    issues: Array.isArray(body.issues) ? body.issues : undefined,
+    retryAfter: res.headers?.get?.('Retry-After') ?? null,
+  });
 }
 
 /**
@@ -337,6 +385,27 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
+}
+
+/**
+ * Appel JSON avec un jeton EXPLICITE (jeton de sélection, ou jeton de tenant pour viser une autre
+ * organisation) et sans lecture du jeton de session. Un 401 ne ferme la session que si `token` est
+ * encore le jeton en place ; les refus 403 TENANT_SUSPENDED / MEMBERSHIP_DISABLED décrivent la
+ * cible et ne ferment rien. Réseau coupé : `ApiError` de statut 0.
+ */
+export async function apiJsonAs<T>(token: string | null, path: string, init: RequestInit = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...authHeaders(token), ...(init.headers ?? {}) },
+    });
+  } catch {
+    throw new ApiError(0);
+  }
+  if (!res.ok) throw await apiErrorFromResponse(res, token, { targetScoped: true });
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
 }
 
 /** Envoie un `FormData` en POST (le navigateur pose lui-même le Content-Type et son boundary). */

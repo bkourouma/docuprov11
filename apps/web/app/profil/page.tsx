@@ -19,12 +19,16 @@ import { InfoCard, InfoRow } from '../components/InfoCard';
 import { StateTag } from '../components/documents/shared';
 import { icons } from '../theme/icons';
 import { fontSize, space } from '../theme/tokens';
-import { changeMyPassword, getMyProfile, type MyProfile } from '../lib/auth';
+import { changeMyPassword, type MyProfile } from '../lib/auth';
+import { getMyProfileWithTenant, type ProfileTenant } from '../lib/account-api';
 import { errorMessage } from '../lib/api';
 import { useT } from '../i18n/LocaleProvider';
 import { LoadFailure } from '../components/LoadFailure';
 import { useNotify } from '../components/feedback';
 import { shouldShowRoleTag } from '../components/profile-tags';
+import { IdentityBlock } from './IdentityBlock';
+import { EmailProofBlock } from './EmailProofBlock';
+import { showEmailProof } from './profil-logic';
 
 const { Text } = Typography;
 
@@ -54,14 +58,14 @@ export default function ProfilPage() {
   const { t, tn, format } = useT();
   const notify = useNotify();
   const [form] = Form.useForm<PasswordForm>();
-  const [profile, setProfile] = useState<MyProfile | null>(null);
+  const [profile, setProfile] = useState<(MyProfile & ProfileTenant) | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    void getMyProfile()
+    void getMyProfileWithTenant()
       .then((p) => {
         if (!cancelled) setProfile(p);
       })
@@ -186,12 +190,23 @@ export default function ProfilPage() {
               <InfoRow label={t('Matricule')} value={orDash(profile.matricule)} />
             </InfoCard>
 
+            <IdentityBlock
+              firstName={profile.firstName}
+              lastName={profile.lastName}
+              onSaved={(next) =>
+                setProfile((p) => (p ? { ...p, firstName: next.firstName, lastName: next.lastName, fullName: next.fullName } : p))
+              }
+            />
+
             <InfoCard icon="mail" title={t('Contact')}>
               <InfoRow label={t('Adresse e-mail')} value={orDash(profile.email)} />
               <InfoRow label={t('Téléphone')} value={orDash(profile.phone)} />
             </InfoCard>
 
+            {showEmailProof(profile.username) && <EmailProofBlock />}
+
             <InfoCard icon="lock" title={t('Compte')}>
+              {profile.tenant && <InfoRow label={t('Organisation')} value={profile.tenant.name} />}
               <InfoRow
                 label={t('Créé le')}
                 value={format.dateTime(profile.createdAt)}
