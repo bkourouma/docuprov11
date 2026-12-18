@@ -23,6 +23,10 @@ export interface UserFormValues {
   password: string;
   /** Vrai en modification : un mot de passe vide signifie « ne change pas ». */
   editing: boolean;
+  /** Adresse facultative (création directe d'un collaborateur) : vide accepté, invalide refusée. */
+  emailOptional?: boolean;
+  /** Compte à adresse prouvée : identité et mot de passe non modifiables, rien à valider. */
+  identityLocked?: boolean;
 }
 
 export type UserFormField = 'username' | 'firstName' | 'lastName' | 'email' | 'password';
@@ -41,11 +45,16 @@ export const USER_FORM_FIELDS: UserFormField[] = [
 /** Une erreur par champ invalide ; objet vide = formulaire valide. */
 export function validateUserForm(v: UserFormValues, t: TFunction = frT): UserFormErrors {
   const errors: UserFormErrors = {};
+  if (v.identityLocked) return errors;
   if (!v.username.trim()) errors.username = t('Saisissez un nom d’utilisateur.');
+  else if (!v.editing && isValidEmail(v.username)) {
+    errors.username = t('Un identifiant libre ne peut pas avoir la forme d’une adresse e-mail.');
+  }
   if (!v.firstName.trim()) errors.firstName = t('Saisissez le prénom.');
   if (!v.lastName.trim()) errors.lastName = t('Saisissez le nom.');
-  if (!v.email.trim()) errors.email = t('Saisissez une adresse e-mail.');
-  else if (!isValidEmail(v.email)) errors.email = t('Cette adresse e-mail n’est pas valide.');
+  if (!v.email.trim()) {
+    if (!v.emailOptional) errors.email = t('Saisissez une adresse e-mail.');
+  } else if (!isValidEmail(v.email)) errors.email = t('Cette adresse e-mail n’est pas valide.');
   if (v.password === '') {
     if (!v.editing) errors.password = t('Saisissez un mot de passe.');
   } else if (v.password.length < PASSWORD_MIN) {

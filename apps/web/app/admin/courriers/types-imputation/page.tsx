@@ -1,9 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useId, useState } from 'react';
-import { Button, Input, Popconfirm, Switch, Table, Tooltip } from 'antd';
+import { App, Button, Input, Popconfirm, Switch, Table, Tooltip } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { MailInputationTypeId } from '@archivage/types';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableText } from '../../../components/editable';
 import { LoadFailure } from '../../../components/LoadFailure';
@@ -12,13 +11,12 @@ import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
 import { inputationTypesApi, type MailInputationTypeRow } from '../../../lib/courriers';
 import { ApiError } from '../../../lib/api';
+import { isSystemType, systemTypeErrorMessage } from './system-types';
 import { useT } from '../../../i18n/LocaleProvider';
-
-/** Types « système » référencés en dur par le domaine : ne pas désactiver. */
-const SYSTEM_IDS: number[] = Object.values(MailInputationTypeId);
 
 export default function MailInputationTypesPage() {
   const notify = useNotify();
+  const { message } = App.useApp();
   const { t, tn } = useT();
   const suiviFieldId = useId();
   const [rows, setRows] = useState<MailInputationTypeRow[]>([]);
@@ -73,13 +71,20 @@ export default function MailInputationTypesPage() {
     }
   };
 
+  /** Refus d'un type système : phrase traduite ; toute autre erreur suit le chemin commun. */
+  const showFailure = (e: unknown, fallback: string) => {
+    const text = systemTypeErrorMessage(e, t);
+    if (text) void message.error(text);
+    else notify.error(e, fallback);
+  };
+
   const patch = async (id: number, body: Record<string, unknown>) => {
     try {
       await inputationTypesApi.update(id, body);
       await load();
       notify.success(t('Modifié'));
     } catch (e) {
-      notify.error(e, t('Modification impossible.'));
+      showFailure(e, t('Modification impossible.'));
       await load();
     }
   };
@@ -99,7 +104,7 @@ export default function MailInputationTypesPage() {
       await load();
       notify.success(t('Type désactivé'));
     } catch (e) {
-      notify.error(e, t('Désactivation impossible.'));
+      showFailure(e, t('Désactivation impossible.'));
     }
   };
 
@@ -110,15 +115,20 @@ export default function MailInputationTypesPage() {
       key: 'label',
       render: (_, r) => (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <EditableText
-            value={r.label}
-            required
-            onSave={(v) => patch(r.mailInputationTypeId, { label: v })}
-          />
-          {SYSTEM_IDS.includes(r.mailInputationTypeId) && (
+          {isSystemType(r) ? (
+            // Un type système ne se renomme pas : le libellé reste en lecture seule.
+            <span>{r.label}</span>
+          ) : (
+            <EditableText
+              value={r.label}
+              required
+              onSave={(v) => patch(r.mailInputationTypeId, { label: v })}
+            />
+          )}
+          {isSystemType(r) && (
             <Tooltip
               title={t(
-                'Type référencé par le workflow (validation DG/Direction, pour suivi, en copie). À ne pas désactiver.',
+                'Type référencé par le workflow (validation DG/Direction, pour suivi, en copie). Il ne peut être ni renommé ni désactivé.',
               )}
             >
               {/* Simple texte à l'encre secondaire : « système » n'est pas un état, pas
@@ -162,7 +172,20 @@ export default function MailInputationTypesPage() {
       // consultation : la cellule d'action rend son padding vertical au bouton.
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) =>
-        SYSTEM_IDS.includes(r.mailInputationTypeId) ? null : (
+        isSystemType(r) ? (
+          <Tooltip title={t('Un type système ne peut pas être désactivé.')}>
+            <span>
+              <Button
+                type="text"
+                size="small"
+                disabled
+                aria-label={t('Désactiver le type {label}', { label: r.label })}
+                style={{ height: 40, minWidth: 40 }}
+                icon={<icons.delete size={16} />}
+              />
+            </span>
+          </Tooltip>
+        ) : (
           <Popconfirm
             title={t("Désactiver ce type d'imputation ?")}
             description={t(

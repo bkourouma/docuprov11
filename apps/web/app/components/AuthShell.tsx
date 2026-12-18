@@ -9,13 +9,16 @@ import { getBadges, type BadgeCounts } from '../lib/courriers';
 import { apiJson } from '../lib/api';
 import type { Me } from '../lib/auth';
 import { loginUrlForCurrentPage, postLoginPath } from '../lib/session';
+import { closeSession, handleForeignTokenChange } from '../lib/tenant-session';
+import { isPlatformToken } from '../lib/token-claims';
 import { icons } from '../theme/icons';
-import { getModules, activeItem, moduleOfPath, type NavItem, type NavModule } from './nav';
+import { ADMIN_ONLY_KEYS, getModules, activeItem, moduleOfPath, type NavItem, type NavModule } from './nav';
 import { useT } from '../i18n/LocaleProvider';
 import type { TFunction } from '../i18n/types';
 import { Logo, LogoIcon } from './BrandMark';
 import { TopBar } from './TopBar';
 import { UserMenu } from './UserMenu';
+import { SuspensionNotice } from './SuspensionNotice';
 import { CommandPalette } from './CommandPalette';
 import { LoadFailure } from './LoadFailure';
 import { SkipLink } from './SkipLink';
@@ -24,6 +27,7 @@ import {
   endSession,
   identityIsStale,
   isAbortError,
+  isPublicPath,
   isSessionExpired,
   meResponseFate,
   needsMe,
@@ -70,7 +74,7 @@ function countOf(item: NavItem, badges: BadgeCounts | null): number {
  * Le tableau de bord (« /dashboards ») reste toujours visible. Même règle qu'avant le passage
  * en modules : une permission de périmètre restreint (`altKeys`) ouvre le même écran.
  */
-function useVisibleModules(allowed: Set<string> | null, t: TFunction): NavModule[] {
+function useVisibleModules(allowed: Set<string> | null, t: TFunction, isAdmin = false): NavModule[] {
   return useMemo(
     () =>
       getModules(t).map((module) => ({
@@ -82,13 +86,14 @@ function useVisibleModules(allowed: Set<string> | null, t: TFunction): NavModule
               (item) =>
                 !allowed ||
                 item.key === '/dashboards' ||
+                (item.adminOnly === true && isAdmin) ||
                 allowed.has(item.key) ||
                 item.altKeys?.some((k) => allowed.has(k)),
             ),
           }))
           .filter((group) => group.items.length > 0),
       })).filter((module) => module.groups.length > 0),
-    [allowed, t],
+    [allowed, t, isAdmin],
   );
 }
 
@@ -230,6 +235,9 @@ export function AuthShell({ children }: { children: ReactNode }) {
   const isMobile = !screens.lg;
 
   const [ready, setReady] = useState(false);
+  // Session d'exploitant (jeton `platform`) : pas d'identité de tenant (/auth/me), la zone /platform
+  // porte sa propre coque. `null` tant que le jeton n'a pas été lu côté navigateur.
+  const [platformSession, setPlatformSession] = useState<boolean | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   // Échec de /auth/me autre qu'une session expirée : on le dit, on ne montre pas tous les menus.
   const [meFailed, setMeFailed] = useState(false);
@@ -238,13 +246,17 @@ export function AuthShell({ children }: { children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  // Écran nu (sans coque ni identité) : connexion et pages publiques à lien d'e-mail
+  // (invitation, réinitialisation, preuve d'adresse). Une session déjà ouverte n'y est pas redirigée.
+  const isPublic = isPublicPath(pathname);
   const isLogin = pathname === '/login';
+  const isBare = isLogin || isPublic;
 
   // Ensemble des menus autorisés (null tant que /auth/me n'a pas répondu ou si le
   // backend ne renvoie pas encore menuKeys => on n'applique aucun filtre).
   const allowed = useMemo(() => (me?.menuKeys ? new Set(me.menuKeys) : null), [me]);
   const [badges, setBadges] = useState<BadgeCounts | null>(null);
-  const modules = useVisibleModules(allowed, t);
+  const modules = useVisibleModules(allowed, t, me?.isAdmin === true);
 
   // Module affiché dans le panneau. Initialisé sur celui de la route courante — sinon on
   // arriverait sur un panneau qui ne montre pas où l'on est. Cliquer un autre module du rail
@@ -300,6 +312,9 @@ export function AuthShell({ children }: { children: ReactNode }) {
   const [tokenTick, setTokenTick] = useState(0);
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
+      // Autre onglet : connexion, changement de tenant ou déconnexion. L'état de cet onglet (caches,
+      // sessionStorage, écrans montés) est celui de la session précédente : purge puis rechargement.
+      if (handleForeignTokenChange(e, () => window.location.reload())) return;
       if (e.key === 'token') setTokenTick((n) => n + 1);
     };
     window.addEventListener('storage', onStorage);
@@ -309,15 +324,23 @@ export function AuthShell({ children }: { children: ReactNode }) {
   // Auth guard : jeton absent ou écran de connexion (comportement conservé à l'identique).
   useEffect(() => {
     const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
+    if (isPublic) return;
+    const platform = isPlatformToken(token);
+    if (!isLogin) setPlatformSession(platform);
     if (isLogin) {
-      if (token) gotoAuth(router, postLoginPath(window.location.search));
+      if (token) gotoAuth(router, platform ? '/platform' : postLoginPath(window.location.search));
+      return;
+    }
+    // Un exploitant sans tenant n'a d'écran que sa console.
+    if (platform && !(pathname === '/platform' || pathname.startsWith('/platform/'))) {
+      gotoAuth(router, '/platform');
       return;
     }
     if (!token) {
       // Première visite sans jeton : on garde la page demandée pour y revenir après connexion.
       gotoAuth(router, loginUrlForCurrentPage());
     }
-  }, [pathname, isLogin, router, tokenTick]);
+  }, [pathname, isLogin, isPublic, router, tokenTick]);
 
   // Garde de session des lectures de /auth/me : chaque lecture est estampillée de la session
   // (jeton + génération) de son départ, et sa réponse n'agit que si la session n'a pas changé
@@ -350,7 +373,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
   const hasMe = me != null;
   useEffect(() => {
     const session = currentSession();
-    if (!needsMe({ isLogin, hasToken: session.token !== null, hasMe })) return;
+    if (!needsMe({ isLogin: isBare, hasToken: session.token !== null && !isPlatformToken(session.token), hasMe })) return;
     let cancelled = false;
     setReady(false);
     setMeFailed(false);
@@ -383,7 +406,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       cancelled = true;
       read.controller.abort();
     };
-  }, [isLogin, hasMe, meAttempt, currentSession, startMeRead]);
+  }, [isBare, hasMe, meAttempt, currentSession, startMeRead]);
 
   const retryMe = useCallback(() => setMeAttempt((n) => n + 1), []);
 
@@ -397,7 +420,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
   meRef.current = me;
   useEffect(() => {
     const session = currentSession();
-    if (!shouldRefreshMe({ isLogin, hasToken: session.token !== null, hasMe: meRef.current != null }))
+    if (!shouldRefreshMe({ isLogin: isBare, hasToken: session.token !== null && !isPlatformToken(session.token), hasMe: meRef.current != null }))
       return;
     const stale = identityIsStale({
       hasMe: true,
@@ -424,7 +447,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       cancelled = true;
       read.controller.abort();
     };
-  }, [pathname, tokenTick, isLogin, currentSession, startMeRead, dropIdentity]);
+  }, [pathname, tokenTick, isBare, currentSession, startMeRead, dropIdentity]);
 
   // Après un changement d'écran (pas au premier rendu), le focus revient au contenu : le clavier
   // et les lecteurs d'écran repartent du contenu, pas du menu qui vient d'être activé.
@@ -440,7 +463,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
   // Erreur = badges inchangés (dégradation silencieuse, comme la source qui retourne 0).
   const authenticated = me != null;
   useEffect(() => {
-    if (isLogin || !authenticated) return;
+    if (isBare || !authenticated) return;
     let cancelled = false;
     const tick = () =>
       getBadges()
@@ -454,7 +477,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isLogin, authenticated]);
+  }, [isBare, authenticated]);
 
   // Raccourci global de la palette de commandes (⌘K / Ctrl+K).
   useEffect(() => {
@@ -475,7 +498,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
     if (!assistantEnabled) setAssistantOpen(false);
   }, [assistantEnabled]);
   const toggleAssistant = useCallback(() => setAssistantOpen((o) => !o), []);
-  useAssistantShortcut(assistantEnabled && !isLogin, toggleAssistant);
+  useAssistantShortcut(assistantEnabled && !isBare, toggleAssistant);
 
   const navigate = useCallback(
     (key: string) => {
@@ -491,7 +514,9 @@ export function AuthShell({ children }: { children: ReactNode }) {
     sessionRef.current = endSession(sessionRef.current);
     for (const read of meReadsRef.current) read.abort();
     meReadsRef.current.clear();
-    window.localStorage.removeItem('token');
+    // Jeton ET tout état de tenant (stockage navigateur, caches en mémoire) : rien ne reste pour la session suivante.
+    closeSession();
+    setPlatformSession(null);
     // L'assistant ne survit pas à la déconnexion : panneau fermé, état du chat (propre à l'utilisateur) détruit.
     setAssistantOpen(false);
     // Rien de l'ancien utilisateur ne reste : identité, compteurs ; écran d'attente jusqu'à /login.
@@ -500,7 +525,9 @@ export function AuthShell({ children }: { children: ReactNode }) {
     router.replace('/login');
   }, [router, dropIdentity]);
 
-  if (isLogin) return <>{children}</>;
+  if (isBare) return <>{children}</>;
+  // Console exploitant : coque propre à la zone /platform, aucune identité de tenant à charger.
+  if (platformSession === true) return <>{children}</>;
   if (meFailed) {
     // /auth/me a échoué (hors session expirée) : sans identité, on ne devine pas les menus.
     return (
@@ -591,6 +618,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
           />
           <Content>
             <div id="contenu" ref={contentRef} tabIndex={-1} className="da-page da-main-target">
+              <SuspensionNotice />
               {children}
             </div>
           </Content>
@@ -622,14 +650,14 @@ export function AuthShell({ children }: { children: ReactNode }) {
         <CommandPalette
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
-          allowedKeys={me?.menuKeys ?? null}
+          allowedKeys={me?.menuKeys ? (me.isAdmin ? [...me.menuKeys, ...ADMIN_ONLY_KEYS] : me.menuKeys) : null}
           onLogout={logout}
           onOpenAssistant={assistantEnabled ? () => setAssistantOpen(true) : undefined}
         />
 
         {assistantEnabled && (
           <AssistantDrawer
-            key={me?.username}
+            key={`${me?.tenant?.tenantId ?? 0}:${me?.username}`}
             open={assistantOpen}
             onClose={() => setAssistantOpen(false)}
             pageContext={assistantContext}

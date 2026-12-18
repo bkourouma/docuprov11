@@ -1,19 +1,21 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useCallback, useState } from 'react';
 import { Alert, Button, ConfigProvider, Form, Grid, Input, Typography } from 'antd';
 import { motion } from 'motion/react';
-import { API_BASE, loginErrorMessage } from '../lib/api';
-import { postLoginPath } from '../lib/session';
+import { ApiError, loginErrorMessage } from '../lib/api';
+import { postLogin } from '../lib/login-api';
+import { loginFailureMessage, SELECTION_EXPIRED_MESSAGE } from '../lib/login-errors';
+import { startSession, type LoginDecision } from '../lib/login-flow';
+import { reloadInto } from '../lib/tenant-session';
 import { SessionNotice } from './SessionNotice';
+import { SelectionStep } from './SelectionStep';
 import { Logo } from '../components/BrandMark';
 import { CLIENT_BRAND } from '../theme/client-brand';
 import { icons } from '../theme/icons';
 import { fadeUp } from '../theme/motion';
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
 import { useT } from '../i18n/LocaleProvider';
-import { acceptLanguageHeader } from '../i18n/locale-header';
 import { usePageTitle } from '../components/usePageTitle';
 
 interface LoginForm {
@@ -146,44 +148,49 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
 export default function LoginPage() {
   const { t, tn } = useT();
   usePageTitle(t('Connexion'));
-  const router = useRouter();
   const screens = Grid.useBreakpoint();
   const isWide = screens.lg;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Étape de sélection : le jeton de sélection (5 min) ne vit qu'ici, en mémoire.
+  const [selection, setSelection] = useState<{
+    decision: Extract<LoginDecision, { kind: 'select' }>;
+    issuedAt: number;
+  } | null>(null);
+
+  const backToForm = useCallback(
+    (message: string | null) => {
+      setSelection(null);
+      setError(message);
+    },
+    [],
+  );
+  const onSelectionExpired = useCallback(() => backToForm(t(SELECTION_EXPIRED_MESSAGE)), [backToForm, t]);
+  const onSelectionCancel = useCallback(() => backToForm(null), [backToForm]);
 
   const onFinish = async (values: LoginForm) => {
     setLoading(true);
     setError(null);
     // Edge/Chrome autofill peut ajouter un espace de fin : on nettoie pour que les identifiants correspondent.
-    const payload = { username: values.username.trim(), password: values.password.trim() };
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...acceptLanguageHeader() },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        // 401 : identifiants inconnus, mot de passe faux ou compte désactivé (volontairement
-        // indistincts) ; 400 : champ vide ou blanc ; 429 : trop d'essais, avec le délai annoncé
-        // par `Retry-After` ; tout le reste est une panne.
-        setError(loginErrorMessage(res.status, res.headers.get('Retry-After'), Date.now(), t, tn));
+      const decision = await postLogin(values.username.trim(), values.password.trim());
+      if (decision.kind === 'select') {
+        setSelection({ decision, issuedAt: Date.now() });
         return;
       }
-      const data = (await res.json()) as { accessToken: string };
-      window.localStorage.setItem('token', data.accessToken);
-      // En dev, navigation document (et non client) : si /dashboards se compile encore
-      // à cet instant, une transition client pourrait être avalée par le rebuild HMR
-      // et laisser l'utilisateur sur un spinner. En prod, router.replace (instantané).
-      // Retour à la page d'où la session a expiré (`?next=` validé), sinon /dashboards.
-      const target = postLoginPath(window.location.search);
-      if (process.env.NODE_ENV === 'development') {
-        window.location.replace(target);
-      } else {
-        router.replace(target);
+      // Session de tenant ou d'exploitant : `startSession` purge l'état précédent puis pose le
+      // jeton (et l'avis de suspension éventuel) ; retour à la page d'où la session a expiré
+      // (`?next=` validé), sinon /dashboards. Navigation par DOCUMENT : aucun état d'un autre
+      // tenant ne survit (et en dev, aucune transition client avalée par le rebuild HMR).
+      const target = startSession(decision, window.location.search);
+      if (target === null) {
+        setError(loginErrorMessage(0, null, Date.now(), t, tn));
+        return;
       }
-    } catch {
-      setError(loginErrorMessage(0, null, Date.now(), t, tn));
+      reloadInto(target);
+    } catch (e) {
+      const failure = e instanceof ApiError ? e : new ApiError(0);
+      setError(loginFailureMessage(failure, Date.now(), t, tn));
     } finally {
       setLoading(false);
     }
@@ -259,6 +266,15 @@ export default function LoginPage() {
             }}
           >
             <motion.div variants={fadeUp} initial="hidden" animate="show">
+              {selection ? (
+                <SelectionStep
+                  decision={selection.decision}
+                  issuedAt={selection.issuedAt}
+                  onExpired={onSelectionExpired}
+                  onCancel={onSelectionCancel}
+                />
+              ) : (
+                <>
               <Typography.Title level={3} className="da-display" style={{ marginBottom: 4 }}>
                 {t('Connexion')}
               </Typography.Title>
@@ -343,6 +359,8 @@ export default function LoginPage() {
                 <Lock size={13} strokeWidth={1.75} style={{ flex: 'none', marginTop: 2 }} />
                 <span>{t('Connexion sécurisée — vos accès sont journalisés.')}</span>
               </div>
+                </>
+              )}
             </motion.div>
           </div>
         </ConfigProvider>

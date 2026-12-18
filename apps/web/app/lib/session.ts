@@ -14,6 +14,8 @@
  * navigateur.
  */
 
+import { purgeTenantScopedState } from './tenant-session';
+
 /** Chemin de l'écran de connexion. */
 export const LOGIN_PATH = '/login';
 
@@ -63,16 +65,33 @@ export function safeNextPath(raw: unknown): string | null {
 }
 
 /**
+ * Raisons de retour à l'écran de connexion (liste blanche). Absente, la raison est « session
+ * expirée » ; une valeur inconnue dans l'adresse est ignorée.
+ * - `revoked` : session fermée côté serveur ; `disabled` : compte désactivé ;
+ * - `suspended` : organisation suspendue ; `membership` : accès à l'organisation désactivé.
+ */
+export const SESSION_REASONS = ['revoked', 'disabled', 'suspended', 'membership'] as const;
+export type SessionReason = (typeof SESSION_REASONS)[number];
+
+export function isSessionReason(value: unknown): value is SessionReason {
+  return typeof value === 'string' && (SESSION_REASONS as readonly string[]).includes(value);
+}
+
+/**
  * Adresse de l'écran de connexion, avec la page à retrouver après connexion.
- * `next` est validé par `safeNextPath` : un chemin refusé est simplement omis.
+ * `next` est validé par `safeNextPath` : un chemin refusé est simplement omis. `reason` (liste
+ * blanche) précise pourquoi la session est close.
  *
  * @example loginUrl({ next: '/search?q=a', expired: true }) // '/login?next=%2Fsearch%3Fq%3Da&expired=1'
  */
-export function loginUrl(opts: { next?: string | null; expired?: boolean } = {}): string {
+export function loginUrl(
+  opts: { next?: string | null; expired?: boolean; reason?: SessionReason | null } = {},
+): string {
   const params: string[] = [];
   const next = safeNextPath(opts.next);
   if (next) params.push(`next=${encodeURIComponent(next)}`);
   if (opts.expired) params.push('expired=1');
+  if (isSessionReason(opts.reason)) params.push(`reason=${opts.reason}`);
   return params.length > 0 ? `${LOGIN_PATH}?${params.join('&')}` : LOGIN_PATH;
 }
 
@@ -92,6 +111,12 @@ export interface LoginParams {
 export function parseLoginParams(search: string): LoginParams {
   const params = new URLSearchParams(search);
   return { next: safeNextPath(params.get('next')), expired: params.get('expired') === '1' };
+}
+
+/** Raison de retour lue dans `?reason=` (liste blanche), ou `null`. */
+export function parseLoginReason(search: string): SessionReason | null {
+  const value = new URLSearchParams(search).get('reason');
+  return isSessionReason(value) ? value : null;
 }
 
 /**
@@ -121,9 +146,11 @@ function currentPath(): string | null {
  * ici ou dans un autre onglet) : ce 401 répond à une session qui n'existe plus, il ne retire
  * rien et ne redirige pas.
  *
+ * `reason` (facultatif, liste blanche) précise le motif à l'écran de connexion.
+ *
  * @returns `true` si la session en place a été close, `false` si le 401 a été ignoré.
  */
-export function handleSessionExpired(sentToken: string | null): boolean {
+export function handleSessionExpired(sentToken: string | null, reason?: SessionReason): boolean {
   if (typeof window === 'undefined') return false;
   if (readSessionToken() !== sentToken) return false;
   try {
@@ -131,12 +158,14 @@ export function handleSessionExpired(sentToken: string | null): boolean {
   } catch {
     /* stockage indisponible */
   }
+  // Session close : plus rien d'un tenant ne reste dans le navigateur (reconnexion = état neuf).
+  purgeTenantScopedState();
   const { pathname } = window.location;
   if (pathname === LOGIN_PATH || pathname.startsWith(`${LOGIN_PATH}/`)) return true;
   try {
     // Plusieurs requêtes en vol peuvent échouer ensemble : la première ferme la session, les
     // suivantes voient un jeton absent et s'arrêtent plus haut.
-    window.location.href = loginUrl({ next: currentPath(), expired: true });
+    window.location.href = loginUrl({ next: currentPath(), expired: true, reason });
   } catch {
     /* navigation indisponible */
   }

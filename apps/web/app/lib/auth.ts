@@ -10,6 +10,10 @@ export interface Me {
   // Menus visibles selon le rôle (renvoyés par /auth/me). Absent = backend pas à jour => tout afficher.
   menuKeys?: string[];
   role?: { roleId: number; name: string } | null;
+  /** Organisation courante (`/auth/me`). Absent = backend pas à jour. */
+  tenant?: { tenantId: number; name: string; slug: string } | null;
+  /** Le compte a au moins deux organisations actives : le sélecteur est affiché. */
+  multiTenant?: boolean;
 }
 
 export const getMe = () => apiJson<Me>('/auth/me');
