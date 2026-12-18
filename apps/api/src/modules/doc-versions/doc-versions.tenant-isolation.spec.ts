@@ -91,6 +91,8 @@ describe('doc-versions : cloisonnement par tenant', () => {
 
     const add = (model: string, row: Row) => db.rows(model).push(row);
     const seedTenant = (t: number, docId: number, v1: number, v2: number, f1: number, f2: number) => {
+      add('FileType', { fileTypeId: 5, tenantId: t });
+      add('AppUserGroup', { userGroupId: 11, tenantId: t });
       add('Document', { documentId: docId, tenantId: t, isFrozen: false, documentState: 0 });
       add('DocumentVersion', { documentVersionId: v1, tenantId: t, documentId: docId, versionNumber: 1, isCurrent: false, isValidated: false, comment: null, createdAt: new Date('2026-01-01T00:00:00Z') });
       add('DocumentVersion', { documentVersionId: v2, tenantId: t, documentId: docId, versionNumber: 2, isCurrent: true, isValidated: false, comment: null, createdAt: new Date('2026-01-02T00:00:00Z') });

@@ -18,6 +18,11 @@ export default {
     es: 'Error interno del servidor',
     ar: 'خطأ داخلي في الخادم',
   },
+  'Élément introuvable': {
+    en: 'Item not found',
+    es: 'Elemento no encontrado',
+    ar: 'العنصر غير موجود',
+  },
   Required: {
     en: 'Required',
     es: 'Obligatorio',

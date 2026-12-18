@@ -189,26 +189,49 @@ suite(title, () => {
     A = await seedTenant('A', 'alpha', 3, [1], 100);
     B = await seedTenant('B', 'bravo', 50, [2, 2, 2], 999);
 
-    // Lignes incohérentes : rien ne les empêche en base, elles ne doivent jamais traverser.
+    // Lignes incohérentes posées HORS API (comme une reprise) : par l'API, l'extension refuse ces
+    // clés étrangères entre tenants ; ici elles servent à prouver qu'elles ne traversent jamais.
+    const inconsistent = { unscoped: true, reason: 'lignes incohérentes de test' } as const;
     docAWithTypeOfB = (
-      await runAsTenant(A.tenantId, () =>
-        prisma.document.create({
-          data: { label: 'Contrat commun type croisé', isArchived: true, documentTypeId: B.typeId },
-        }),
+      await runAsPlatform(
+        () =>
+          prisma.document.create({
+            data: {
+              tenantId: A.tenantId,
+              label: 'Contrat commun type croisé',
+              isArchived: true,
+              documentTypeId: B.typeId,
+            },
+          }),
+        inconsistent,
       )
     ).documentId;
     docBInDossierOfA = (
-      await runAsTenant(B.tenantId, () =>
-        prisma.document.create({
-          data: { label: 'Contrat commun dossier croisé', isArchived: true, dossierId: A.dossierId },
-        }),
+      await runAsPlatform(
+        () =>
+          prisma.document.create({
+            data: {
+              tenantId: B.tenantId,
+              label: 'Contrat commun dossier croisé',
+              isArchived: true,
+              dossierId: A.dossierId,
+            },
+          }),
+        inconsistent,
       )
     ).documentId;
     // Refus explicite posé DANS B sur un document de A pour le compte-groupe de A.
-    await runAsTenant(B.tenantId, () =>
-      prisma.documentPermission.create({
-        data: { documentId: A.docMain, permissionLevelId: 1, userGroupId: A.userGroupId },
-      }),
+    await runAsPlatform(
+      () =>
+        prisma.documentPermission.create({
+          data: {
+            tenantId: B.tenantId,
+            documentId: A.docMain,
+            permissionLevelId: 1,
+            userGroupId: A.userGroupId,
+          },
+        }),
+      inconsistent,
     );
   });
 

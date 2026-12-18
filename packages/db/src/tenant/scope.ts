@@ -14,10 +14,11 @@
 //
 // LIMITES CONNUES (à couvrir par le schéma et par la revue de code) :
 //  - les `select` / `include` d'une relation entre deux modèles tenant ne sont PAS filtrés : on
-//    s'appuie sur la cohérence des clés étrangères. Or ces clés ne sont pas composites
-//    (`tenant_id`, `id`) : une clé étrangère SCALAIRE fournie en écriture (`dossierId: 12`) n'est
-//    pas vérifiée ici. Tant que des clés composites n'existent pas, tout identifiant scalaire venu
-//    de l'extérieur doit être relu dans le contexte tenant avant d'être écrit ;
+//    s'appuie sur la cohérence des clés étrangères. Ces clés ne sont pas composites (`tenant_id`,
+//    `id`) : une clé étrangère SCALAIRE fournie en écriture (`dossierId: 12`) est donc vérifiée,
+//    après ce cloisonnement, par `fk-check.ts` (une requête d'existence groupée par modèle cible,
+//    filtrée par tenant ; refus `TenantForeignKeyError`). Les lectures par identifiant venu de
+//    l'extérieur restent à relire dans le contexte tenant par l'appelant ;
 //  - en revanche, les relations « liste » qui partent d'un modèle commun ou plateforme vers un
 //    modèle tenant (une ligne commune est partagée par tous les tenants) sont filtrées en contexte
 //    tenant (`include`, `select`, `_count`) ; une relation « un » de ce type n'est pas filtrable ;

@@ -191,9 +191,9 @@ export class WorkflowTriggerDispatcher implements OnModuleInit, OnModuleDestroy 
    *
    * Marqueur DURABLE : la ligne d'audit `wf_event:<type>:<objet>[:<empreinte de l'occurrence>]` / `held_during_suspension`
    * du tenant. Elle est cherchée avant d'écrire et de notifier : un second événement identique (y compris après un
-   * redémarrage du processus) ne renotifie pas. Aucune clé unique n'existe en base sur cette table : entre la
-   * vérification et l'écriture, deux traitements strictement simultanés du même événement pourraient notifier deux
-   * fois (au pire un doublon, jamais une perte). Le marqueur est écrit AVANT la notification : si celle-ci échoue,
+   * redémarrage du processus) ne renotifie pas. Un index unique partiel
+   * (`ux_data_change_audit_wf_event_held`) garantit en base une seule ligne par marqueur : entre la vérification et
+   * l'écriture, deux traitements strictement simultanés du même événement ne peuvent pas inscrire deux marqueurs. Le marqueur est écrit AVANT la notification : si celle-ci échoue,
    * l'entrée d'audit reste consultable par les administrateurs.
    */
   private async holdForDecision(event: WfDomainEvent): Promise<void> {

@@ -9,6 +9,7 @@ export {
   runAsPlatform,
   runAsTenant,
   TenantContextMissingError,
+  TenantForeignKeyError,
   TenantViolationError,
   type PlatformContextOptions,
   type TenantContext,
@@ -32,11 +33,20 @@ export {
 } from './dmmf';
 export { RAW_OPERATIONS, scopeArgs, scopeFilterWhere, scopeUniqueWhere } from './scope';
 export {
+  collectForeignKeyRefs,
+  FOREIGN_KEY_CHUNK_SIZE,
+  verifyForeignKeys,
+  type ForeignKeyExistence,
+  type ForeignKeyRef,
+  type ForeignKeyValue,
+} from './fk-check';
+export {
   createPrismaClient,
   createTenantExtension,
   createTenantQueryHandler,
   type ExtendedPrismaClient,
   type TenantExtensionOptions,
+  type TenantQueryHandlerOptions,
   type TenantQueryHookParams,
 } from './extension';
 export { sqlTenantFilter, TENANT_ID_COLUMN, withTenantId } from './raw';

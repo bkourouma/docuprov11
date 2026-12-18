@@ -7,6 +7,7 @@
 import {
   createPrismaClient,
   runAsPlatform,
+  TenantForeignKeyError,
   runAsTenant,
   type ExtendedPrismaClient,
 } from '@archivage/db';
@@ -171,16 +172,28 @@ suite(title, () => {
     });
 
     it('userCount ne compte que les membres du tenant', async () => {
-      // Un membre de B porte (par erreur de données) le rôle d'A : il n'est pas compté côté A.
-      const foreign = await runAsTenant(B, () =>
-        prisma.appUser.create({
-          data: {
-            username: `${TAG}-b-foreign`,
-            firstName: 'Test',
-            lastName: 'B',
-            roleId: roleA,
-          },
-        }),
+      // Par l'API, un membre de B ne peut pas recevoir le rôle d'A : l'écriture est refusée.
+      const refused = await runAsTenant(B, () =>
+        prisma.appUser
+          .create({
+            data: { username: `${TAG}-b-refused`, firstName: 'Test', lastName: 'B', roleId: roleA },
+          })
+          .catch((e: unknown) => e),
+      );
+      expect(refused).toBeInstanceOf(TenantForeignKeyError);
+      // Donnée incohérente posée hors API (reprise) : le membre de B n'est pas compté côté A.
+      const foreign = await runAsPlatform(
+        () =>
+          prisma.appUser.create({
+            data: {
+              tenantId: B,
+              username: `${TAG}-b-foreign`,
+              firstName: 'Test',
+              lastName: 'B',
+              roleId: roleA,
+            },
+          }),
+        unscoped,
       );
       const own = await runAsTenant(A, () =>
         prisma.appUser.create({

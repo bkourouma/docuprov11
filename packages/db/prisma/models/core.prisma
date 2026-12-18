@@ -5,7 +5,7 @@ model AcquisitionBatch {
   /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
   /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
   tenantId Int @default(dbgenerated()) @map("tenant_id")
-  batchGuid        String   @unique @default(dbgenerated("gen_random_uuid()")) @map("batch_guid") @db.Uuid
+  batchGuid        String   @default(dbgenerated("gen_random_uuid()")) @map("batch_guid") @db.Uuid
   dossierId        Int?     @map("dossier_id")
   /// Plan de classement choisi À L'OUVERTURE du lot, en écrasement du plan par défaut du type
   /// (`document_type_setting`). `null` = pas de choix manuel, le worker retombe sur le paramétrage
@@ -28,6 +28,8 @@ model AcquisitionBatch {
   processedFiles   Int      @default(0) @map("processed_files") // fichiers déjà traités (barre de progression)
   useIntercalaires Boolean  @default(false) @map("use_intercalaires") // true = ancien système QR + OCR (multi-documents)
   status           Int      @default(0) @db.SmallInt // 0=ouvert,1=terminé,2=échec (CHECK in raw SQL)
+  /// Rapport du lot (FR-061) : QR rejetés et pages sans QR. `null` tant que le lot n'a pas été analysé.
+  qrReport         Json?    @map("qr_report") @db.JsonB
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
 
   dossier         Dossier?            @relation(fields: [dossierId], references: [dossierId])
@@ -44,6 +46,8 @@ model AcquisitionBatch {
   @@index([confidentialiteId])
   @@index([scanDate])
   @@index([tenantId])
+  // Le guid du lot est unique PAR tenant.
+  @@unique([tenantId, batchGuid])
   // Listes les plus utilisées, filtrées par tenant (SC-008).
   @@index([tenantId, scanDate], map: "ix_acquisition_batch_tenant_scan_date")
   @@map("acquisition_batch")
