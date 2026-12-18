@@ -33,7 +33,7 @@ export type LoginDecision =
       recommendedTenantId: number;
     }
   /** Session d'exploitant : poser le jeton puis entrer dans /platform. */
-  | { kind: 'platform'; token: string }
+  | { kind: 'platform'; token: string; mustChangePwd: boolean }
   | { kind: 'invalid' };
 
 /** Tenant à mettre en avant : le plus récemment utilisé, sinon le premier de la liste. */
@@ -71,7 +71,11 @@ export function decideAfterLogin(raw: unknown): LoginDecision {
         recommendedTenantId: recommendedTenant(c.data.tenants)?.tenantId ?? c.data.tenants[0]!.tenantId,
       };
     case 'platform':
-      return { kind: 'platform', token: (c.data as PlatformSessionResponse).accessToken };
+      return {
+        kind: 'platform',
+        token: (c.data as PlatformSessionResponse).accessToken,
+        mustChangePwd: (c.data as PlatformSessionResponse).mustChangePwd === true,
+      };
     default:
       return { kind: 'invalid' };
   }
@@ -102,7 +106,7 @@ export function startSession(decision: LoginDecision, search: string, path?: str
     return path ?? destinationAfterLogin(decision, search);
   }
   if (decision.kind === 'platform') {
-    openSession(decision.token);
+    openSession(decision.token, { operatorMustChangePwd: decision.mustChangePwd });
     return '/platform';
   }
   return null;

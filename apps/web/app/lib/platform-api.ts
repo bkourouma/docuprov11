@@ -269,4 +269,11 @@ export const createFirstAdmin = (tenantId: number, body: DirectAdminBody) =>
 
 /** Jeton d'exploitant pour un compte qui a aussi des appartenances (`POST /auth/open-platform`). */
 export const openPlatformSession = () =>
-  apiJson<{ accessToken: string }>('/auth/open-platform', { method: 'POST' });
+  apiJson<{ accessToken: string; mustChangePwd?: boolean }>('/auth/open-platform', { method: 'POST' });
+
+/** `POST /platform/operators/me/change-password` : jeton plateforme ; nouveau mot de passe de 12 à 72 caractères. */
+export const changeOperatorPassword = (currentPassword: string, newPassword: string) =>
+  apiJson<{ changed: boolean }>('/platform/operators/me/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });

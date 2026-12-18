@@ -487,14 +487,7 @@ export function UsersPanel() {
           )}
           description={t('Sans groupe, un collaborateur n’accède à rien. Affectez-lui un groupe depuis sa ligne.')}
         />
-      ) : (
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message={t('Une personne qui accepte une invitation n’a aucun groupe tant que vous ne lui en affectez pas un.')}
-        />
-      )}
+      ) : null}
 
       <Card
         title={t('Comptes')}

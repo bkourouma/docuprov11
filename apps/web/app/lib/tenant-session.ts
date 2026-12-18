@@ -19,6 +19,13 @@ export const SESSION_TOKEN_KEY = 'token';
 /** Indicateur : le compte connecté peut ouvrir la console exploitant (réponse de connexion). */
 export const CAN_OPEN_PLATFORM_KEY = 'da-can-open-platform';
 
+/**
+ * Indicateur : l'exploitant connecté doit changer son mot de passe avant tout autre écran de la
+ * console. Posé à l'ouverture d'une session d'exploitant (réponse de connexion), effacé au
+ * changement réussi ; purgé avec le reste à la déconnexion et au changement de session.
+ */
+export const OPERATOR_MUST_CHANGE_PWD_KEY = 'da-operator-must-change-pwd';
+
 /** Préférences d'interface qui ne dépendent pas du tenant et survivent à la purge. */
 export const PRESERVED_LOCAL_KEYS: readonly string[] = ['da-sider-collapsed'];
 
@@ -114,6 +121,8 @@ export function handleForeignTokenChange(ev: TokenStorageEvent, reload: () => vo
 export interface OpenSessionOptions {
   /** Le compte peut aussi ouvrir la console exploitant. */
   canOpenPlatform?: boolean;
+  /** Session d'exploitant dont la réponse de connexion exige un changement de mot de passe. */
+  operatorMustChangePwd?: boolean;
 }
 
 /**
@@ -127,6 +136,7 @@ export function openSession(token: string, opts: OpenSessionOptions = {}): void 
   try {
     ls.setItem(SESSION_TOKEN_KEY, token);
     if (opts.canOpenPlatform) ls.setItem(CAN_OPEN_PLATFORM_KEY, '1');
+    if (opts.operatorMustChangePwd) ls.setItem(OPERATOR_MUST_CHANGE_PWD_KEY, '1');
   } catch {
     /* stockage indisponible */
   }
@@ -143,6 +153,24 @@ export function canOpenPlatform(): boolean {
     return safeStorage('localStorage')?.getItem(CAN_OPEN_PLATFORM_KEY) === '1';
   } catch {
     return false;
+  }
+}
+
+/** L'exploitant connecté doit-il changer son mot de passe avant d'utiliser la console ? */
+export function operatorMustChangePwd(): boolean {
+  try {
+    return safeStorage('localStorage')?.getItem(OPERATOR_MUST_CHANGE_PWD_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Mot de passe changé : la console se débloque. */
+export function clearOperatorMustChangePwd(): void {
+  try {
+    safeStorage('localStorage')?.removeItem(OPERATOR_MUST_CHANGE_PWD_KEY);
+  } catch {
+    /* stockage indisponible */
   }
 }
 

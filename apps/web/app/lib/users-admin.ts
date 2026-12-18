@@ -32,8 +32,8 @@ export interface AdminUser {
   state: UserState;
   identifierKind: IdentifierKind;
   /**
-   * Groupes du collaborateur. ABSENT du contrat actuel de `GET /users` : tant que l'API ne le
-   * renvoie pas, l'information est inconnue et aucun avertissement « sans groupe » n'est posé.
+   * Identifiants des groupes du collaborateur (`GET /users`) ; `[]` = aucun groupe affecté. Absent
+   * (serveur plus ancien) : information inconnue, aucun avertissement « sans groupe » n'est posé.
    */
   groupIds?: number[] | null;
 }

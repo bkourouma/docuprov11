@@ -82,7 +82,7 @@ test('forme 2 : sélection requise → étape de sélection, tenant récent mis 
 
 test('forme 3 : jeton plateforme → /platform', () => {
   const d = decideAfterLogin({ accessToken: 'P', platform: true, isOperator: true, isAdmin: false, mustChangePwd: false });
-  assert.deepEqual(d, { kind: 'platform', token: 'P' });
+  assert.deepEqual(d, { kind: 'platform', token: 'P', mustChangePwd: false });
   assert.equal(destinationAfterLogin(d, '?next=%2Fsearch'), '/platform');
 });
 
