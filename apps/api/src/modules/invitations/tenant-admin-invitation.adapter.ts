@@ -4,10 +4,8 @@
 // l'adaptateur provisoire du lot « tenants » : le lien produit est celui des invitations des
 // collaborateurs (`/accept-invitation?token=…`), accepté par les routes de ce module.
 //
-// Les types ci-dessous reprennent À L'IDENTIQUE ceux de `modules/tenants/tenants.contracts.ts`
-// (lot « tenants », fichier absent de cette branche) : le typage structurel les rend
-// interchangeables à la fusion, sans dépendre de ce fichier. Le câblage (`useClass`) est fait par
-// le chef de lot.
+// Contrat : `modules/tenants/tenants.contracts.ts` (import de types seulement : aucun cycle à
+// l'exécution). Le câblage est dans `TenantsModule` (`useExisting`).
 //
 // Règles tenues ici :
 //  - le jeton (32 octets) n'existe qu'en mémoire, le temps d'un `deliver()` : seule son empreinte est
@@ -31,6 +29,14 @@ import { normalizeLocale, t } from '../../i18n';
 import { generateSecureToken } from '../account/secure-token';
 import { EmailService } from '../notifications/email.service';
 import { PrismaService } from '../prisma/prisma.service';
+import type {
+  CreateDirectAdminInput,
+  CreateDirectAdminResult,
+  InvitationDb,
+  InviteTenantAdminInput,
+  PreparedInvitation,
+  TenantAdminInvitationPort,
+} from '../tenants/tenants.contracts';
 import { buildInvitationEmail } from './invitation-email';
 import { invitationExpiry, normalizeInvitationEmail } from './invitation-rules';
 
@@ -40,51 +46,6 @@ const BCRYPT_ROUNDS = 12;
 /** Alphabet sans caractères ambigus (ni 0/O, ni 1/l/I). */
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
 const PASSWORD_LENGTH = 16;
-
-// ── Types du contrat (copie de `tenants.contracts.ts`) ────────────────────────────────────────
-
-/** Client de transaction accepté par le port (la création d'un tenant est une seule transaction). */
-export type InvitationDb = Pick<PrismaService, 'tenantInvitation' | 'account' | 'appUser' | 'appUserGroup'>;
-
-export interface InviteTenantAdminInput {
-  tenantId: number;
-  email: string;
-  displayName?: string | null;
-  roleId: number | null;
-  kind: 'member' | 'support_admin';
-  supportConsentRef?: string | null;
-  invitedByAccountId: number;
-}
-
-export interface PreparedInvitation {
-  invitationId: number;
-  expiresAt: Date;
-  deliver(): Promise<boolean>;
-}
-
-export interface CreateDirectAdminInput {
-  tenantId: number;
-  login: string;
-  firstName: string;
-  lastName: string;
-  roleId: number | null;
-  groupId?: number | null;
-  createdByAccountId: number;
-}
-
-export interface CreateDirectAdminResult {
-  accountId: number;
-  userId: number;
-  login: string;
-  provisionalPassword: string;
-}
-
-export interface TenantAdminInvitationPort {
-  prepare(input: InviteTenantAdminInput, db?: InvitationDb): Promise<PreparedInvitation>;
-  resend(tenantId: number, invitationId: number, actorAccountId: number): Promise<PreparedInvitation>;
-  revoke(tenantId: number, invitationId: number, actorAccountId: number): Promise<void>;
-  createDirectAdmin(input: CreateDirectAdminInput, db?: InvitationDb): Promise<CreateDirectAdminResult>;
-}
 
 const notFound = () => new NotFoundException(t('Invitation introuvable'));
 
