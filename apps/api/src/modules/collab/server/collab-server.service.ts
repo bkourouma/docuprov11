@@ -30,13 +30,18 @@ import {
   type onStoreDocumentPayload,
   type onTokenSyncPayload,
 } from '@hocuspocus/server';
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import { extractMentionIds } from '@archivage/editor';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import * as Y from 'yjs';
 import { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../auth/auth.types';
 import { actorName } from '../../documents/documents.service';
-import { CollabAccessService, type VerifiedCollabToken } from '../access/collab-access.service';
+import {
+  CollabAccessService,
+  CollabAuthError,
+  type VerifiedCollabToken,
+} from '../access/collab-access.service';
 import {
   COLLAB_WS_PATH,
   CollabCloseCode,
@@ -47,9 +52,15 @@ import {
 } from '../collab.contracts';
 import {
   CLIENT_MESSAGE_TYPES,
+  CollabMessageType,
+  formatRoomName,
   isHeartbeat,
+  parseInternalRoomName,
   parseRoomName,
+  peekAuthToken,
   readMessageHeader,
+  rewriteRoomKey,
+  roomPrefix,
   urlCarriesToken,
 } from './collab-protocol';
 import { parseTrustProxy, resolveClientIp } from './collab-client-ip';
@@ -123,9 +134,20 @@ interface SocketState {
   openedAt: number;
   client: ReturnType<Hocuspocus['handleConnection']>;
   limiter: ConnectionRateLimiter;
-  /** Clé d'adressage de la SEULE salle autorisée sur ce socket (fixée au premier message). */
+  /** Clé d'adressage (côté client) de la SEULE salle autorisée sur ce socket (fixée au premier message). */
   rawKey: string | null;
+  /** Identifiant de document demandé par le client (journaux) ; le salon réel est `roomName`. */
   roomId: number | null;
+  /**
+   * Tenant du jeton présenté au premier message (0 = aucun tenant exploitable : le salon interne ne
+   * correspondra à aucune salle valide et l'authentification refusera). Fixé une fois pour toutes :
+   * une connexion ne change jamais de tenant.
+   */
+  tenantId: number;
+  /** Nom INTERNE du salon (`t<tenant>:<document>`), seul adressé à Hocuspocus. */
+  roomName: string | null;
+  /** Dernier jeton valide présenté (mémoire seulement) : sert à réévaluer l'état d'accès. */
+  token: string | null;
   user: AuthUser | null;
   expiresAt: number;
   documentId: number | null;
@@ -140,6 +162,10 @@ interface SocketState {
 }
 
 interface RoomState {
+  /** Nom interne du salon (`t<tenant>:<document>`). */
+  name: string;
+  /** Tenant propriétaire du salon : tout accès à la base de la salle s'ouvre dans ce tenant. */
+  tenantId: number;
   documentId: number;
   baseVersionId: number;
   /** Modifié par un utilisateur depuis le chargement ou la dernière version créée par le serveur. */
@@ -160,6 +186,12 @@ interface RoomState {
   structure: RoomStructureGuard;
   /** Débranche les observateurs posés sur le Y.Doc (mentions, identité des commentaires, structure). */
   detach: () => void;
+}
+
+/** Résultats partagés d'un balayage de réévaluation (un seul calcul par jeton, par salon et utilisateur). */
+interface RevalidationCache {
+  modes: Map<string, Promise<CollabMode | null>>;
+  sessions: Map<string, Promise<boolean>>;
 }
 
 /** Erreur jetée par un hook pour refuser un message (sans `message` : Hocuspocus ne la journalise pas). */
@@ -223,10 +255,10 @@ export class CollabServerService
   private readonly ipCounts = new Map<string, number>();
   private readonly rooms = new WeakMap<Y.Doc, RoomState>();
   private readonly unloadingRooms = new Map<string, RoomState>();
-  private readonly pendingLoads = new Map<number, { loaded: CollabLoadResult; at: number }>();
+  private readonly pendingLoads = new Map<string, { loaded: CollabLoadResult; at: number }>();
   private readonly pendingTasks = new Set<Promise<unknown>>();
-  /** Tâches de persistance en cours par document (attendues par `resetRoom`). */
-  private readonly roomTasks = new Map<number, Set<Promise<void>>>();
+  /** Tâches de persistance en cours par salon (attendues par `resetRoom`). */
+  private readonly roomTasks = new Map<string, Set<Promise<void>>>();
   private revalidating: Promise<void> | null = null;
   private readonly structureCounters: StructureCounters = emptyStructureCounters();
 
@@ -367,7 +399,7 @@ export class CollabServerService
   // ------------------------------------------------------------------------- CollabServerPort
 
   getLiveState(documentId: number): Uint8Array | null {
-    const doc = this.hocuspocus.documents.get(String(documentId));
+    const doc = this.hocuspocus.documents.get(this.roomNameOf(documentId));
     if (!doc || doc.isLoading) return null;
     const room = this.rooms.get(doc);
     if (!room || room.abandoned) return null;
@@ -388,6 +420,10 @@ export class CollabServerService
     actor: AuthUser,
   ): Promise<void> {
     const name = this.roomNameOf(documentId);
+    // L'acteur appartient au tenant de l'appel : une mutation ne traverse jamais deux tenants.
+    if (actor.tenantId !== undefined && actor.tenantId !== currentTenantId()) {
+      throw new Error('Identifiant de document invalide');
+    }
     if (this.shuttingDown) throw new Error('Serveur collaboratif en cours d’arrêt');
     const context: CollabConnectionContext = { user: actor, documentId, direct: true };
     const connection = await this.hocuspocus.openDirectConnection(name, context);
@@ -486,14 +522,14 @@ export class CollabServerService
    */
   async resetRoom(documentId: number): Promise<void> {
     const name = this.roomNameOf(documentId);
-    this.pendingLoads.delete(documentId);
+    this.pendingLoads.delete(name);
     const loading = this.hocuspocus.loadingDocuments.get(name);
     if (loading) await loading.catch(() => undefined);
     const doc = this.hocuspocus.documents.get(name);
     if (doc) {
       this.abandonRoom(name, doc, CollabCloseCode.Reload, CLOSE_REASON.reload);
     } else {
-      this.closeRoomSockets(documentId, CollabCloseCode.Reload, CLOSE_REASON.reload);
+      this.closeRoomSockets(name, CollabCloseCode.Reload, CLOSE_REASON.reload);
     }
     // Salle en cours de déchargement : pas de version de fermeture tardive.
     const unloading = this.unloadingRooms.get(name);
@@ -501,7 +537,7 @@ export class CollabServerService
       unloading.abandoned = true;
       unloading.pendingMentions.clear();
     }
-    await this.waitRoomTasks(documentId);
+    await this.waitRoomTasks(name);
   }
 
   // ----------------------------------------------------------------------------- upgrade HTTP
@@ -594,7 +630,17 @@ export class CollabServerService
     const key = randomUUID();
     const adapter: WebSocketLike = {
       send: (data) => {
-        if (ws.readyState === ws.OPEN) ws.send(data as Uint8Array);
+        if (ws.readyState !== ws.OPEN) return;
+        // Le client ne connaît que l'identifiant du document : le préfixe de tenant du salon
+        // interne est retiré des messages sortants.
+        const prefix = this.sockets.get(key)?.roomName
+          ? roomPrefix(this.sockets.get(key)?.tenantId ?? 0)
+          : null;
+        const bytes = data as Uint8Array;
+        const outgoing = prefix
+          ? (rewriteRoomKey(bytes, (k) => (k.startsWith(prefix) ? k.slice(prefix.length) : k)) ?? bytes)
+          : bytes;
+        ws.send(outgoing);
       },
       close: (code?: number, reason?: string) => {
         const state = this.sockets.get(key);
@@ -614,6 +660,9 @@ export class CollabServerService
       limiter: new ConnectionRateLimiter(this.options, now),
       rawKey: null,
       roomId: null,
+      tenantId: 0,
+      roomName: null,
+      token: null,
       user: null,
       expiresAt: 0,
       documentId: null,
@@ -675,10 +724,19 @@ export class CollabServerService
         }
         state.rawKey = header.rawKey;
         state.roomId = roomId;
+        // Le tenant est celui du jeton du premier message (authentification) ; sans jeton
+        // exploitable, le salon interne (`t0:...`) ne correspond à aucune salle : refus uniforme.
+        const token = header.type === CollabMessageType.Auth ? peekAuthToken(bytes) : null;
+        state.tenantId = token ? (this.access.peekTenantId(token) ?? 0) : 0;
+        state.roomName = `${roomPrefix(state.tenantId)}${header.documentName}`;
       } else if (header.rawKey !== state.rawKey) {
         return this.policyClose(state, 'une seule salle par connexion');
       }
-      state.client.handleMessage(bytes);
+      // Seul le salon INTERNE (préfixé par le tenant) est adressé à Hocuspocus.
+      const prefix = roomPrefix(state.tenantId);
+      const internal = rewriteRoomKey(bytes, (k) => `${prefix}${k}`);
+      if (!internal) return this.policyClose(state, 'message malformé');
+      state.client.handleMessage(internal);
     } catch (error) {
       this.logger.warn(`Message collaboratif rejeté : ${errorMessage(error)}`);
       this.policyClose(state, 'message invalide');
@@ -726,9 +784,9 @@ export class CollabServerService
     setTimeout(() => this.closeSocket(state, code, reason), 0);
   }
 
-  private closeRoomSockets(documentId: number, code: number, reason: string): void {
+  private closeRoomSockets(roomName: string, code: number, reason: string): void {
     for (const state of [...this.sockets.values()]) {
-      if (state.documentId === documentId || state.roomId === documentId) {
+      if (state.roomName === roomName) {
         this.closeSocket(state, code, reason);
       }
     }
@@ -789,7 +847,7 @@ export class CollabServerService
   }
 
   private async runRevalidation(): Promise<void> {
-    const cache = new Map<string, Promise<CollabMode | null>>();
+    const cache: RevalidationCache = { modes: new Map(), sessions: new Map() };
     const targets = [...this.sockets.values()].filter(
       (s) => s.authenticated && !s.closed && s.user !== null && s.documentId !== null,
     );
@@ -801,17 +859,36 @@ export class CollabServerService
     }
   }
 
-  private async revalidateSocket(
-    state: SocketState,
-    cache: Map<string, Promise<CollabMode | null>>,
-  ): Promise<void> {
-    const { user, documentId } = state;
+  private async revalidateSocket(state: SocketState, cache: RevalidationCache): Promise<void> {
+    const { user, documentId, token } = state;
     if (!user || documentId === null || state.closed) return;
-    const key = `${documentId}:${user.userId}`;
-    let pending = cache.get(key);
+    // État d'accès (tenant suspendu, appartenance ou compte désactivé, session révoquée) : comme
+    // pour l'API HTTP, au plus une minute après le changement (balayage + cache d'authentification).
+    if (token) {
+      let session = cache.sessions.get(token);
+      if (!session) {
+        session = this.access.checkSession(token, user);
+        cache.sessions.set(token, session);
+      }
+      try {
+        if (!(await session)) {
+          this.logRefusal('accès du tenant ou de l’appartenance retiré pendant la connexion', documentId, user.userId, state.ip);
+          this.closeSocket(state, CollabCloseCode.Unauthorized, CLOSE_REASON.unauthorized);
+          return;
+        }
+      } catch (error) {
+        // Panne passagère (base) : connexion conservée, nouvel essai au balayage suivant.
+        this.logger.warn(
+          `Réévaluation de l'état d'accès impossible (document=${documentId} utilisateur=${user.userId}) : ${errorMessage(error)}`,
+        );
+        return;
+      }
+    }
+    const key = `${state.roomName}:${user.userId}`;
+    let pending = cache.modes.get(key);
     if (!pending) {
       pending = this.access.resolveMode(documentId, user);
-      cache.set(key, pending);
+      cache.modes.set(key, pending);
     }
     let mode: CollabMode | null;
     try {
@@ -861,8 +938,8 @@ export class CollabServerService
   private connectionOf(
     state: SocketState,
   ): HocuspocusConnection<CollabConnectionContext> | undefined {
-    if (state.documentId === null) return undefined;
-    const doc = this.hocuspocus.documents.get(String(state.documentId));
+    if (state.documentId === null || state.roomName === null) return undefined;
+    const doc = this.hocuspocus.documents.get(state.roomName);
     if (!doc) return undefined;
     for (const connection of doc.getConnections()) {
       const context = connection.context as CollabConnectionContext | undefined;
@@ -893,12 +970,17 @@ export class CollabServerService
     const state = this.socketOf(payload.context);
     const started = Date.now();
     let documentId: number | null = null;
+    let roomName: string | null = null;
     let userId: number | null = null;
     let staged = false;
     try {
       if (!state || state.closed) throw new CollabRefusal('socket fermé');
-      documentId = parseRoomName(payload.documentName);
-      if (documentId === null) throw new CollabRefusal('salle invalide');
+      // Salon INTERNE : `t<tenant>:<document>`. Un nom sans tenant valide (jeton absent ou invalide au
+      // premier message) n'est jamais une salle.
+      const ref = parseInternalRoomName(payload.documentName);
+      if (ref === null) throw new CollabRefusal('salle invalide');
+      documentId = ref.documentId;
+      roomName = payload.documentName;
       let verified: VerifiedCollabToken;
       try {
         verified = this.access.verifyToken(payload.token);
@@ -906,61 +988,84 @@ export class CollabServerService
         throw new CollabRefusal('jeton absent, invalide ou expiré');
       }
       userId = verified.user.userId;
-
-      const mode = await this.access.resolveMode(documentId, verified.user);
-      if (!mode) throw new CollabRefusal('accès refusé');
-
-      // Document non texte (ou disparu) : MÊME refus. Une salle vivante prouve déjà le contraire.
-      if (!this.hocuspocus.documents.has(payload.documentName)) {
-        const loaded = await this.persistence.loadDocument(documentId);
-        if (!loaded) throw new CollabRefusal('document non texte ou inconnu');
-        if (loaded.state && loaded.state.byteLength > this.options.maxStateBytes) {
-          throw new CollabRefusal('état persisté trop volumineux');
-        }
-        this.pendingLoads.set(documentId, { loaded, at: Date.now() });
-        staged = true;
+      // Une connexion ne change jamais de tenant : celui du jeton est celui du salon.
+      if (verified.user.tenantId !== ref.tenantId || state.tenantId !== ref.tenantId) {
+        throw new CollabRefusal('tenant du jeton différent de celui du salon');
       }
-      if (state.closed) throw new CollabRefusal('socket fermé');
-
-      // Limites de connexions : vérifiées APRÈS l'accès (ne renseignent pas un tiers non autorisé).
-      if (
-        this.countConnections((s) => s.documentId === documentId) >=
-          this.options.maxConnectionsPerDocument ||
-        this.countConnections((s) => s.user?.userId === userId) >= this.options.maxConnectionsPerUser
-      ) {
-        throw new CollabLimitRefusal('trop de connexions');
+      // Appartenance active, tenant non suspendu, époques de session : comme l'API HTTP.
+      try {
+        await this.access.assertSessionActive(payload.token, verified.user);
+      } catch (error) {
+        if (error instanceof CollabAuthError) throw new CollabRefusal('session inactive');
+        throw error;
       }
 
-      state.user = verified.user;
-      state.expiresAt = verified.expiresAt;
-      state.documentId = documentId;
-      state.authenticated = true;
-      if (state.authTimer) clearTimeout(state.authTimer);
+      // Toute lecture ou écriture de la base se fait dans le tenant de la connexion.
+      return await runAsTenant(
+        {
+          tenantId: ref.tenantId,
+          userId: verified.user.userId,
+          accountId: verified.user.accountId ?? null,
+          isOperator: verified.user.isOperator === true,
+        },
+        async () => {
+          const mode = await this.access.resolveMode(ref.documentId, verified.user);
+          if (!mode) throw new CollabRefusal('accès refusé');
 
-      let effective: CollabMode = mode;
-      if (mode === 'write') {
-        try {
-          await this.audit.dataChange({
-            userGroupId: verified.user.userGroupId,
-            actorFullName: actorName(verified.user),
-            objectRef: `document:${documentId}`,
-            newValue: 'collab-open-write',
-          });
-        } catch (error) {
-          // Pas d'écriture non tracée : à défaut d'audit, l'ouverture se fait en lecture seule.
-          this.logger.error(
-            `Audit d'ouverture en écriture impossible (document=${documentId}) : ${errorMessage(error)} — lecture seule`,
-          );
-          effective = 'read';
-        }
-      }
-      state.mode = effective;
-      payload.connectionConfig.readOnly = effective !== 'write';
-      state.connectionConfig = payload.connectionConfig;
-      return { user: verified.user, documentId, mode: effective };
+          // Document non texte (ou disparu) : MÊME refus. Une salle vivante prouve déjà le contraire.
+          if (!this.hocuspocus.documents.has(payload.documentName)) {
+            const loaded = await this.persistence.loadDocument(ref.documentId);
+            if (!loaded) throw new CollabRefusal('document non texte ou inconnu');
+            if (loaded.state && loaded.state.byteLength > this.options.maxStateBytes) {
+              throw new CollabRefusal('état persisté trop volumineux');
+            }
+            this.pendingLoads.set(payload.documentName, { loaded, at: Date.now() });
+            staged = true;
+          }
+          if (state.closed) throw new CollabRefusal('socket fermé');
+
+          // Limites de connexions : vérifiées APRÈS l'accès (ne renseignent pas un tiers non autorisé).
+          if (
+            this.countConnections((s) => s.roomName === payload.documentName) >=
+              this.options.maxConnectionsPerDocument ||
+            this.countConnections((s) => s.tenantId === ref.tenantId && s.user?.userId === userId) >= this.options.maxConnectionsPerUser
+          ) {
+            throw new CollabLimitRefusal('trop de connexions');
+          }
+
+          state.user = verified.user;
+          state.expiresAt = verified.expiresAt;
+          state.documentId = ref.documentId;
+          state.token = payload.token;
+          state.authenticated = true;
+          if (state.authTimer) clearTimeout(state.authTimer);
+
+          let effective: CollabMode = mode;
+          if (mode === 'write') {
+            try {
+              await this.audit.dataChange({
+                userGroupId: verified.user.userGroupId,
+                actorFullName: actorName(verified.user),
+                objectRef: `document:${ref.documentId}`,
+                newValue: 'collab-open-write',
+              });
+            } catch (error) {
+              // Pas d'écriture non tracée : à défaut d'audit, l'ouverture se fait en lecture seule.
+              this.logger.error(
+                `Audit d'ouverture en écriture impossible (document=${ref.documentId}) : ${errorMessage(error)} — lecture seule`,
+              );
+              effective = 'read';
+            }
+          }
+          state.mode = effective;
+          payload.connectionConfig.readOnly = effective !== 'write';
+          state.connectionConfig = payload.connectionConfig;
+          return { user: verified.user, documentId: ref.documentId, mode: effective };
+        },
+      );
     } catch (error) {
       // Un état chargé pour une connexion refusée ne doit pas servir plus tard (risque de périmé).
-      if (staged && documentId !== null) this.pendingLoads.delete(documentId);
+      if (staged && roomName !== null) this.pendingLoads.delete(roomName);
       if (error instanceof CollabLimitRefusal) {
         this.logger.warn(
           `Connexion collaborative refusée : trop de connexions (document=${documentId} utilisateur=${userId})`,
@@ -983,7 +1088,22 @@ export class CollabServerService
       if (!state?.user) throw new Error('non authentifié');
       const verified = this.access.verifyToken(payload.token);
       if (verified.user.userId !== state.user.userId) throw new Error('changement d’utilisateur');
+      // Une connexion ne change jamais de tenant (ni de compte).
+      if (
+        verified.user.tenantId !== state.user.tenantId ||
+        verified.user.accountId !== state.user.accountId
+      ) {
+        throw new Error('changement de tenant');
+      }
+      try {
+        await this.access.assertSessionActive(payload.token, verified.user);
+      } catch (error) {
+        // Refus d'accès : fermeture. Panne de la base : jeton accepté, l'état d'accès sera réévalué au balayage.
+        if (error instanceof CollabAuthError) throw error;
+        this.logger.warn(`État d'accès non vérifié au renouvellement : ${errorMessage(error)}`);
+      }
       state.expiresAt = Math.max(state.expiresAt, verified.expiresAt);
+      state.token = payload.token;
     } catch {
       this.logRefusal('renouvellement de jeton invalide', state?.documentId ?? null, state?.user?.userId ?? null, state?.ip ?? null);
       this.scheduleClose(state, CollabCloseCode.Unauthorized, CLOSE_REASON.unauthorized);
@@ -1200,15 +1320,17 @@ export class CollabServerService
   private async onLoadDocument(
     payload: onLoadDocumentPayload<CollabConnectionContext>,
   ): Promise<void> {
-    const documentId = parseRoomName(payload.documentName);
+    const ref = parseInternalRoomName(payload.documentName);
+    const documentId = ref?.documentId ?? null;
     try {
-      if (documentId === null) throw new Error('Salle invalide');
-      const pending = this.pendingLoads.get(documentId);
-      this.pendingLoads.delete(documentId);
+      if (ref === null || documentId === null) throw new Error('Salle invalide');
+      const pending = this.pendingLoads.get(payload.documentName);
+      this.pendingLoads.delete(payload.documentName);
+      // Chargement dans le tenant du salon (aucun contexte hérité : hook du serveur).
       const loaded =
         pending && Date.now() - pending.at <= PENDING_LOAD_TTL_MS
           ? pending.loaded
-          : await this.persistence.loadDocument(documentId);
+          : await runAsTenant(ref.tenantId, () => this.persistence.loadDocument(documentId));
       if (!loaded) throw new Error('Document introuvable');
       const doc = payload.document;
       let approxBytes = 0;
@@ -1246,6 +1368,8 @@ export class CollabServerService
         this.structureCounters,
       );
       const room: RoomState = {
+        name: payload.documentName,
+        tenantId: ref.tenantId,
         documentId,
         baseVersionId: loaded.baseVersionId,
         dirty: false,
@@ -1287,7 +1411,7 @@ export class CollabServerService
       // Les sockets qui attendaient cette salle reçoivent le refus uniforme.
       if (documentId !== null) {
         for (const state of [...this.sockets.values()]) {
-          if (state.roomId === documentId && !state.connected) {
+          if (state.roomName === payload.documentName && !state.connected) {
             this.scheduleClose(state, CollabCloseCode.Unauthorized, CLOSE_REASON.unauthorized);
           }
         }
@@ -1312,8 +1436,9 @@ export class CollabServerService
     const doc = payload.document;
     const room = this.rooms.get(doc);
     if (!room || room.abandoned) return Promise.resolve(); // salle réinitialisée : rien de périmé
-    const task = this.storeRoom(doc, room);
-    this.trackRoom(room.documentId, task);
+    // Minuterie de persistance différée : aucun contexte hérité, celui du tenant du salon est ouvert ici.
+    const task = runAsTenant(room.tenantId, () => this.storeRoom(doc, room));
+    this.trackRoom(room.name, task);
     return task;
   }
 
@@ -1396,8 +1521,10 @@ export class CollabServerService
     if (!room.abandoned && room.unsaved) {
       const state = this.encodeRoomState(payload.document, room.documentId);
       if (state.byteLength <= this.options.maxStateBytes) {
-        const save = this.persistence.saveWorkingState(room.documentId, state, room.baseVersionId);
-        this.trackRoom(room.documentId, save);
+        const save = runAsTenant(room.tenantId, () =>
+          this.persistence.saveWorkingState(room.documentId, state, room.baseVersionId),
+        );
+        this.trackRoom(room.name, save);
         try {
           await save;
           room.unsaved = false;
@@ -1427,9 +1554,10 @@ export class CollabServerService
     room.finalState = null;
     room.dirty = false;
     this.trackRoom(
-      room.documentId,
-      this.persistence
-        .createVersion(room.documentId, state, room.lastWriter, { reason: 'close' })
+      room.name,
+      runAsTenant(room.tenantId, () =>
+        this.persistence.createVersion(room.documentId, state, room.lastWriter, { reason: 'close' }),
+      )
         .catch((error) =>
           this.logger.error(
             `Version de fermeture en échec (document=${room.documentId}) : ${errorMessage(error)}`,
@@ -1452,11 +1580,8 @@ export class CollabServerService
       room.pendingMentions.clear();
       room.detach();
     }
-    const documentId = parseRoomName(name);
-    if (documentId !== null) {
-      this.pendingLoads.delete(documentId);
-      this.closeRoomSockets(documentId, code, reason);
-    }
+    this.pendingLoads.delete(name);
+    this.closeRoomSockets(name, code, reason);
     for (const connection of doc.getConnections()) {
       try {
         connection.close({ code, reason });
@@ -1558,9 +1683,13 @@ export class CollabServerService
       const mentionIds = [...ids].filter((id) => present.has(id)).sort((a, b) => a - b);
       if (mentionIds.length === 0) continue;
       this.trackRoom(
-        room.documentId,
+        room.name,
         Promise.resolve()
-          .then(() => this.persistence.notifyMentions(room.documentId, doc, user, { mentionIds }))
+          .then(() =>
+            runAsTenant(room.tenantId, () =>
+              this.persistence.notifyMentions(room.documentId, doc, user, { mentionIds }),
+            ),
+          )
           .catch((error) =>
             this.logger.warn(
               `Notification de mentions en échec (document=${room.documentId}) : ${errorMessage(error)}`,
@@ -1570,10 +1699,9 @@ export class CollabServerService
     }
   }
 
+  /** Nom interne du salon du document dans le tenant de l'appel (contexte tenant ouvert par l'appelant). */
   private roomNameOf(documentId: number): string {
-    const name = String(documentId);
-    if (parseRoomName(name) !== documentId) throw new Error('Identifiant de document invalide');
-    return name;
+    return formatRoomName(currentTenantId(), documentId);
   }
 
   private socketOf(context: CollabConnectionContext | undefined): SocketState | undefined {
@@ -1619,32 +1747,32 @@ export class CollabServerService
    * Suit une tâche de persistance d'un document (attendue par `drainTasks` ET `resetRoom`). Ses
    * erreurs sont journalisées par la tâche elle-même ; ici elles sont seulement absorbées.
    */
-  private trackRoom(documentId: number, task: Promise<unknown>): void {
+  private trackRoom(roomName: string, task: Promise<unknown>): void {
     const guarded: Promise<void> = task.then(
       () => undefined,
       () => undefined,
     );
-    let set = this.roomTasks.get(documentId);
+    let set = this.roomTasks.get(roomName);
     if (!set) {
       set = new Set();
-      this.roomTasks.set(documentId, set);
+      this.roomTasks.set(roomName, set);
     }
     const tasks = set;
     tasks.add(guarded);
     this.pendingTasks.add(guarded);
     void guarded.finally(() => {
       tasks.delete(guarded);
-      if (tasks.size === 0 && this.roomTasks.get(documentId) === tasks) {
-        this.roomTasks.delete(documentId);
+      if (tasks.size === 0 && this.roomTasks.get(roomName) === tasks) {
+        this.roomTasks.delete(roomName);
       }
       this.pendingTasks.delete(guarded);
     });
   }
 
   /** Attend les tâches de persistance engagées pour un document (et celles qu'elles engagent). */
-  private async waitRoomTasks(documentId: number): Promise<void> {
+  private async waitRoomTasks(roomName: string): Promise<void> {
     for (let pass = 0; pass < RESET_WAIT_PASSES; pass += 1) {
-      const tasks = this.roomTasks.get(documentId);
+      const tasks = this.roomTasks.get(roomName);
       if (!tasks || tasks.size === 0) return;
       await Promise.allSettled([...tasks]);
     }

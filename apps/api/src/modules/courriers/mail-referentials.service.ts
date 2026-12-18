@@ -36,6 +36,32 @@ export class MailReferentialsService {
     if (findLabelConflict(label, rows, excludeId)) throw new ConflictException(message);
   }
 
+  /**
+   * Exécute une écriture et traduit les erreurs Prisma connues : P2002 (index unique de libellé,
+   * porté par la base par tenant) -> même 409 que le contrôle applicatif ; P2025 (ligne absente du
+   * tenant courant) -> « introuvable ». Le résultat ne dépend jamais des données d'un autre tenant.
+   */
+  private async write<T>(run: () => Promise<T>, opts: { conflict?: string; notFound?: string }): Promise<T> {
+    try {
+      return await run();
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === 'P2002' && opts.conflict) throw new ConflictException(opts.conflict);
+      if (code === 'P2025' && opts.notFound) throw new NotFoundException(opts.notFound);
+      throw e;
+    }
+  }
+
+  /** Relit un type d'entité externe dans le tenant courant (clé étrangère fournie par le client). */
+  private async assertEntityTypeExists(externalEntityTypeId: number | null | undefined) {
+    if (externalEntityTypeId == null) return;
+    const row = await this.prisma.externalEntityType.findFirst({
+      where: { externalEntityTypeId },
+      select: { externalEntityTypeId: true },
+    });
+    await this.assertExists(row, "Type d'entité externe introuvable");
+  }
+
   // ---- Natures (§ référentiel plat) ----------------------------------------
   listNatures() {
     return this.prisma.mailNature.findMany({
@@ -47,7 +73,9 @@ export class MailReferentialsService {
   async createNature(label: string) {
     const value = this.norm(label);
     await this.assertNatureLabelFree(value, null);
-    return this.prisma.mailNature.create({ data: { label: value } });
+    return this.write(() => this.prisma.mailNature.create({ data: { label: value } }), {
+      conflict: 'Une nature active porte déjà ce libellé',
+    });
   }
 
   async updateNature(mailNatureId: number, label: string) {
@@ -60,11 +88,17 @@ export class MailReferentialsService {
     );
     const value = this.norm(label);
     await this.assertNatureLabelFree(value, mailNatureId);
-    return this.prisma.mailNature.update({ where: { mailNatureId }, data: { label: value } });
+    return this.write(
+      () => this.prisma.mailNature.update({ where: { mailNatureId }, data: { label: value } }),
+      { conflict: 'Une nature active porte déjà ce libellé', notFound: 'Nature introuvable' },
+    );
   }
 
   async deactivateNature(mailNatureId: number) {
-    await this.prisma.mailNature.update({ where: { mailNatureId }, data: { isActive: false } });
+    await this.write(
+      () => this.prisma.mailNature.update({ where: { mailNatureId }, data: { isActive: false } }),
+      { notFound: 'Nature introuvable' },
+    );
     return { deactivated: true };
   }
 
@@ -93,13 +127,17 @@ export class MailReferentialsService {
   }) {
     const label = this.norm(input.label);
     await this.assertObjetLabelFree(label, null);
-    return this.prisma.mailObjet.create({
-      data: {
-        label,
-        dureeSuiviExterne: input.dureeSuiviExterne ?? 0,
-        dureeSuiviInterne: input.dureeSuiviInterne ?? 0,
-      },
-    });
+    return this.write(
+      () =>
+        this.prisma.mailObjet.create({
+          data: {
+            label,
+            dureeSuiviExterne: input.dureeSuiviExterne ?? 0,
+            dureeSuiviInterne: input.dureeSuiviInterne ?? 0,
+          },
+        }),
+      { conflict: 'Un objet actif porte déjà ce libellé' },
+    );
   }
 
   async updateObjet(
@@ -116,22 +154,29 @@ export class MailReferentialsService {
     if (input.label !== undefined) {
       await this.assertObjetLabelFree(this.norm(input.label), mailObjetId);
     }
-    return this.prisma.mailObjet.update({
-      where: { mailObjetId },
-      data: {
-        ...(input.label !== undefined ? { label: this.norm(input.label) } : {}),
-        ...(input.dureeSuiviExterne !== undefined
-          ? { dureeSuiviExterne: input.dureeSuiviExterne }
-          : {}),
-        ...(input.dureeSuiviInterne !== undefined
-          ? { dureeSuiviInterne: input.dureeSuiviInterne }
-          : {}),
-      },
-    });
+    return this.write(
+      () =>
+        this.prisma.mailObjet.update({
+          where: { mailObjetId },
+          data: {
+            ...(input.label !== undefined ? { label: this.norm(input.label) } : {}),
+            ...(input.dureeSuiviExterne !== undefined
+              ? { dureeSuiviExterne: input.dureeSuiviExterne }
+              : {}),
+            ...(input.dureeSuiviInterne !== undefined
+              ? { dureeSuiviInterne: input.dureeSuiviInterne }
+              : {}),
+          },
+        }),
+      { conflict: 'Un objet actif porte déjà ce libellé', notFound: 'Objet introuvable' },
+    );
   }
 
   async deactivateObjet(mailObjetId: number) {
-    await this.prisma.mailObjet.update({ where: { mailObjetId }, data: { isActive: false } });
+    await this.write(
+      () => this.prisma.mailObjet.update({ where: { mailObjetId }, data: { isActive: false } }),
+      { notFound: 'Objet introuvable' },
+    );
     return { deactivated: true };
   }
 
@@ -149,6 +194,7 @@ export class MailReferentialsService {
   }
 
   // ---- Types d'imputation (label + suivi) ----------------------------------
+  /** Liste les types actifs du tenant ; `systemCode` est non nul pour un type système (5/10/14/17). */
   listInputationTypes() {
     return this.prisma.mailInputationType.findMany({
       where: { isActive: true },
@@ -159,7 +205,10 @@ export class MailReferentialsService {
   async createInputationType(input: { label: string; suivi?: boolean }) {
     const label = this.norm(input.label);
     await this.assertInputationTypeLabelFree(label, null);
-    return this.prisma.mailInputationType.create({ data: { label, suivi: input.suivi ?? false } });
+    return this.write(
+      () => this.prisma.mailInputationType.create({ data: { label, suivi: input.suivi ?? false } }),
+      { conflict: "Un type d'imputation actif porte déjà ce libellé" },
+    );
   }
 
   private async assertInputationTypeLabelFree(label: string, excludeId: number | null) {
@@ -179,30 +228,51 @@ export class MailReferentialsService {
     mailInputationTypeId: number,
     input: { label?: string; suivi?: boolean },
   ) {
-    await this.assertExists(
-      await this.prisma.mailInputationType.findUnique({
-        where: { mailInputationTypeId },
-        select: { mailInputationTypeId: true },
-      }),
-      "Type d'imputation introuvable",
-    );
+    const existing = await this.prisma.mailInputationType.findUnique({
+      where: { mailInputationTypeId },
+      select: { mailInputationTypeId: true, systemCode: true },
+    });
+    await this.assertExists(existing, "Type d'imputation introuvable");
+    // Type système (systemCode non nul) : référencé par le domaine, son libellé ne se renomme pas.
+    if (existing?.systemCode != null && input.label !== undefined) {
+      throw new ConflictException("Un type d'imputation système ne peut pas être renommé");
+    }
     if (input.label !== undefined) {
       await this.assertInputationTypeLabelFree(this.norm(input.label), mailInputationTypeId);
     }
-    return this.prisma.mailInputationType.update({
-      where: { mailInputationTypeId },
-      data: {
-        ...(input.label !== undefined ? { label: this.norm(input.label) } : {}),
-        ...(input.suivi !== undefined ? { suivi: input.suivi } : {}),
+    return this.write(
+      () =>
+        this.prisma.mailInputationType.update({
+          where: { mailInputationTypeId },
+          data: {
+            ...(input.label !== undefined ? { label: this.norm(input.label) } : {}),
+            ...(input.suivi !== undefined ? { suivi: input.suivi } : {}),
+          },
+        }),
+      {
+        conflict: "Un type d'imputation actif porte déjà ce libellé",
+        notFound: "Type d'imputation introuvable",
       },
-    });
+    );
   }
 
   async deactivateInputationType(mailInputationTypeId: number) {
-    await this.prisma.mailInputationType.update({
+    const existing = await this.prisma.mailInputationType.findUnique({
       where: { mailInputationTypeId },
-      data: { isActive: false },
+      select: { systemCode: true },
     });
+    // Type système (systemCode non nul) : référencé par le domaine, il ne se désactive pas.
+    if (existing?.systemCode != null) {
+      throw new ConflictException("Un type d'imputation système ne peut pas être désactivé");
+    }
+    await this.write(
+      () =>
+        this.prisma.mailInputationType.update({
+          where: { mailInputationTypeId },
+          data: { isActive: false },
+        }),
+      { notFound: "Type d'imputation introuvable" },
+    );
     return { deactivated: true };
   }
 
@@ -217,7 +287,9 @@ export class MailReferentialsService {
   async createDepartType(label: string) {
     const value = this.norm(label);
     await this.assertDepartTypeLabelFree(value, null);
-    return this.prisma.mailDepartType.create({ data: { label: value } });
+    return this.write(() => this.prisma.mailDepartType.create({ data: { label: value } }), {
+      conflict: 'Un type de courrier départ actif porte déjà ce libellé',
+    });
   }
 
   private async assertDepartTypeLabelFree(label: string, excludeId: number | null) {
@@ -243,17 +315,25 @@ export class MailReferentialsService {
     );
     const value = this.norm(label);
     await this.assertDepartTypeLabelFree(value, mailDepartTypeId);
-    return this.prisma.mailDepartType.update({
-      where: { mailDepartTypeId },
-      data: { label: value },
-    });
+    return this.write(
+      () =>
+        this.prisma.mailDepartType.update({ where: { mailDepartTypeId }, data: { label: value } }),
+      {
+        conflict: 'Un type de courrier départ actif porte déjà ce libellé',
+        notFound: 'Type de courrier départ introuvable',
+      },
+    );
   }
 
   async deactivateDepartType(mailDepartTypeId: number) {
-    await this.prisma.mailDepartType.update({
-      where: { mailDepartTypeId },
-      data: { isActive: false },
-    });
+    await this.write(
+      () =>
+        this.prisma.mailDepartType.update({
+          where: { mailDepartTypeId },
+          data: { isActive: false },
+        }),
+      { notFound: 'Type de courrier départ introuvable' },
+    );
     return { deactivated: true };
   }
 
@@ -268,7 +348,9 @@ export class MailReferentialsService {
   async createConfidentialite(label: string) {
     const value = this.norm(label);
     await this.assertConfidentialiteLabelFree(value, null);
-    return this.prisma.mailConfidentialite.create({ data: { label: value } });
+    return this.write(() => this.prisma.mailConfidentialite.create({ data: { label: value } }), {
+      conflict: 'Une confidentialité active porte déjà ce libellé',
+    });
   }
 
   /** Renommage d'une confidentialité — l'écran de paramétrage l'exposait sans endpoint côté API. */
@@ -282,10 +364,17 @@ export class MailReferentialsService {
     );
     const value = this.norm(label);
     await this.assertConfidentialiteLabelFree(value, mailConfidentialiteId);
-    return this.prisma.mailConfidentialite.update({
-      where: { mailConfidentialiteId },
-      data: { label: value },
-    });
+    return this.write(
+      () =>
+        this.prisma.mailConfidentialite.update({
+          where: { mailConfidentialiteId },
+          data: { label: value },
+        }),
+      {
+        conflict: 'Une confidentialité active porte déjà ce libellé',
+        notFound: 'Confidentialité introuvable',
+      },
+    );
   }
 
   private async assertConfidentialiteLabelFree(label: string, excludeId: number | null) {
@@ -302,10 +391,14 @@ export class MailReferentialsService {
   }
 
   async deactivateConfidentialite(mailConfidentialiteId: number) {
-    await this.prisma.mailConfidentialite.update({
-      where: { mailConfidentialiteId },
-      data: { isActive: false },
-    });
+    await this.write(
+      () =>
+        this.prisma.mailConfidentialite.update({
+          where: { mailConfidentialiteId },
+          data: { isActive: false },
+        }),
+      { notFound: 'Confidentialité introuvable' },
+    );
     return { deactivated: true };
   }
 
@@ -320,7 +413,9 @@ export class MailReferentialsService {
   async createExternalEntityType(label: string) {
     const value = this.norm(label);
     await this.assertExternalEntityTypeLabelFree(value, null);
-    return this.prisma.externalEntityType.create({ data: { label: value } });
+    return this.write(() => this.prisma.externalEntityType.create({ data: { label: value } }), {
+      conflict: "Un type d'entité externe actif porte déjà ce libellé",
+    });
   }
 
   private async assertExternalEntityTypeLabelFree(label: string, excludeId: number | null) {
@@ -346,17 +441,28 @@ export class MailReferentialsService {
     );
     const value = this.norm(label);
     await this.assertExternalEntityTypeLabelFree(value, externalEntityTypeId);
-    return this.prisma.externalEntityType.update({
-      where: { externalEntityTypeId },
-      data: { label: value },
-    });
+    return this.write(
+      () =>
+        this.prisma.externalEntityType.update({
+          where: { externalEntityTypeId },
+          data: { label: value },
+        }),
+      {
+        conflict: "Un type d'entité externe actif porte déjà ce libellé",
+        notFound: "Type d'entité externe introuvable",
+      },
+    );
   }
 
   async deactivateExternalEntityType(externalEntityTypeId: number) {
-    await this.prisma.externalEntityType.update({
-      where: { externalEntityTypeId },
-      data: { isActive: false },
-    });
+    await this.write(
+      () =>
+        this.prisma.externalEntityType.update({
+          where: { externalEntityTypeId },
+          data: { isActive: false },
+        }),
+      { notFound: "Type d'entité externe introuvable" },
+    );
     return { deactivated: true };
   }
 
@@ -369,12 +475,14 @@ export class MailReferentialsService {
     });
   }
 
-  createExternalEntity(input: {
+  async createExternalEntity(input: {
     label: string;
     email?: string | null;
     telephone?: string | null;
     externalEntityTypeId?: number | null;
   }) {
+    // Le type vient du client : relu dans le tenant avant d'être posé comme clé étrangère.
+    await this.assertEntityTypeExists(input.externalEntityTypeId);
     return this.prisma.externalEntity.create({
       data: {
         label: this.norm(input.label),
@@ -401,6 +509,7 @@ export class MailReferentialsService {
       }),
       'Entité externe introuvable',
     );
+    await this.assertEntityTypeExists(input.externalEntityTypeId);
     return this.prisma.externalEntity.update({
       where: { externalEntityId },
       data: {
@@ -415,10 +524,14 @@ export class MailReferentialsService {
   }
 
   async deactivateExternalEntity(externalEntityId: number) {
-    await this.prisma.externalEntity.update({
-      where: { externalEntityId },
-      data: { isActive: false },
-    });
+    await this.write(
+      () =>
+        this.prisma.externalEntity.update({
+          where: { externalEntityId },
+          data: { isActive: false },
+        }),
+      { notFound: 'Entité externe introuvable' },
+    );
     return { deactivated: true };
   }
 
@@ -442,14 +555,21 @@ export class MailReferentialsService {
       null,
       'Une propriété active porte déjà ce libellé',
     );
-    return this.prisma.externalEntityCustomProperty.create({ data: { label: value } });
+    return this.write(
+      () => this.prisma.externalEntityCustomProperty.create({ data: { label: value } }),
+      { conflict: 'Une propriété active porte déjà ce libellé' },
+    );
   }
 
   async deactivateCustomProperty(externalEntityCustomPropertyId: number) {
-    await this.prisma.externalEntityCustomProperty.update({
-      where: { externalEntityCustomPropertyId },
-      data: { isActive: false },
-    });
+    await this.write(
+      () =>
+        this.prisma.externalEntityCustomProperty.update({
+          where: { externalEntityCustomPropertyId },
+          data: { isActive: false },
+        }),
+      { notFound: 'Propriété introuvable' },
+    );
     return { deactivated: true };
   }
 
@@ -480,6 +600,12 @@ export class MailReferentialsService {
       select: { externalEntityTypeId: true, label: true },
     });
     await this.assertExists(entity, 'Entité externe introuvable');
+    // La propriété vient du client : relue dans le tenant avant l'upsert.
+    const property = await this.prisma.externalEntityCustomProperty.findFirst({
+      where: { externalEntityCustomPropertyId: input.externalEntityCustomPropertyId },
+      select: { externalEntityCustomPropertyId: true },
+    });
+    await this.assertExists(property, 'Propriété introuvable');
     if (entity?.externalEntityTypeId == null) {
       throw new ConflictException(
         t("« {label} » n'a pas de type d'entité externe : impossible d'enregistrer une métadonnée.", {

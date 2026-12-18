@@ -67,11 +67,15 @@ model MailInputationType {
   label                String  @db.VarChar(500)
   suivi                Boolean @default(false)
   isActive             Boolean @default(true) @map("is_active")
+  /// Code stable du type système (5 Validation DG, 10 Pour Suivi, 14 Validation Direction, 17 En Copie) ;
+  /// null pour un type créé par l'administrateur. Unique par tenant (les NULL multiples sont permis).
+  systemCode Int? @map("system_code")
 
   inputations MailInputation[]
 
   tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
 
+  @@unique([tenantId, systemCode], map: "ux_mail_inputation_type_tenant_system_code")
   @@index([tenantId])
   @@map("mail_inputation_type")
 }

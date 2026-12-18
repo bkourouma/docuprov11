@@ -102,10 +102,14 @@ export class PasswordResetService {
   /** Le lien est-il encore utilisable ? Réponse uniforme : mal formé, inconnu, expiré, utilisé ou compte désactivé = `false`. */
   async inspect(token: string): Promise<{ valid: boolean }> {
     if (!isWellFormedToken(token)) return { valid: false };
+    return { valid: await this.isUsable(hashSecureToken(token)) };
+  }
+
+  private async isUsable(tokenHash: string): Promise<boolean> {
     const row = await runAsPlatform(() =>
       this.prisma.accountToken.findFirst({
         where: {
-          tokenHash: hashSecureToken(token),
+          tokenHash,
           purpose: PASSWORD_RESET_PURPOSE,
           usedAt: null,
           expiresAt: { gt: new Date() },
@@ -114,7 +118,7 @@ export class PasswordResetService {
         select: { accountTokenId: true },
       }),
     );
-    return { valid: row !== null };
+    return row !== null;
   }
 
   /**
@@ -125,6 +129,9 @@ export class PasswordResetService {
   async confirm(token: string, newPassword: string): Promise<{ reset: true }> {
     if (!isWellFormedToken(token)) throw this.gone();
     const tokenHash = hashSecureToken(token);
+    // Contrôle peu coûteux AVANT le hachage : un lien invalide ne fait pas calculer de bcrypt. La
+    // consommation atomique ci-dessous reste la vérification qui fait foi.
+    if (!(await this.isUsable(tokenHash))) throw this.gone();
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
 
     await runAsPlatform(() =>

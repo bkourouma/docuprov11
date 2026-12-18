@@ -3,6 +3,7 @@ import { RedisOAuthStateStore, type OAuthStateRecord } from './oauth-state.store
 
 const NONCE = 'AbCdEfGhIjKlMnOpQrStUv';
 const RECORD = {
+  tid: 1,
   uid: 1,
   cid: 2,
   provider: 'google',

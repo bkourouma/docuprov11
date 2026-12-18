@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import 'reflect-metadata';
+import { runAsTenant, currentTenantId } from '@archivage/db';
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { REQUIRE_MENU_KEY } from '../auth/require-menu.decorator';
 import type { AuthUser } from '../auth/auth.types';
@@ -214,6 +215,13 @@ class FakeDb {
                 .slice(0, 1)
                 .map((g) => ({ userGroupId: g.userGroupId })),
             })),
+        ),
+      },
+      document: {
+        findFirst: jest.fn(async ({ where }: { where: { documentId: number } }) =>
+          this.docs.some((d) => d.documentId === where.documentId)
+            ? { documentId: where.documentId }
+            : null,
         ),
       },
       role: {
@@ -1107,5 +1115,142 @@ describe('SpacesService', () => {
     });
     expect(c.users.some((u) => u.userGroupId === 40)).toBe(false);
     expect(c.roles.map((r) => r.roleId)).toEqual([100, 200, 300]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Cloisonnement par tenant : deux jeux de données indépendants, aiguillés selon le contexte
+// (la doublure remplace l'extension Prisma, qui restreint chaque requête au tenant courant).
+// ---------------------------------------------------------------------------------------------
+
+describe('SpacesService : deux tenants', () => {
+  const TA = 1;
+  const TB = 2;
+  let dbA: FakeDb;
+  let dbB: FakeDb;
+  let service: SpacesService;
+  let audit: { dataChange: jest.Mock; navigation: jest.Mock };
+
+  /** Client qui délègue chaque appel à la base du tenant du contexte. */
+  function routed(clients: Record<number, ReturnType<FakeDb['client']>>) {
+    return new Proxy(
+      {},
+      {
+        get: (_t, model: string) =>
+          new Proxy(
+            {},
+            {
+              get:
+                (_m, method: string) =>
+                (...args: unknown[]) =>
+                  (
+                    (clients[currentTenantId()] as unknown as Record<string, Record<string, (...a: unknown[]) => unknown>>)[
+                      model
+                    ] as Record<string, (...a: unknown[]) => unknown>
+                  )[method](...args),
+            },
+          ),
+      },
+    );
+  }
+
+  /** Le service tourne dans le contexte du tenant demandé. */
+  const as = <T>(tenantId: number, fn: () => Promise<T>): Promise<T> => runAsTenant(tenantId, fn);
+
+  beforeEach(() => {
+    dbA = new FakeDb();
+    dbB = new FakeDb();
+    seed(dbA);
+    seed(dbB);
+    // Données propres au tenant B : un espace, un document, un utilisateur absents du tenant A.
+    dbB.spaces.push({
+      gedSpaceId: 77,
+      label: 'Espace du tenant B',
+      description: null,
+      kind: 1,
+      ownerUserGroupId: 10,
+      publicationSlug: null,
+      publishedAt: null,
+      isActive: true,
+      createdAt: T0,
+      updatedAt: T0,
+    });
+    dbB.docs.push({ documentId: 900, label: 'Doc B', documentDate: null, confidentialiteId: null, typeLabel: null });
+    dbB.groups.push({ userGroupId: 600, userId: 60, isDefault: true });
+    dbB.users.push({ userId: 60, username: 'user60', fullName: 'Utilisateur 60', isDisabled: false, roleId: null, lastName: 'N', firstName: 'P' });
+    audit = {
+      dataChange: jest.fn().mockResolvedValue(undefined),
+      navigation: jest.fn().mockResolvedValue(undefined),
+    };
+    // canAccess simulé : le document existe dans la base du tenant courant (verdict permissif,
+    // pour prouver que la relecture dans le tenant suffit à refuser).
+    const documents = {
+      canAccess: jest.fn(async (id: number) =>
+        (currentTenantId() === TA ? dbA : dbB).docs.some((d) => d.documentId === id),
+      ),
+    };
+    const prisma = routed({ [TA]: dbA.client(), [TB]: dbB.client() });
+    service = new SpacesService(prisma as never, audit as never, documents as never);
+  });
+
+  it('le listing du tenant A ne contient jamais un espace du tenant B', async () => {
+    const rowsA = await as(TA, () => service.list(A));
+    expect(rowsA.map((r) => r.gedSpaceId)).not.toContain(77);
+    const rowsB = await as(TB, () => service.list(A));
+    expect(rowsB.map((r) => r.gedSpaceId)).toContain(77);
+  });
+
+  it('un espace d un autre tenant est introuvable, comme un espace inexistant', async () => {
+    const other = await as(TA, () => service.getDetail(77, A)).catch((e: unknown) => e);
+    const missing = await as(TA, () => service.getDetail(999, A)).catch((e: unknown) => e);
+    expect(other).toBeInstanceOf(NotFoundException);
+    expect(missing).toBeInstanceOf(NotFoundException);
+    expect((other as Error).message).toBe((missing as Error).message);
+  });
+
+  it('A ne modifie, ne supprime ni ne publie un espace de B', async () => {
+    const ops: Array<() => Promise<unknown>> = [
+      () => service.update(77, { label: 'x' }, A),
+      () => service.remove(77, A),
+      () => service.publish(77, {}, A),
+      () => service.unpublish(77, A),
+      () => service.listMembers(77, A),
+      () => service.listDocuments(77, A),
+    ];
+    for (const op of ops) {
+      await expect(as(TA, op)).rejects.toBeInstanceOf(NotFoundException);
+    }
+    expect(dbB.spaces.find((s) => s.gedSpaceId === 77)).toMatchObject({
+      label: 'Espace du tenant B',
+      isActive: true,
+    });
+  });
+
+  it('rattacher un document d un autre tenant : introuvable, aucun lien créé', async () => {
+    const before = dbA.links.length;
+    const other = await as(TA, () => service.attachDocument(2, { documentId: 900 }, B)).catch((e: unknown) => e);
+    const missing = await as(TA, () => service.attachDocument(2, { documentId: 987654 }, B)).catch((e: unknown) => e);
+    expect(other).toBeInstanceOf(NotFoundException);
+    expect(missing).toBeInstanceOf(NotFoundException);
+    expect((other as Error).message).toBe((missing as Error).message);
+    expect(dbA.links).toHaveLength(before);
+    expect(dbB.links.some((l) => l.documentId === 900)).toBe(false);
+  });
+
+  it('ajouter comme membre un utilisateur d un autre tenant : refusé comme un utilisateur inconnu', async () => {
+    const other = await as(TA, () => service.addMember(2, { userGroupId: 600, permission: 0 }, A)).catch((e: unknown) => e);
+    const missing = await as(TA, () => service.addMember(2, { userGroupId: 987654, permission: 0 }, A)).catch((e: unknown) => e);
+    expect(other).toBeInstanceOf(BadRequestException);
+    expect((other as Error).message).toBe((missing as Error).message);
+    expect(dbA.members.some((m) => m.userGroupId === 600)).toBe(false);
+  });
+
+  it('les candidats de A ne contiennent aucun utilisateur de B', async () => {
+    const c = await as(TA, () => service.memberCandidates(A));
+    expect(c.users.map((u) => u.userGroupId)).not.toContain(600);
+  });
+
+  it('sans contexte tenant : la couche de données refuse (aucune lecture)', async () => {
+    await expect(service.list(A)).rejects.toThrow();
   });
 });

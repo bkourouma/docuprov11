@@ -87,6 +87,9 @@ describe('MailReferentialsService', () => {
   describe('setCustomValue (EAV §17)', () => {
     beforeEach(() => {
       (prisma as Record<string, unknown>).externalEntity = { findUnique: jest.fn() };
+      (prisma as Record<string, unknown>).externalEntityCustomProperty = {
+        findFirst: jest.fn().mockResolvedValue({ externalEntityCustomPropertyId: 5 }),
+      };
       (prisma as Record<string, unknown>).externalEntityCustomValue = {
         upsert: jest.fn().mockResolvedValue({}),
       };

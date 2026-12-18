@@ -17,6 +17,7 @@ import {
   SlidingWindowRateLimiter,
   WHATSAPP_MAX_BODY_BYTES,
 } from '@archivage/connectors';
+import { getTenantContext, isPlatformContext } from '@archivage/db';
 import { GED_WHATSAPP_JOB, GedSourceItemState } from '@archivage/types';
 import {
   inboundJobId,
@@ -170,12 +171,46 @@ interface StoredItem {
   data: Record<string, unknown>;
 }
 
+/** Tenant propriétaire du connecteur simulé (résolu par la lecture étroite du webhook). */
+const TENANT = 4;
+
+/** Contextes observés pendant les appels (tenant courant, ou « platform »). */
+function contextTag(): string {
+  if (isPlatformContext()) return 'platform';
+  const ctx = getTenantContext();
+  return ctx ? `tenant:${ctx.tenantId}` : 'none';
+}
+
 function makePrisma(row: unknown = connectorRow()) {
   const items = new Map<string, StoredItem>();
   let seq = 0n;
+  const contexts: string[] = [];
+  const resolution: { tenantRows: Array<{ tenant_id: unknown }>; tenantStatus: string | null } = {
+    tenantRows: [{ tenant_id: TENANT }],
+    tenantStatus: 'active',
+  };
   const prisma = {
     items,
-    gedSourceConnector: { findUnique: jest.fn(async () => row) },
+    contexts,
+    /** Lignes renvoyées par la résolution du tenant (`[]` = identifiant inconnu). */
+    resolution,
+    $queryRaw: jest.fn(async (strings: TemplateStringsArray, ..._values: unknown[]): Promise<Array<{ tenant_id: unknown }>> => {
+      contexts.push(`raw:${contextTag()}`);
+      void strings;
+      return resolution.tenantRows;
+    }),
+    tenant: {
+      findUnique: jest.fn(async () => {
+        contexts.push(`tenant:${contextTag()}`);
+        return resolution.tenantStatus === null ? null : { status: resolution.tenantStatus };
+      }),
+    },
+    gedSourceConnector: {
+      findUnique: jest.fn(async () => {
+        contexts.push(`connector:${contextTag()}`);
+        return row;
+      }),
+    },
     gedSourceItem: {
       create: jest.fn(async ({ data }: { data: ItemData }) => {
         const key = `${data.connectorId as number}:${data.externalId as string}`;
@@ -293,6 +328,99 @@ beforeEach(() => {
       }),
     );
   }
+});
+
+describe('cloisonnement par tenant (route publique)', () => {
+  const q = () => ({
+    'hub.mode': 'subscribe',
+    'hub.verify_token': VERIFY_TOKEN,
+    'hub.challenge': '1158201444',
+  });
+
+  it('résolution étroite : seul tenant_id de la ligne visée, en contexte plateforme', async () => {
+    const { service, prisma } = setup();
+    await expect(post(service, notification([docMessage()]))).resolves.toEqual({ received: true });
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const [strings, ...values] = prisma.$queryRaw.mock.calls[0]! as [TemplateStringsArray, ...unknown[]];
+    const sql = strings.join('?').replace(/\s+/g, ' ').trim();
+    expect(sql).toBe(
+      'SELECT c.tenant_id FROM ged_source_connector c WHERE c.ged_source_connector_id = ?',
+    );
+    expect(values).toEqual([7]);
+    expect(prisma.contexts.slice(0, 2)).toEqual(['raw:platform', 'tenant:platform']);
+  });
+
+  it('connecteur, éléments et mise en file s’exécutent dans le tenant du connecteur', async () => {
+    const { service, prisma, queue } = setup();
+    const seen: string[] = [];
+    queue.add.mockImplementationOnce(async (_n: string, _d: Record<string, unknown>, opts: Record<string, unknown>) => {
+      seen.push(contextTag());
+      return { id: opts.jobId as string };
+    });
+    const create = prisma.gedSourceItem.create.getMockImplementation()!;
+    prisma.gedSourceItem.create.mockImplementationOnce(async (args: { data: ItemData }) => {
+      seen.push(contextTag());
+      return create(args);
+    });
+    await expect(post(service, notification([docMessage()]))).resolves.toEqual({ received: true });
+    expect(prisma.contexts).toContain(`connector:tenant:${TENANT}`);
+    expect(seen).toEqual([`tenant:${TENANT}`, `tenant:${TENANT}`]);
+  });
+
+  it('identifiant inconnu : même 401 qu’un connecteur inconnu, signature calculée, rien d’exécuté', async () => {
+    const unknown = setup({ row: null });
+    const e1 = await expectHttpError(post(unknown.service, notification([docMessage()])), UnauthorizedException);
+
+    const absent = setup();
+    absent.prisma.resolution.tenantRows = [];
+    signatureSpy.mockClear();
+    const e2 = await expectHttpError(post(absent.service, notification([docMessage()])), UnauthorizedException);
+    expect(e2.getResponse()).toEqual(e1.getResponse());
+    expect(signatureSpy).toHaveBeenCalledTimes(1);
+    expect(absent.prisma.gedSourceConnector.findUnique).not.toHaveBeenCalled();
+    expect(absent.prisma.gedSourceItem.create).not.toHaveBeenCalled();
+    expect(absent.queue.add).not.toHaveBeenCalled();
+  });
+
+  it('tenant suspendu : même 401, aucun message enregistré ni mis en file (FR-062)', async () => {
+    const reference = setup({ row: null });
+    const e1 = await expectHttpError(post(reference.service, notification([docMessage()])), UnauthorizedException);
+
+    for (const status of ['suspended', null]) {
+      const s = setup();
+      s.prisma.resolution.tenantStatus = status;
+      const e2 = await expectHttpError(post(s.service, notification([docMessage()])), UnauthorizedException);
+      expect(e2.getResponse()).toEqual(e1.getResponse());
+      expect(s.prisma.gedSourceConnector.findUnique).not.toHaveBeenCalled();
+      expect(s.prisma.gedSourceItem.create).not.toHaveBeenCalled();
+      expect(s.queue.add).not.toHaveBeenCalled();
+    }
+  });
+
+  it('abonnement (GET) : identifiant inconnu ou tenant suspendu => 403 indiscernable', async () => {
+    const ok = setup();
+    await expect(ok.service.verifySubscription('7', q(), req())).resolves.toBe('1158201444');
+    expect(ok.prisma.contexts).toContain(`connector:tenant:${TENANT}`);
+
+    const reference = setup({ row: null });
+    const e1 = await expectHttpError(reference.service.verifySubscription('7', q(), req()), ForbiddenException);
+    const absent = setup();
+    absent.prisma.resolution.tenantRows = [];
+    const suspended = setup();
+    suspended.prisma.resolution.tenantStatus = 'suspended';
+    for (const s of [absent, suspended]) {
+      const e2 = await expectHttpError(s.service.verifySubscription('7', q(), req()), ForbiddenException);
+      expect(e2.getResponse()).toEqual(e1.getResponse());
+      expect(s.prisma.gedSourceConnector.findUnique).not.toHaveBeenCalled();
+    }
+  });
+
+  it('base indisponible pendant la résolution : 500 générique', async () => {
+    const { service, prisma } = setup();
+    prisma.$queryRaw.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'P1001' }));
+    await expectHttpError(post(service, notification([docMessage()])), InternalServerErrorException);
+    expect(prisma.gedSourceConnector.findUnique).not.toHaveBeenCalled();
+  });
 });
 const loggerSpies: jest.SpyInstance[] = [];
 afterEach(() => {

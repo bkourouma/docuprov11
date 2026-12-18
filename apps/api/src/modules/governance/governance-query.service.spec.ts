@@ -13,6 +13,7 @@ import {
   GED_GOVERNANCE_PROMPT_VERSION,
   type GovernanceListQuery,
 } from '@archivage/types';
+import { runAsTenant } from '@archivage/db';
 import type { AuthUser } from '../auth/auth.types';
 
 jest.mock('./governance-access-filter', () => {
@@ -77,7 +78,11 @@ interface Captured {
   values: unknown[];
 }
 
+const TENANT_A = 701;
+const TENANT_B = 702;
+
 function setup(opts: {
+  tenantId?: number;
   rows?: unknown[];
   total?: number;
   dashboardRows?: unknown[];
@@ -129,6 +134,13 @@ function setup(opts: {
   };
   const queue = { add: jest.fn(async () => ({})) };
   const service = new GovernanceQueryService(prisma as never, documents as never, ai as never, queue as never);
+  // Les méthodes publiques s'exécutent dans le contexte du tenant simulé (comme en requête).
+  const tenantId = opts.tenantId ?? TENANT_A;
+  for (const name of ['list', 'get', 'getForAdminReview', 'dashboard', 'analyze'] as const) {
+    const original = (service[name] as (...a: unknown[]) => unknown).bind(service);
+    (service as unknown as Record<string, unknown>)[name] = (...args: unknown[]) =>
+      runAsTenant(tenantId, () => original(...args));
+  }
   return { service, prisma, documents, ai, queue, queries };
 }
 
@@ -140,6 +152,8 @@ function expectAllDecisionQueriesScoped(queries: Captured[]) {
   expect(decisionQueries.length).toBeGreaterThan(0);
   for (const q of decisionQueries) {
     expect(q.sql).toContain("'VIS_MARKER' = 'VIS_MARKER'");
+    expect(q.sql).toContain('"a"."tenant_id" = ?');
+    expect(q.values).toContain(TENANT_A);
     expect(q.sql).toContain('a.prompt_version =');
     expect(q.sql).toContain('a.task IN');
     expect(q.sql).toContain('a.status IN');
@@ -401,7 +415,7 @@ describe('analyse', () => {
     expect(queue.add).toHaveBeenCalledWith(
       GED_GOVERNANCE_JOBS.analyzeDocument,
       { documentId: 5, requestedBy: 70 },
-      { jobId: 'governance-doc-5', removeOnComplete: true, removeOnFail: true },
+      { jobId: 'governance-t701-doc-5', removeOnComplete: true, removeOnFail: true },
     );
     expect(res).toEqual({ queued: 1, ignored: 0, aiEnabled: true, message: null });
   });
@@ -418,7 +432,7 @@ describe('analyse', () => {
     const [name, data, opts] = queue.add.mock.calls[0] as unknown as [string, unknown, { jobId: string; removeOnComplete: boolean; removeOnFail: boolean }];
     expect(name).toBe(GED_GOVERNANCE_JOBS.analyzeBatch);
     expect(data).toEqual({ scope: 'documents', documentIds: [1, 3], requestedBy: 70 });
-    expect(opts.jobId).toMatch(/^governance-batch-[0-9a-f]+$/);
+    expect(opts.jobId).toMatch(/^governance-t701-batch-[0-9a-f]+$/);
     expect(opts.jobId).not.toContain(':');
     expect(opts).toMatchObject({ removeOnComplete: true, removeOnFail: true });
   });
@@ -454,7 +468,7 @@ describe('analyse', () => {
     expect(queue.add).toHaveBeenCalledWith(
       GED_GOVERNANCE_JOBS.analyzeBatch,
       { scope: 'all', requestedBy: 10 },
-      { jobId: 'governance-all', removeOnComplete: true, removeOnFail: true },
+      { jobId: 'governance-t701-all', removeOnComplete: true, removeOnFail: true },
     );
     expect(res).toMatchObject({ queued: 321, ignored: 0 });
   });
@@ -566,5 +580,78 @@ describe('getForAdminReview', () => {
     await expect(t.service.getForAdminReview(31, admin)).rejects.toBeInstanceOf(NotFoundException);
     const t2 = setup({ rows: [] });
     await expect(t2.service.getForAdminReview(31, admin)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+// =================================================================================================
+// Cloisonnement par tenant (doublure : le SQL émis est inspecté ; l'extension Prisma est testée à part)
+// =================================================================================================
+
+describe('cloisonnement par tenant', () => {
+  const tenantParamOf = (q: Captured, fragment: string) => {
+    expect(q.sql).toContain(fragment);
+    return q.values;
+  };
+
+  it('chaque requête brute vers ged_ai_decision porte le filtre tenant et le paramètre du tenant courant', async () => {
+    for (const tenantId of [TENANT_A, TENANT_B]) {
+      const t = setup({ tenantId, rows: [decisionRow(11n, dupOutput)], total: 1, dashboardRows: [] });
+      await t.service.list(listQuery(), manager);
+      await t.service.get(11, manager);
+      await t.service.dashboard(manager);
+      await t.service.getForAdminReview(11, admin);
+      expect(t.queries.length).toBeGreaterThanOrEqual(4);
+      for (const q of t.queries) {
+        expect(tenantParamOf(q, '"a"."tenant_id" = ?')).toContain(tenantId);
+        expect(q.values).not.toContain(tenantId === TENANT_A ? TENANT_B : TENANT_A);
+      }
+    }
+  });
+
+  it('périmètre « tous les documents » : le comptage et l’enfilage restent dans le tenant courant', async () => {
+    const t = setup({ tenantId: TENANT_B });
+    const res = await t.service.analyze({ all: true } as never, admin);
+    expect(res.queued).toBe(321);
+    const count = t.queries.find((q) => q.sql.includes('FROM document d'));
+    expect(count).toBeDefined();
+    expect(tenantParamOf(count as Captured, '"d"."tenant_id" = ?')).toContain(TENANT_B);
+  });
+
+  it('sélection de documents : le SQL de filtrage filtre par tenant ; un identifiant étranger est ignoré', async () => {
+    // Le document 5 n'est pas dans le tenant courant : la requête (filtrée) ne le renvoie pas.
+    const t = setup({ tenantId: TENANT_B, analyzable: [] });
+    const res = await t.service.analyze({ documentIds: [5] } as never, admin);
+    expect(res).toMatchObject({ queued: 0, ignored: 1 });
+    expect(t.queue.add).not.toHaveBeenCalled();
+    const q = t.queries[0];
+    expect(tenantParamOf(q, '"d"."tenant_id" = ?')).toContain(TENANT_B);
+  });
+
+  it('analyse d’un document absent du tenant courant : même 404 qu’un document inexistant', async () => {
+    const foreign = setup({ tenantId: TENANT_B, canAccess: false });
+    const missing = setup({ tenantId: TENANT_B, canAccess: false, analyzable: [] });
+    const a = await foreign.service.analyze({ documentId: 5 } as never, manager).catch((e) => e);
+    const b = await missing.service.analyze({ documentId: 6 } as never, manager).catch((e) => e);
+    expect(a).toBeInstanceOf(NotFoundException);
+    expect(a.getResponse()).toEqual(b.getResponse());
+  });
+
+  it('deux tenants n’ont jamais le même identifiant de job pour la même demande', async () => {
+    const jobIds: string[] = [];
+    for (const tenantId of [TENANT_A, TENANT_B]) {
+      const t = setup({ tenantId });
+      await t.service.analyze({ all: true } as never, admin);
+      jobIds.push((t.queue.add.mock.calls[0] as unknown as [string, unknown, { jobId: string }])[2].jobId);
+    }
+    expect(jobIds).toEqual(['governance-t701-all', 'governance-t702-all']);
+  });
+
+  it('proposition d’un autre tenant : la requête filtrée ne renvoie rien, 404 identique à une proposition absente', async () => {
+    const other = setup({ tenantId: TENANT_B, rows: [] });
+    const absent = setup({ tenantId: TENANT_B, rows: [] });
+    const a = await other.service.get(11, manager).catch((e) => e);
+    const b = await absent.service.get(999, manager).catch((e) => e);
+    expect(a).toBeInstanceOf(NotFoundException);
+    expect(a.getResponse()).toEqual(b.getResponse());
   });
 });

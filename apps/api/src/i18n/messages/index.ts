@@ -15,6 +15,7 @@ import membershipAccount from './membership-account';
 import membershipInvitations from './membership-invitations';
 import membershipUsers from './membership-users';
 import notifications from './notifications';
+import platform from './platform';
 import referentials from './referentials';
 import spaces from './spaces';
 import workflows from './workflows';
@@ -40,6 +41,7 @@ export const zones = {
   mailer,
   exports: exportsZone,
   notifications,
+  platform,
   membershipUsers,
   membershipInvitations,
   membershipAccount,

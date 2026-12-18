@@ -36,7 +36,7 @@ export function safeDocumentId(documentId: unknown): string {
 }
 
 /**
- * État de travail (autosave) des documents texte : `ARCHIVES/collab/<id>.bin` (état Yjs) et
+ * État de travail (autosave) des documents texte : `ARCHIVES/<tenantId>/collab/<id>.bin` (état Yjs) et
  * `<id>.json` (métadonnées : version de base, taille, empreinte). Écriture atomique (fichier
  * temporaire puis `rename`). Les métadonnées sont écrites EN DERNIER et portent l'empreinte du
  * `.bin` : une coupure entre les deux renommages laisse un couple incohérent, détecté et ignoré

@@ -12,6 +12,11 @@ export default {
     es: 'Solo un administrador puede invitar a un administrador',
     ar: 'يمكن للمسؤول وحده دعوة مسؤول',
   },
+  'Seul un administrateur peut gérer une invitation d’administrateur': {
+    en: 'Only an administrator can manage an administrator invitation',
+    es: 'Solo un administrador puede gestionar una invitación de administrador',
+    ar: 'يمكن للمسؤول وحده إدارة دعوة مسؤول',
+  },
   'Cette adresse est déjà membre de cette organisation': {
     en: 'This address is already a member of this organization',
     es: 'Esta dirección ya es miembro de esta organización',

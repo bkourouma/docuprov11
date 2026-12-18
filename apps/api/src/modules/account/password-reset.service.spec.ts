@@ -1,4 +1,7 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, GoneException } from '@nestjs/common';
+import bcrypt from 'bcrypt';
+import { generateSecureToken } from './secure-token';
+import { passwordResetConfirmSchema } from './account.dto';
 import type { EmailService } from '../notifications/email.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { hashSecureToken } from './secure-token';
@@ -56,5 +59,28 @@ describe('PasswordResetService.sendLink', () => {
     await expect(service.sendLink({ accountId: 7, tenantName: 'Org', locale: 'fr' })).resolves.toEqual({
       sent: false,
     });
+  });
+});
+
+describe('PasswordResetService.confirm', () => {
+  it('un lien inutilisable est refusé AVANT tout calcul de hachage', async () => {
+    const hash = jest.spyOn(bcrypt, 'hash');
+    const prisma = {
+      accountToken: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
+      $transaction: jest.fn(),
+    };
+    const service = new PasswordResetService(prisma as unknown as PrismaService, {} as unknown as EmailService);
+    await expect(service.confirm(generateSecureToken().token, 'un-mot-de-passe-1')).rejects.toBeInstanceOf(GoneException);
+    expect(hash).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    hash.mockRestore();
+  });
+});
+
+describe('passwordResetConfirmSchema', () => {
+  const token = 'a'.repeat(43);
+  it('borne le mot de passe à 128 caractères', () => {
+    expect(passwordResetConfirmSchema.safeParse({ token, newPassword: 'x'.repeat(128) }).success).toBe(true);
+    expect(passwordResetConfirmSchema.safeParse({ token, newPassword: 'x'.repeat(129) }).success).toBe(false);
   });
 });

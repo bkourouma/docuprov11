@@ -1,8 +1,10 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 import { MailsService } from './mails.service';
+import { MailInputationSystemTypes } from './system-inputation-types';
 import { HIDDEN_MENU_KEYS } from '../roles/menu-catalog';
 import {
   MAIL_STATUS_LABELS,
@@ -67,7 +69,13 @@ export class DashboardService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mails: MailsService,
-  ) {}
+    @Optional() systemTypes?: MailInputationSystemTypes,
+  ) {
+    this.systemTypes = systemTypes ?? new MailInputationSystemTypes(prisma);
+  }
+
+  /** Résolution par code des types d'imputation système dans le tenant courant. */
+  private readonly systemTypes: MailInputationSystemTypes;
 
   // -------------------------------------------------------------------------
   // Fragments SQL partagés
@@ -89,7 +97,8 @@ export class DashboardService {
   private scopeCond(scope: MailScope, user: AuthUser): Prisma.Sql {
     if (scope !== 'imputed') return Prisma.empty;
     return Prisma.sql` AND EXISTS (SELECT 1 FROM mail_inputation mi_s
-      WHERE mi_s.mail_id = m.mail_id AND mi_s.user_id = ${user.userGroupId ?? -1})`;
+      WHERE mi_s.mail_id = m.mail_id AND mi_s.user_id = ${user.userGroupId ?? -1}
+        AND ${sqlTenantFilter('mi_s')})`;
   }
 
   /**
@@ -105,14 +114,18 @@ export class DashboardService {
       conds.push(Prisma.sql`m.organigramme_id IN (
         SELECT enfant.organigramme_id FROM organigramme racine
         JOIN organigramme enfant ON enfant.path LIKE racine.path || '%'
-        WHERE racine.organigramme_id = ${f.organigrammeId})`);
+        WHERE racine.organigramme_id = ${f.organigrammeId}
+          AND ${sqlTenantFilter('racine')} AND ${sqlTenantFilter('enfant')})`);
     }
     return conds.length ? Prisma.sql` AND ${Prisma.join(conds, ' AND ')}` : Prisma.empty;
   }
 
-  /** Socle appliqué à toute requête : soft-delete exclu + filtres de dimension + périmètre. */
+  /**
+   * Socle appliqué à toute requête : cloisonnement tenant sur `m` + soft-delete exclu + filtres de
+   * dimension + périmètre. Les autres tables tenant d'une requête portent leur propre filtre.
+   */
   private socle(f: DashboardFilterDto, scope: MailScope, user: AuthUser): Prisma.Sql {
-    return Prisma.sql`m.is_deleted = false${this.filtres(f)}${this.scopeCond(scope, user)}`;
+    return Prisma.sql`${sqlTenantFilter('m')} AND m.is_deleted = false${this.filtres(f)}${this.scopeCond(scope, user)}`;
   }
 
   /** Colonne de période (liste blanche → `Prisma.raw` sûr). */
@@ -185,7 +198,8 @@ export class DashboardService {
         )::int AS en_retard,
         count(*) FILTER (
           WHERE m.date_traited IS NULL
-            AND NOT EXISTS (SELECT 1 FROM mail_inputation mi WHERE mi.mail_id = m.mail_id)
+            AND NOT EXISTS (SELECT 1 FROM mail_inputation mi
+                              WHERE mi.mail_id = m.mail_id AND ${sqlTenantFilter('mi')})
         )::int AS sans_imputation
       FROM mail m
       WHERE ${socle} AND ${this.visibilite()}
@@ -196,13 +210,14 @@ export class DashboardService {
     // siennes ; en périmètre global, toutes celles des courriers visibles.
     const filtreImpute =
       scope === 'imputed' ? Prisma.sql` AND mi.user_id = ${user.userGroupId ?? -1}` : Prisma.empty;
+    const tenantMi = sqlTenantFilter('mi');
 
     const [imputations] = await this.prisma.$queryRaw<Array<{ n: number }>>(Prisma.sql`
       SELECT count(*)::int AS n
       FROM mail_inputation mi
       JOIN mail m ON m.mail_id = mi.mail_id
       WHERE mi.deadline < now() AND mi.date_treated IS NULL${filtreImpute}
-        AND ${socle} AND ${this.visibilite()}
+        AND ${tenantMi} AND ${socle} AND ${this.visibilite()}
     `);
 
     return {
@@ -249,6 +264,16 @@ export class DashboardService {
 
     const socle = this.socle(f, scope, user);
     const visible = this.visibilite();
+    // Types système résolus par code dans le tenant courant, liés comme paramètres. Absent (tenant
+    // non amorcé) : « hors En Copie » ne filtre rien ; « Validation DG » ne retient rien.
+    const enCopieId = await this.systemTypes.idOf(MailInputationTypeId.EnCopie);
+    const validationDgId = await this.systemTypes.idOf(MailInputationTypeId.ValidationDG);
+    const notEnCopie =
+      enCopieId == null ? Prisma.sql`TRUE` : Prisma.sql`mi.mail_inputation_type_id <> ${enCopieId}`;
+    const isValidationDg =
+      validationDgId == null
+        ? Prisma.sql`FALSE`
+        : Prisma.sql`mi.mail_inputation_type_id = ${validationDgId}`;
 
     const [r] = await this.prisma.$queryRaw<Array<Record<string, number | null>>>(Prisma.sql`
       SELECT
@@ -267,15 +292,18 @@ export class DashboardService {
           (${visible} AND EXISTS (
             SELECT 1 FROM mail_inputation mi
             WHERE mi.mail_id = m.mail_id AND mi.date_treated IS NULL
-              AND mi.mail_inputation_type_id <> ${MailInputationTypeId.EnCopie})) AS b2,
+              AND ${notEnCopie}
+              AND ${sqlTenantFilter('mi')})) AS b2,
           (m.valider = true AND m.date_traited IS NULL) AS b3,
           (m.valider = true AND EXISTS (
             SELECT 1 FROM mail_inputation mi
             WHERE mi.mail_id = m.mail_id AND mi.date_treated IS NULL
-              AND mi.mail_inputation_type_id = ${MailInputationTypeId.ValidationDG})) AS b4,
+              AND ${isValidationDg}
+              AND ${sqlTenantFilter('mi')})) AS b4,
           (m.mail_type = ${MailType.Depart} AND NOT EXISTS (
             SELECT 1 FROM mail_document md
-            WHERE md.mail_id = m.mail_id AND md.decharge = true)) AS b5,
+            WHERE md.mail_id = m.mail_id AND md.decharge = true
+              AND ${sqlTenantFilter('md')})) AS b5,
           (m.date_traited IS NULL AND ${visible}) AS b7
         FROM mail m
         WHERE ${socle}
@@ -287,8 +315,9 @@ export class DashboardService {
     const [scans] = await this.prisma.$queryRaw<Array<{ n: number; age: number | null }>>(
       Prisma.sql`
         SELECT count(*)::int AS n,
-               max(EXTRACT(day FROM now() - date_scanned))::int AS age
-        FROM mail_scanned_document WHERE is_traite = false
+               max(EXTRACT(day FROM now() - msd.date_scanned))::int AS age
+        FROM mail_scanned_document msd
+        WHERE ${sqlTenantFilter('msd')} AND msd.is_traite = false
       `,
     );
 
@@ -540,38 +569,46 @@ export class DashboardService {
       case 'correspondant':
         return {
           colonne: Prisma.raw('ee.label'),
-          jointures: Prisma.sql` LEFT JOIN external_entity ee ON ee.external_entity_id = m.external_entity_id`,
+          jointures: Prisma.sql` LEFT JOIN external_entity ee ON ee.external_entity_id = m.external_entity_id
+            AND ${sqlTenantFilter('ee')}`,
         };
       case 'type_entite':
         return {
           colonne: Prisma.raw('eet.label'),
           jointures: Prisma.sql` LEFT JOIN external_entity ee ON ee.external_entity_id = m.external_entity_id
-            LEFT JOIN external_entity_type eet ON eet.external_entity_type_id = ee.external_entity_type_id`,
+              AND ${sqlTenantFilter('ee')}
+            LEFT JOIN external_entity_type eet ON eet.external_entity_type_id = ee.external_entity_type_id
+              AND ${sqlTenantFilter('eet')}`,
         };
       case 'nature':
         return {
           colonne: Prisma.raw('mn.label'),
-          jointures: Prisma.sql` LEFT JOIN mail_nature mn ON mn.mail_nature_id = m.mail_nature_id`,
+          jointures: Prisma.sql` LEFT JOIN mail_nature mn ON mn.mail_nature_id = m.mail_nature_id
+            AND ${sqlTenantFilter('mn')}`,
         };
       case 'objet':
         return {
           colonne: Prisma.raw('mo.label'),
-          jointures: Prisma.sql` LEFT JOIN mail_objet mo ON mo.mail_objet_id = m.mail_objet_id`,
+          jointures: Prisma.sql` LEFT JOIN mail_objet mo ON mo.mail_objet_id = m.mail_objet_id
+            AND ${sqlTenantFilter('mo')}`,
         };
       case 'confidentialite':
         return {
           colonne: Prisma.raw('mc.label'),
-          jointures: Prisma.sql` LEFT JOIN mail_confidentialite mc ON mc.mail_confidentialite_id = m.confidentialite_id`,
+          jointures: Prisma.sql` LEFT JOIN mail_confidentialite mc ON mc.mail_confidentialite_id = m.confidentialite_id
+            AND ${sqlTenantFilter('mc')}`,
         };
       case 'type_depart':
         return {
           colonne: Prisma.raw('mdt.label'),
-          jointures: Prisma.sql` LEFT JOIN mail_depart_type mdt ON mdt.mail_depart_type_id = m.mail_depart_type_id`,
+          jointures: Prisma.sql` LEFT JOIN mail_depart_type mdt ON mdt.mail_depart_type_id = m.mail_depart_type_id
+            AND ${sqlTenantFilter('mdt')}`,
         };
       case 'service':
         return {
           colonne: Prisma.raw('org.label'),
-          jointures: Prisma.sql` LEFT JOIN organigramme org ON org.organigramme_id = m.organigramme_id`,
+          jointures: Prisma.sql` LEFT JOIN organigramme org ON org.organigramme_id = m.organigramme_id
+            AND ${sqlTenantFilter('org')}`,
         };
     }
   }
@@ -812,7 +849,7 @@ export class DashboardService {
                EXTRACT(day FROM ${archivage} - m.date_enregistrement_courrier)::int AS d,
                count(*)::int AS n
         FROM mail m
-        LEFT JOIN mail_objet o ON o.mail_objet_id = m.mail_objet_id
+        LEFT JOIN mail_objet o ON o.mail_objet_id = m.mail_objet_id AND ${sqlTenantFilter('o')}
         WHERE ${socle} AND ${visible}
           AND m.date_enregistrement_courrier IS NOT NULL
           AND ${archivage} >= ${p.from} AND ${archivage} < ${p.toExcl}
@@ -820,8 +857,9 @@ export class DashboardService {
       `),
       // G4 — la cause corrigeable, affichée quand le SLA n'est pas calculable.
       this.prisma.$queryRaw<Array<{ n: number }>>(Prisma.sql`
-        SELECT count(*)::int AS n FROM mail_objet
-        WHERE is_active = true AND duree_suivi_externe = 0 AND duree_suivi_interne = 0
+        SELECT count(*)::int AS n FROM mail_objet mo
+        WHERE ${sqlTenantFilter('mo')} AND mo.is_active = true
+          AND mo.duree_suivi_externe = 0 AND mo.duree_suivi_interne = 0
       `),
       // C5 — ségrégé par le drapeau `suivi` du TYPE d'imputation (auto-traitement à la lecture).
       this.prisma.$queryRaw<
@@ -834,7 +872,7 @@ export class DashboardService {
         FROM mail_inputation mi
         JOIN mail_inputation_type mit ON mit.mail_inputation_type_id = mi.mail_inputation_type_id
         JOIN mail m ON m.mail_id = mi.mail_id
-        WHERE ${socle} AND ${visible}
+        WHERE ${sqlTenantFilter('mi')} AND ${sqlTenantFilter('mit')} AND ${socle} AND ${visible}
           AND mi.date_treated IS NOT NULL
           AND mi.date_treated >= ${p.from} AND mi.date_treated < ${p.toExcl}
         GROUP BY mit.suivi
@@ -925,8 +963,9 @@ export class DashboardService {
         JOIN mail m ON m.mail_id = mi.mail_id
         JOIN app_user_group ug ON ug.user_group_id = mi.user_id
         JOIN app_user u ON u.user_id = ug.user_id
-        LEFT JOIN app_group g ON g.group_id = ug.group_id
-        WHERE ${socle} AND ${visible} AND u.is_disabled = false
+        LEFT JOIN app_group g ON g.group_id = ug.group_id AND ${sqlTenantFilter('g')}
+        WHERE ${sqlTenantFilter('mi')} AND ${sqlTenantFilter('ug')} AND ${sqlTenantFilter('u')}
+          AND ${socle} AND ${visible} AND u.is_disabled = false
         GROUP BY ug.user_group_id, u.full_name, u.username, g.name
         HAVING count(*) FILTER (WHERE mi.date_treated IS NULL) > 0
             OR count(*) FILTER (WHERE mi.date_treated >= ${p.from} AND mi.date_treated < ${p.toExcl}) > 0
@@ -942,12 +981,14 @@ export class DashboardService {
                   FROM mail_inputation mi
                   JOIN mail m ON m.mail_id = mi.mail_id
                  WHERE mi.date_treated IS NULL
+                   AND ${sqlTenantFilter('mi')}
                    AND ${socle} AND ${visible}
                    AND m.organigramme_id IN (
                      SELECT enfant.organigramme_id FROM organigramme enfant
-                      WHERE enfant.path LIKE racine.path || '%')) AS ouvertes
+                      WHERE enfant.path LIKE racine.path || '%'
+                        AND ${sqlTenantFilter('enfant')})) AS ouvertes
         FROM organigramme racine
-        WHERE racine.is_active = true
+        WHERE ${sqlTenantFilter('racine')} AND racine.is_active = true
         ORDER BY racine.path
       `),
       // Tranche « Non rattaché » : jamais un WHERE ... IS NOT NULL silencieux — ces courriers
@@ -957,7 +998,7 @@ export class DashboardService {
         FROM mail_inputation mi
         JOIN mail m ON m.mail_id = mi.mail_id
         WHERE mi.date_treated IS NULL AND m.organigramme_id IS NULL
-          AND ${socle} AND ${visible}
+          AND ${sqlTenantFilter('mi')} AND ${socle} AND ${visible}
       `),
     ]);
 
@@ -1039,37 +1080,46 @@ export class DashboardService {
 
         (SELECT count(*)::int FROM mail_inputation mi
           JOIN mail m ON m.mail_id = mi.mail_id
-          WHERE ${socle} AND mi.deadline IS NULL AND mi.date_treated IS NULL) AS g2,
+          WHERE ${sqlTenantFilter('mi')} AND ${socle}
+            AND mi.deadline IS NULL AND mi.date_treated IS NULL) AS g2,
 
-        (SELECT count(*)::int FROM mail_scanned_document
-          WHERE is_traite = false AND date_scanned < now() - interval '30 days') AS g3,
+        (SELECT count(*)::int FROM mail_scanned_document msd
+          WHERE ${sqlTenantFilter('msd')}
+            AND msd.is_traite = false AND msd.date_scanned < now() - interval '30 days') AS g3,
 
-        (SELECT count(*)::int FROM mail_objet
-          WHERE is_active = true AND duree_suivi_externe = 0 AND duree_suivi_interne = 0) AS g4,
+        (SELECT count(*)::int FROM mail_objet mo
+          WHERE ${sqlTenantFilter('mo')}
+            AND mo.is_active = true AND mo.duree_suivi_externe = 0 AND mo.duree_suivi_interne = 0) AS g4,
 
         -- G5 : référentiels DÉSACTIVÉS encore portés par des courriers. Ce n'est pas une erreur en
         -- soi (l'historique doit rester lisible), mais un référentiel retiré trop tôt fait
         -- apparaître dans les répartitions des libellés qu'on ne peut plus administrer.
         (SELECT count(DISTINCT m.mail_id)::int FROM mail m
           LEFT JOIN mail_nature n ON n.mail_nature_id = m.mail_nature_id
+            AND ${sqlTenantFilter('n')}
           LEFT JOIN mail_objet o ON o.mail_objet_id = m.mail_objet_id
+            AND ${sqlTenantFilter('o')}
           LEFT JOIN mail_confidentialite c ON c.mail_confidentialite_id = m.confidentialite_id
+            AND ${sqlTenantFilter('c')}
           LEFT JOIN external_entity e ON e.external_entity_id = m.external_entity_id
+            AND ${sqlTenantFilter('e')}
           WHERE ${socle}
             AND (n.is_active = false OR o.is_active = false
                  OR c.is_active = false OR e.is_active = false)) AS g5,
 
-        (SELECT count(*)::int FROM mail WHERE is_deleted = true) AS g6,
+        (SELECT count(*)::int FROM mail mx
+          WHERE ${sqlTenantFilter('mx')} AND mx.is_deleted = true) AS g6,
 
-        (SELECT count(*)::int FROM notification WHERE is_read = false) AS g7,
+        (SELECT count(*)::int FROM notification nt
+          WHERE ${sqlTenantFilter('nt')} AND nt.is_read = false) AS g7,
 
         -- G8 : correspondants en doublon probable. createExternalEntity est le seul create du
         -- module qui NE vérifie PAS l'unicité du libellé, et deux écrans peuvent en créer : les
         -- doublons fractionnent silencieusement le Top correspondants.
         (SELECT coalesce(sum(n - 1), 0)::int FROM (
-            SELECT count(*)::int AS n FROM external_entity
-            WHERE is_active = true
-            GROUP BY lower(replace(label, ' ', ''))
+            SELECT count(*)::int AS n FROM external_entity ex
+            WHERE ${sqlTenantFilter('ex')} AND ex.is_active = true
+            GROUP BY lower(replace(ex.label, ' ', ''))
             HAVING count(*) > 1) d) AS g8,
 
         (SELECT count(*)::int FROM mail m

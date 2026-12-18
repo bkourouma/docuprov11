@@ -3,6 +3,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { MailInputationsService } from './mail-inputations.service';
 import { MailsService } from './mails.service';
 import { resolveNotifyText, type NotifyText } from '../notifications/notifications.service';
+import { fakeSystemTypes } from './system-inputation-types.fake';
 
 /**
  * Notifications du module courrier : chaque texte est résolu dans la langue du DESTINATAIRE.
@@ -51,6 +52,7 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
         findMany: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        count: jest.fn().mockResolvedValue(1),
       },
       mailInputation: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       mailActionLog: { create: jest.fn().mockResolvedValue({}) },
@@ -58,14 +60,24 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
       appUserGroup: {
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(null),
+        count: jest.fn().mockResolvedValue(1),
       },
       role: { findFirst: jest.fn().mockResolvedValue({ organigrammeId: 2 }) },
+      // Relectures des identifiants externes (R1) : présents dans le tenant courant.
+      document: { count: jest.fn().mockResolvedValue(1) },
+      mailScannedDocument: { count: jest.fn().mockResolvedValue(1) },
     };
     notifications = {
       create: jest.fn().mockResolvedValue({}),
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     };
-    service = new MailsService(prisma as never, notifications as never, {} as never);
+    service = new MailsService(
+      prisma as never,
+      notifications as never,
+      {} as never,
+      undefined,
+      fakeSystemTypes(),
+    );
   });
 
   describe('enregistrement d’un courrier arrivée (destinataire, puis copie)', () => {
@@ -286,10 +298,15 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
           ]),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
-        mail: { findUnique: jest.fn().mockResolvedValue({ title: 'Demande de subvention' }) },
+        mail: { findFirst: jest.fn().mockResolvedValue({ title: 'Demande de subvention' }) },
         appUserGroup: { findUnique: jest.fn().mockResolvedValue(null) },
       };
-      inputations = new MailInputationsService(ip as never, notifications as never, {} as never);
+      inputations = new MailInputationsService(
+        ip as never,
+        notifications as never,
+        {} as never,
+        fakeSystemTypes(),
+      );
     });
 
     it('imputation traitée : 4 langues, repli « Acteur {id} » traduit', async () => {
@@ -327,11 +344,11 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
           findMany: jest.fn().mockResolvedValue([{ createdBy: 5, type: null }]),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
-        mail: { findUnique: jest.fn().mockResolvedValue({ title: 'Objet' }) },
+        mail: { findFirst: jest.fn().mockResolvedValue({ title: 'Objet' }) },
         // « Objet » est aussi une clé du dictionnaire : le nom doit rester tel quel.
         appUserGroup: { findUnique: jest.fn().mockResolvedValue({ user: { fullName: 'Objet' } }) },
       };
-      await new MailInputationsService(ip as never, notifications as never, {} as never)
+      await new MailInputationsService(ip as never, notifications as never, {} as never, fakeSystemTypes())
         .markRecipientTreated(1, 9, now);
       const call = notifications.createMany.mock.calls[0] as Call;
       expect(rendu('en', call).message).toBe('Assignment processed by Objet: Objet');
@@ -342,13 +359,16 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
       const deadline = new Date('2026-12-20T09:30:00.000Z');
       const ip = {
         mailInputation: { create: jest.fn().mockResolvedValue({}) },
-        mail: { findUnique: jest.fn().mockResolvedValue({ title: 'Demande de subvention' }) },
-        mailInputationType: { findUnique: jest.fn().mockResolvedValue({ label: 'Pour attribution' }) },
-        appUserGroup: { findUnique: jest.fn().mockResolvedValue({ user: { fullName: 'Awa Ouattara' } }) },
+        mail: { findFirst: jest.fn().mockResolvedValue({ title: 'Demande de subvention' }) },
+        mailInputationType: { findFirst: jest.fn().mockResolvedValue({ label: 'Pour attribution' }) },
+        appUserGroup: {
+          findFirst: jest.fn().mockResolvedValue({ userGroupId: 7 }),
+          findUnique: jest.fn().mockResolvedValue({ user: { fullName: 'Awa Ouattara' } }),
+        },
       };
       const svc = new MailInputationsService(ip as never, notifications as never, {
         autoValiderOnImputation: jest.fn().mockResolvedValue(false),
-      } as never);
+      } as never, fakeSystemTypes());
       await svc.create({ mailId: 1, userGroupId: 7, mailInputationTypeId: 10, deadline }, user);
       const arg = notifications.create.mock.calls[0][0] as {
         message: NotifyText;

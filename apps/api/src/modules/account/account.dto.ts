@@ -10,7 +10,8 @@ export const passwordResetConfirmSchema = z.object({
   token: tokenField,
   newPassword: z
     .string()
-    .min(MIN_PASSWORD_LENGTH, `Le mot de passe doit faire au moins ${MIN_PASSWORD_LENGTH} caractères`),
+    .min(MIN_PASSWORD_LENGTH, `Le mot de passe doit faire au moins ${MIN_PASSWORD_LENGTH} caractères`)
+    .max(128, 'Le mot de passe ne doit pas dépasser 128 caractères'),
 });
 export type PasswordResetConfirmDto = z.infer<typeof passwordResetConfirmSchema>;
 

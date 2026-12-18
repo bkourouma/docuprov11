@@ -296,8 +296,8 @@ async function main(): Promise<void> {
   for (const t of MAIL_INPUTATION_TYPES) {
     await prisma.mailInputationType.upsert({
       where: { mailInputationTypeId: t.mailInputationTypeId },
-      update: { label: t.label, suivi: t.suivi },
-      create: t,
+      update: { label: t.label, suivi: t.suivi, systemCode: t.mailInputationTypeId },
+      create: { ...t, systemCode: t.mailInputationTypeId },
     });
   }
   // Réserve les ids < 100 aux types système ; les types créés via l'UI (§18) démarrent à 100.

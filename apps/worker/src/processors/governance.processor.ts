@@ -3,6 +3,7 @@
 // Journalisation : compteurs et identifiants UNIQUEMENT — jamais de contenu de document.
 import type { Job } from 'bullmq';
 import type { PrismaClient } from '@prisma/client';
+import { currentTenantId } from '@archivage/db';
 import {
   GED_GOVERNANCE_BATCH_SIZE,
   GED_GOVERNANCE_JOBS,
@@ -66,9 +67,12 @@ export interface GovernanceProcessorDeps {
   batchSize?: number;
 }
 
-/** Identifiant de job stable (SANS deux-points : interdit par BullMQ) ; sert de déduplication. */
-export const governanceAllJobId = (afterDocumentId: number): string =>
-  `governance-all-${afterDocumentId}`;
+/**
+ * Identifiant de job stable (SANS deux-points : interdit par BullMQ) ; sert de déduplication.
+ * Il porte le tenant : deux tenants au même curseur n'ont jamais le même identifiant de job.
+ */
+export const governanceAllJobId = (afterDocumentId: number, tenantId: number = currentTenantId()): string =>
+  `governance-all-t${tenantId}-${afterDocumentId}`;
 
 function defaultLog(): GovernanceLog {
   return {
@@ -113,6 +117,9 @@ export function createGovernanceProcessor(
   }
 
   return async (job) => {
+    // Le traitement s'exécute dans le contexte du tenant du job (ouvert par l'enveloppe du worker) :
+    // sans contexte, on s'arrête avant toute lecture (`TenantContextMissingError`).
+    const tenantId = currentTenantId();
     if (job.name === GED_GOVERNANCE_JOBS.analyzeDocument) {
       const data = job.data as GedGovernanceDocumentJobData;
       if (!isId(data?.documentId)) {
@@ -151,7 +158,7 @@ export function createGovernanceProcessor(
           await deps.queue.add(
             GED_GOVERNANCE_JOBS.analyzeBatch,
             { scope: 'all', afterDocumentId: next, requestedBy },
-            { jobId: governanceAllJobId(next), removeOnComplete: true, removeOnFail: true },
+            { jobId: governanceAllJobId(next, tenantId), removeOnComplete: true, removeOnFail: true },
           );
         }
         log.info(
