@@ -2,6 +2,16 @@ import type { Messages } from '../types';
 
 /** Zone « membership-account » (lot A : comptes) : voir ../README.md (clé = texte français exact). */
 export default {
+  'Trop de tentatives. Réessayez dans quelques instants.': {
+    en: 'Too many attempts. Please try again in a few moments.',
+    es: 'Demasiados intentos. Inténtelo de nuevo en unos instantes.',
+    ar: 'محاولات كثيرة جدًا. يرجى المحاولة مرة أخرى بعد لحظات.',
+  },
+  'Le mot de passe ne doit pas dépasser 128 caractères': {
+    en: 'The password must not exceed 128 characters',
+    es: 'La contraseña no debe superar los 128 caracteres',
+    ar: 'يجب ألا تتجاوز كلمة المرور 128 حرفًا',
+  },
   // ---- E-mail de réinitialisation du mot de passe ---------------------------------------------
   'Réinitialisation de votre mot de passe': {
     en: 'Reset your password',

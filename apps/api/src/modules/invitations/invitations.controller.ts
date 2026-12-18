@@ -14,6 +14,7 @@ import { AllowTenantSelection } from '../auth/allow-tenant-selection.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
+import { PublicRateLimitGuard } from '../account/public-rate-limit.guard';
 import { Public } from '../auth/public.decorator';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { InvitationAcceptanceService } from './invitation-acceptance.service';
@@ -89,6 +90,7 @@ export class InvitationAcceptAuthenticatedController {
 
 /** Routes publiques : le jeton voyage dans le CORPS (hors des journaux d'accès). */
 @Public()
+@UseGuards(PublicRateLimitGuard)
 @Controller('auth/invitations')
 export class PublicInvitationsController {
   constructor(private readonly acceptance: InvitationAcceptanceService) {}
