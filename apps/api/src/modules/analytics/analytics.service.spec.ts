@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { runAsTenant } from '@archivage/db';
 import {
   AnalyticsService,
   type DistributionSlice,
@@ -12,7 +13,12 @@ import type { AuthUser } from '../auth/auth.types';
  * KPIs, Top N + « Autres », calcul « objectif vs réalisé »). Les requêtes SQL
  * sont mockées : on valide le traitement TypeScript appliqué aux lignes brutes,
  * pas le SQL lui-même (zéro-fill via generate_series, etc., relève d'un test e2e).
+ *
+ * Le SQL brut exige un contexte tenant (cloisonnement) : chaque appel tourne dans `runAsTenant`.
+ * Le cloisonnement lui-même est vérifié dans `analytics.tenant.spec.ts`.
  */
+
+const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runAsTenant(1, fn);
 
 // Accès typé aux méthodes privées (instrospection de test, sans `any`).
 interface Internals {
@@ -65,12 +71,12 @@ describe('AnalyticsService', () => {
         ])
         .mockResolvedValueOnce([{ pages: 500, bytes: BigInt(123456) }]);
 
-      const kpis = await internals(service).queryKpis(
+      const kpis = await inTenant(() => internals(service).queryKpis(
         { basis: 'created_at' },
         admin,
         '2026-06-01',
         '2026-06-30',
-      );
+      ));
 
       expect(kpis).toMatchObject({
         totalDocuments: 100,
@@ -95,12 +101,12 @@ describe('AnalyticsService', () => {
         ])
         .mockResolvedValueOnce([{ pages: 0, bytes: BigInt(0) }]);
 
-      const kpis = await internals(service).queryKpis(
+      const kpis = await inTenant(() => internals(service).queryKpis(
         { basis: 'created_at' },
         admin,
         '2026-06-01',
         '2026-06-30',
-      );
+      ));
       expect(kpis.indexationRate).toBe(0);
     });
   });
@@ -115,12 +121,12 @@ describe('AnalyticsService', () => {
           { bucket: '2026-06-03', count: 3 },
         ]);
 
-      const timeline = await internals(service).queryTimeline(
+      const timeline = await inTenant(() => internals(service).queryTimeline(
         { granularity: 'day', basis: 'created_at' },
         admin,
         '2026-06-01',
         '2026-06-03',
-      );
+      ));
 
       expect(timeline).toEqual([
         { bucket: '2026-06-01', count: 2, cumulative: 12 },
@@ -146,11 +152,11 @@ describe('AnalyticsService', () => {
         { name: '— Sans type —', value: 3 },
       ]);
 
-      const out = await internals(service).queryDistribution({}, admin, {
+      const out = await inTenant(() => internals(service).queryDistribution({}, admin, {
         join: Prisma.empty,
         label: Prisma.raw('dt.label'),
         noneLabel: '— Sans type —',
-      });
+      }));
 
       expect(out).toHaveLength(10); // 8 nommés + « Autres » + « Sans type »
       expect(out.slice(0, 8).map((s) => s.name)).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
@@ -169,7 +175,7 @@ describe('AnalyticsService', () => {
         .mockResolvedValueOnce([{ v: 250 }]) // réalisé cible 1 (documents)
         .mockResolvedValueOnce([{ v: 1500 }]); // réalisé cible 2 (pages) — dépasse la cible
 
-      const rows = await service.targets({ periodKind: 'month' } as never, admin);
+      const rows = await inTenant(() => service.targets({ periodKind: 'month' } as never, admin));
 
       expect(rows).toEqual([
         { targetId: 1, scope: 'global', scopeRefId: null, scopeLabel: 'Global', metric: 'documents', periodKind: 'month', periodStart: '2026-06-01', targetValue: 500, realized: 250, progressPct: 50 },
@@ -179,7 +185,7 @@ describe('AnalyticsService', () => {
 
     it('renvoie une liste vide quand aucune cible n’est définie', async () => {
       prisma.$queryRaw.mockResolvedValueOnce([]);
-      const rows = await service.targets({ periodKind: 'month' } as never, admin);
+      const rows = await inTenant(() => service.targets({ periodKind: 'month' } as never, admin));
       expect(rows).toEqual([]);
       expect(prisma.$queryRaw).toHaveBeenCalledTimes(1); // pas de calcul de réalisé
     });

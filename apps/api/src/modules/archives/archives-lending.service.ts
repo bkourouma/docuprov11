@@ -97,6 +97,15 @@ export class ArchivesLendingService {
     });
     if (!beneficiary) throw new NotFoundException('Bénéficiaire introuvable');
 
+    // Le motif vient du client : relu dans le tenant avant d'être stocké.
+    if (input.lendingMotiveId != null) {
+      const motive = await this.prisma.lendingMotive.findUnique({
+        where: { lendingMotiveId: input.lendingMotiveId },
+        select: { lendingMotiveId: true },
+      });
+      if (!motive) throw new NotFoundException('Motif de prêt introuvable');
+    }
+
     const documents = await this.prisma.document.findMany({
       where: { documentId: { in: input.documentIds } },
       select: { documentId: true, label: true, documentState: true },
