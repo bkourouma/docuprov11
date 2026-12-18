@@ -16,13 +16,13 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { contentDisposition, exportRows } from '@archivage/exports';
 import { currentLocale, t } from '../../i18n';
-import { DiskFileStore } from '@archivage/storage';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { AdminGuard } from '../auth/admin.guard';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { ARCHIVES_MENUS } from '../archives/archives.menus';
+import { tenantFileStore } from '../archives/tenant-file-store';
 import type { AuthUser } from '../auth/auth.types';
 import { SearchService } from '../search/search.service';
 import { DocumentsService } from './documents.service';
@@ -230,7 +230,7 @@ export class DocumentsController {
   @RequireMenu(ARCHIVES_MENUS.integrity)
   sweepIntegrity(@CurrentUser() user: AuthUser, @Body() body: { limit?: number }) {
     const limit = Math.min(Math.max(Number(body?.limit) || 50, 1), 500);
-    const store = new DiskFileStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    const store = tenantFileStore(this.config);
     return this.tabs.sweepIntegrity(store, user, limit);
   }
 
@@ -261,7 +261,7 @@ export class DocumentsController {
   @Post(':id/integrity/verify')
   @HttpCode(200)
   verifyIntegrity(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
-    const store = new DiskFileStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    const store = tenantFileStore(this.config);
     return this.tabs.verifyIntegrity(id, store, user);
   }
 
@@ -310,7 +310,7 @@ export class DocumentsController {
     @CurrentUser() user: AuthUser,
   ): Promise<StreamableFile> {
     const file = await this.documents.getFileForDownload(id, fileId, user);
-    const store = new DiskFileStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    const store = tenantFileStore(this.config);
     // base⇄disque consistency guard: the row exists but the binary may be missing. Fail with a
     // clean 404 (before the 200 stream headers) instead of letting createReadStream break mid-stream.
     if (!(await store.exists(file.fileId, file.fileExtension))) {

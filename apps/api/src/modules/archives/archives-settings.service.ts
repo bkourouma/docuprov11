@@ -219,6 +219,22 @@ export class ArchivesSettingsService {
       await this.prisma.documentType.findUnique({ where: { documentTypeId: input.documentTypeId } }),
       'Type de document introuvable',
     );
+    // Identifiants reçus du client : relus dans le tenant avant d'être stockés.
+    await this.requireOptional(
+      input.dossierId,
+      (id) => this.prisma.dossier.findUnique({ where: { dossierId: id } }),
+      'Dossier introuvable',
+    );
+    await this.requireOptional(
+      input.planId,
+      (id) => this.prisma.classificationPlan.findUnique({ where: { planId: id } }),
+      'Plan de classement introuvable',
+    );
+    await this.requireOptional(
+      input.confidentialiteId,
+      (id) => this.prisma.confidentialite.findUnique({ where: { confidentialiteId: id } }),
+      'Confidentialité introuvable',
+    );
     const data = {
       dossierId: input.dossierId ?? null,
       planId: input.planId ?? null,
@@ -274,6 +290,7 @@ export class ArchivesSettingsService {
       await this.prisma.documentType.findUnique({ where: { documentTypeId: input.documentTypeId } }),
       'Type de document introuvable',
     );
+    await this.assertLifeCycleRefs(input.finalFateId, input.destructionModeId);
     const data = {
       usefulnessLifespan: input.usefulnessLifespan,
       complianceLifespan: input.complianceLifespan,
@@ -303,6 +320,7 @@ export class ArchivesSettingsService {
       await this.prisma.document.findUnique({ where: { documentId: input.documentId } }),
       'Document introuvable',
     );
+    await this.assertLifeCycleRefs(input.finalFateId, input.destructionModeId);
     const data = {
       usefulnessLifespan: new Date(`${input.usefulnessLifespan}T00:00:00.000Z`),
       complianceLifespan: new Date(`${input.complianceLifespan}T00:00:00.000Z`),
@@ -447,6 +465,12 @@ export class ArchivesSettingsService {
   async updateMetaDataListItem(metaDataListItemId: number, input: UpdateMetaDataListItemDto) {
     const row = await this.prisma.metaDataListItem.findUnique({ where: { metaDataListItemId } });
     await this.assertFound(row, 'Élément de liste introuvable');
+    if (input.metaDataId !== undefined) {
+      await this.assertFound(
+        await this.prisma.metaData.findUnique({ where: { metaDataId: input.metaDataId } }),
+        'Métadonnée introuvable',
+      );
+    }
     const metaDataId = input.metaDataId ?? row!.metaDataId;
     if (input.label !== undefined || input.metaDataId !== undefined) {
       await this.assertLabelFree(
@@ -524,6 +548,8 @@ export class ArchivesSettingsService {
    * non bloquant du source.
    */
   async linkMetaDataDocumentTypes(input: LinkMetaDataDocumentTypesDto) {
+    await this.assertAllDocumentTypes(input.documentTypeIds);
+    await this.assertAllMetaDatas(input.metaDataIds);
     const { count } = await this.prisma.metaDataDocumentType.createMany({
       data: input.documentTypeIds.flatMap((documentTypeId) =>
         input.metaDataIds.map((metaDataId) => ({ documentTypeId, metaDataId })),
@@ -544,6 +570,7 @@ export class ArchivesSettingsService {
       await this.prisma.documentType.findUnique({ where: { documentTypeId: input.documentTypeId } }),
       'Type de document introuvable',
     );
+    await this.assertAllMetaDatas(input.metaDataIds);
     return this.prisma.$transaction(async (tx) => {
       await tx.metaDataDocumentType.deleteMany({
         where: { documentTypeId: input.documentTypeId, metaDataId: { notIn: input.metaDataIds } },
@@ -633,6 +660,44 @@ export class ArchivesSettingsService {
     message: string,
   ): Promise<void> {
     if (findLabelConflict(label, rows, excludeId)) throw new ConflictException(message);
+  }
+
+  /** Relit dans le tenant un identifiant facultatif reçu du client : même erreur qu'un inexistant. */
+  private async requireOptional(
+    id: number | null | undefined,
+    lookup: (id: number) => PromiseLike<unknown>,
+    message: string,
+  ): Promise<void> {
+    if (id == null) return;
+    await this.assertFound(await lookup(id), message);
+  }
+
+  private async assertLifeCycleRefs(
+    finalFateId: number | null | undefined,
+    destructionModeId: number | null | undefined,
+  ): Promise<void> {
+    await this.requireOptional(
+      finalFateId,
+      (id) => this.prisma.finalFate.findUnique({ where: { finalFateId: id } }),
+      'Sort final introuvable',
+    );
+    await this.requireOptional(
+      destructionModeId,
+      (id) => this.prisma.destructionMode.findUnique({ where: { destructionModeId: id } }),
+      'Mode de destruction introuvable',
+    );
+  }
+
+  private async assertAllDocumentTypes(ids: number[]): Promise<void> {
+    const unique = [...new Set(ids)];
+    const found = await this.prisma.documentType.count({ where: { documentTypeId: { in: unique } } });
+    if (found !== unique.length) throw new NotFoundException('Type de document introuvable');
+  }
+
+  private async assertAllMetaDatas(ids: number[]): Promise<void> {
+    const unique = [...new Set(ids)];
+    const found = await this.prisma.metaData.count({ where: { metaDataId: { in: unique } } });
+    if (found !== unique.length) throw new NotFoundException('Métadonnée introuvable');
   }
 
   private async assertFound<T>(row: T | null, message: string): Promise<void> {

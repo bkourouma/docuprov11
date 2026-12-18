@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { DocumentState } from '@archivage/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { expiryCutoff, toIsoDate } from './domain';
@@ -69,7 +70,8 @@ export class ArchivesComplianceService {
    * puissent pas diverger. `created_at` est ramené à une date civile dans le fuseau de la base
    * (`::date`), cohérent avec `lifeCycleStartDate()` qui fait de même côté TypeScript.
    */
-  private readonly dueSelect = Prisma.sql`
+  private dueSelect(): Prisma.Sql {
+    return Prisma.sql`
     COALESCE(d.document_date, d.created_at::date) AS start_date,
     COALESCE(
       dlc.usefulness_lifespan,
@@ -82,18 +84,26 @@ export class ArchivesComplianceService {
     COALESCE(ff_doc.label, ff_type.label) AS final_fate_name,
     COALESCE(dm_doc.label, dm_type.label) AS destruction_mode_name
   `;
+  }
 
-  private readonly joins = Prisma.sql`
+  /**
+   * Jointures de lecture. Chaque table tenant reçoit sa condition de tenant, dans la jointure
+   * elle-même : le filtre dépend du contexte d'exécution, ce fragment est donc reconstruit à
+   * chaque requête et jamais mis en cache.
+   */
+  private joins(): Prisma.Sql {
+    return Prisma.sql`
     FROM document d
-    LEFT JOIN document_type dt ON dt.document_type_id = d.document_type_id
-    LEFT JOIN dossier dos ON dos.dossier_id = d.dossier_id
-    LEFT JOIN document_life_cycle dlc ON dlc.document_id = d.document_id
-    LEFT JOIN document_type_life_cycle dtlc ON dtlc.document_type_id = d.document_type_id
-    LEFT JOIN final_fate ff_doc ON ff_doc.final_fate_id = dlc.final_fate_id
-    LEFT JOIN final_fate ff_type ON ff_type.final_fate_id = dtlc.final_fate_id
-    LEFT JOIN destruction_mode dm_doc ON dm_doc.destruction_mode_id = dlc.destruction_mode_id
-    LEFT JOIN destruction_mode dm_type ON dm_type.destruction_mode_id = dtlc.destruction_mode_id
+    LEFT JOIN document_type dt ON dt.document_type_id = d.document_type_id AND ${sqlTenantFilter('dt')}
+    LEFT JOIN dossier dos ON dos.dossier_id = d.dossier_id AND ${sqlTenantFilter('dos')}
+    LEFT JOIN document_life_cycle dlc ON dlc.document_id = d.document_id AND ${sqlTenantFilter('dlc')}
+    LEFT JOIN document_type_life_cycle dtlc ON dtlc.document_type_id = d.document_type_id AND ${sqlTenantFilter('dtlc')}
+    LEFT JOIN final_fate ff_doc ON ff_doc.final_fate_id = dlc.final_fate_id AND ${sqlTenantFilter('ff_doc')}
+    LEFT JOIN final_fate ff_type ON ff_type.final_fate_id = dtlc.final_fate_id AND ${sqlTenantFilter('ff_type')}
+    LEFT JOIN destruction_mode dm_doc ON dm_doc.destruction_mode_id = dlc.destruction_mode_id AND ${sqlTenantFilter('dm_doc')}
+    LEFT JOIN destruction_mode dm_type ON dm_type.destruction_mode_id = dtlc.destruction_mode_id AND ${sqlTenantFilter('dm_type')}
   `;
+  }
 
   /** Recherche plein-texte simple sur le libellé, la cote et le type — comme le `search` du source. */
   private searchClause(search?: string): Prisma.Sql {
@@ -115,7 +125,8 @@ export class ArchivesComplianceService {
   async listExpired(query: ExpiredQueryDto): Promise<ComplianceResult> {
     const cutoff = toIsoDate(expiryCutoff(new Date(), query.monthsAhead));
     const where = Prisma.sql`
-      WHERE d.document_state <> ${DocumentState.Epure}
+      WHERE ${sqlTenantFilter('d')}
+        AND d.document_state <> ${DocumentState.Epure}
         AND (dlc.document_life_cycle_id IS NOT NULL OR dtlc.document_type_life_cycle_id IS NOT NULL)
         AND COALESCE(
               dlc.usefulness_lifespan,
@@ -129,7 +140,8 @@ export class ArchivesComplianceService {
   /** Documents déjà épurés (état « Épuré »), pour consultation. */
   async listPurged(query: PurgedQueryDto): Promise<ComplianceResult> {
     const where = Prisma.sql`
-      WHERE d.document_state = ${DocumentState.Epure}
+      WHERE ${sqlTenantFilter('d')}
+        AND d.document_state = ${DocumentState.Epure}
         ${this.searchClause(query.search)}
     `;
     return this.paginate(where, PURGED_SORT, query, toIsoDate(new Date()));
@@ -142,7 +154,7 @@ export class ArchivesComplianceService {
     cutoff: string,
   ): Promise<ComplianceResult> {
     const [{ total }] = await this.prisma.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
-      SELECT COUNT(*)::bigint AS total ${this.joins} ${where}
+      SELECT COUNT(*)::bigint AS total ${this.joins()} ${where}
     `);
 
     const rows = await this.prisma.$queryRaw<
@@ -165,8 +177,8 @@ export class ArchivesComplianceService {
         d.document_id, d.label, d.cote, d.document_date, d.document_state,
         dt.label AS document_type_name,
         dos.label AS dossier_name,
-        ${this.dueSelect}
-      ${this.joins}
+        ${this.dueSelect()}
+      ${this.joins()}
       ${where}
       ${this.orderBy(sortMap, query.sorting, query.sortDirection)}
       LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
