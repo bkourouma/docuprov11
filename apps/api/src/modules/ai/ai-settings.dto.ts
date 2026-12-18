@@ -1,7 +1,7 @@
 import { BadRequestException, type PipeTransform } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
-import { assertTenantAdminAiUpdate } from './ai-tenant-policy';
+import { assertTenantAdminAiUpdate } from '../tenant-ai/tenant-ai-policy';
 
 /**
  * Mise à jour PARTIELLE de la part TENANT du paramétrage IA : mode et masquage seulement. Un champ

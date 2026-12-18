@@ -3,7 +3,7 @@ import { Prisma, type GedAiSetting } from '@prisma/client';
 import { runAsTenant } from '@archivage/db';
 import { AiSettingsService } from './ai-settings.service';
 import type { AuthUser } from '../auth/auth.types';
-import { assertTenantAdminAiUpdate } from './ai-tenant-policy';
+import { assertTenantAdminAiUpdate } from '../tenant-ai/tenant-ai-policy';
 
 const actor: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 7 };
 const TENANT_A = 11;
@@ -334,10 +334,12 @@ describe('AiSettingsService', () => {
 
       it('OPENAI_API_KEY : cloud + openai + api.openai.com seulement', async () => {
         const env = { OPENAI_API_KEY: 'sk-x' };
-        expect(await keyOf(row({ mode: 2, provider: 'openai' }), env)).toBe(true);
-        expect(await keyOf(row({ mode: 2 }), env)).toBe(true);
+        // La clé commune exige le fournisseur ET le point d'accès fixés par l'exploitant.
+        expect(await keyOf(row({ mode: 2, provider: 'openai', endpoint: 'https://api.openai.com' }), env)).toBe(true);
+        expect(await keyOf(row({ mode: 2, provider: 'openai' }), env)).toBe(false);
+        expect(await keyOf(row({ mode: 2 }), env)).toBe(false);
         expect(await keyOf(row({ mode: 2, provider: 'openai', endpoint: 'https://api.openai.com/v1' }), env)).toBe(true);
-        expect(await keyOf(row({ mode: 2, provider: 'openai', apiKeyRef: 'OPENAI_API_KEY' }), env)).toBe(true);
+        expect(await keyOf(row({ mode: 2, provider: 'openai', endpoint: 'https://api.openai.com', apiKeyRef: 'OPENAI_API_KEY' }), env)).toBe(true);
       });
 
       it('OPENAI_API_KEY refusée : mode local, mode 0, fournisseur ou hôte tiers', async () => {
@@ -354,8 +356,8 @@ describe('AiSettingsService', () => {
       });
 
       it('référence GED_AI_* présente ou GED_AI_API_KEY : valable partout', async () => {
-        expect(await keyOf(row({ mode: 1, endpoint: 'http://x', apiKeyRef: 'GED_AI_K' }), { GED_AI_K: 'v' })).toBe(true);
-        expect(await keyOf(row({ mode: 2, provider: 'mistral' }), { GED_AI_API_KEY: 'v' })).toBe(true);
+        expect(await keyOf(row({ mode: 1, provider: 'ollama', endpoint: 'http://x', apiKeyRef: 'GED_AI_K' }), { GED_AI_K: 'v' })).toBe(true);
+        expect(await keyOf(row({ mode: 2, provider: 'mistral', endpoint: 'https://api.mistral.ai/v1' }), { GED_AI_API_KEY: 'v' })).toBe(true);
         expect(await keyOf(row({ mode: 2, apiKeyRef: 'GED_AI_K' }), {})).toBe(false);
       });
 
@@ -383,7 +385,10 @@ describe('AiSettingsService', () => {
 
       it('variable référencée absente ou vide : non configurée ; sans référence, GED_AI_API_KEY sert de repli', async () => {
         expect(await keyOf(row({ mode: 2, apiKeyRef: 'GED_AI_API_KEY' }), { GED_AI_API_KEY: '' })).toBe(false);
-        expect(await keyOf(row(), { GED_AI_API_KEY: 'valeur' })).toBe(true);
+        expect(await keyOf(row(), { GED_AI_API_KEY: 'valeur' })).toBe(false); // ligne non réglée par l'exploitant
+        expect(
+          await keyOf(row({ mode: 2, provider: 'mistral', endpoint: 'https://api.mistral.ai/v1' }), { GED_AI_API_KEY: 'valeur' }),
+        ).toBe(true);
       });
     });
 
@@ -392,6 +397,11 @@ describe('AiSettingsService', () => {
       const eff = await as(TENANT_A, () => service.getEffective());
       expect(eff.autoApplyThreshold).toBe(0.85);
       expect(typeof eff.autoApplyThreshold).toBe('number');
+    });
+
+    it('cloud avec fournisseur mais sans point d’accès exploitant : IA désactivée (comme le worker)', async () => {
+      const { service, as } = setup(row({ mode: 2, provider: 'openai' }), { GED_AI_API_KEY: 'k' });
+      await expect(as(TENANT_A, () => service.getEffective())).resolves.toMatchObject({ mode: 0 });
     });
 
     it('cloud sans fournisseur ou local sans point d’accès (ligne du tenant) : IA désactivée, sans repli', async () => {

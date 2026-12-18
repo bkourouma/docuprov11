@@ -13,7 +13,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AiEffectiveConfig } from './ai.types';
 import type { AiSettingsView, UpdateAiSettingsDto } from './ai-settings.dto';
-import { validateTenantAdminMode } from './ai-tenant-policy';
+import { resolveCommonKeyAllowed, validateTenantAdminMode } from '../tenant-ai/tenant-ai-policy';
 
 /**
  * Part « exploitant » du paramétrage IA (FR-057) : fournisseur, modèles, adresse du service et
@@ -77,10 +77,10 @@ export class AiSettingsService {
     const row = await this.getRow();
     const operator = await this.readOperatorAiConfig(currentTenantId());
     const requested = (row?.mode ?? GedAiMode.Desactivee) as GedAiMode;
-    // Mode cloud sans fournisseur fixé par l'exploitant, ou mode local sans point d'accès fixé :
-    // IA désactivée, sans repli sur une valeur par défaut.
+    // Mode cloud sans fournisseur ni point d'accès fixés par l'exploitant, ou mode local sans point
+    // d'accès fixé : IA désactivée, sans repli sur une valeur par défaut (même règle que le worker).
     const incomplete =
-      (requested === GedAiMode.Cloud && !operator.provider) ||
+      (requested === GedAiMode.Cloud && (!operator.provider || !operator.endpoint)) ||
       (requested === GedAiMode.Locale && !operator.endpoint);
     const mode = incomplete ? GedAiMode.Desactivee : requested;
 
@@ -112,12 +112,20 @@ export class AiSettingsService {
    */
   private isApiKeyConfigured(mode: GedAiMode, operator: OperatorAiConfig): boolean {
     const apiKeyRef = operator.apiKeyRef;
+    // La clé commune n'est utilisable que si l'exploitant a fixé le fournisseur ET le point d'accès
+    // de ce tenant (politique du lot B) ; sinon aucune clé n'est « configurée » pour lui.
+    if (!operator.provider || !operator.endpoint) return false;
+    const env = new Proxy({} as Record<string, string | undefined>, {
+      get: (_t, name) => (typeof name === 'string' ? (this.envValue(name) ?? undefined) : undefined),
+    });
     if (apiKeyRef) {
       if (!GED_AI_API_KEY_REF_REGEX.test(apiKeyRef)) return false;
       if (apiKeyRef === 'OPENAI_API_KEY' && !this.openAiKeyUsable(mode, operator)) return false;
-      if (this.envValue(apiKeyRef) !== null) return true;
     }
-    if (this.envValue('GED_AI_API_KEY') !== null) return true;
+    // Référence présente (liste blanche) ou `GED_AI_API_KEY`.
+    if (resolveCommonKeyAllowed({ provider: operator.provider, endpoint: operator.endpoint, apiKeyRef }, env)) {
+      return true;
+    }
     return this.openAiKeyUsable(mode, operator) && this.envValue('OPENAI_API_KEY') !== null;
   }
 
