@@ -21,9 +21,9 @@
  * Rattachements par défaut, modifiables ensuite depuis l'écran « Métadonnées par type de
  * document » (geste « Remplacer » pour corriger un type, « Associer » pour en ajouter en masse).
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 // Miroir de `MetaDataType` (@archivage/types) — pas d'import direct pour garder ce script
 // autonome, comme les seeds précédents.

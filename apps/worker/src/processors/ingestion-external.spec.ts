@@ -18,6 +18,12 @@ import {
   type ExternalIngestDeps,
 } from './ingestion';
 
+// Les types de fichier sont lus par (tenant, extension) : ces tests unitaires n'ouvrent pas de contexte tenant.
+jest.mock('@archivage/db', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
+  currentTenantId: () => 1,
+}));
+
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 function fakeDeps(overrides: Partial<ExternalIngestDeps> = {}) {

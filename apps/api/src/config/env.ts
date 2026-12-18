@@ -92,6 +92,11 @@ export const envSchema = z.object({
     z.string().min(32, 'SCAN_AGENT_API_KEY must be at least 32 characters').optional(),
   ) as z.ZodType<string | undefined>,
   /**
+   * Tenant (identifiant entier) auquel est rattachée la clé historique `SCAN_AGENT_API_KEY`.
+   * Par défaut 1 : mode installation unique, le seul tenant existant. Vide ou absente : 1.
+   */
+  SCAN_AGENT_TENANT_ID: emptyAsAbsent(z.coerce.number().int().positive().default(1)),
+  /**
    * Clé privée Ed25519 (PEM) qui signe et horodate les documents — onglet « Sécurité et
    * conformité ». Optionnelle : à défaut, `<ARCHIVES_PATH>/.keys/sealing-ed25519.pem`, généré au
    * premier scellement. À sauvegarder : sans elle, les cachets déjà apposés sont invérifiables.

@@ -26,9 +26,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient, FIRST_TENANT_ID } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 const ARCHIVES = resolve(process.env.ARCHIVES_PATH ?? 'D:/ARCHIVES');
 const NB_LOTS = Number(process.env.NB_LOTS ?? 120);
@@ -400,7 +400,7 @@ async function main(): Promise<void> {
   const auteur = auteurs[0]!;
 
   const fileType = await prisma.fileType.upsert({
-    where: { extension: '.pdf' },
+    where: { tenantId_extension: { tenantId: FIRST_TENANT_ID, extension: '.pdf' } },
     update: {},
     create: { extension: '.pdf', friendlyName: 'PDF' },
     select: { fileTypeId: true },

@@ -2,7 +2,8 @@
 //
 // Portage métier du module « Docu-Courriers » (source ASP.NET Zero / ABP) sur la
 // stack V6. Conventions appliquées (cf. décisions Étape 0, memory docu-courriers-etape0-decisions) :
-//  - Mono-tenant : aucune colonne TenantId (le module source était IMayHaveTenant).
+//  - Multi-tenant (socle, 2026-12-18) : chaque table porte `tenant_id` (cf. platform.prisma) ;
+//    unicités de libellé et numéros de référence s'appliquent à l'intérieur d'un tenant.
 //  - Pas d'énumération Prisma : les états sont des `Int @db.SmallInt` + CHECK (raw SQL).
 //      MailStatus : 0 Redaction, 1 Rédigé, 2 Déchargé, 3 Traité, 4 Supprimé            (§02.1.1)
 //      MailType   : 0 Arrivée, 1 Départ, 2 Interne                                     (§02.1.2)
@@ -23,17 +24,26 @@
 /// Nature de courrier (§02.8 MailNatures).
 model MailNature {
   mailNatureId Int     @id @default(autoincrement()) @map("mail_nature_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label        String  @db.VarChar(500)
   isActive     Boolean @default(true) @map("is_active") // unique partiel sur label WHERE is_active (raw SQL)
 
   mails Mail[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("mail_nature")
 }
 
 /// Objet type de courrier + durées de suivi qui alimentent DateFollowUp (§02.7 MailObjets).
 model MailObjet {
   mailObjetId       Int     @id @default(autoincrement()) @map("mail_objet_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label             String  @db.VarChar(500)
   dureeSuiviExterne Int     @default(0) @map("duree_suivi_externe") // jours
   dureeSuiviInterne Int     @default(0) @map("duree_suivi_interne") // jours
@@ -41,6 +51,9 @@ model MailObjet {
 
   mails Mail[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("mail_objet")
 }
 
@@ -48,12 +61,18 @@ model MailObjet {
 /// Valeurs métier figées côté domaine (5 Validation DG, 14 Validation Direction, 10 Pour Suivi, 17 En Copie) — seed.
 model MailInputationType {
   mailInputationTypeId Int     @id @default(autoincrement()) @map("mail_inputation_type_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label                String  @db.VarChar(500)
   suivi                Boolean @default(false)
   isActive             Boolean @default(true) @map("is_active")
 
   inputations MailInputation[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("mail_inputation_type")
 }
 
@@ -61,40 +80,61 @@ model MailInputationType {
 /// À ne pas confondre avec l'énumération MailType. Alimente la numérotation NReference par type.
 model MailDepartType {
   mailDepartTypeId Int     @id @default(autoincrement()) @map("mail_depart_type_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label            String  @db.VarChar(500)
   isActive         Boolean @default(true) @map("is_active")
 
   mails Mail[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("mail_depart_type")
 }
 
 /// Niveau de confidentialité (§02.16 Confidentialiteses). Référentiel informatif en v1.
 model MailConfidentialite {
   mailConfidentialiteId Int     @id @default(autoincrement()) @map("mail_confidentialite_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label                 String  @db.VarChar(500)
   isActive              Boolean @default(true) @map("is_active")
 
   mails Mail[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("mail_confidentialite")
 }
 
 /// Type d'entité externe (§02.11 ExternalEntityTypes).
 model ExternalEntityType {
   externalEntityTypeId Int     @id @default(autoincrement()) @map("external_entity_type_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label                String  @db.VarChar(500)
   isActive             Boolean @default(true) @map("is_active")
 
   entities     ExternalEntity[]
   customValues ExternalEntityCustomValue[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("external_entity_type")
 }
 
 /// Entité externe / correspondant (§02.10 ExternalEntities).
 model ExternalEntity {
   externalEntityId     Int     @id @default(autoincrement()) @map("external_entity_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label                String  @db.VarChar(500)
   email                String? @db.VarChar(200)
   telephone            String? @db.VarChar(50)
@@ -105,24 +145,36 @@ model ExternalEntity {
   customValues       ExternalEntityCustomValue[]
   mails              Mail[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([externalEntityTypeId])
+  @@index([tenantId])
   @@map("external_entity")
 }
 
 /// Définition d'une propriété personnalisée d'entité externe (§02.12, EAV).
 model ExternalEntityCustomProperty {
   externalEntityCustomPropertyId Int     @id @default(autoincrement()) @map("external_entity_custom_property_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label                          String  @db.VarChar(500)
   isActive                       Boolean @default(true) @map("is_active")
 
   customValues ExternalEntityCustomValue[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("external_entity_custom_property")
 }
 
 /// Valeur d'une propriété personnalisée (§02.13, EAV : entité × type × propriété → valeur).
 model ExternalEntityCustomValue {
   externalEntityCustomValueId    Int    @id @default(autoincrement()) @map("external_entity_custom_value_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   value                          String @db.Text
   externalEntityId               Int    @map("external_entity_id")
   externalEntityTypeId           Int    @map("external_entity_type_id")
@@ -132,8 +184,11 @@ model ExternalEntityCustomValue {
   externalEntityType ExternalEntityType           @relation(fields: [externalEntityTypeId], references: [externalEntityTypeId])
   customProperty     ExternalEntityCustomProperty @relation(fields: [externalEntityCustomPropertyId], references: [externalEntityCustomPropertyId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([externalEntityId, externalEntityCustomPropertyId], name: "ux_eecv_entity_property")
   @@index([externalEntityId])
+  @@index([tenantId])
   @@map("external_entity_custom_value")
 }
 
@@ -141,6 +196,9 @@ model ExternalEntityCustomValue {
 /// Assigné à un Role via role.organigramme_id (§02.15, « RoleOrganigramme » = colonne, pas de table).
 model Organigramme {
   organigrammeId Int     @id @default(autoincrement()) @map("organigramme_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   parentId       Int?    @map("parent_id")
   label          String  @db.VarChar(500)
   depth          Int     @default(0)
@@ -152,8 +210,11 @@ model Organigramme {
   roles    Role[]
   mails    Mail[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([parentId])
   @@index([path])
+  @@index([tenantId])
   @@map("organigramme")
 }
 
@@ -165,6 +226,9 @@ model Organigramme {
 /// de 5 drapeaux booléens et de 6 dates de cycle de vie (§03).
 model Mail {
   mailId      Int      @id @default(autoincrement()) @map("mail_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   title       String   @db.VarChar(500) // Objet / titre (source Title, [Required])
   date        DateTime @map("mail_date") @db.Date // Date du courrier (source Date, [Required]) — date métier (colonne "mail_date", cf. document_date)
   description String?  @db.Text
@@ -231,6 +295,8 @@ model Mail {
   actionLogs       MailActionLog[]
   permissions      MailPermission[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([status])
   @@index([mailType])
   @@index([externalEntityId])
@@ -245,12 +311,20 @@ model Mail {
   @@index([mailObjetId])
   @@index([organigrammeId])
   @@index([mailDepartTypeId])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, createdAt], map: "ix_mail_tenant_created_at")
+  @@index([tenantId, status], map: "ix_mail_tenant_status")
+  @@index([tenantId, mailType], map: "ix_mail_tenant_mail_type")
   @@map("mail")
 }
 
 /// Imputation : affectation d'un courrier à un acteur (§02.3 MailInputations).
 model MailInputation {
   mailInputationId     Int       @id @default(autoincrement()) @map("mail_inputation_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   instructions         String?   @db.Text
   deadline             DateTime? @db.Timestamptz(0)
   dateTreated          DateTime? @map("date_treated") @db.Timestamptz(0)
@@ -266,15 +340,21 @@ model MailInputation {
   user          AppUserGroup       @relation("MailInputationUser", fields: [userId], references: [userGroupId])
   createdByUser AppUserGroup?      @relation("MailInputationCreatedBy", fields: [createdBy], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([mailId])
   @@index([userId])
   @@index([mailInputationTypeId])
+  @@index([tenantId])
   @@map("mail_inputation")
 }
 
 /// Commentaire de courrier (§02.5 MailCommentses). `userId` = auteur (acteur effectif).
 model MailComment {
   mailCommentId Int      @id @default(autoincrement()) @map("mail_comment_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   comments      String   @db.Text
   userId        Int      @map("user_id")
   mailId        Int      @map("mail_id")
@@ -283,7 +363,10 @@ model MailComment {
   mail Mail         @relation(fields: [mailId], references: [mailId], onDelete: Cascade)
   user AppUserGroup @relation("MailCommentUser", fields: [userId], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([mailId])
+  @@index([tenantId])
   @@map("mail_comment")
 }
 
@@ -291,6 +374,9 @@ model MailComment {
 /// Réutilise le Document/GED existant (core.prisma) — aucune table document recréée.
 model MailDocument {
   mailDocumentId Int      @id @default(autoincrement()) @map("mail_document_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   decharge       Boolean  @default(false) // true = document de décharge
   mailId         Int      @map("mail_id")
   documentId     Int      @map("document_id")
@@ -301,9 +387,12 @@ model MailDocument {
   document      Document      @relation(fields: [documentId], references: [documentId])
   createdByUser AppUserGroup? @relation("MailDocumentCreatedBy", fields: [createdBy], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([mailId, documentId], name: "ux_mail_document")
   @@index([mailId])
   @@index([documentId])
+  @@index([tenantId])
   @@map("mail_document")
 }
 
@@ -312,6 +401,9 @@ model MailDocument {
 /// `mailId`/`documentId` : liens logiques source, matérialisés en FK nullables pour l'intégrité.
 model MailScannedDocument {
   mailScannedDocumentId Int      @id @default(autoincrement()) @map("mail_scanned_document_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   fileName              String?  @map("file_name") @db.VarChar(500)
   filePath              String?  @map("file_path") @db.VarChar(1000)
   dateScanned           DateTime @default(now()) @map("date_scanned") @db.Timestamptz(0)
@@ -326,9 +418,12 @@ model MailScannedDocument {
   document      Document?     @relation(fields: [documentId], references: [documentId], onDelete: SetNull)
   createdByUser AppUserGroup? @relation("MailScannedDocCreatedBy", fields: [createdBy], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([isTraite])
   @@index([mailId])
   @@index([documentId])
+  @@index([tenantId])
   @@map("mail_scanned_document")
 }
 
@@ -336,6 +431,9 @@ model MailScannedDocument {
 /// Remplace les appels ICustomAuditLogsesAppService.AddLog du source.
 model MailActionLog {
   mailActionLogId Int      @id @default(autoincrement()) @map("mail_action_log_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   mailId          Int?     @map("mail_id")
   actionCode      Int      @map("action_code")
   userGroupId     Int?     @map("user_group_id")
@@ -345,8 +443,11 @@ model MailActionLog {
   mail      Mail?         @relation(fields: [mailId], references: [mailId], onDelete: SetNull)
   userGroup AppUserGroup? @relation("MailActionLogActor", fields: [userGroupId], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([mailId])
   @@index([userGroupId, createdAt])
+  @@index([tenantId])
   @@map("mail_action_log")
 }
 
@@ -354,6 +455,9 @@ model MailActionLog {
 /// Modèle prêt (calqué sur DocumentPermission) pour réactivation sans migration ultérieure.
 model MailPermission {
   mailPermissionId  Int      @id @default(autoincrement()) @map("mail_permission_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   mailId            Int      @map("mail_id")
   permissionLevelId Int      @map("permission_level_id")
   userGroupId       Int      @map("user_group_id")
@@ -364,7 +468,10 @@ model MailPermission {
   permissionLevel PermissionLevel @relation(fields: [permissionLevelId], references: [permissionLevelId])
   userGroup       AppUserGroup    @relation("MailPermissionGrantee", fields: [userGroupId], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([mailId, userGroupId, permissionLevelId])
   @@index([mailId, userGroupId])
+  @@index([tenantId])
   @@map("mail_permission")
 }

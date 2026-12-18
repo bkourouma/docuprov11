@@ -8,6 +8,9 @@
 /// l'objet concerné (ex. 'mail' + mail_id) pour la navigation depuis l'inbox.
 model Notification {
   notificationId       Int       @id @default(autoincrement()) @map("notification_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   recipientUserGroupId Int       @map("recipient_user_group_id")
   message              String    @db.Text
   targetType           String?   @map("target_type") @db.VarChar(50)
@@ -18,7 +21,12 @@ model Notification {
 
   recipient AppUserGroup @relation("NotificationRecipient", fields: [recipientUserGroupId], references: [userGroupId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([recipientUserGroupId, isRead])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, recipientUserGroupId, isRead], map: "ix_notification_tenant_recipient_user_group_id_is_read")
   @@map("notification")
 }
 
@@ -27,15 +35,18 @@ model Notification {
 /// redémarrer l'API pour changer un libellé : le paramétrage passe donc en base, éditable depuis
 /// l'écran « Paramétrage e-mail ».
 ///
-/// LIGNE UNIQUE. L'identifiant vaut toujours 1 (CHECK ajouté en SQL brut) : il n'y a qu'une
-/// organisation par déploiement, et un `upsert` sur une clé constante évite la question « quelle
-/// ligne fait foi ? » qu'une table à plusieurs lignes poserait à chaque envoi.
+/// UNE LIGNE PAR TENANT (`tenantId` unique) : un `upsert` sur `where: { tenantId }` évite la
+/// question « quelle ligne fait foi ? » à chaque envoi. Avant le socle multi-tenant, ligne unique
+/// d'identifiant 1 (CHECK retiré) : la ligne existante est devenue celle du tenant 1.
 ///
 /// TOUS les champs sont facultatifs, et un champ vide est OMIS du gabarit plutôt que rendu vide :
 /// une organisation qui ne renseigne ni e-mail ni site web reçoit un e-mail sans bloc coordonnées,
 /// pas un e-mail troué. Le gabarit ne suppose donc aucune valeur.
 model EmailTemplateSetting {
-  emailTemplateSettingId Int @id @default(1) @map("email_template_setting_id")
+  emailTemplateSettingId Int @id @default(autoincrement()) @map("email_template_setting_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @unique @default(dbgenerated()) @map("tenant_id")
 
   /// Nom de l'organisation — en-tête et pied de page.
   orgName String? @map("org_name") @db.VarChar(200)
@@ -52,6 +63,7 @@ model EmailTemplateSetting {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(0)
   updatedBy Int?     @map("updated_by") // no FK : trace d'édition, pas une contrainte métier
 
-  // CHECK (email_template_setting_id = 1) added in raw SQL
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@map("email_template_setting")
 }

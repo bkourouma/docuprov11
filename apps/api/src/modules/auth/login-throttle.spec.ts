@@ -217,3 +217,19 @@ describe('buildLoginThrottlers', () => {
     expect(buildLoginThrottlers({ ...settings, ipLimit: 0, identifierLimit: 0 })).toEqual([]);
   });
 });
+
+describe('cohérence du compteur par identifiant avec la recherche du compte', () => {
+  it('Jean@X.com, " jean@x.com " et JEAN@X.COM partagent le même compteur', () => {
+    const keys = ['Jean@X.com', ' jean@x.com ', 'JEAN@X.COM'].map((username) => loginIdentifier({ username }));
+    expect(new Set(keys).size).toBe(1);
+    expect(keys[0]).toBe('jean@x.com');
+  });
+
+  it('un identifiant libre et sa variante de casse partagent le compteur (plus strict que la recherche, exacte)', () => {
+    expect(loginIdentifier({ username: 'JDoe' })).toBe(loginIdentifier({ username: 'jdoe' }));
+  });
+
+  it('les jokers ne sont jamais retirés : « a_c » et « abc » ont des compteurs distincts', () => {
+    expect(loginIdentifier({ username: 'a_c' })).not.toBe(loginIdentifier({ username: 'abc' }));
+  });
+});

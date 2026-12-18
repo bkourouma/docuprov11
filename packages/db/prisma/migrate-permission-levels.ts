@@ -1,6 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { runAsPlatform } from '../src';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 /**
  * Renumérote `permission_level` pour distinguer explicitement l'ABSENCE de droit (Denied) de la
@@ -37,10 +38,15 @@ async function main() {
     5: 'Archivistique',
   };
   for (const [id, name] of Object.entries(names)) {
-    await prisma.permissionLevel.update({
-      where: { permissionLevelId: Number(id) },
-      data: { name },
-    });
+    // Catalogue commun (sans tenant) : écriture réservée au contexte plateforme.
+    await runAsPlatform(
+      () =>
+        prisma.permissionLevel.update({
+          where: { permissionLevelId: Number(id) },
+          data: { name },
+        }),
+      { reason: 'seed : catalogue des niveaux de droit' },
+    );
   }
 
   console.log(`document_permission remappés (1→2) : ${movedPermissions.count}`);

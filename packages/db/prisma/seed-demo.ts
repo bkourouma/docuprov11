@@ -11,10 +11,10 @@
  * données de production existantes ; les libellés portent le suffixe « (démo) » pour être
  * identifiables et supprimables.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient, ensureMember } from './seed-support';
 import bcrypt from 'bcrypt';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 // Valeurs recopiées de @archivage/types (que `packages/db` n'a pas en dépendance — le seed de prod
 // fait de même). Ce sont les identifiants du source, à ne pas renuméroter.
@@ -89,21 +89,18 @@ async function actor(opts: {
     () => prisma.appGroup.create({ data: { name: opts.groupName } }),
   );
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 12);
-  const user = await prisma.appUser.upsert({
-    where: { username: opts.username },
-    update: { roleId: opts.roleId, isDisabled: false, fullName: opts.fullName },
-    create: {
-      username: opts.username,
-      firstName,
-      lastName: rest.join(' '),
-      fullName: opts.fullName,
-      email: `${opts.username}@demo.local`,
-      passwordHash,
-      mustChangePwd: false,
-      isAdmin: false,
-      roleId: opts.roleId,
-    },
+  // Le login est unique sur la plateforme : compte d'abord, puis appartenance au tenant 1.
+  const user = await ensureMember(prisma, {
+    login: opts.username,
+    firstName,
+    lastName: rest.join(' '),
+    email: `${opts.username}@demo.local`,
+    passwordHash,
+    mustChangePwd: false,
+    isAdmin: false,
+    roleId: opts.roleId,
   });
+  await prisma.appUser.update({ where: { userId: user.userId }, data: { fullName: opts.fullName } });
   const ug = await prisma.appUserGroup.upsert({
     where: { userId_groupId: { userId: user.userId, groupId: group.groupId } },
     update: {},
@@ -113,7 +110,9 @@ async function actor(opts: {
 }
 
 async function ref<T>(
-  model: { findFirst: (a: unknown) => Promise<T | null>; create: (a: unknown) => Promise<T> },
+  // Les délégués du client étendu ont des signatures génériques : arguments non typés ici.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  model: { findFirst: (a: any) => Promise<T | null>; create: (a: any) => Promise<T> },
   label: string,
   extra: Record<string, unknown> = {},
 ): Promise<T> {

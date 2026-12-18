@@ -3,7 +3,8 @@
 //
 // Portage métier des menus « Paramétrage Docu-Archives » et « Docu-Archives » (source ASP.NET
 // Zero / ABP) sur la stack V6. Conventions appliquées, identiques au portage Docu-Courriers :
-//  - Mono-tenant : aucune colonne TenantId (les entités source étaient IMayHaveTenant).
+//  - Multi-tenant (socle, 2026-12-18) : chaque table porte `tenant_id` (cf. platform.prisma) ;
+//    les unicités de libellé s'appliquent à l'intérieur d'un tenant.
 //  - Pas de socle FullAuditedEntity : `is_active` (désactivation) sur les référentiels, et
 //    created_by/created_at seulement là où la traçabilité est métier (prêts).
 //  - Pas d'énumération Prisma : les états sont des `Int @db.SmallInt` + CHECK (raw SQL).
@@ -30,35 +31,53 @@
 /// Mode de destruction appliqué en fin de cycle de vie (§4 — source `DestructionModes`).
 model DestructionMode {
   destructionModeId Int     @id @default(autoincrement()) @map("destruction_mode_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label             String  @db.VarChar(500)
   isActive          Boolean @default(true) @map("is_active") // unique partiel sur label WHERE is_active (raw SQL)
 
   typeLifeCycles     DocumentTypeLifeCycle[]
   documentLifeCycles DocumentLifeCycle[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("destruction_mode")
 }
 
 /// Sort final d'un document en fin de cycle de vie (§5 — source `FinalFates`).
 model FinalFate {
   finalFateId Int     @id @default(autoincrement()) @map("final_fate_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label       String  @db.VarChar(500)
   isActive    Boolean @default(true) @map("is_active")
 
   typeLifeCycles     DocumentTypeLifeCycle[]
   documentLifeCycles DocumentLifeCycle[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("final_fate")
 }
 
 /// Motif invoqué lors d'une communication / d'un prêt de document (§6 — source `LendingMotives`).
 model LendingMotive {
   lendingMotiveId Int     @id @default(autoincrement()) @map("lending_motive_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label           String  @db.VarChar(500)
   isActive        Boolean @default(true) @map("is_active")
 
   lendings LendingDocument[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("lending_motive")
 }
 
@@ -79,6 +98,9 @@ model LendingMotive {
 /// pas depuis ce paramétrage, et aucune n'était renseignée.
 model DocumentTypeSetting {
   documentTypeSettingId Int  @id @default(autoincrement()) @map("document_type_setting_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentTypeId        Int  @unique @map("document_type_id")
   dossierId             Int? @map("dossier_id")
   planId                Int? @map("plan_id")
@@ -105,6 +127,9 @@ model DocumentTypeSetting {
   plan            ClassificationPlan? @relation(fields: [planId], references: [planId])
   confidentialite Confidentialite?    @relation(fields: [confidentialiteId], references: [confidentialiteId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("document_type_setting")
 }
 
@@ -122,6 +147,9 @@ model DocumentTypeSetting {
 /// `document_type_id` est UNIQUE, pour la même raison que `document_type_setting`.
 model DocumentTypeLifeCycle {
   documentTypeLifeCycleId Int  @id @default(autoincrement()) @map("document_type_life_cycle_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentTypeId          Int  @unique @map("document_type_id")
   usefulnessLifespan      Int  @map("usefulness_lifespan") // DUA, en mois (>= 0, CHECK raw SQL)
   complianceLifespan      Int  @map("compliance_lifespan") // durée de conformité, en mois
@@ -132,6 +160,9 @@ model DocumentTypeLifeCycle {
   finalFate       FinalFate?       @relation(fields: [finalFateId], references: [finalFateId])
   destructionMode DestructionMode? @relation(fields: [destructionModeId], references: [destructionModeId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("document_type_life_cycle")
 }
 
@@ -141,6 +172,9 @@ model DocumentTypeLifeCycle {
 /// la règle générale.
 model DocumentLifeCycle {
   documentLifeCycleId Int       @id @default(autoincrement()) @map("document_life_cycle_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId          Int       @unique @map("document_id")
   usefulnessLifespan  DateTime  @map("usefulness_lifespan") @db.Date // échéance DUA
   complianceLifespan  DateTime  @map("compliance_lifespan") @db.Date // échéance de conformité
@@ -156,7 +190,10 @@ model DocumentLifeCycle {
   destructionMode DestructionMode? @relation(fields: [destructionModeId], references: [destructionModeId])
   createdByUser   AppUserGroup?    @relation("DocLifeCycleCreatedBy", fields: [createdBy], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([usefulnessLifespan])
+  @@index([tenantId])
   @@map("document_life_cycle")
 }
 
@@ -168,6 +205,9 @@ model DocumentLifeCycle {
 /// du formulaire dynamique ; à `6` (Liste), les valeurs proposées viennent de `metadata_list_item`.
 model MetaData {
   metaDataId Int     @id @default(autoincrement()) @map("metadata_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label      String  @db.VarChar(500)
   dataType   Int     @default(0) @map("data_type") @db.SmallInt // 0..6 (CHECK raw SQL)
   isActive   Boolean @default(true) @map("is_active")
@@ -176,12 +216,18 @@ model MetaData {
   documentTypes  MetaDataDocumentType[]
   documentValues DocumentMetadataValue[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("metadata")
 }
 
 /// Valeur possible d'une métadonnée de type Liste (§9 — source `MetaDatListItems`).
 model MetaDataListItem {
   metaDataListItemId Int     @id @default(autoincrement()) @map("metadata_list_item_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   metaDataId         Int     @map("metadata_id")
   label              String  @db.VarChar(500)
   isActive           Boolean @default(true) @map("is_active")
@@ -189,7 +235,10 @@ model MetaDataListItem {
   metaData       MetaData                @relation(fields: [metaDataId], references: [metaDataId], onDelete: Cascade)
   documentValues DocumentMetadataValue[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([metaDataId])
+  @@index([tenantId])
   @@map("metadata_list_item")
 }
 
@@ -197,14 +246,20 @@ model MetaDataListItem {
 /// les champs du formulaire dynamique d'indexation pour un type donné.
 model MetaDataDocumentType {
   metaDataDocumentTypeId Int @id @default(autoincrement()) @map("metadata_document_type_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentTypeId         Int @map("document_type_id")
   metaDataId             Int @map("metadata_id")
 
   documentType DocumentType @relation(fields: [documentTypeId], references: [documentTypeId], onDelete: Cascade)
   metaData     MetaData     @relation(fields: [metaDataId], references: [metaDataId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([documentTypeId, metaDataId])
   @@index([metaDataId])
+  @@index([tenantId])
   @@map("metadata_document_type")
 }
 
@@ -221,6 +276,9 @@ model MetaDataDocumentType {
 /// pour qu'« absent » et « vide » ne soient pas deux états distincts à traiter côté écran.
 model DocumentMetadataValue {
   documentMetadataValueId Int     @id @default(autoincrement()) @map("document_metadata_value_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId              Int     @map("document_id")
   metaDataId              Int     @map("metadata_id")
   value                   String? @db.Text
@@ -230,8 +288,11 @@ model DocumentMetadataValue {
   metaData         MetaData          @relation(fields: [metaDataId], references: [metaDataId], onDelete: Cascade)
   metaDataListItem MetaDataListItem? @relation(fields: [metaDataListItemId], references: [metaDataListItemId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([documentId, metaDataId])
   @@index([metaDataId])
+  @@index([tenantId])
   @@map("document_metadata_value")
 }
 
@@ -242,6 +303,9 @@ model DocumentMetadataValue {
 /// Entête de prêt : un bénéficiaire, un motif, des dates (source `LendingDocuments`).
 model LendingDocument {
   lendingDocumentId   Int       @id @default(autoincrement()) @map("lending_document_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   startDate           DateTime  @map("start_date") @db.Date
   projectedReturnDate DateTime? @map("projected_return_date") @db.Date
   /// Retour de l'ENTÊTE : posé automatiquement quand le dernier détail est retourné.
@@ -258,8 +322,11 @@ model LendingDocument {
   details       LendingDocumentDetail[]
   comments      LendingDocumentComment[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([userGroupId])
   @@index([startDate])
+  @@index([tenantId])
   @@map("lending_document")
 }
 
@@ -267,6 +334,9 @@ model LendingDocument {
 /// porte le retour effectif : un prêt peut être rendu document par document.
 model LendingDocumentDetail {
   lendingDocumentDetailId Int       @id @default(autoincrement()) @map("lending_document_detail_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   lendingDocumentId       Int       @map("lending_document_id")
   documentId              Int       @map("document_id")
   returnedDate            DateTime? @map("returned_date") @db.Timestamptz(0)
@@ -274,9 +344,12 @@ model LendingDocumentDetail {
   lending  LendingDocument @relation(fields: [lendingDocumentId], references: [lendingDocumentId], onDelete: Cascade)
   document Document        @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([lendingDocumentId, documentId])
   @@index([documentId])
   @@index([returnedDate])
+  @@index([tenantId])
   @@map("lending_document_detail")
 }
 
@@ -284,6 +357,9 @@ model LendingDocumentDetail {
 /// dans le détail d'un prêt.
 model LendingDocumentComment {
   lendingDocumentCommentId Int      @id @default(autoincrement()) @map("lending_document_comment_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   lendingDocumentId        Int      @map("lending_document_id")
   userGroupId              Int      @map("user_group_id")
   comments                 String   @db.Text
@@ -292,6 +368,9 @@ model LendingDocumentComment {
   lending   LendingDocument @relation(fields: [lendingDocumentId], references: [lendingDocumentId], onDelete: Cascade)
   userGroup AppUserGroup    @relation("LendingCommentAuthor", fields: [userGroupId], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([lendingDocumentId])
+  @@index([tenantId])
   @@map("lending_document_comment")
 }

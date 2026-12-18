@@ -8,6 +8,9 @@
 /// scope = 'global' | 'programme' (scope_ref_id = dossier racine) | 'type' (scope_ref_id = document_type).
 model AnalyticsTarget {
   targetId    Int       @id @default(autoincrement()) @map("target_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   scope       String    @default("global") @db.VarChar(20) // CHECK in raw SQL: global|programme|type
   scopeRefId  Int?      @map("scope_ref_id") // dossier_id (programme) ou document_type_id ; null si global
   periodKind  String    @map("period_kind") @db.VarChar(10) // CHECK in raw SQL: month|quarter|year
@@ -19,10 +22,13 @@ model AnalyticsTarget {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(0)
   updatedAt   DateTime? @updatedAt @map("updated_at") @db.Timestamptz(0)
 
-  // Une seule cible par (périmètre, référence, période, métrique). Le cas global
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  // Une seule cible par (tenant, périmètre, référence, période, métrique). Le cas global
   // (scope_ref_id NULL) est verrouillé en plus par un index unique partiel (raw SQL).
-  @@unique([scope, scopeRefId, periodKind, periodStart, metric], name: "ux_target_scope_period")
+  @@unique([tenantId, scope, scopeRefId, periodKind, periodStart, metric], name: "ux_target_scope_period", map: "analytics_target_tenant_scope_period_key")
   @@index([periodStart])
   @@index([scope, scopeRefId])
+  @@index([tenantId])
   @@map("analytics_target")
 }

@@ -11,8 +11,8 @@
 //  - traçabilité de chaque décision de l'IA.
 //
 // Conventions reprises du dépôt (cf. archives.prisma, courriers.prisma) :
-//  - Mono-tenant : une installation = un client. Pas de colonne TenantId ; la configuration IA est
-//    donc une LIGNE UNIQUE (même procédé que `email_template_setting`).
+//  - Multi-tenant (socle, 2026-12-18) : chaque table porte `tenant_id` (cf. platform.prisma) ; la
+//    configuration IA est une ligne PAR TENANT (même procédé que `email_template_setting`).
 //  - Pas d'énumération Prisma : états en `Int @db.SmallInt` + CHECK `ck_*` (SQL brut, dans la
 //    migration). Miroir TypeScript : packages/types/src/ged.ts.
 //  - Horodatages `TIMESTAMPTZ(0)` en UTC ; tables/colonnes en snake_case via `@map`.
@@ -34,14 +34,19 @@
 // 1. Configuration IA du client
 // ===========================================================================
 
-/// Configuration IA du client — LIGNE UNIQUE (`ged_ai_setting_id` = 1, CHECK en SQL brut).
+/// Configuration IA du tenant — UNE LIGNE PAR TENANT (`tenantId` unique). Avant le socle
+/// multi-tenant, ligne unique d'identifiant 1 : la ligne existante est devenue celle du tenant 1.
+/// Lire et écrire par `where: { tenantId }`, plus par l'identifiant.
 ///
 /// `mode` : 0 désactivée, 1 locale (modèle hébergé chez le client), 2 cloud (fournisseur externe).
 /// IA désactivée par défaut : aucune donnée ne sort et aucun appel n'est fait tant que le client n'a
 /// pas choisi. En mode cloud, le masquage est OBLIGATOIRE (CHECK `ck_ged_ai_setting_cloud_masking`) :
 /// les `ged_ai_masking_rule` actives s'appliquent à tout texte avant envoi.
 model GedAiSetting {
-  gedAiSettingId     Int      @id @default(1) @map("ged_ai_setting_id")
+  gedAiSettingId     Int      @id @default(autoincrement()) @map("ged_ai_setting_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @unique @default(dbgenerated()) @map("tenant_id")
   mode               Int      @default(0) @db.SmallInt // 0=désactivée,1=locale,2=cloud (CHECK raw SQL)
   /// Fournisseur : `ollama`, `vllm`, `openai`, `anthropic`, `mistral`… (clé libre, validée par l'API).
   provider           String?  @db.VarChar(50)
@@ -63,6 +68,8 @@ model GedAiSetting {
   updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(0)
   updatedBy          Int?     @map("updated_by") // no FK : trace d'édition, pas une contrainte métier
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@map("ged_ai_setting")
 }
 
@@ -72,6 +79,9 @@ model GedAiSetting {
 /// porte alors son code : `iban`, `email`, `phone`, `nir`, `card`…, résolu par le code applicatif).
 model GedAiMaskingRule {
   gedAiMaskingRuleId Int      @id @default(autoincrement()) @map("ged_ai_masking_rule_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label              String   @db.VarChar(200)
   kind               Int      @default(0) @db.SmallInt // 0=regex,1=exact,2=entité prédéfinie (CHECK raw SQL)
   pattern            String   @db.Text
@@ -81,7 +91,10 @@ model GedAiMaskingRule {
   sortOrder          Int      @default(0) @map("sort_order")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([isActive, sortOrder])
+  @@index([tenantId])
   @@map("ged_ai_masking_rule")
 }
 
@@ -103,6 +116,9 @@ model GedAiMaskingRule {
 ///          configuration peut changer ensuite.
 model GedAiDecision {
   gedAiDecisionId  BigInt    @id @default(autoincrement()) @map("ged_ai_decision_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId       Int?      @map("document_id")
   sourceItemId     BigInt?   @map("source_item_id")
   task             Int       @db.SmallInt // CHECK raw SQL : 0..7
@@ -134,10 +150,13 @@ model GedAiDecision {
   validatedByUser AppUserGroup?   @relation("GedAiDecisionValidatedBy", fields: [validatedBy], references: [userGroupId])
   versionInfos    GedVersionInfo[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([documentId, createdAt])
   @@index([sourceItemId])
   @@index([status, task])
   @@index([createdAt])
+  @@index([tenantId])
   @@map("ged_ai_decision")
 }
 
@@ -159,6 +178,9 @@ model GedAiDecision {
 /// `changeToken` : jeton de reprise de la source (delta link, page token, historyId, curseur).
 model GedSourceConnector {
   gedSourceConnectorId Int       @id @default(autoincrement()) @map("ged_source_connector_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label                String    @db.VarChar(200)
   connectorType        String    @map("connector_type") @db.VarChar(40)
   mode                 Int       @default(0) @db.SmallInt // CHECK raw SQL : 0..2
@@ -186,8 +208,11 @@ model GedSourceConnector {
   items         GedSourceItem[]
   syncRuns      GedSourceSyncRun[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([connectorType])
   @@index([isActive, status])
+  @@index([tenantId])
   @@map("ged_source_connector")
 }
 
@@ -195,6 +220,9 @@ model GedSourceConnector {
 /// `status` : 0 en cours, 1 réussie, 2 partielle (erreurs sur certains éléments), 3 échouée.
 model GedSourceSyncRun {
   gedSourceSyncRunId   BigInt    @id @default(autoincrement()) @map("ged_source_sync_run_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   connectorId          Int       @map("connector_id")
   status               Int       @default(0) @db.SmallInt // CHECK raw SQL : 0..3
   startedAt            DateTime  @default(now()) @map("started_at") @db.Timestamptz(0)
@@ -211,7 +239,10 @@ model GedSourceSyncRun {
 
   connector GedSourceConnector @relation(fields: [connectorId], references: [gedSourceConnectorId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([connectorId, startedAt])
+  @@index([tenantId])
   @@map("ged_source_sync_run")
 }
 
@@ -227,6 +258,9 @@ model GedSourceSyncRun {
 ///           4 supprimé à la source, 5 en erreur, 6 doublon.
 model GedSourceItem {
   gedSourceItemId BigInt    @id @default(autoincrement()) @map("ged_source_item_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   connectorId     Int       @map("connector_id")
   /// Identifiant de l'élément DANS la source (id de fichier, chemin, UID de message).
   externalId      String    @map("external_id") @db.VarChar(500)
@@ -262,11 +296,14 @@ model GedSourceItem {
   decisions   GedAiDecision[]
   versionInfos GedVersionInfo[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([connectorId, externalId])
   @@index([contentHash])
   @@index([documentId])
   @@index([duplicateOfId])
   @@index([connectorId, state])
+  @@index([tenantId])
   @@map("ged_source_item")
 }
 
@@ -286,6 +323,9 @@ model GedSourceItem {
 /// la gère qu'en lecture/écriture brute (`$queryRaw` / `$executeRaw`).
 model GedDocumentChunk {
   gedDocumentChunkId BigInt    @id @default(autoincrement()) @map("ged_document_chunk_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId         Int?      @map("document_id")
   documentVersionId  Int?      @map("document_version_id")
   sourceItemId       BigInt?   @map("source_item_id")
@@ -304,9 +344,14 @@ model GedDocumentChunk {
   documentVersion DocumentVersion? @relation(fields: [documentVersionId], references: [documentVersionId], onDelete: Cascade)
   sourceItem      GedSourceItem?   @relation(fields: [sourceItemId], references: [gedSourceItemId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([documentId])
   @@index([documentVersionId])
   @@index([sourceItemId])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, documentId], map: "ix_ged_document_chunk_tenant_document_id")
   @@map("ged_document_chunk")
 }
 
@@ -323,6 +368,9 @@ model GedDocumentChunk {
 /// (dossier, plan) reste celui du document.
 model GedSpace {
   gedSpaceId      Int       @id @default(autoincrement()) @map("ged_space_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label           String    @db.VarChar(200)
   description     String?   @db.Text
   kind            Int       @db.SmallInt // CHECK raw SQL : 0..3
@@ -339,8 +387,11 @@ model GedSpace {
   documents GedSpaceDocument[]
   versionInfos GedVersionInfo[] @relation("GedVersionInfoSpace")
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([ownerUserGroupId])
   @@index([kind, isActive])
+  @@index([tenantId])
   @@map("ged_space")
 }
 
@@ -348,6 +399,9 @@ model GedSpace {
 /// `permission` : 0 lecture, 1 contribution, 2 gestion (membres, paramètres).
 model GedSpaceMember {
   gedSpaceMemberId Int      @id @default(autoincrement()) @map("ged_space_member_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   spaceId          Int      @map("space_id")
   userGroupId      Int?     @map("user_group_id")
   roleId           Int?     @map("role_id")
@@ -361,15 +415,21 @@ model GedSpaceMember {
 
   // Un acteur / un rôle n'apparaît qu'une fois par espace : uniques partiels (raw SQL), car
   // l'autre colonne est NULL et un unique composite ne la verrouillerait pas.
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([spaceId])
   @@index([userGroupId])
   @@index([roleId])
+  @@index([tenantId])
   @@map("ged_space_member")
 }
 
 /// Appartenance d'un document à un espace (clé composite).
 model GedSpaceDocument {
   spaceId    Int      @map("space_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId Int      @map("document_id")
   addedBy    Int?     @map("added_by") // no FK : trace
   addedAt    DateTime @default(now()) @map("added_at") @db.Timestamptz(0)
@@ -377,8 +437,11 @@ model GedSpaceDocument {
   space    GedSpace @relation(fields: [spaceId], references: [gedSpaceId], onDelete: Cascade)
   document Document @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@id([spaceId, documentId])
   @@index([documentId])
+  @@index([tenantId])
   @@map("ged_space_document")
 }
 
@@ -389,6 +452,9 @@ model GedSpaceDocument {
 /// source, 3 restauration d'une version antérieure, 4 modification par l'IA (alors `aiDecisionId`).
 model GedVersionInfo {
   gedVersionInfoId       Int      @id @default(autoincrement()) @map("ged_version_info_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentVersionId      Int      @unique @map("document_version_id")
   spaceId                Int?     @map("space_id")
   contentHash            String?  @map("content_hash") @db.VarChar(64)
@@ -405,7 +471,10 @@ model GedVersionInfo {
   sourceItem           GedSourceItem?   @relation(fields: [sourceItemId], references: [gedSourceItemId], onDelete: SetNull)
   aiDecision           GedAiDecision?   @relation(fields: [aiDecisionId], references: [gedAiDecisionId], onDelete: SetNull)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([contentHash])
   @@index([spaceId])
+  @@index([tenantId])
   @@map("ged_version_info")
 }

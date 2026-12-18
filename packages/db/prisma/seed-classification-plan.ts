@@ -17,9 +17,9 @@
  * (apps/api/src/common/hierarchy.service.ts) : racine `/{id}/` profondeur 0, enfant
  * `/{idParent}/{id}/` profondeur 1. Le calcul de sous-arbre (`path LIKE '<ancêtre>%'`) en dépend.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 interface Rubrique {
   code: string;

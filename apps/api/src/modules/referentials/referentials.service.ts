@@ -1,3 +1,4 @@
+import { currentTenantId } from '@archivage/db';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { exportRows, type ExportFormat } from '@archivage/exports';
 import { currentLocale, t } from '../../i18n';
@@ -155,7 +156,7 @@ export class ReferentialsService {
 
   async createFileType(input: CreateFileTypeDto) {
     const ext = input.extension.startsWith('.') ? input.extension : `.${input.extension}`;
-    const dup = await this.prisma.fileType.findUnique({ where: { extension: ext } });
+    const dup = await this.prisma.fileType.findUnique({ where: { tenantId_extension: { tenantId: currentTenantId(), extension: ext } } });
     if (dup) throw new ConflictException('Cette extension existe déjà');
     return this.prisma.fileType.create({
       data: { extension: ext, friendlyName: input.friendlyName, isMedia: input.isMedia ?? false },

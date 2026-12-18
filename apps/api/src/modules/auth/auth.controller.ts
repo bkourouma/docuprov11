@@ -1,35 +1,65 @@
 import { Body, Controller, Get, HttpCode, Patch, Post, UseGuards } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
 import { AuthService, type LoginResult } from './auth.service';
 import type { AuthUser } from './auth.types';
+import { AllowTenantSelection } from './allow-tenant-selection.decorator';
 import { CurrentUser } from './current-user.decorator';
 import {
   changePasswordSchema,
   loginSchema,
+  switchTenantSchema,
   updateLocaleSchema,
   type ChangePasswordDto,
   type LoginDto,
+  type SwitchTenantDto,
   type UpdateLocaleDto,
 } from './login.dto';
 import { LoginThrottlerGuard } from './login-throttler.guard';
 import { Public } from './public.decorator';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
-import { effectiveMenuKeys } from './menu-access';
-import { normalizeLocale } from '../../i18n/config';
 
 @Controller('auth')
 export class AuthController {
-  constructor(
-    private readonly auth: AuthService,
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly auth: AuthService) {}
 
-  /** Débit limité par adresse IP et par identifiant : 429 + `Retry-After` au-delà (voir `login-throttle.ts`). */
+  /**
+   * Débit limité par adresse IP et par identifiant : 429 + `Retry-After` au-delà (voir `login-throttle.ts`).
+   * Réponse : session de tenant (un seul tenant actif), `selectionRequired` (plusieurs) ou session
+   * d'exploitant (voir `LoginResult`).
+   */
   @Public()
   @UseGuards(LoginThrottlerGuard)
   @Post('login')
   login(@Body(new ZodValidationPipe(loginSchema)) body: LoginDto): Promise<LoginResult> {
     return this.auth.login(body.username, body.password);
+  }
+
+  /**
+   * Changement de tenant sans nouveau mot de passe : jeton de sélection (connexion) ou jeton de
+   * tenant (changement en cours de session). Réponse identique à une connexion à un seul tenant.
+   */
+  @AllowTenantSelection()
+  @Post('switch-tenant')
+  @HttpCode(200)
+  switchTenant(
+    @Body(new ZodValidationPipe(switchTenantSchema)) body: SwitchTenantDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.auth.switchTenant(user, body.tenantId);
+  }
+
+  /** Tenants accessibles du compte (le sélecteur n'est affiché que s'il y en a au moins deux). */
+  @AllowTenantSelection()
+  @Get('tenants')
+  tenants(@CurrentUser() user: AuthUser) {
+    return this.auth.listTenants(user);
+  }
+
+  /** Ouvre la session d'exploitant d'un compte exploitant qui a aussi des appartenances. */
+  @AllowTenantSelection()
+  @Post('open-platform')
+  @HttpCode(200)
+  openPlatform(@CurrentUser() user: AuthUser) {
+    return this.auth.openPlatform(user);
   }
 
   @Post('change-password')
@@ -38,7 +68,7 @@ export class AuthController {
     @Body(new ZodValidationPipe(changePasswordSchema)) body: ChangePasswordDto,
     @CurrentUser() user: AuthUser,
   ) {
-    await this.auth.changePassword(user.userId, body.currentPassword, body.newPassword);
+    await this.auth.changePassword(user, body.currentPassword, body.newPassword);
     return { changed: true };
   }
 
@@ -58,41 +88,7 @@ export class AuthController {
   }
 
   @Get('me')
-  async me(@CurrentUser() user: AuthUser) {
-    const row = await this.prisma.appUser.findUnique({
-      where: { userId: user.userId },
-      select: {
-        userId: true,
-        username: true,
-        firstName: true,
-        lastName: true,
-        fullName: true,
-        isAdmin: true,
-        mustChangePwd: true,
-        locale: true,
-        role: {
-          select: {
-            roleId: true,
-            name: true,
-            isActive: true,
-            isSystem: true,
-            menus: { select: { menuKey: true } },
-          },
-        },
-      },
-    });
-    if (!row) return row;
-
-    // Menus effectifs : même règle que le MenuPermissionGuard (accès au menu ⟹ accès aux données).
-    const { role, ...rest } = row;
-    return {
-      ...rest,
-      locale: normalizeLocale(rest.locale),
-      // Identité effective (§08 acteur) : le front en a besoin pour savoir « est-ce mon
-      // imputation ? » (bouton Supprimer) sans dupliquer cette logique côté serveur.
-      userGroupId: user.userGroupId,
-      role: role ? { roleId: role.roleId, name: role.name } : null,
-      menuKeys: effectiveMenuKeys(row.isAdmin, role),
-    };
+  me(@CurrentUser() user: AuthUser) {
+    return this.auth.me(user);
   }
 }

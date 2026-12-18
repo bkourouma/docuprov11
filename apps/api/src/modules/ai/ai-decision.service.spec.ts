@@ -15,6 +15,7 @@ const actor: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroup
 function decision(partial: Partial<GedAiDecision> = {}): GedAiDecision {
   return {
     gedAiDecisionId: 42n,
+    tenantId: 1,
     documentId: 10,
     sourceItemId: null,
     task: GedAiTask.Classement,

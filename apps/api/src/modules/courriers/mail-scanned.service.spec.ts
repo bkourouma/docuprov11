@@ -5,6 +5,12 @@ import { join } from 'node:path';
 import { MailScannedDocumentsService } from './mail-scanned.service';
 import type { AuthUser } from '../auth/auth.types';
 
+// Les types de fichier sont lus par (tenant, extension) : ces tests unitaires n'ouvrent pas de contexte tenant.
+jest.mock('@archivage/db', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
+  currentTenantId: () => 1,
+}));
+
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };
 
 describe('MailScannedDocumentsService', () => {
@@ -175,7 +181,9 @@ describe('MailScannedDocumentsService', () => {
 
       await service.promoteToDocument(4, 'Photo', user);
 
-      expect(prisma.fileType.findUnique).toHaveBeenCalledWith({ where: { extension: '.jpg' } });
+      expect(prisma.fileType.findUnique).toHaveBeenCalledWith({
+        where: { tenantId_extension: { tenantId: 1, extension: '.jpg' } },
+      });
     });
 
     it('refuse si le scan n’a aucun fichier', async () => {
