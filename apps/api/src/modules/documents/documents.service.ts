@@ -6,10 +6,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
-import { DiskFileStore } from '@archivage/storage';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { t } from '../../i18n';
+import { tenantFileStore } from '../archives/tenant-file-store';
 import type { AuthUser } from '../auth/auth.types';
 import type { IndexationDto } from './documents.dto';
 import {
@@ -401,6 +401,16 @@ export class DocumentsService {
     if (level == null) throw new NotFoundException('Document introuvable');
     if (level < 3) throw new ForbiddenException('Modification non autorisée sur ce document');
 
+    // Le document doit exister dans le tenant (un niveau 5 d'administrateur ne le prouve pas).
+    const current = await this.prisma.document.findUnique({
+      where: { documentId },
+      select: { documentTypeId: true },
+    });
+    if (!current) throw new NotFoundException('Document introuvable');
+    // Identifiants de classement venus du client : relus dans le tenant avant toute écriture,
+    // même réponse qu'un identifiant inexistant.
+    await this.assertClassificationRefs(input);
+
     const data: Prisma.DocumentUncheckedUpdateInput = {
       modifiedBy: user.userGroupId,
       modifiedAt: new Date(),
@@ -420,14 +430,10 @@ export class DocumentsService {
 
     // Le type EFFECTIF après enregistrement commande les métadonnées acceptées : celui envoyé s'il
     // change, sinon celui déjà en base.
-    const current = await this.prisma.document.findUnique({
-      where: { documentId },
-      select: { documentTypeId: true },
-    });
     const effectiveTypeId =
-      input.documentTypeId !== undefined ? input.documentTypeId : (current?.documentTypeId ?? null);
+      input.documentTypeId !== undefined ? input.documentTypeId : current.documentTypeId;
     const typeChanged =
-      input.documentTypeId !== undefined && input.documentTypeId !== current?.documentTypeId;
+      input.documentTypeId !== undefined && input.documentTypeId !== current.documentTypeId;
 
     // Un seul aller-retour transactionnel : le document et ses métadonnées ne doivent jamais rester
     // dans un état mi-enregistré (un type changé sans purge des valeurs devenues hors-type).
@@ -457,6 +463,31 @@ export class DocumentsService {
     });
 
     return updated;
+  }
+
+  /** Type, plan et dossier fournis doivent exister DANS le tenant courant (sinon « introuvable »). */
+  private async assertClassificationRefs(input: IndexationDto): Promise<void> {
+    if (input.documentTypeId != null) {
+      const row = await this.prisma.documentType.findUnique({
+        where: { documentTypeId: input.documentTypeId },
+        select: { documentTypeId: true },
+      });
+      if (!row) throw new NotFoundException('Type de document introuvable');
+    }
+    if (input.planId != null) {
+      const row = await this.prisma.classificationPlan.findUnique({
+        where: { planId: input.planId },
+        select: { planId: true },
+      });
+      if (!row) throw new NotFoundException('Plan de classement introuvable');
+    }
+    if (input.dossierId != null) {
+      const row = await this.prisma.dossier.findUnique({
+        where: { dossierId: input.dossierId },
+        select: { dossierId: true },
+      });
+      if (!row) throw new NotFoundException('Dossier introuvable');
+    }
   }
 
   /**
@@ -551,7 +582,7 @@ export class DocumentsService {
 
     await this.prisma.document.delete({ where: { documentId } });
 
-    const store = new DiskFileStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    const store = tenantFileStore(this.config);
     await Promise.all(files.map((f) => store.remove(f.fileId, f.fileExtension)));
 
     await this.audit.dataChange({

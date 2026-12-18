@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 import type { SearchDto } from './search.dto';
@@ -37,13 +38,21 @@ const SORT_COLUMNS: Record<string, string> = {
   location: 'loc.label',
 };
 
+// CLOISONNEMENT PAR TENANT (socle multi-tenant) : le SQL brut n'est pas filtré par l'extension
+// Prisma. Chaque table tenant lue ici (document et ses jointures, référentiels, fichiers, droits,
+// comptes-groupes, utilisateurs, confidentialités), sous-requêtes comprises, porte donc
+// `sqlTenantFilter` ; ces fragments exigent un contexte tenant ouvert (TenantContextMissingError
+// sinon). Les conditions tenant des sous-requêtes de droits sont posées APRÈS les conditions
+// existantes, comme dans les copies de cette règle (`semantic-access-filter.ts`,
+// `governance-access-filter.ts`), pour que leur comparaison reste possible en les retirant.
+
 /** Comptes-groupes de la PERSONNE — un utilisateur peut en avoir plusieurs, le jeton n'en porte qu'un. */
 const actorGroups = (userId: number) =>
-  Prisma.sql`SELECT user_group_id FROM app_user_group WHERE user_id = ${userId}`;
+  Prisma.sql`SELECT user_group_id FROM app_user_group WHERE user_id = ${userId} AND ${sqlTenantFilter()}`;
 
 /** Profils de la personne (`app_group`), bénéficiaire collectif des droits sur UN document. */
 const actorProfiles = (userId: number) =>
-  Prisma.sql`SELECT group_id FROM app_user_group WHERE user_id = ${userId}`;
+  Prisma.sql`SELECT group_id FROM app_user_group WHERE user_id = ${userId} AND ${sqlTenantFilter()}`;
 
 /** Un droit n'est effectif que dans sa fenêtre de validité (`null` d'un côté = pas de borne). */
 const inForce = (t: string) =>
@@ -59,6 +68,7 @@ const inForce = (t: string) =>
 const ownDocumentGrant = (userId: number) => Prisma.sql`EXISTS (
   SELECT 1 FROM document_permission dg
   WHERE dg.document_id = d.document_id AND dg.permission_level_id >= 2 AND ${inForce('dg')}
+    AND ${sqlTenantFilter('dg')}
     AND (dg.user_group_id IN (${actorGroups(userId)})
          OR dg.group_id IN (${actorProfiles(userId)}))
 )`;
@@ -90,6 +100,7 @@ function permissionCondition(userId: number): Prisma.Sql {
     NOT EXISTS (
       SELECT 1 FROM document_permission dn
       WHERE dn.document_id = d.document_id AND dn.permission_level_id = 1 AND ${inForce('dn')}
+        AND ${sqlTenantFilter('dn')}
         AND (dn.user_group_id IN (${actorGroups(userId)})
              OR dn.group_id IN (${actorProfiles(userId)}))
     )
@@ -99,20 +110,21 @@ function permissionCondition(userId: number): Prisma.Sql {
         NOT EXISTS (
           SELECT 1 FROM document_permission dp
           WHERE dp.document_id = d.document_id AND dp.permission_level_id >= 2 AND ${inForce('dp')}
+          AND ${sqlTenantFilter('dp')}
         )
         AND NOT EXISTS (
           SELECT 1 FROM document_type_permission tp
           WHERE tp.document_type_id = d.document_type_id AND tp.permission_level_id >= 2
-            AND ${inForce('tp')}
+            AND ${inForce('tp')} AND ${sqlTenantFilter('tp')}
         )
       )
       OR ${ownDocumentGrant(userId)}
       OR EXISTS (
         SELECT 1 FROM document_type_permission tp
         WHERE tp.document_type_id = d.document_type_id AND tp.permission_level_id >= 2
-          AND ${inForce('tp')}
+          AND ${inForce('tp')} AND ${sqlTenantFilter('tp')}
           AND (tp.user_group_id IN (${actorGroups(userId)})
-               OR tp.role_id = (SELECT role_id FROM app_user WHERE user_id = ${userId}))
+               OR tp.role_id = (SELECT role_id FROM app_user WHERE user_id = ${userId} AND ${sqlTenantFilter()}))
       )
     )
   )`;
@@ -148,7 +160,11 @@ export class SearchService {
     // La recherche porte sur l'ARCHIVE : seuls les documents validés (archivés) y figurent.
     // Un lot acquis mais non validé (ex. abandonné après une alerte de doublon) ne pollue donc pas
     // les résultats avec des documents « Lot N – document 1 (sans type) » vides.
-    const conditions: Prisma.Sql[] = [Prisma.sql`d.is_archived = true`];
+    //
+    // Cloisonnement : la première condition restreint `d` au tenant courant. Les identifiants de
+    // filtre reçus du client (type, dossier, plan, localisation, utilisateur, type de fichier) ne
+    // font que RESTREINDRE ce périmètre : un identifiant d'un autre tenant ne renvoie rien.
+    const conditions: Prisma.Sql[] = [sqlTenantFilter('d'), Prisma.sql`d.is_archived = true`];
 
     if (params.documentTypeId)
       conditions.push(Prisma.sql`d.document_type_id = ${params.documentTypeId}`);
@@ -157,9 +173,7 @@ export class SearchService {
     if (params.locationId) conditions.push(Prisma.sql`d.location_id = ${params.locationId}`);
     // « Ajouté par » : created_by stores a user_group_id; match any group account of the chosen user.
     if (params.createdByUserId) {
-      conditions.push(Prisma.sql`d.created_by IN (
-        SELECT user_group_id FROM app_user_group WHERE user_id = ${params.createdByUserId}
-      )`);
+      conditions.push(Prisma.sql`d.created_by IN (${actorGroups(params.createdByUserId)})`);
     }
     // « Type de fichier » : the document has at least one file of this type (any version).
     if (params.fileTypeId) {
@@ -167,6 +181,7 @@ export class SearchService {
         SELECT 1 FROM document_file df
         JOIN document_version dv ON df.document_version_id = dv.document_version_id
         WHERE dv.document_id = d.document_id AND df.file_type_id = ${params.fileTypeId}
+          AND ${sqlTenantFilter('df')} AND ${sqlTenantFilter('dv')}
       )`);
     }
     if (params.documentDateFrom)
@@ -183,6 +198,7 @@ export class SearchService {
           JOIN document_version dv ON df.document_version_id = dv.document_version_id
           WHERE dv.document_id = d.document_id
             AND to_tsvector('french', coalesce(df.ocr_text, '')) @@ websearch_to_tsquery('french', ${q})
+            AND ${sqlTenantFilter('df')} AND ${sqlTenantFilter('dv')}
         )
       )`);
     }
@@ -190,13 +206,14 @@ export class SearchService {
     if (!user.isAdmin && !user.isScanAgent) {
       conditions.push(Prisma.sql`(
         d.confidentialite_id IS NULL
-        OR d.created_by IN (SELECT user_group_id FROM app_user_group WHERE user_id = ${user.userId})
+        OR d.created_by IN (${actorGroups(user.userId)})
         OR ${ownDocumentGrant(user.userId)}
         OR EXISTS (
           SELECT 1 FROM app_user u
           JOIN confidentialite uc ON uc.confidentialite_id = u.confidentialite_id
           JOIN confidentialite dc ON dc.confidentialite_id = d.confidentialite_id
           WHERE u.user_id = ${user.userId} AND uc.rank >= dc.rank
+            AND ${sqlTenantFilter('u')} AND ${sqlTenantFilter('uc')} AND ${sqlTenantFilter('dc')}
         )
       )`);
       conditions.push(permissionCondition(user.userId));
@@ -226,14 +243,15 @@ export class SearchService {
              d.created_at AS "createdAt",
              dos.label AS dossier, cp.label AS plan, loc.label AS location
       FROM document d
-      LEFT JOIN document_type dt ON dt.document_type_id = d.document_type_id
-      LEFT JOIN dossier dos ON dos.dossier_id = d.dossier_id
-      LEFT JOIN classification_plan cp ON cp.plan_id = d.plan_id
-      LEFT JOIN location loc ON loc.location_id = d.location_id
+      LEFT JOIN document_type dt ON dt.document_type_id = d.document_type_id AND ${sqlTenantFilter('dt')}
+      LEFT JOIN dossier dos ON dos.dossier_id = d.dossier_id AND ${sqlTenantFilter('dos')}
+      LEFT JOIN classification_plan cp ON cp.plan_id = d.plan_id AND ${sqlTenantFilter('cp')}
+      LEFT JOIN location loc ON loc.location_id = d.location_id AND ${sqlTenantFilter('loc')}
       ${where}
       ${order}
       LIMIT ${params.pageSize} OFFSET ${offset}`);
 
+    // Même clause WHERE (tenant de `d` compris) que la page : le total ne compte que le tenant courant.
     const totalRows = await this.prisma.$queryRaw<Array<{ count: bigint }>>(
       Prisma.sql`SELECT count(*)::bigint AS count FROM document d ${where}`,
     );

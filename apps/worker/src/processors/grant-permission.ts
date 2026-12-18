@@ -11,8 +11,17 @@ import { prisma } from '../db';
  */
 const CONSULTATION = 2;
 
-/** Auto-grant Consultation on a freshly-created document to its creating group (FR-029). */
-export async function grantConsultation(documentId: number, userGroupId: number): Promise<void> {
+/**
+ * Auto-grant Consultation on a freshly-created document to its creating group (FR-029).
+ * S'exécute dans le contexte tenant courant et ne pose rien si le groupe n'appartient pas au tenant
+ * (renvoie alors `false`).
+ */
+export async function grantConsultation(documentId: number, userGroupId: number): Promise<boolean> {
+  const group = await prisma.appUserGroup.findUnique({
+    where: { userGroupId },
+    select: { userGroupId: true },
+  });
+  if (!group) return false;
   await prisma.documentPermission.upsert({
     where: {
       documentId_userGroupId_permissionLevelId: {
@@ -24,4 +33,5 @@ export async function grantConsultation(documentId: number, userGroupId: number)
     update: {},
     create: { documentId, userGroupId, permissionLevelId: CONSULTATION, grantedBy: userGroupId },
   });
+  return true;
 }

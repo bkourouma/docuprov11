@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
-import { DiskFileStore, type FileStore } from '@archivage/storage';
+import type { FileStore } from '@archivage/storage';
 import {
   DocumentState,
   GedVersionChangeKind,
@@ -20,6 +20,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
+import { tenantFileStore } from '../archives/tenant-file-store';
 import { DocumentsService, actorName } from '../documents/documents.service';
 import {
   MAX_VERSION_UPLOAD_BYTES,
@@ -101,9 +102,12 @@ export class DocVersionsService {
     private readonly documents: DocumentsService,
   ) {}
 
-  /** Coffre disque ; point d'extension pour les tests. */
+  /**
+   * Coffre disque du tenant courant (ARCHIVES_PATH/<tenantId>/) ; point d'extension pour les tests.
+   * Appelé dans le contexte de la requête, jamais conservé dans une propriété d'instance.
+   */
   protected getStore(): FileStore {
-    return new DiskFileStore(this.config.getOrThrow<string>('ARCHIVES_PATH'));
+    return tenantFileStore(this.config);
   }
 
   // --------------------------------------------------------------------------------- lecture
