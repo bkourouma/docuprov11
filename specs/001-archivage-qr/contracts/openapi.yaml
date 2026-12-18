@@ -13,6 +13,8 @@ servers:
   - url: /api
 
 tags:
+  - name: Authentification
+    description: Connexion. Seule route publique de l'API.
   - name: P1-Intercalaires
   - name: P2-Acquisition
   - name: P3-Recherche
@@ -27,6 +29,57 @@ tags:
     description: Inbox in-app + badges (chaque acteur ne voit que ses propres notifications).
 
 paths:
+
+  # ---------------------------------------------------------------- Authentification
+  /auth/login:
+    post:
+      tags: [Authentification]
+      summary: Connexion par identifiant et mot de passe (route publique)
+      description: >
+        Débit limité par adresse IP et par identifiant soumis ; chaque essai compte,
+        réussi ou non. Seuils réglables par les variables AUTH_LOGIN_* (voir .env.example).
+        Au-delà du seuil, la route répond 429 jusqu'à la fin du délai annoncé par Retry-After.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 1 }
+                password: { type: string, minLength: 1 }
+      responses:
+        "201":
+          description: Connexion acceptée
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken: { type: string, description: JWT à présenter en Bearer }
+                  mustChangePwd: { type: boolean }
+                  isAdmin: { type: boolean }
+        "400":
+          description: Identifiant ou mot de passe absent ou vide
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Identifiants refusés (compte inconnu, mot de passe faux ou compte désactivé, sans distinction)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Trop d'essais de connexion ; réessayer après le délai annoncé
+          headers:
+            Retry-After:
+              description: Nombre de secondes à attendre avant un nouvel essai
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   # ---------------------------------------------------------------- P1
   /intercalaires/categories:

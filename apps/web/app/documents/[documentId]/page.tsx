@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Button, Card, Col, Drawer, Row, Skeleton, Space, Tabs, Tooltip, Typography } from 'antd';
-import dayjs from 'dayjs';
+import { Button, Card, Col, Drawer, Row, Space, Tabs, Tooltip, Typography } from 'antd';
 import { fetchDocumentBlobUrl } from '../../lib/courriers';
 import {
   documentsApi,
@@ -22,56 +21,30 @@ import { IndexationTab } from '../../components/documents/IndexationTab';
 import { LifeCycleTab } from '../../components/documents/LifeCycleTab';
 import { StateTag } from '../../components/documents/shared';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { EmptyState } from '../../components/EmptyState';
+import { LoadFailure } from '../../components/LoadFailure';
+import { AccessDenied } from '../../components/AccessDenied';
+import { DetailSkeleton } from '../../components/skeletons';
 import { PdfViewer } from '../../components/viewer/PdfViewer';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 import { PERMISSION_LEVEL } from '../../lib/security';
 import { isCollabDocument } from '../../lib/editeur';
+import { classifyDetailError, type DetailLoadIssue } from '../../lib/doc-detail';
+import { backButtonLabel, goBackOr, readBackContext } from '../../lib/back-navigation';
+import { useT } from '../../i18n/LocaleProvider';
 
 const { Text } = Typography;
 
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
-
-/** Libellés du niveau de permission EFFECTIF — mêmes noms que le référentiel (`permission_level`),
- * en dur ici pour ne pas recharger toute la liste juste pour ce badge. */
+/** Libellés (clés françaises, traduites à l'affichage) du niveau de permission EFFECTIF — mêmes noms que
+ * le référentiel (`permission_level`), en dur ici pour ne pas recharger toute la liste juste pour ce badge. */
 const PERMISSION_LEVEL_LABEL: Record<number, string> = {
   [PERMISSION_LEVEL.CONSULTATION]: 'Consultation',
   [PERMISSION_LEVEL.MODIFICATION]: 'Modification',
   [PERMISSION_LEVEL.ADMINISTRATION]: 'Administration',
   [PERMISSION_LEVEL.ARCHIVISTIQUE]: 'Archivistique',
 };
-
-/**
- * Squelette de la fiche pendant son chargement — même silhouette que la fiche réelle : titre,
- * ligne de badges d'état, barre d'actions, carte à onglets en deux colonnes. Le spinner centré
- * qu'il remplace ne réservait aucune place : la page passait d'un vide à la fiche complète d'un
- * coup, alors que la recherche d'où l'on arrive annonce déjà sa structure.
- */
-function DocumentDetailSkeleton() {
-  return (
-    <div aria-busy="true" aria-label="Chargement du document">
-      <Skeleton.Input active size="large" style={{ width: 'min(420px, 70%)' }} />
-      <div style={{ display: 'flex', gap: space.sm, marginTop: space.md, marginBottom: space.md }}>
-        <Skeleton.Button active size="small" style={{ width: 88 }} />
-        <Skeleton.Button active size="small" style={{ width: 160 }} />
-      </div>
-      <div style={{ marginBottom: space.lg }}>
-        <Skeleton.Button active style={{ width: 210 }} />
-      </div>
-      <Card>
-        <Row gutter={[space.lg, space.lg]}>
-          <Col xs={24} lg={12}>
-            <Skeleton active title={{ width: 140 }} paragraph={{ rows: 5 }} />
-          </Col>
-          <Col xs={24} lg={12}>
-            <Skeleton active title={{ width: 140 }} paragraph={{ rows: 5 }} />
-          </Col>
-        </Row>
-      </Card>
-    </div>
-  );
-}
 
 /**
  * Page de consultation d'un document archivé, en onglets — reprise du `DocumentViewer` du module
@@ -88,6 +61,8 @@ function DocumentDetailSkeleton() {
  * `document` — le source en câblait d'ailleurs déjà deux valeurs sur six en dur).
  */
 export default function DocumentDetailPage() {
+  const { t, format, dir } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
   const params = useParams<{ documentId: string }>();
   const router = useRouter();
   const idNum = Number(params.documentId);
@@ -95,30 +70,43 @@ export default function DocumentDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
+  // Cause de l'absence de fiche : 404 = introuvable, 403 = refusé, sinon panne (se réessaie).
+  const [issue, setIssue] = useState<DetailLoadIssue | null>(null);
   const [fields, setFields] = useState<MetaDataField[]>([]);
+  const [fieldsFailed, setFieldsFailed] = useState(false);
   const [activeTab, setActiveTab] = useState('document');
 
   const [docOpen, setDocOpen] = useState(false);
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
   const [viewerLoading, setViewerLoading] = useState(false);
+  const [viewerFailed, setViewerFailed] = useState(false);
 
   const load = useCallback(async () => {
     if (documentId == null) {
+      setIssue('not-found');
       setLoading(false);
       return;
     }
     setLoading(true);
+    setIssue(null);
+    setFieldsFailed(false);
     try {
       const d = await documentsApi.detail(documentId);
       setDetail(d);
       // Champs du type SEULEMENT s'il y en a un : un document sans type n'a pas de métadonnées.
-      setFields(
-        d.documentTypeId != null
-          ? await metaDataDocumentTypesApi.fields(d.documentTypeId).catch(() => [])
-          : [],
-      );
-    } catch {
+      // Un échec de lecture des champs ne passe pas pour « aucun champ » : il est dit et se relance.
+      let typeFields: MetaDataField[] = [];
+      if (d.documentTypeId != null) {
+        try {
+          typeFields = await metaDataDocumentTypesApi.fields(d.documentTypeId);
+        } catch {
+          setFieldsFailed(true);
+        }
+      }
+      setFields(typeFields);
+    } catch (e) {
       setDetail(null);
+      setIssue(classifyDetailError(e));
     } finally {
       setLoading(false);
     }
@@ -133,9 +121,15 @@ export default function DocumentDetailPage() {
     if (viewerUrl || !detail) return; // déjà chargé
     const file = detail.currentVersion?.files[0];
     if (!file) return;
+    setViewerFailed(false);
     setViewerLoading(true);
     try {
-      setViewerUrl(await fetchDocumentBlobUrl(detail.documentId, file.fileId));
+      // `null` = le binaire n'a pas pu être lu : un échec à relancer, pas un « sans aperçu ».
+      const url = await fetchDocumentBlobUrl(detail.documentId, file.fileId);
+      if (url) setViewerUrl(url);
+      else setViewerFailed(true);
+    } catch {
+      setViewerFailed(true);
     } finally {
       setViewerLoading(false);
     }
@@ -148,25 +142,41 @@ export default function DocumentDetailPage() {
     };
   }, [viewerUrl]);
 
-  const backToList = () => router.push('/search');
+  // Retour là d'où l'on vient (recherche, espace, gouvernance…) quand l'historique le permet,
+  // sinon la recherche (route de repli, qui reste aussi le lien du fil d'Ariane).
+  const backToList = () => goBackOr(router, '/search');
+  // Libellé calculé après l'hydratation (le navigateur n'est pas lu pendant le rendu).
+  const [backLabel, setBackLabel] = useState('Retour à la recherche');
+  useEffect(() => {
+    setBackLabel(backButtonLabel(readBackContext(), '/search', t));
+  }, [t]);
 
   if (loading) {
-    return <DocumentDetailSkeleton />;
+    return <DetailSkeleton label={t('Chargement du document')} />;
   }
 
   if (!detail) {
-    // Id invalide, document supprimé, ou accès direct à une URL périmée — pas un cas d'erreur,
-    // juste une sortie propre plutôt qu'un écran bloqué.
+    // 404 (id invalide, document supprimé, URL périmée) : sortie propre. 403 : accès refusé.
+    // Toute autre erreur est une panne de lecture : elle ne se déguise pas en « introuvable ».
+    const notFound = issue === 'not-found' || issue === null;
     return (
       <div>
         <PageHeader
-          icon="document"
-          title="Document introuvable"
-          breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: 'Introuvable' }]}
-          actions={<Button onClick={backToList}>Retour à la recherche</Button>}
+          title={notFound ? t('Document introuvable') : t('Document #{id}', { id: documentId ?? '' })}
+          breadcrumb={[
+            { label: t('Recherche'), href: '/search' },
+            { label: notFound ? t('Introuvable') : `#${documentId ?? ''}` },
+          ]}
+          actions={<Button onClick={backToList}>{t(backLabel)}</Button>}
         />
         <Card>
-          <EmptyState icon="document" title="Document introuvable" />
+          {notFound ? (
+            <EmptyState icon="document" title={t('Document introuvable')} />
+          ) : issue === 'forbidden' ? (
+            <AccessDenied title={t('Accès refusé. Votre niveau d’accès ne permet pas de consulter ce document.')} />
+          ) : (
+            <LoadFailure title={t('Le document n’a pas pu être chargé')} onRetry={load} />
+          )}
         </Card>
       </div>
     );
@@ -200,10 +210,9 @@ export default function DocumentDetailPage() {
           page sans `<h1>/<h2>` n'est plus navigable au lecteur d'écran — mais un titre stable,
           qui identifie la fiche par son numéro. */}
       <PageHeader
-        icon="document"
-        title={`Document #${detail.documentId}`}
-        breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: `#${detail.documentId}` }]}
-        actions={<Button onClick={backToList}>Retour à la recherche</Button>}
+        title={t('Document #{id}', { id: detail.documentId })}
+        breadcrumb={[{ label: t('Recherche'), href: '/search' }, { label: `#${detail.documentId}` }]}
+        actions={<Button onClick={backToList}>{t(backLabel)}</Button>}
       />
 
       {/* Les deux états majeurs de la fiche sur une seule ligne, au-dessus des actions : le gel
@@ -211,25 +220,28 @@ export default function DocumentDetailPage() {
           autorise ensuite. En badges PLEINS — en Tag pâles, deux informations décisives se
           lisaient comme des étiquettes de plus. Volontairement pas repris dans l'en-tête du
           tiroir d'aperçu : une fois est suffisant. */}
-      <Space wrap size={space.sm} style={{ marginBottom: space.md }}>
-        {detail.isFrozen && <StateTag tone="danger">Gelé</StateTag>}
-        <Tooltip title="Vos droits sur ce document">
-          <StateTag tone="brand">Vos droits : {PERMISSION_LEVEL_LABEL[level] ?? level}</StateTag>
-        </Tooltip>
-      </Space>
+      <Space wrap size={space.xl} style={{ marginBottom: space.lg }}>
+        <Space wrap size={space.sm}>
+          {detail.isFrozen && <StateTag tone="danger">{t('Gelé')}</StateTag>}
+          <Tooltip title={t('Vos droits sur ce document')}>
+            <StateTag tone="brand">
+              {t('Vos droits : {level}', { level: PERMISSION_LEVEL_LABEL[level] ? t(PERMISSION_LEVEL_LABEL[level]) : level })}
+            </StateTag>
+          </Tooltip>
+        </Space>
 
-      {/* L'aperçu est le geste attendu de l'écran : il porte seul l'accent primaire, le retour à
-          la recherche restant une action secondaire de l'en-tête. */}
-      <Space wrap size={space.sm} style={{ marginBottom: space.lg }}>
+        {/* L'aperçu est le geste attendu de l'écran : il porte seul l'accent primaire, le retour à
+            la recherche restant une action secondaire de l'en-tête. Les deux blocs sont dans le
+            même `Space` (un `Space` est en ligne : deux voisins se touchaient), 24 px entre eux. */}
         {isCollabDocument(detail.currentVersion?.files) ? (
           /* Texte natif : la pièce .ydoc n'est pas un PDF, l'éditeur (lecture ou écriture selon
              les droits, décidé par le serveur) remplace l'aperçu. */
-          <Button type="primary" icon={<icons.edit size={16} />} onClick={() => router.push(`/editeur/${detail.documentId}`)}>
-            Ouvrir le document
-          </Button>
+          <LinkButton type="primary" icon={<icons.edit size={16} />} href={`/editeur/${detail.documentId}`}>
+            {t('Ouvrir le document')}
+          </LinkButton>
         ) : (
           <Button type="primary" icon={<icons.view size={16} />} onClick={() => void openViewer()}>
-            Visualiser le document
+            {t('Visualiser le document')}
           </Button>
         )}
       </Space>
@@ -241,19 +253,19 @@ export default function DocumentDetailPage() {
           items={[
             {
               key: 'document',
-              label: 'Information',
+              label: t('Information'),
               children: (
-                <Row gutter={[16, 16]}>
+                <Row gutter={[space.lg, space.lg]}>
                   <Col xs={24} lg={12}>
-                    <InfoCard icon="document" title="Document">
-                      <InfoRow label="Libellé" value={detail.label || '—'} />
-                      <InfoRow label="Type de document" value={detail.documentType?.label || '—'} />
-                      <InfoRow label="Enregistré le" value={fmt(detail.createdAt)} />
-                      <InfoRow label="Dossier" value={detail.dossier?.label || '—'} />
+                    <InfoCard icon="document" title={t('Document')}>
+                      <InfoRow label={t('Libellé')} value={detail.label || '—'} />
+                      <InfoRow label={t('Type de document')} value={detail.documentType?.label || '—'} />
+                      <InfoRow label={t('Enregistré le')} value={fmt(detail.createdAt)} />
+                      <InfoRow label={t('Dossier')} value={detail.dossier?.label || '—'} />
                       {/* Libellé seul : la cote du plan n'aide pas en consultation. */}
-                      <InfoRow label="Plan de classement" value={detail.plan?.label || '—'} />
+                      <InfoRow label={t('Plan de classement')} value={detail.plan?.label || '—'} />
                       <InfoRow
-                        label="Niveau de confidentialité"
+                        label={t('Niveau de confidentialité')}
                         value={
                           detail.confidentialite ? (
                             <StateTag tone="info">{detail.confidentialite.label}</StateTag>
@@ -267,22 +279,31 @@ export default function DocumentDetailPage() {
                   <Col xs={24} lg={12}>
                     <InfoCard
                       icon="documentType"
-                      title="Métadonnée(s)"
+                      title={t('Métadonnées')}
                       extra={
                         fields.length > 0 && (
                           <Text type="secondary" style={{ fontSize: fontSize.xs, fontWeight: 400 }}>
-                            {filledMetaCount}/{fields.length} renseignées
+                            {t('{filled}/{total} renseignées', {
+                              filled: format.number(filledMetaCount),
+                              total: format.number(fields.length),
+                            })}
                           </Text>
                         )
                       }
                     >
                       {detail.documentTypeId == null ? (
                         <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                          Ce document n’a pas de type : aucune métadonnée n’est attendue.
+                          {t('Ce document n’a pas de type : aucune métadonnée n’est attendue.')}
                         </Text>
+                      ) : fieldsFailed ? (
+                        <LoadFailure
+                          compact
+                          title={t('Les métadonnées n’ont pas pu être chargées')}
+                          onRetry={load}
+                        />
                       ) : fields.length === 0 ? (
                         <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                          Ce type de document n’attend aucun champ supplémentaire.
+                          {t('Ce type de document n’attend aucun champ supplémentaire.')}
                         </Text>
                       ) : (
                         <MetaDataDisplay fields={fields} values={metaValues} />
@@ -299,7 +320,7 @@ export default function DocumentDetailPage() {
               ? [
                   {
                     key: 'indexation',
-                    label: 'Indexation',
+                    label: t('Indexation'),
                     children: (
                       <IndexationTab
                         detail={detail}
@@ -314,7 +335,7 @@ export default function DocumentDetailPage() {
               : []),
             {
               key: 'lifecycle',
-              label: 'Cycle de vie',
+              label: t('Cycle de vie'),
               children: (
                 <LifeCycleTab
                   documentId={detail.documentId}
@@ -324,7 +345,7 @@ export default function DocumentDetailPage() {
             },
             {
               key: 'access-user',
-              label: 'Accès par utilisateur',
+              label: t('Accès par utilisateur'),
               children: (
                 <AccessTab
                   documentId={detail.documentId}
@@ -335,7 +356,7 @@ export default function DocumentDetailPage() {
             },
             {
               key: 'access-group',
-              label: 'Accès par profil',
+              label: t('Accès par profil'),
               children: (
                 <AccessTab
                   documentId={detail.documentId}
@@ -346,7 +367,7 @@ export default function DocumentDetailPage() {
             },
             {
               key: 'security',
-              label: 'Sécurité et conformité',
+              label: t('Sécurité et conformité'),
               children: (
                 <SecurityTab
                   documentId={detail.documentId}
@@ -358,7 +379,7 @@ export default function DocumentDetailPage() {
             {
               // Dépôt et restauration réservés au niveau Modification, comme l'onglet Indexation.
               key: 'versions',
-              label: 'Versions',
+              label: t('Versions'),
               children: (
                 <VersionsTab
                   documentId={detail.documentId}
@@ -369,7 +390,7 @@ export default function DocumentDetailPage() {
             },
             {
               key: 'history',
-              label: 'Historique',
+              label: t('Historique'),
               children: <HistoryTab documentId={detail.documentId} />,
             },
           ]}
@@ -377,8 +398,8 @@ export default function DocumentDetailPage() {
       </Card>
 
       <Drawer
-        title="Aperçu du document"
-        placement="right"
+        title={t('Aperçu du document')}
+        placement={dir === 'rtl' ? 'left' : 'right'}
         width="min(1100px, 96vw)"
         open={docOpen}
         onClose={() => setDocOpen(false)}
@@ -397,7 +418,7 @@ export default function DocumentDetailPage() {
               disabled={!viewerUrl}
               onClick={() => viewerUrl && window.open(viewerUrl, '_blank')}
             >
-              Nouvel onglet
+              {t('Nouvel onglet')}
             </Button>
           </Space>
         }
@@ -407,7 +428,17 @@ export default function DocumentDetailPage() {
           loading={viewerLoading}
           fileName={`${detail.label || `document-${detail.documentId}`}.pdf`}
           style={{ flex: 1, border: 'none', borderRadius: 0 }}
-          empty={<EmptyState compact icon="document" title="Aucun aperçu" />}
+          empty={
+            viewerFailed ? (
+              <LoadFailure
+                compact
+                title={t('L’aperçu n’a pas pu être chargé')}
+                onRetry={() => openViewer()}
+              />
+            ) : (
+              <EmptyState compact icon="document" title={t('Aucun aperçu')} />
+            )
+          }
         />
       </Drawer>
     </div>

@@ -1,14 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
-import { App, Button, Input, Popconfirm, Table } from 'antd';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Input, Popconfirm, Table } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { NewItemForm, RefLayout } from '../RefLayout';
+import { NewItemField, NewItemForm, RefLayout } from '../RefLayout';
 import { EditableText } from '../editable';
-import { EmptyState } from '../EmptyState';
-import { TableSkeleton } from '../skeletons';
+import type { Crumb } from '../PageHeader';
+import { LoadFailure } from '../LoadFailure';
+import { useNotify } from '../feedback';
+import { ApiError } from '../../lib/api';
 import { icons, type IconName } from '../../theme/icons';
-import { fontSize, space } from '../../theme/tokens';
+import { useT } from '../../i18n/LocaleProvider';
 
 export interface RefApi<T> {
   list: () => Promise<T[]>;
@@ -16,13 +18,6 @@ export interface RefApi<T> {
   update: (id: number, body: Record<string, unknown>) => Promise<T>;
   remove: (id: number) => Promise<unknown>;
 }
-
-/**
- * Le crayon d'édition est rendu par `editable.tsx` (composant partagé, hors de ce lot) et
- * hérite de `currentColor` : le passer au primaire sans toucher au composant impose une règle
- * descendante portée par le tableau.
- */
-const REF_TABLE_CLASS = '[&_.da-editable-pen]:text-[color:var(--ant-color-primary)]';
 
 /**
  * Page de référentiel courrier « libellé seul » (natures, types de départ, types d'entité externe,
@@ -41,6 +36,7 @@ export function MailRefPage<T extends { label: string }>({
   api,
   idOf,
   canEdit = true,
+  breadcrumb,
 }: {
   icon: IconName;
   title: string;
@@ -51,31 +47,35 @@ export function MailRefPage<T extends { label: string }>({
   api: RefApi<T>;
   idOf: (row: T) => number;
   canEdit?: boolean;
+  /** Fil d'Ariane de l'en-tête : pour un écran hors menu, seul repère de localisation. */
+  breadcrumb?: Crumb[];
 }) {
-  const { message } = App.useApp();
-  const fieldId = useId();
+  const notify = useNotify();
+  const { t, tn, dir } = useT();
   const [rows, setRows] = useState<T[]>([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [firstLoad, setFirstLoad] = useState(true);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : RefLayout le dit comme tel, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await api.list());
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
+      // Pas de message flottant : l'échec est dit dans la carte (RefLayout) ou par le bandeau.
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
-      setFirstLoad(false);
     }
-  }, [api, message]);
+  }, [api]);
 
   useEffect(() => {
     void load();
@@ -94,10 +94,10 @@ export function MailRefPage<T extends { label: string }>({
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success('Élément créé');
+      notify.success(t('Élément créé'));
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -107,9 +107,9 @@ export function MailRefPage<T extends { label: string }>({
     try {
       await api.update(id, { label: next });
       await load();
-      message.success('Modifié');
+      notify.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, t('Modification impossible.'));
       await load();
     }
   };
@@ -118,15 +118,15 @@ export function MailRefPage<T extends { label: string }>({
     try {
       await api.remove(id);
       await load();
-      message.success('Élément désactivé');
+      notify.success(t('Élément désactivé'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      notify.error(e, t('Désactivation impossible.'));
     }
   };
 
   const columns: TableColumnsType<T> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) =>
@@ -143,17 +143,17 @@ export function MailRefPage<T extends { label: string }>({
       align: 'center',
       // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
       // fallait faire défiler toute la ligne pour atteindre l'action.
-      fixed: 'right',
+      fixed: dir === 'rtl' ? 'left' : 'right',
       // La cible tactile (44 px depuis le chantier mobile-first) porterait la ligne bien plus
       // haut avec le padding de la densité consultation : la cellule d'action rend son padding
       // vertical au bouton.
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) => (
         <Popconfirm
-          title={`Désactiver ${confirmLabel} ?`}
-          description="L'élément ne sera plus proposé ; les courriers existants le conservent."
-          okText="Désactiver"
-          cancelText="Annuler"
+          title={t('Désactiver {label} ?', { label: confirmLabel })}
+          description={t("L'élément ne sera plus proposé ; les courriers existants le conservent.")}
+          okText={t('Désactiver')}
+          cancelText={t('Annuler')}
           okButtonProps={{ danger: true }}
           onConfirm={() => void remove(idOf(r))}
         >
@@ -161,7 +161,7 @@ export function MailRefPage<T extends { label: string }>({
             type="text"
             danger
             size="small"
-            aria-label={`Désactiver ${confirmLabel}`}
+            aria-label={t('Désactiver {label}', { label: confirmLabel })}
             // Cible portée par la boîte du bouton, pas par la taille de l'icône.
             style={{ height: 40, minWidth: 40 }}
             icon={<icons.delete size={16} />}
@@ -174,22 +174,22 @@ export function MailRefPage<T extends { label: string }>({
   return (
     <RefLayout
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={forbidden}
       onRetry={load}
+      loading={loading && rows.length === 0}
+      breadcrumb={breadcrumb}
       icon={icon}
       title={title}
       tableTitle={title}
       formTitle={formTitle}
       table={
-        // Sans état de chargement, la table affichait « Aucune donnée » le temps du premier
-        // appel : squelette au premier chargement, voile de la table aux suivants.
-        firstLoad && loading ? (
-          <TableSkeleton rows={6} columns={2} />
-        ) : rows.length === 0 ? (
-          <EmptyState icon={icon} title="Aucun élément" />
-        ) : (
+        // Liste vide : l'état vide de RefLayout (« Ce référentiel est vide » + « Nouvel
+        // élément » sous 992 px). Premier chargement et échec : RefLayout (`loading`, `loadFailed`).
+        <>
+          {/* Relecture manquée alors que des lignes sont déjà affichées : elles peuvent être périmées. */}
+          {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
           <Table<T>
             rowKey={(r) => idOf(r)}
-            className={REF_TABLE_CLASS}
             dataSource={rows}
             columns={columns}
             loading={loading}
@@ -197,41 +197,24 @@ export function MailRefPage<T extends { label: string }>({
             scroll={{ x: 'max-content' }}
             rowClassName={(r) => (idOf(r) === highlightId ? 'da-row-flash' : '')}
             pagination={{
-              pageSize: 10,
+              pageSize: 20,
               showSizeChanger: true,
               pageSizeOptions: ['10', '20', '50', '100'],
-              showTotal: (total) => `${total} élément(s)`,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
             }}
           />
-        )
+        </>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <div>
-            <label
-              htmlFor={fieldId}
-              style={{
-                display: 'block',
-                marginBottom: space.sm,
-                fontSize: fontSize.base,
-                fontWeight: 600,
-                color: 'var(--ant-color-text)',
-              }}
-            >
-              Libellé{' '}
-              <span aria-hidden style={{ color: 'var(--ant-color-error)' }}>
-                *
-              </span>
-            </label>
+          <NewItemField label={t('Libellé')} required>
             <Input
-              id={fieldId}
-              aria-required
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
               placeholder={placeholder}
             />
-          </div>
+          </NewItemField>
           <Button
             type="primary"
             block
@@ -239,7 +222,7 @@ export function MailRefPage<T extends { label: string }>({
             disabled={!label.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

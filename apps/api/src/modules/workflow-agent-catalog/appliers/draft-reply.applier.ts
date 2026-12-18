@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import { DiskFileStore } from '@archivage/storage';
 import { createHash } from 'node:crypto';
+import { t } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
 import { CollabDocumentsService } from '../../collab/documents/collab-documents.service';
 import { findDraftTemplate } from '../../drafting/drafting-templates';
@@ -78,9 +79,9 @@ abstract class DraftApplierBase {
 
   protected async createDraft(ctx: ApplierContext, tool: string, req: DraftRequest): Promise<ApplierResult> {
     const spaceId = req.spaceId ?? this.spaceFromInput(ctx);
-    if (spaceId === undefined) throw new EffectRefusedError(NO_SPACE_MESSAGE, 'no_space');
+    if (spaceId === undefined) throw new EffectRefusedError(t(NO_SPACE_MESSAGE), 'no_space');
     if (req.html.length > DRAFT_HTML_MAX_CHARS) {
-      throw new EffectRefusedError('Brouillon refusé : contenu trop volumineux.', 'draft_too_large');
+      throw new EffectRefusedError(t('Brouillon refusé : contenu trop volumineux.'), 'draft_too_large');
     }
     if (req.mailId !== undefined) await ctx.rights.requireMailReadable(req.mailId);
 
@@ -126,13 +127,16 @@ abstract class DraftApplierBase {
   private translate(e: unknown): Error {
     if (e instanceof ForbiddenException || e instanceof NotFoundException) {
       return new EffectRefusedError(
-        'Brouillon refusé : droit de contribution requis sur l’espace de destination.',
+        t('Brouillon refusé : droit de contribution requis sur l’espace de destination.'),
         'space_denied',
       );
     }
     const status = (e as { getStatus?: () => number } | null)?.getStatus?.();
     if (status === 400) {
-      return new EffectRefusedError('Brouillon refusé : le contenu ne peut pas être converti en document.', 'draft_invalid');
+      return new EffectRefusedError(
+        t('Brouillon refusé : le contenu ne peut pas être converti en document.'),
+        'draft_invalid',
+      );
     }
     return e instanceof Error ? e : new Error('Erreur inconnue lors de la création du brouillon');
   }
@@ -146,7 +150,7 @@ abstract class DraftApplierBase {
   ): Promise<void> {
     const denied = (): EffectRefusedError =>
       new EffectRefusedError(
-        `Brouillon refusé : le ${role} ne peut pas contribuer à l’espace de destination.`,
+        t('Brouillon refusé : le {role} ne peut pas contribuer à l’espace de destination.', { role: t(role) }),
         'space_denied',
       );
     if (user.isScanAgent || user.userGroupId == null) throw denied();
@@ -234,7 +238,9 @@ export class DraftReplyApplier extends DraftApplierBase implements ActionApplier
 
   apply(ctx: ApplierContext, args: BrouillonReponseArgs): Promise<ApplierResult> {
     if (!findDraftTemplate(args.templateId)) {
-      return Promise.reject(new EffectRefusedError('Brouillon refusé : modèle de rédaction inconnu.', 'unknown_template'));
+      return Promise.reject(
+        new EffectRefusedError(t('Brouillon refusé : modèle de rédaction inconnu.'), 'unknown_template'),
+      );
     }
     return this.createDraft(ctx, this.toolKey, {
       label: args.label,

@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
+import type { Locale } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 import type { WfPrincipal } from '../workflows/engine/engine.types';
 
@@ -214,6 +215,12 @@ export interface ApplierContext {
   readonly rights: ApplierRights;
   /** Mémoire du LOT d'actions en cours de validation (partagée entre les applicateurs d'une même validation). */
   readonly scratch: Map<string, unknown>;
+  /**
+   * Langues des destinataires de notification, lues en UNE requête GROUPÉE HORS de `tx` (un échec de lecture ne
+   * peut donc pas invalider la transaction). Ne lève jamais ; les identifiants inconnus sont absents du résultat
+   * (repli français côté appelant). Absent (tests, contexte minimal) : tout est rédigé en français.
+   */
+  readonly recipientLocales?: (userGroupIds: readonly number[]) => Promise<ReadonlyMap<number, Locale>>;
 }
 
 export type AppliedEffect = {

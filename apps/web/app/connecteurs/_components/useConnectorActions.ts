@@ -1,21 +1,24 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { useFeedback } from '../../components/feedback';
+import { useConfirm, useNotify } from '../../components/feedback';
+import { useT } from '../../i18n/LocaleProvider';
 import {
   connecteursApi,
   type ConnectorTestResult,
   type GedConnectorView,
 } from '../../lib/connecteurs';
-
-const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+import type { SyncWatch } from './useSyncWatch';
 
 /**
  * Actions d'un connecteur partagées par la liste et le détail : tester, synchroniser,
  * activer/désactiver. `busy` vaut `<action>:<id>` pendant l'appel (un bouton par ligne s'y accroche).
+ * `watch` (facultatif) : suivi de la passe lancée par « Synchroniser ».
  */
-export function useConnectorActions(onChanged: () => void | Promise<void>) {
-  const { message, confirm } = useFeedback();
+export function useConnectorActions(onChanged: () => void | Promise<void>, watch?: SyncWatch) {
+  const { t } = useT();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const [busy, setBusy] = useState<string | null>(null);
 
   const run = useCallback(
@@ -24,44 +27,57 @@ export function useConnectorActions(onChanged: () => void | Promise<void>) {
       try {
         return await fn();
       } catch (e) {
-        message.error(errorText(e, failure));
+        notify.error(e, failure);
         return undefined;
       } finally {
         setBusy(null);
       }
     },
-    [message],
+    [notify],
   );
 
+  /**
+   * `toast: false` : la page affiche elle-même le résultat (fiche : bandeau fermable) ; seul
+   * l'échec de l'appel reste dit par message, jamais le même retour deux fois.
+   */
   const test = useCallback(
-    async (c: GedConnectorView): Promise<ConnectorTestResult | undefined> => {
+    async (
+      c: GedConnectorView,
+      opts: { toast?: boolean } = {},
+    ): Promise<ConnectorTestResult | undefined> => {
       const result = await run(
         `test:${c.gedSourceConnectorId}`,
         () => connecteursApi.test(c.gedSourceConnectorId),
-        'Test de connexion impossible',
+        t('Test de connexion impossible'),
       );
-      if (result) {
-        if (result.ok) message.success(result.message || 'Connexion réussie');
-        else message.error(result.message || 'Connexion refusée');
+      if (result && opts.toast !== false) {
+        if (result.ok) notify.success(result.message || t('Connexion réussie'));
+        else notify.error(null, result.message || t('Connexion refusée'));
       }
       return result;
     },
-    [run, message],
+    [run, notify, t],
   );
 
   const sync = useCallback(
     async (c: GedConnectorView) => {
+      const id = c.gedSourceConnectorId;
       const r = await run(
-        `sync:${c.gedSourceConnectorId}`,
-        () => connecteursApi.sync(c.gedSourceConnectorId),
-        'Synchronisation impossible',
+        `sync:${id}`,
+        async () => {
+          const baseline = watch ? await watch.baseline(id) : null;
+          const queued = await connecteursApi.sync(id);
+          return { queued, baseline };
+        },
+        t('Synchronisation impossible'),
       );
       if (r) {
-        message.success('Synchronisation demandée : elle démarre en arrière-plan.');
+        notify.success(t('Synchronisation demandée : elle démarre en arrière-plan.'));
+        watch?.requested(id, r.baseline);
         await onChanged();
       }
     },
-    [run, message, onChanged],
+    [run, notify, onChanged, watch, t],
   );
 
   const toggle = useCallback(
@@ -71,24 +87,25 @@ export function useConnectorActions(onChanged: () => void | Promise<void>) {
         const r = await run(
           `toggle:${id}`,
           () => (c.isActive ? connecteursApi.deactivate(id) : connecteursApi.activate(id)),
-          c.isActive ? 'Désactivation impossible' : 'Activation impossible',
+          c.isActive ? t('Désactivation impossible') : t('Activation impossible'),
         );
         if (r) {
-          message.success(c.isActive ? 'Connecteur désactivé' : 'Connecteur activé');
+          notify.success(c.isActive ? t('Connecteur désactivé') : t('Connecteur activé'));
           await onChanged();
         }
       };
       if (!c.isActive) return apply();
       confirm({
-        title: `Désactiver « ${c.label} » ?`,
-        content:
+        title: t('Désactiver « {label} » ?', { label: c.label }),
+        content: t(
           'Plus aucune synchronisation ne sera lancée tant que le connecteur n’est pas réactivé.',
-        okText: 'Désactiver',
+        ),
+        kind: 'deactivate',
         danger: true,
         onOk: apply,
       });
     },
-    [run, message, confirm, onChanged],
+    [run, notify, confirm, onChanged, t],
   );
 
   return { busy, test, sync, toggle };

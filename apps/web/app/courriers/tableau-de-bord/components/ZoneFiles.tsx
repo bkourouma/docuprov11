@@ -1,10 +1,17 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Col, Row, Typography } from 'antd';
-import { StatusTile } from '../../../components/StatusTile';
+import { StatTile } from '../../../components/StatTile';
+import { StateMark } from '../../../components/StateMark';
+import { fontSize } from '../../../theme/tokens';
+import { useT } from '../../../i18n/LocaleProvider';
 import type { FileCompteur, FilesResponse, MailScope } from '../lib/api';
 import type { IconName } from '../../../theme/icons';
 import { InfoTooltip } from '../../../components/InfoTooltip';
+
+/** Au-delà, la précision « plus ancien » prend la marque d'alerte (seuil d'origine). */
+const SEUIL_FILE_ANCIENNE_JOURS = 30;
 
 interface Tuile {
   cle: keyof Omit<FilesResponse, 'scope'>;
@@ -46,49 +53,67 @@ export function ZoneFiles({
   data,
   loading,
   scope,
+  failed,
+  onRetry,
 }: {
   data: FilesResponse | null;
   loading: boolean;
   scope: MailScope;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
 }) {
+  const { t, format } = useT();
   const global = scope === 'all';
 
   const noteDe = (cle: Tuile['cle']): string | undefined => {
-    if (!global) return 'Mon périmètre';
-    if (cle === 'aControler' || cle === 'parapheur') return 'Tous services';
+    if (!global) return t('Mon périmètre');
+    if (cle === 'aControler' || cle === 'parapheur') return t('Tous services');
     return undefined;
   };
 
-  const hint = (c: FileCompteur | undefined, note?: string): string | undefined => {
-    const morceaux: string[] = [];
-    if (note) morceaux.push(note);
+  const hint = (c: FileCompteur | undefined, note?: string): ReactNode => {
     // Une file courte mais ancienne est plus alarmante qu'une longue et fraîche : c'est
     // l'information que les badges de menu ne donnent pas.
-    if (c && c.count > 0 && c.oldestDays !== null) {
-      morceaux.push(`plus ancien : ${c.oldestDays} j`);
-    }
-    return morceaux.length ? morceaux.join(' · ') : undefined;
+    const ancien =
+      c && c.count > 0 && c.oldestDays !== null
+        ? t('plus ancien : {n} j', { n: format.number(c.oldestDays) })
+        : null;
+    if (!note && !ancien) return undefined;
+    const alerte = c !== undefined && (c.oldestDays ?? 0) > SEUIL_FILE_ANCIENNE_JOURS;
+    return (
+      <>
+        {note}
+        {note && ancien && ' · '}
+        {ancien && (alerte ? <StateMark tone="warning">{ancien}</StateMark> : ancien)}
+      </>
+    );
   };
+
+  // Un compteur qui n'a pas pu être lu ne s'affiche jamais « 0 » ni « — » : chaque tuile dit
+  // « Non chargé » et propose « Réessayer ».
+  const echec = Boolean(failed) && !data;
 
   return (
     <Row gutter={[16, 16]}>
-      {TUILES.map((t) => {
-        const c = data?.[t.cle];
-        const note = noteDe(t.cle);
+      {TUILES.map((tuile) => {
+        const c = data?.[tuile.cle];
+        const note = noteDe(tuile.cle);
         return (
           // `flex` plutôt que des breakpoints `span` fixes : les tuiles se répartissent sur toute
           // la largeur quel que soit leur nombre, sans orphelin de fin de ligne ni recalcul manuel
           // si la liste change à nouveau (c'est ce qui a cassé le rendu au retrait des 2 tuiles).
-          <Col key={t.cle} xs={12} sm={8} flex="1 1 180px">
-            <StatusTile
-              icon={t.icon}
-              label={t.label}
+          <Col key={tuile.cle} xs={12} sm={8} flex="1 1 180px">
+            <StatTile
+              icon={tuile.icon}
+              label={t(tuile.label)}
               value={c ? c.count : null}
               hint={hint(c, note)}
-              // Une file ancienne mérite l'œil même si elle est courte.
-              tone={c && c.count > 0 && (c.oldestDays ?? 0) > 30 ? 'warning' : 'info'}
-              href={t.href}
-              loading={loading && !data}
+              // Un simple compte : pas de teinte d'état (l'ancienneté se lit dans la précision).
+              tone="ink"
+              href={tuile.href}
+              loading={loading && !data && !echec}
+              error={echec}
+              onRetry={onRetry}
             />
           </Col>
         );
@@ -99,15 +124,18 @@ export function ZoneFiles({
 
 /** Rappel de périmètre affiché en tête de zone. */
 export function MentionPerimetre({ scope }: { scope: MailScope }) {
+  const { t } = useT();
   const texte =
     scope === 'all'
-      ? 'Périmètre : tous les courriers'
+      ? t('Périmètre : tous les courriers')
       : scope === 'imputed'
-        ? 'Périmètre : les courriers où vous êtes imputé'
-        : 'Aucun périmètre de suivi accordé';
+        ? t('Périmètre : les courriers où vous êtes imputé')
+        : t('Aucun périmètre de suivi accordé');
   return (
-    <InfoTooltip title="Le périmètre découle de vos permissions de suivi ; il n'est pas modifiable ici.">
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+    <InfoTooltip
+      title={t("Le périmètre découle de vos permissions de suivi ; il n'est pas modifiable ici.")}
+    >
+      <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
         {texte}
       </Typography.Text>
     </InfoTooltip>

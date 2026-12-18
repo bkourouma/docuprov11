@@ -5,7 +5,13 @@ import type {
   GedAskResponse,
   GedSemanticSearchResponse,
 } from '@archivage/types';
-import { API_BASE } from '../lib/api';
+import { API_BASE, authHeaders } from '../lib/api';
+import { handleSessionExpired, readSessionToken } from '../lib/session';
+import { createTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+
+/** Traducteur par défaut : le texte français tel quel (appelants sans i18n et tests). */
+const frT: TFunction = createTranslator('fr').t;
 
 export type { GedAskResponse, GedSemanticSearchResponse };
 
@@ -22,15 +28,6 @@ export class SemanticApiError extends Error {
   }
 }
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 function parseRetryAfter(value: string | null): number | null {
   if (!value) return null;
   const n = Number(value);
@@ -44,12 +41,13 @@ function parseRetryAfter(value: string | null): number | null {
 }
 
 async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method: 'POST',
       signal,
-      headers: { 'Content-Type': 'application/json', ...authHeader() },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(sentToken) },
       body: JSON.stringify(body),
     });
   } catch (e) {
@@ -57,15 +55,7 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
     throw new SemanticApiError('generic');
   }
   if (res.ok) return (await res.json()) as T;
-  if (res.status === 401 && typeof window !== 'undefined') {
-    // Session expirée : même comportement que lib/api.ts.
-    try {
-      window.localStorage.removeItem('token');
-    } catch {
-      /* stockage indisponible */
-    }
-    if (window.location.pathname !== '/login') window.location.href = '/login';
-  }
+  if (res.status === 401) handleSessionExpired(sentToken);
   if (res.status === 403) throw new SemanticApiError('forbidden');
   if (res.status === 429) throw new SemanticApiError('rate_limited', parseRetryAfter(res.headers.get('Retry-After')));
   if (res.status === 503) throw new SemanticApiError('unavailable');
@@ -80,20 +70,20 @@ export const semanticApi = {
     post<GedAskResponse>('/semantic-search/ask', { question }, signal),
 };
 
-/** Message d'erreur affichable, sans détail technique. */
-export function errorMessage(e: SemanticApiError): string {
+/** Message d'erreur affichable, sans détail technique. Littéraux français = clés du dictionnaire. */
+export function errorMessage(e: SemanticApiError, t: TFunction = frT): string {
   switch (e.kind) {
     case 'forbidden':
-      return 'Vous n’avez pas accès à la recherche IA.';
+      return t('Vous n’avez pas accès à la recherche IA.');
     case 'rate_limited':
       return e.retryAfterSeconds
-        ? `Trop de demandes en peu de temps. Réessayez dans ${e.retryAfterSeconds} s.`
-        : 'Trop de demandes en peu de temps. Réessayez dans quelques instants.';
+        ? t('Trop de demandes en peu de temps. Réessayez dans {seconds} s.', { seconds: e.retryAfterSeconds })
+        : t('Trop de demandes en peu de temps. Réessayez dans quelques instants.');
     case 'unavailable':
-      return 'Le service d’IA est momentanément indisponible.';
+      return t('Le service d’IA est momentanément indisponible.');
     case 'invalid':
-      return 'Votre question n’a pas pu être traitée. Reformulez-la et réessayez.';
+      return t('Votre question n’a pas pu être traitée. Reformulez-la et réessayez.');
     default:
-      return 'Une erreur est survenue. Réessayez dans un instant.';
+      return t('Une erreur est survenue. Réessayez dans un instant.');
   }
 }

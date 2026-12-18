@@ -14,6 +14,7 @@
 import { hostname } from 'node:os';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { wfEscalationConfigSchema, type WfEscalationConfig } from '@archivage/types';
+import { workerTranslator } from '../i18n';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -41,7 +42,11 @@ export interface WorkflowTimersLog {
   error(obj: Record<string, unknown>, msg: string): void;
 }
 
-const silentLog: WorkflowTimersLog = { info: () => undefined, warn: () => undefined, error: () => undefined };
+const silentLog: WorkflowTimersLog = {
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
 
 /** Minuterie réclamée (ligne retournée par la requête de bail). */
 export interface ClaimedTimer {
@@ -81,7 +86,9 @@ const registry = new Map<number, WorkflowTimerHandler>();
 /** Enregistre le gestionnaire d'une nature de minuterie (0 attente, 3 reprise). */
 export function registerTimerHandler(kind: number, handler: WorkflowTimerHandler): void {
   if (kind !== WF_TIMER_KIND.wait && kind !== WF_TIMER_KIND.resume) {
-    throw new Error('Seules les minuteries de nature 0 (attente) et 3 (reprise) acceptent un gestionnaire.');
+    throw new Error(
+      'Seules les minuteries de nature 0 (attente) et 3 (reprise) acceptent un gestionnaire.',
+    );
   }
   registry.set(kind, handler);
 }
@@ -89,8 +96,19 @@ export function registerTimerHandler(kind: number, handler: WorkflowTimerHandler
 /** Bénéficiaire d'une notification, avant extension aux membres d'un groupe / rôle. */
 export interface PendingNotification {
   beneficiary: { userGroupId?: number; groupId?: number; roleId?: number };
-  message: string;
+  /**
+   * Texte final, ou descripteur résolu dans la langue de CHAQUE destinataire à l'écriture : les
+   * messages sont construits avant que les destinataires (groupe / rôle) soient connus.
+   */
+  message: string | LocalizedMessage;
   taskId: bigint;
+}
+
+/** Message à traduire : `key` = texte français exact du dictionnaire du worker ; `suffix` = texte saisi, ajouté tel quel. */
+export interface LocalizedMessage {
+  key: string;
+  vars?: Record<string, string | number>;
+  suffix?: string;
 }
 
 /** Notification prête à écrire dans la table `notification`. */
@@ -191,7 +209,9 @@ function positiveInt(value: unknown): number | null {
 export function readStepParams(graph: unknown, stepKey: string): StepParams {
   const empty: StepParams = { dueInHours: null, reminderAfterHours: null, escalation: undefined };
   if (!isRecord(graph) || !Array.isArray(graph.steps)) return empty;
-  const step = graph.steps.find((s): s is Record<string, unknown> => isRecord(s) && s.key === stepKey);
+  const step = graph.steps.find(
+    (s): s is Record<string, unknown> => isRecord(s) && s.key === stepKey,
+  );
   if (!step) return empty;
   const config = isRecord(step.config) ? step.config : undefined;
   let escalation: StepParams['escalation'];
@@ -286,7 +306,10 @@ interface ClaimRow {
 /** Colonne `task_id`, à défaut `payload.taskId` (le moteur écrit `{ taskId, attempt }`). */
 function resolveTaskId(column: bigint | number | null, payload: unknown): bigint | null {
   if (column != null) return toBigInt(column);
-  if (isRecord(payload) && (typeof payload.taskId === 'string' || typeof payload.taskId === 'number')) {
+  if (
+    isRecord(payload) &&
+    (typeof payload.taskId === 'string' || typeof payload.taskId === 'number')
+  ) {
     try {
       return BigInt(payload.taskId);
     } catch {
@@ -410,12 +433,19 @@ const TASK_SELECT = {
 
 async function loadOpenTask(tx: WorkflowTx, timer: ClaimedTimer): Promise<TaskRow | null> {
   if (timer.taskId == null) return null;
-  const task = await tx.wfTask.findUnique({ where: { wfTaskId: timer.taskId }, select: TASK_SELECT });
+  const task = await tx.wfTask.findUnique({
+    where: { wfTaskId: timer.taskId },
+    select: TASK_SELECT,
+  });
   if (!task || (task.status !== 0 && task.status !== 1)) return null;
   return task;
 }
 
-async function loadStepParams(tx: WorkflowTx, instance: TimerInstance, stepKey: string): Promise<StepParams> {
+async function loadStepParams(
+  tx: WorkflowTx,
+  instance: TimerInstance,
+  stepKey: string,
+): Promise<StepParams> {
   const version = await tx.wfDefinitionVersion.findUnique({
     where: { wfDefinitionVersionId: instance.definitionVersionId },
     select: { graph: true },
@@ -452,7 +482,10 @@ async function applyReminder(
           payload: { taskId: task.wfTaskId.toString(), attempt: task.attempt },
         },
       });
-      await logEvent(tx, timer, now, 'timer.scheduled', { kind: 'reminder', fireAt: next.toISOString() });
+      await logEvent(tx, timer, now, 'timer.scheduled', {
+        kind: 'reminder',
+        fireAt: next.toISOString(),
+      });
     }
   }
   return {
@@ -460,7 +493,10 @@ async function applyReminder(
     notifications: [
       {
         beneficiary: beneficiaryOf(task),
-        message: `Relance : la tâche « ${task.title} » est en attente de traitement.`,
+        message: {
+          key: 'Relance : la tâche « {title} » est en attente de traitement.',
+          vars: { title: task.title },
+        },
         taskId: task.wfTaskId,
       },
     ],
@@ -473,15 +509,27 @@ async function isEscalationTargetActive(
   a: { kind: 'user' | 'group' | 'role'; id: number },
 ): Promise<boolean> {
   if (a.kind === 'user') {
-    return (await tx.appUserGroup.findFirst({
-      where: { userGroupId: a.id, user: { isDisabled: false } },
-      select: { userGroupId: true },
-    })) !== null;
+    return (
+      (await tx.appUserGroup.findFirst({
+        where: { userGroupId: a.id, user: { isDisabled: false } },
+        select: { userGroupId: true },
+      })) !== null
+    );
   }
   if (a.kind === 'group') {
-    return (await tx.appGroup.findFirst({ where: { groupId: a.id, isActive: true }, select: { groupId: true } })) !== null;
+    return (
+      (await tx.appGroup.findFirst({
+        where: { groupId: a.id, isActive: true },
+        select: { groupId: true },
+      })) !== null
+    );
   }
-  return (await tx.role.findFirst({ where: { roleId: a.id, isActive: true }, select: { roleId: true } })) !== null;
+  return (
+    (await tx.role.findFirst({
+      where: { roleId: a.id, isActive: true },
+      select: { roleId: true },
+    })) !== null
+  );
 }
 
 /** Nature 2 : échéance dépassée => escalade par ré-affectation, sinon expiration + suspension. */
@@ -524,12 +572,19 @@ async function applyDeadline(
       data: { rowVersion: { increment: 1 } },
     });
     await logEvent(tx, timer, now, 'timer.fired', { kind: 'deadline', action: 'escalation' });
-    await logEvent(tx, timer, now, 'task.escalated', {
-      from: describeAssignee(task),
-      to: describeAssignee(target),
-      escalation: previous + 1,
-      maxEscalations,
-    }, 'Échéance dépassée : tâche ré-affectée par escalade.');
+    await logEvent(
+      tx,
+      timer,
+      now,
+      'task.escalated',
+      {
+        from: describeAssignee(task),
+        to: describeAssignee(target),
+        escalation: previous + 1,
+        maxEscalations,
+      },
+      'Échéance dépassée : tâche ré-affectée par escalade.',
+    );
     {
       await tx.wfTimer.create({
         data: {
@@ -541,7 +596,10 @@ async function applyDeadline(
           payload: { taskId: task.wfTaskId.toString(), attempt: task.attempt },
         },
       });
-      await logEvent(tx, timer, now, 'timer.scheduled', { kind: 'deadline', fireAt: newDue.toISOString() });
+      await logEvent(tx, timer, now, 'timer.scheduled', {
+        kind: 'deadline',
+        fireAt: newDue.toISOString(),
+      });
     }
     const extra = escalation.message ? ` ${escalation.message}` : '';
     return {
@@ -549,7 +607,11 @@ async function applyDeadline(
       notifications: [
         {
           beneficiary: beneficiaryOf({ ...task, ...target }),
-          message: `La tâche « ${task.title} » vous a été ré-affectée : l’échéance est dépassée.${extra}`,
+          message: {
+            key: 'La tâche « {title} » vous a été ré-affectée : l’échéance est dépassée.',
+            vars: { title: task.title },
+            suffix: extra,
+          },
           taskId: task.wfTaskId,
         },
       ],
@@ -577,16 +639,28 @@ async function applyDeadline(
     action: 'expiration',
     ...(escalationInvalid ? { escalation: 'invalid_config' } : {}),
     ...(escalation ? { escalationsDone: previous } : {}),
-    ...(escalation && previous < maxEscalations && !targetOk ? { escalation: 'target_inactive' } : {}),
+    ...(escalation && previous < maxEscalations && !targetOk
+      ? { escalation: 'target_inactive' }
+      : {}),
   });
   await logEvent(tx, timer, now, 'task.expired', { attempt: task.attempt });
-  await logEvent(tx, timer, now, 'instance.suspended', { reason: 'deadline_exceeded' }, 'Échéance dépassée.');
+  await logEvent(
+    tx,
+    timer,
+    now,
+    'instance.suspended',
+    { reason: 'deadline_exceeded' },
+    'Échéance dépassée.',
+  );
   return {
     outcome: 'expired',
     notifications: [
       {
         beneficiary: { userGroupId: instance.startedBy },
-        message: `La tâche « ${task.title} » a expiré : le workflow est suspendu et nécessite une reprise manuelle.`,
+        message: {
+          key: 'La tâche « {title} » a expiré : le workflow est suspendu et nécessite une reprise manuelle.',
+          vars: { title: task.title },
+        },
         taskId: task.wfTaskId,
       },
     ],
@@ -603,6 +677,9 @@ export async function expandRecipients(
   pending: PendingNotification[],
 ): Promise<NotificationRow[]> {
   const out: NotificationRow[] = [];
+  // Langue des destinataires : lue en une requête, une fois les bénéficiaires connus ; repli fr.
+  const locales = new Map<number, string>();
+  const resolved: Array<{ p: PendingNotification; ids: number[] }> = [];
   for (const p of pending) {
     const { userGroupId, groupId, roleId } = p.beneficiary;
     let ids: number[] = [];
@@ -621,16 +698,47 @@ export async function expandRecipients(
       });
       ids = members.map((m) => m.userGroupId);
     }
+    resolved.push({ p, ids });
+  }
+  if (resolved.some(({ p, ids }) => typeof p.message !== 'string' && ids.length > 0)) {
+    await loadLocales(
+      prisma,
+      resolved.flatMap((r) => r.ids),
+      locales,
+    );
+  }
+  for (const { p, ids } of resolved) {
     for (const id of ids) {
       out.push({
         recipientUserGroupId: id,
-        message: p.message,
+        message:
+          typeof p.message === 'string'
+            ? p.message
+            : `${workerTranslator(locales.get(id))(p.message.key, p.message.vars)}${p.message.suffix ?? ''}`,
         targetType: TARGET_TYPE,
         targetId: toTargetId(p.taskId),
       });
     }
   }
   return out;
+}
+
+/** `app_user.locale` des destinataires, en une requête ; une lecture impossible laisse le repli français. */
+async function loadLocales(
+  prisma: PrismaClient,
+  userGroupIds: number[],
+  into: Map<number, string>,
+): Promise<void> {
+  if (userGroupIds.length === 0) return;
+  try {
+    const rows = await prisma.appUserGroup.findMany({
+      where: { userGroupId: { in: [...new Set(userGroupIds)] } },
+      select: { userGroupId: true, user: { select: { locale: true } } },
+    });
+    for (const r of rows) into.set(r.userGroupId, r.user.locale);
+  } catch {
+    // Repli français.
+  }
 }
 
 function defaultNotify(prisma: PrismaClient): NotifyFn {
@@ -705,17 +813,29 @@ export async function runDueTimers(
       if (timer.attempts > maxAttempts) {
         const done = await abandonTimer(prisma, timer, now, workerId);
         result[done ? 'abandoned' : 'lost'] += 1;
-        if (done) log.warn({ timerId: String(timer.timerId), kind: timer.kind, attempts: timer.attempts }, 'minuterie abandonnée');
+        if (done)
+          log.warn(
+            { timerId: String(timer.timerId), kind: timer.kind, attempts: timer.attempts },
+            'minuterie abandonnée',
+          );
         continue;
       }
-      effect = await prisma.$transaction((tx) => processInTransaction(tx, timer, { now, workerId, handlers }), {
-        maxWait: 5000,
-        timeout: 30000,
-      });
+      effect = await prisma.$transaction(
+        (tx) => processInTransaction(tx, timer, { now, workerId, handlers }),
+        {
+          maxWait: 5000,
+          timeout: 30000,
+        },
+      );
     } catch (err) {
       result.failed += 1;
       log.error(
-        { timerId: String(timer.timerId), kind: timer.kind, attempts: timer.attempts, err: errorLabel(err) },
+        {
+          timerId: String(timer.timerId),
+          kind: timer.kind,
+          attempts: timer.attempts,
+          err: errorLabel(err),
+        },
         'minuterie en échec (reprise au prochain bail)',
       );
       continue;
@@ -729,7 +849,10 @@ export async function runDueTimers(
         await notify(rows);
         result.notified += rows.length;
       } catch (err) {
-        log.warn({ timerId: String(timer.timerId), err: errorLabel(err) }, 'notification de minuterie non écrite');
+        log.warn(
+          { timerId: String(timer.timerId), err: errorLabel(err) },
+          'notification de minuterie non écrite',
+        );
       }
     }
   }

@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import { findLabelConflict, normaliseLabel } from './domain';
 
@@ -481,7 +482,9 @@ export class MailReferentialsService {
     await this.assertExists(entity, 'Entité externe introuvable');
     if (entity?.externalEntityTypeId == null) {
       throw new ConflictException(
-        `« ${entity?.label} » n'a pas de type d'entité externe : impossible d'enregistrer une métadonnée.`,
+        t("« {label} » n'a pas de type d'entité externe : impossible d'enregistrer une métadonnée.", {
+          label: entity?.label ?? '',
+        }),
       );
     }
     return this.prisma.externalEntityCustomValue.upsert({

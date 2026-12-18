@@ -9,15 +9,21 @@ import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
-import { Check, ChevronDown, FileDown, FileUp, History, MessageSquare, Save, Sparkles, X } from 'lucide-react';
+import { Check, FileDown, FileUp, History, MessageSquare, MoreHorizontal, Save, Sparkles, X } from 'lucide-react';
 import { COMMENTS_KEY, EDITOR_FRAGMENT, createEditorExtensions, listComments } from '@archivage/editor';
+import { useT } from '../../i18n/LocaleProvider';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
-import { useFeedback } from '../feedback';
-import { icons, iconDefaults } from '../../theme/icons';
+import { useFeedback, useNotify } from '../feedback';
+import { LoadFailure } from '../LoadFailure';
+import { StateMark } from '../StateMark';
+import { iconDefaults } from '../../theme/icons';
 import { space } from '../../theme/tokens';
+import { ApiError, errorMessage } from '../../lib/api';
+import { goBackOr } from '../../lib/back-navigation';
+import { readSessionToken } from '../../lib/session';
+import { saveKind, shouldStampSaved } from '../../lib/editeur-ui';
 import {
-  EditeurApiError,
   LIMIT_MAX_ATTEMPTS,
   STABLE_CONNECTION_MS,
   closeAction,
@@ -53,16 +59,6 @@ interface PresenceUser {
   color: string;
 }
 
-const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-
-function readToken(): string {
-  try {
-    return window.localStorage.getItem('token') ?? '';
-  } catch {
-    return '';
-  }
-}
-
 /** Attend (au plus `timeoutMs`) que le serveur ait reçu toutes nos modifications. */
 async function waitSynced(provider: HocuspocusProvider, timeoutMs = 4000): Promise<void> {
   const start = Date.now();
@@ -72,8 +68,9 @@ async function waitSynced(provider: HocuspocusProvider, timeoutMs = 4000): Promi
 }
 
 function EditorSkeleton() {
+  const { t } = useT();
   return (
-    <div aria-busy="true" aria-label="Chargement de l’éditeur">
+    <div aria-busy="true" aria-label={t('Chargement de l’éditeur')}>
       <Skeleton.Input active size="large" style={{ width: 'min(420px, 70%)' }} />
       <Card style={{ marginTop: space.lg }}>
         <Skeleton active title={{ width: '40%' }} paragraph={{ rows: 8 }} />
@@ -83,16 +80,16 @@ function EditorSkeleton() {
 }
 
 function Inaccessible({ onBack, message }: { onBack: () => void; message?: string }) {
+  const { t } = useT();
   return (
     <div>
       <PageHeader
-        icon="document"
-        title="Document inaccessible"
-        breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: 'Éditeur' }]}
-        actions={<Button onClick={onBack}>Retour</Button>}
+        title={t('Document inaccessible')}
+        breadcrumb={[{ label: t('Recherche'), href: '/search' }, { label: t('Éditeur') }]}
+        actions={<Button onClick={onBack}>{t('Retour')}</Button>}
       />
       <Card>
-        <EmptyState icon="document" title={message ?? 'Document inaccessible'} />
+        <EmptyState icon="document" title={message ?? t('Document inaccessible')} />
       </Card>
     </div>
   );
@@ -104,54 +101,51 @@ function Inaccessible({ onBack, message }: { onBack: () => void; message?: strin
  * débit) : le masquage des boutons en lecture seule n'est qu'ergonomique.
  */
 export function EditorShell({ documentId }: { documentId: number }) {
+  const { t } = useT();
   const router = useRouter();
   const [phase, setPhase] = useState<'loading' | 'ready' | 'notfound' | 'error'>('loading');
   const [session, setSession] = useState<GedCollabSession | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [epoch, setEpoch] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setPhase('loading');
-    setError(null);
+    setLoadError(null);
     try {
       const s = await editeurApi.getSession(documentId);
       setSession(s);
       setEpoch((n) => n + 1);
       setPhase('ready');
     } catch (e) {
-      if (e instanceof EditeurApiError && (e.status === 404 || e.status === 403)) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
         setPhase('notfound');
       } else {
-        setError(errMsg(e, 'Chargement impossible.'));
+        setLoadError(errorMessage(e, undefined, t));
         setPhase('error');
       }
     }
-  }, [documentId]);
+  }, [documentId, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const back = useCallback(() => router.push(`/documents/${documentId}`), [router, documentId]);
+  // Retour par l'historique quand il existe (recherche, espace, gouvernance…), sinon la fiche.
+  const back = useCallback(() => goBackOr(router, `/documents/${documentId}`), [router, documentId]);
+  const backToSearch = useCallback(() => goBackOr(router, '/search'), [router]);
 
   if (phase === 'loading' && !session) return <EditorSkeleton />;
-  if (phase === 'notfound') return <Inaccessible onBack={() => router.push('/search')} />;
+  if (phase === 'notfound') return <Inaccessible onBack={backToSearch} />;
   if (phase === 'error') {
     return (
       <div>
         <PageHeader
-          icon="document"
-          title="Éditeur indisponible"
-          breadcrumb={[{ label: 'Recherche', href: '/search' }, { label: 'Éditeur' }]}
-          actions={<Button onClick={() => router.push('/search')}>Retour</Button>}
+          title={t('Éditeur indisponible')}
+          breadcrumb={[{ label: t('Recherche'), href: '/search' }, { label: t('Éditeur') }]}
+          actions={<Button onClick={backToSearch}>{t('Retour')}</Button>}
         />
-        <Alert
-          type="error"
-          showIcon
-          message="Le document n’a pas pu être chargé."
-          description={error}
-          action={<Button onClick={() => void load()}>Réessayer</Button>}
-        />
+        <LoadFailure title={t('Le document n’a pas pu être chargé.')} onRetry={load} />
+        {loadError && <p role="note">{loadError}</p>}
       </div>
     );
   }
@@ -213,12 +207,18 @@ function EditorSession({
   useEffect(() => {
     attemptsRef.current = 0;
     const ydoc = new Y.Doc();
+    // Jeton présenté à la dernière (re)connexion : un refus « session expirée » ne ferme que
+    // cette session-là, pas celle d'une personne connectée entre-temps.
+    let sentToken: string | null = null;
     const provider = new HocuspocusProvider({
       url: deriveWsUrl(session.wsPath, window.location, process.env.NEXT_PUBLIC_COLLAB_WS_URL),
       name: String(documentId),
       document: ydoc,
       // Fonction : le jeton est relu à chaque (re)connexion ; il voyage dans le protocole, pas dans l'URL.
-      token: () => readToken(),
+      token: () => {
+        sentToken = readSessionToken();
+        return sentToken ?? '';
+      },
       onStatus: ({ status }) => {
         if (status === WebSocketStatus.Connected) {
           setConn('connected');
@@ -244,7 +244,7 @@ function EditorSession({
         const kind = interpretCloseCode(event?.code, event?.reason);
         if (kind === 'session-expired') {
           provider.disconnect();
-          redirectToLogin();
+          redirectToLogin(sentToken);
         } else if (kind === 'unauthorized') {
           setInaccessible(true);
           provider.disconnect(); // pas de boucle de reconnexion sur un refus
@@ -373,10 +373,13 @@ function EditorCanvas({
   onReconnect: () => void;
   onBack: () => void;
 }) {
+  const tr = useT();
+  const { t, tn, dir, format } = tr;
   const { documentId, me } = session;
   const readOnly = session.mode === 'read';
   const frozen = banner?.type === 'structure';
   const { message, confirm } = useFeedback();
+  const notify = useNotify();
   const screens = Grid.useBreakpoint();
   const wide = screens.lg === true;
 
@@ -399,9 +402,13 @@ function EditorCanvas({
   const [saveForm] = Form.useForm<{ summary?: string }>();
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Traducteur courant lu à l'affichage de la liste des mentions (sans recréer l'éditeur au changement de langue).
+  const trRef = useRef(tr);
+  trRef.current = tr;
+
   const built = useMemo(() => {
     try {
-      const base = createEditorExtensions({ mentionSuggestion: createMentionSuggestion(documentId) })
+      const base = createEditorExtensions({ mentionSuggestion: createMentionSuggestion(documentId, () => trRef.current) })
         // L'historique d'annulation est celui de la collaboration (Yjs), pas celui de ProseMirror.
         .filter((e) => e.name !== 'undoRedo' && e.name !== 'history')
         .map((e) => (e.name === 'starterKit' ? e.configure({ undoRedo: false }) : e));
@@ -437,9 +444,9 @@ function EditorCanvas({
         error: null as string | null,
       };
     } catch (e) {
-      return { extensions: [], error: errMsg(e, 'Éditeur indisponible.') };
+      return { extensions: [], error: errorMessage(e, t('Éditeur indisponible.'), t) };
     }
-  }, [documentId, ydoc, provider, me.name, me.userGroupId]);
+  }, [documentId, ydoc, provider, me.name, me.userGroupId, t]);
 
   const editor = useEditor(
     {
@@ -450,14 +457,31 @@ function EditorCanvas({
         attributes: {
           role: 'textbox',
           'aria-multiline': 'true',
-          'aria-label': readOnly ? 'Contenu du document (lecture seule)' : 'Contenu du document',
+          'aria-label': readOnly ? t('Contenu du document (lecture seule)') : t('Contenu du document'),
           spellcheck: 'true',
+          // La langue du CONTENU n'est pas celle de l'interface : inchangée (la direction suit le contenu).
           lang: 'fr',
         },
       },
     },
     [built],
   );
+
+  // Le nom accessible suit la langue de l'interface sans recréer l'éditeur.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.setOptions({
+      editorProps: {
+        attributes: {
+          role: 'textbox',
+          'aria-multiline': 'true',
+          'aria-label': readOnly ? t('Contenu du document (lecture seule)') : t('Contenu du document'),
+          spellcheck: 'true',
+          lang: 'fr',
+        },
+      },
+    });
+  }, [editor, readOnly, t]);
 
   // Modification refusée : éditeur figé jusqu'au rechargement (pas de saisie sur un état divergent).
   useEffect(() => {
@@ -483,13 +507,13 @@ function EditorCanvas({
     (ed: Editor) => {
       const d = makeDraft(ed);
       if (!d) {
-        message.info('Sélectionnez d’abord le passage à commenter.');
+        message.info(t('Sélectionnez d’abord le passage à commenter.'));
         return;
       }
       setDraft(d);
       setPanel('comments');
     },
-    [message],
+    [message, t],
   );
 
   const closePanel = useCallback(() => {
@@ -503,17 +527,19 @@ function EditorCanvas({
       await waitSynced(provider);
       const r = await editeurApi.saveVersion(documentId, summary);
       if (!r.created) {
-        message.info('Le contenu est identique à la version courante : aucune nouvelle version n’a été créée.');
+        message.info(t('Le contenu est identique à la version courante : aucune nouvelle version n’a été créée.'));
       } else {
         message.success(
-          r.version ? `Version ${r.version.versionNumber} enregistrée.` : 'Version enregistrée.',
+          r.version
+            ? t('Version {numero} enregistrée.', { numero: r.version.versionNumber })
+            : t('Version enregistrée.'),
         );
         setHistoryKey((k) => k + 1);
       }
       setSaveOpen(false);
       saveForm.resetFields();
     } catch (e) {
-      message.error(errMsg(e, 'Enregistrement de la version impossible.'));
+      notify.error(e, t('Enregistrement de la version impossible.'));
     } finally {
       setSaving(false);
     }
@@ -523,23 +549,26 @@ function EditorCanvas({
     if (fileRef.current) fileRef.current.value = '';
     if (!file) return;
     if (!/\.docx$/i.test(file.name)) {
-      message.error('Choisissez un fichier au format DOCX.');
+      message.error(t('Choisissez un fichier au format DOCX.'));
       return;
     }
     confirm({
-      title: 'Remplacer le contenu du document ?',
-      content: `Le contenu actuel sera remplacé, pour toutes les personnes connectées, par celui de « ${file.name} ». Une version « Avant import DOCX » est créée automatiquement : vous pourrez la restaurer.`,
-      okText: 'Remplacer le contenu',
+      title: t('Remplacer le contenu du document ?'),
+      content: t(
+        'Le contenu actuel sera remplacé, pour toutes les personnes connectées, par celui de « {fichier} ». Une version « Avant import DOCX » est créée automatiquement : vous pourrez la restaurer.',
+        { fichier: file.name },
+      ),
+      okText: t('Remplacer le contenu'),
       danger: true,
       onOk: async () => {
         setBusy('import');
         try {
           const r = await editeurApi.importDocx(documentId, file);
-          message.success('Le fichier DOCX a été importé.');
+          message.success(t('Le fichier DOCX a été importé.'));
           r.warnings.slice(0, 5).forEach((w) => message.warning(w));
           setHistoryKey((k) => k + 1);
         } catch (e) {
-          message.error(errMsg(e, 'Import du DOCX impossible.'));
+          notify.error(e, t('Import du DOCX impossible.'));
         } finally {
           setBusy(null);
         }
@@ -553,41 +582,53 @@ function EditorCanvas({
       await waitSynced(provider);
       await editeurApi.exportDocx(documentId, session.label);
     } catch (e) {
-      message.error(errMsg(e, 'Export du DOCX impossible.'));
+      notify.error(e, t('Export du DOCX impossible.'));
     } finally {
       setBusy(null);
     }
   };
 
   const docMenu: MenuProps['items'] = [
-    { key: 'import', label: 'Importer un DOCX…', icon: <FileUp {...ICON} />, disabled: readOnly },
-    { key: 'export', label: 'Exporter en DOCX', icon: <FileDown {...ICON} /> },
+    { key: 'import', label: t('Importer un DOCX…'), icon: <FileUp {...ICON} />, disabled: readOnly },
+    { key: 'export', label: t('Exporter en DOCX'), icon: <FileDown {...ICON} /> },
   ];
 
   // Libellés d'état — annoncés par la région aria-live.
   const connLabel =
-    conn === 'connected' ? 'Connecté' : conn === 'connecting' ? (everConnected ? 'Reconnexion…' : 'Connexion…') : 'Hors ligne';
-  const dotClass = conn === 'connected' ? styles.dotOk : conn === 'connecting' ? styles.dotWait : styles.dotOff;
-  const saveLabel =
-    readOnly
-      ? null
-      : conn === 'connected' && synced && unsynced === 0
-        ? 'Enregistré'
-        : conn === 'connected'
-          ? 'Enregistrement…'
-          : unsynced > 0
-            ? 'Modifications en attente de connexion'
-            : null;
+    conn === 'connected'
+      ? t('Connecté')
+      : conn === 'connecting'
+        ? everConnected
+          ? t('Reconnexion…')
+          : t('Connexion…')
+        : t('Hors ligne');
+  const connTone = conn === 'connected' ? 'success' : conn === 'connecting' ? 'warning' : 'danger';
+  const kind = saveKind({ readOnly, conn, synced, unsynced });
+  // Heure du dernier enregistrement : posée quand des modifications en cours viennent d'être reçues par le serveur.
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const prevKind = useRef(kind);
+  // Vrai dès que des modifications locales non synchronisées ont existé ; remis à faux après l'enregistrement.
+  const dirtyRef = useRef(false);
+  if (unsynced > 0) dirtyRef.current = true;
+  useEffect(() => {
+    if (shouldStampSaved(prevKind.current, kind, dirtyRef.current)) setSavedAt(new Date());
+    if (kind === 'saved') dirtyRef.current = false;
+    prevKind.current = kind;
+  }, [kind]);
 
   const panelTitle =
-    panel === 'history' ? 'Historique des versions' : panel === 'drafting' ? 'Rédiger avec l’IA' : 'Commentaires';
+    panel === 'history'
+      ? t('Historique des versions')
+      : panel === 'drafting'
+        ? t('Rédiger avec l’IA')
+        : t('Commentaires');
   const panelBody =
     panel === 'history' ? (
       <VersionHistoryPanel
         documentId={documentId}
         canRestore={!readOnly}
         refreshKey={historyKey}
-        onRestored={(v) => message.success(`Version ${v.versionNumber} créée à partir de la restauration.`)}
+        onRestored={(v) => message.success(t('Version {numero} créée à partir de la restauration.', { numero: v.versionNumber }))}
         onError={(m) => message.error(m)}
       />
     ) : panel === 'drafting' && editor ? (
@@ -607,8 +648,8 @@ function EditorCanvas({
   if (built.error) {
     return (
       <div>
-        <PageHeader icon="document" title={session.label} actions={<Button onClick={onBack}>Retour à la fiche</Button>} />
-        <Alert type="error" showIcon message="L’éditeur n’a pas pu démarrer." description={built.error} />
+        <PageHeader title={session.label} actions={<Button onClick={onBack}>{t('Retour à la fiche')}</Button>} />
+        <Alert type="error" showIcon message={t('L’éditeur n’a pas pu démarrer.')} description={built.error} />
       </div>
     );
   }
@@ -618,54 +659,66 @@ function EditorCanvas({
     setPanel((cur) => (cur === p ? null : p));
   };
 
+  // Menu « Plus » : les panneaux sont des bascules (l'état ouvert est dit par une coche et pour les lecteurs d'écran).
+  const openMark = (p: Exclude<Panel, null>) =>
+    panel === p ? (
+      <>
+        <Check {...ICON} aria-hidden="true" />
+        <span className={styles.srOnly}> {t('(ouvert)')}</span>
+      </>
+    ) : undefined;
+  const moreMenu: MenuProps['items'] = [
+    {
+      key: 'comments',
+      icon: <MessageSquare {...ICON} />,
+      label: openComments > 0 ? t('Commentaires ({nombre})', { nombre: openComments }) : t('Commentaires'),
+      extra: openMark('comments'),
+    },
+    { key: 'history', icon: <History {...ICON} />, label: t('Historique'), extra: openMark('history') },
+    { key: 'drafting', icon: <Sparkles {...ICON} />, label: t('Rédiger avec l’IA'), extra: openMark('drafting') },
+    { type: 'divider' },
+    ...(docMenu ?? []),
+  ];
+
   return (
     <div className={styles.shell} data-editeur-root>
       <PageHeader
-        icon="document"
         title={session.label}
-        breadcrumb={[
-          { label: 'Recherche', href: '/search' },
-          { label: `#${documentId}`, href: `/documents/${documentId}` },
-          { label: 'Éditeur' },
-        ]}
+        breadcrumb={[{ label: `#${documentId}`, href: `/documents/${documentId}` }, { label: t('Éditeur') }]}
         actions={
           <>
-            <Button icon={<icons.arrowLeft size={16} />} onClick={onBack}>
-              Retour à la fiche
-            </Button>
-            <Button
-              icon={<MessageSquare {...ICON} />}
-              aria-pressed={panel === 'comments'}
-              onClick={() => toggle('comments')}
-            >
-              Commentaires
-              {openComments > 0 && (
-                <Badge count={openComments} size="small" style={{ marginLeft: space.sm }} aria-label={`${openComments} ouverts`} />
-              )}
-            </Button>
-            <Button icon={<History {...ICON} />} aria-pressed={panel === 'history'} onClick={() => toggle('history')}>
-              Historique
-            </Button>
-            <Button icon={<Sparkles {...ICON} />} aria-pressed={panel === 'drafting'} onClick={() => toggle('drafting')}>
-              Rédiger avec l’IA
-            </Button>
             <Dropdown
               trigger={['click']}
               menu={{
-                items: docMenu,
+                items: moreMenu,
+                selectable: true,
+                selectedKeys: panel ? [panel] : [],
                 onClick: ({ key }) => {
                   if (key === 'import') fileRef.current?.click();
-                  else void doExport();
+                  else if (key === 'export') void doExport();
+                  else toggle(key as Exclude<Panel, null>);
                 },
               }}
             >
-              <Button loading={busy !== null} aria-label="Importer ou exporter un DOCX">
-                DOCX <ChevronDown {...ICON} />
+              <Button
+                loading={busy !== null}
+                icon={<MoreHorizontal {...ICON} />}
+                aria-haspopup="menu"
+                aria-label={
+                  openComments > 0
+                    ? tn(openComments, 'Plus d’actions, {count} commentaire ouvert', 'Plus d’actions, {count} commentaires ouverts')
+                    : t('Plus d’actions')
+                }
+              >
+                {t('Plus')}
+                {openComments > 0 && (
+                  <Badge count={openComments} size="small" style={{ marginInlineStart: space.sm }} aria-hidden="true" />
+                )}
               </Button>
             </Dropdown>
             {!readOnly && (
               <Button type="primary" icon={<Save {...ICON} />} onClick={() => setSaveOpen(true)}>
-                Enregistrer une version
+                {t('Enregistrer une version')}
               </Button>
             )}
           </>
@@ -677,7 +730,7 @@ function EditorCanvas({
         type="file"
         hidden
         accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        aria-label="Fichier DOCX à importer"
+        aria-label={t('Fichier DOCX à importer')}
         onChange={(e) => onPickFile(e.target.files?.[0])}
       />
 
@@ -687,11 +740,13 @@ function EditorCanvas({
           type="error"
           showIcon
           role="alert"
-          message="Modification incompatible."
-          description="Votre dernière modification est incompatible avec celle d’un collaborateur et n’a pas été enregistrée. Les modifications locales non synchronisées seront perdues. Rechargez le document."
+          message={t('Modification incompatible.')}
+          description={t(
+            'Votre dernière modification est incompatible avec celle d’un collaborateur et n’a pas été enregistrée. Les modifications locales non synchronisées seront perdues. Rechargez le document.',
+          )}
           action={
             <Button type="primary" onClick={onReload}>
-              Recharger
+              {t('Recharger')}
             </Button>
           }
         />
@@ -703,16 +758,23 @@ function EditorCanvas({
           showIcon
           role="status"
           aria-live="polite"
-          message="Limite de débit ou de taille atteinte."
+          message={t('Limite de débit ou de taille atteinte.')}
           description={
             <>
               <span className={styles.srOnly}>
-                Reconnexion automatique en cours, tentative {banner.attempt} sur {LIMIT_MAX_ATTEMPTS}.{' '}
+                {t('Reconnexion automatique en cours, tentative {tentative} sur {maximum}.', {
+                  tentative: banner.attempt,
+                  maximum: LIMIT_MAX_ATTEMPTS,
+                })}{' '}
               </span>
               <span aria-hidden="true">
-                Reconnexion dans {banner.seconds} s (tentative {banner.attempt}/{LIMIT_MAX_ATTEMPTS}).
+                {t('Reconnexion dans {secondes} s (tentative {tentative}/{maximum}).', {
+                  secondes: banner.seconds,
+                  tentative: banner.attempt,
+                  maximum: LIMIT_MAX_ATTEMPTS,
+                })}
               </span>{' '}
-              Vos dernières modifications n’ont peut-être pas été enregistrées.
+              {t('Vos dernières modifications n’ont peut-être pas été enregistrées.')}
             </>
           }
         />
@@ -723,36 +785,56 @@ function EditorCanvas({
           type="error"
           showIcon
           role="alert"
-          message="Connexion interrompue."
-          description="La limite de débit ou de taille reste dépassée. Vos dernières modifications n’ont peut-être pas été enregistrées."
-          action={<Button onClick={onReconnect}>Reconnecter</Button>}
+          message={t('Connexion interrompue.')}
+          description={t(
+            'La limite de débit ou de taille reste dépassée. Vos dernières modifications n’ont peut-être pas été enregistrées.',
+          )}
+          action={<Button onClick={onReconnect}>{t('Reconnecter')}</Button>}
         />
       )}
 
       <div className={styles.statusBar}>
         <div className={styles.statusGroup}>
           {/* Région annoncée aux lecteurs d'écran à chaque changement d'état. */}
-          <span role="status" aria-live="polite">
-            <span className={`${styles.dot} ${dotClass}`} aria-hidden="true" />
-            {connLabel}
-            {saveLabel && (
+          <span role="status" aria-live="polite" className={styles.statusMarks}>
+            <StateMark tone={connTone} spinning={conn === 'connecting'}>
+              {connLabel}
+            </StateMark>
+            {kind && (
               <>
-                {' · '}
-                {saveLabel === 'Enregistré' && <Check size={12} aria-hidden="true" style={{ verticalAlign: '-1px' }} />}
-                {saveLabel}
+                {/* Les espaces donnent le texte « Connecté · Enregistré » (textContent) ; à l'écran
+                    ceux de début et de fin d'un élément flex ne s'affichent pas : l'écart est celui
+                    du `gap` du conteneur, une seule fois. */}
+                <span aria-hidden="true">{' · '}</span>
+                {kind === 'saved' && (
+                  <StateMark tone="success" icon={<Check size={14} aria-hidden="true" />}>
+                    {savedAt && !Number.isNaN(savedAt.getTime())
+                      ? t('Enregistré à {heure}', { heure: format.time(savedAt) })
+                      : t('Enregistré')}
+                  </StateMark>
+                )}
+                {kind === 'saving' && (
+                  <StateMark tone="brand" spinning>
+                    {t('Enregistrement…')}
+                  </StateMark>
+                )}
+                {kind === 'pending' && <StateMark tone="warning">{t('Modifications en attente de connexion')}</StateMark>}
               </>
             )}
           </span>
-          {readOnly && <strong>Lecture seule</strong>}
-          <span>Version {session.currentVersionNumber}</span>
+          {readOnly && <strong>{t('Lecture seule')}</strong>}
+          <span>{t('Version {numero}', { numero: session.currentVersionNumber })}</span>
         </div>
-        <ul className={styles.presence} aria-label={`Personnes connectées : ${presence.map((p) => p.name).join(', ') || 'aucune'}`}>
+        <ul className={styles.presence} aria-label={t('Personnes connectées : {personnes}', {
+            personnes: presence.map((p) => p.name).join(', ') || t('aucune'),
+          })}
+        >
           {presence.slice(0, 6).map((p) => (
             <li
               key={p.clientId}
               className={styles.avatar}
               style={{ borderColor: p.color }}
-              title={p.userGroupId === me.userGroupId ? `${p.name} (vous)` : p.name}
+              title={p.userGroupId === me.userGroupId ? t('{nom} (vous)', { nom: p.name }) : p.name}
             >
               <span aria-hidden="true">{initials(p.name)}</span>
               <span className={styles.srOnly}>{p.name}</span>
@@ -792,7 +874,7 @@ function EditorCanvas({
           >
             <div className={styles.panelHead}>
               <h2 className={styles.panelTitle}>{panelTitle}</h2>
-              <Button type="text" size="small" aria-label="Fermer le panneau" icon={<X {...ICON} />} onClick={closePanel} />
+              <Button type="text" aria-label={t('Fermer le panneau')} icon={<X {...ICON} />} onClick={closePanel} />
             </div>
             <div className={styles.panelBody}>{panelBody}</div>
           </aside>
@@ -802,7 +884,8 @@ function EditorCanvas({
       {!wide && (
         <Drawer
           title={panelTitle}
-          placement="right"
+          // Panneau latéral « de fin » : à droite en LTR, à gauche en RTL.
+          placement={dir === 'rtl' ? 'left' : 'right'}
           width="min(420px, 100vw)"
           open={panel !== null}
           onClose={closePanel}
@@ -814,10 +897,10 @@ function EditorCanvas({
       )}
 
       <Modal
-        title="Enregistrer une version"
+        title={t('Enregistrer une version')}
         open={saveOpen}
-        okText="Enregistrer"
-        cancelText="Annuler"
+        okText={t('Enregistrer')}
+        cancelText={t('Annuler')}
         confirmLoading={saving}
         onCancel={() => !saving && setSaveOpen(false)}
         onOk={() => saveForm.submit()}
@@ -827,10 +910,10 @@ function EditorCanvas({
         <Form form={saveForm} layout="vertical" onFinish={(v) => void doSave(v.summary)}>
           <Form.Item
             name="summary"
-            label="Résumé des modifications (facultatif)"
-            extra="Si le contenu est identique à la version courante, aucune version n’est créée."
+            label={t('Résumé des modifications (facultatif)')}
+            extra={t('Si le contenu est identique à la version courante, aucune version n’est créée.')}
           >
-            <Input.TextArea rows={3} maxLength={300} showCount placeholder="Ex. : relecture du chapitre 2" />
+            <Input.TextArea rows={3} maxLength={300} showCount placeholder={t('Ex. : relecture du chapitre 2')} />
           </Form.Item>
         </Form>
       </Modal>

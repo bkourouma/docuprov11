@@ -11,7 +11,6 @@ import {
 } from 'react';
 import { Button, Input, Segmented, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
-import dayjs from 'dayjs';
 import type * as Y from 'yjs';
 import type { Editor } from '@tiptap/react';
 import {
@@ -24,10 +23,13 @@ import {
   setCommentResolved,
   type EditorComment,
 } from '@archivage/editor';
+import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../EmptyState';
+import { LoadFailure } from '../LoadFailure';
 import { fontSize } from '../../theme/tokens';
+import { errorMessage } from '../../lib/api';
 import type { GedCollabMentionCandidate } from '../../lib/editeur';
-import { MENTION_HELP, createMentionSearch } from './mention-suggestion';
+import { createMentionSearch, mentionHelp } from './mention-suggestion';
 import styles from './editeur.module.css';
 
 const { Text } = Typography;
@@ -40,9 +42,6 @@ export interface CommentDraft {
 }
 
 type Filter = 'open' | 'resolved' | 'all';
-
-const fmtDate = (iso: string) => dayjs(iso).format('DD/MM/YYYY HH:mm');
-const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /** Position (from/to) de l'ancre d'un commentaire : parcourt le document à la recherche de la marque. */
 function findAnchor(editor: Editor, commentId: string): { from: number; to: number } | null {
@@ -106,6 +105,8 @@ function Composer({
   onSubmit: (body: string, mentions: number[]) => Promise<void> | void;
   onCancel?: () => void;
 }) {
+  const tr = useT();
+  const { t } = tr;
   const [value, setValue] = useState('');
   const [token, setToken] = useState<{ start: number; query: string } | null>(null);
   const [items, setItems] = useState<GedCollabMentionCandidate[]>([]);
@@ -171,7 +172,7 @@ function Composer({
       setValue('');
       picked.current.clear();
     } catch (e) {
-      setError(errMsg(e, 'Publication impossible.'));
+      setError(errorMessage(e, t('Publication impossible.'), t));
     } finally {
       setBusy(false);
     }
@@ -234,10 +235,10 @@ function Composer({
         disabled={busy}
       />
       {open && (
-        <ul id={listId} role="listbox" aria-label="Personnes à mentionner" className={styles.suggestBox}>
+        <ul id={listId} role="listbox" aria-label={t('Personnes à mentionner')} className={styles.suggestBox}>
           {items.length === 0 ? (
             <li role="presentation" className={styles.mentionEmpty}>
-              Aucune personne trouvée
+              {t('Aucune personne trouvée')}
             </li>
           ) : (
             items.map((c, i) => (
@@ -257,12 +258,12 @@ function Composer({
             ))
           )}
           <li role="presentation" className={styles.mentionHelp}>
-            {MENTION_HELP}
+            {mentionHelp(tr)}
           </li>
         </ul>
       )}
       <Text type="secondary" style={{ display: 'block', marginTop: 4, fontSize: fontSize.xs }}>
-        @ pour mentionner. Ctrl+Entrée pour publier.
+        {t('@ pour mentionner. Ctrl+Entrée pour publier.')}
       </Text>
       {error && (
         <Text type="danger" role="alert" style={{ display: 'block', fontSize: fontSize.xs }}>
@@ -270,12 +271,12 @@ function Composer({
         </Text>
       )}
       <div className={styles.commentActions}>
-        <Button type="primary" size="small" loading={busy} disabled={!value.trim()} onClick={() => void submit()}>
+        <Button type="primary" loading={busy} disabled={!value.trim()} onClick={() => void submit()}>
           {submitLabel}
         </Button>
         {onCancel && (
-          <Button size="small" onClick={onCancel} disabled={busy}>
-            Annuler
+          <Button onClick={onCancel} disabled={busy}>
+            {t('Annuler')}
           </Button>
         )}
       </div>
@@ -300,7 +301,10 @@ export function CommentsPanel({
   draft: CommentDraft | null;
   onDraftDone: () => void;
 }) {
-  const [comments, setComments] = useState<EditorComment[]>(() => safeList(ydoc));
+  const { t, format } = useT();
+  const [comments, setComments] = useState<EditorComment[]>(() => safeList(ydoc) ?? []);
+  // Lecture des commentaires impossible : à dire (jamais « Aucun commentaire »), avec « Réessayer ».
+  const [loadFailed, setLoadFailed] = useState(() => safeList(ydoc) === null);
   const [filter, setFilter] = useState<Filter>('open');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [replyFor, setReplyFor] = useState<string | null>(null);
@@ -309,7 +313,11 @@ export function CommentsPanel({
   // Réagit aux changements du Y.Doc (les nôtres et ceux des autres participants).
   useEffect(() => {
     const map = ydoc.getMap(COMMENTS_KEY);
-    const refresh = () => setComments(safeList(ydoc));
+    const refresh = () => {
+      const list = safeList(ydoc);
+      setLoadFailed(list === null);
+      if (list) setComments(list);
+    };
     refresh();
     map.observeDeep(refresh);
     return () => map.unobserveDeep(refresh);
@@ -344,7 +352,7 @@ export function CommentsPanel({
   const publishDraft = async (body: string, mentions: number[]) => {
     if (!draft) return;
     const range = resolveDraftRange(editor, draft);
-    if (!range) throw new Error('Le texte sélectionné a été modifié. Resélectionnez-le puis recommencez.');
+    if (!range) throw new Error(t('Le texte sélectionné a été modifié. Resélectionnez-le puis recommencez.'));
     const id = crypto.randomUUID();
     addComment(ydoc, {
       id,
@@ -360,28 +368,37 @@ export function CommentsPanel({
     onDraftDone();
   };
 
+  /** « Résolu », « Résolu par X », « Résolu le … » ou « Résolu par X le … » selon les données connues. */
+  const resolvedLabel = (c: EditorComment): string => {
+    const when = c.resolvedAt ? format.dateTime(c.resolvedAt) : null;
+    if (c.resolvedByName && when) return t('Résolu par {nom} le {date}', { nom: c.resolvedByName, date: when });
+    if (c.resolvedByName) return t('Résolu par {nom}', { nom: c.resolvedByName });
+    if (when) return t('Résolu le {date}', { date: when });
+    return t('Résolu');
+  };
+
   const run = (fn: () => void) => {
     setActionError(null);
     try {
       fn();
     } catch (e) {
-      setActionError(errMsg(e, 'Action impossible.'));
+      setActionError(errorMessage(e, t('Action impossible.'), t));
     }
   };
 
   return (
     <div>
       {draft && canWrite && (
-        <section className={styles.comment} aria-label="Nouveau commentaire" style={{ marginBottom: 12 }}>
+        <section className={styles.comment} aria-label={t('Nouveau commentaire')} style={{ marginBottom: 12 }}>
           <span className={styles.commentAnchor} style={{ cursor: 'default' }}>
             {draft.anchorText.length > 140 ? `${draft.anchorText.slice(0, 140)}…` : draft.anchorText}
           </span>
           <Composer
             documentId={documentId}
             autoFocus
-            placeholder="Votre commentaire…"
-            ariaLabel="Texte du commentaire"
-            submitLabel="Commenter"
+            placeholder={t('Votre commentaire…')}
+            ariaLabel={t('Texte du commentaire')}
+            submitLabel={t('Commenter')}
             onSubmit={publishDraft}
             onCancel={onDraftDone}
           />
@@ -390,14 +407,13 @@ export function CommentsPanel({
 
       <Segmented<Filter>
         block
-        size="small"
         value={filter}
         onChange={setFilter}
-        aria-label="Filtrer les commentaires"
+        aria-label={t('Filtrer les commentaires')}
         options={[
-          { value: 'open', label: `Ouverts (${counts.open})` },
-          { value: 'resolved', label: `Résolus (${counts.resolved})` },
-          { value: 'all', label: 'Tous' },
+          { value: 'open', label: t('Ouverts ({nombre})', { nombre: counts.open }) },
+          { value: 'resolved', label: t('Résolus ({nombre})', { nombre: counts.resolved }) },
+          { value: 'all', label: t('Tous') },
         ]}
         style={{ marginBottom: 12 }}
       />
@@ -408,11 +424,21 @@ export function CommentsPanel({
         </Text>
       )}
 
-      {visible.length === 0 ? (
+      {loadFailed ? (
+        <LoadFailure
+          compact
+          title={t('Les commentaires n’ont pas pu être lus.')}
+          onRetry={() => {
+            const list = safeList(ydoc);
+            setLoadFailed(list === null);
+            if (list) setComments(list);
+          }}
+        />
+      ) : visible.length === 0 ? (
         <EmptyState
           compact
           icon="document"
-          title={filter === 'resolved' ? 'Aucun commentaire résolu' : 'Aucun commentaire'}
+          title={filter === 'resolved' ? t('Aucun commentaire résolu') : t('Aucun commentaire')}
         />
       ) : (
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -428,29 +454,23 @@ export function CommentsPanel({
                   type="button"
                   className={styles.commentAnchor}
                   onClick={() => goTo(c)}
-                  aria-label={`Aller au passage commenté : ${c.anchorText}`}
+                  aria-label={t('Aller au passage commenté : {extrait}', { extrait: c.anchorText })}
                 >
                   {c.anchorText.length > 140 ? `${c.anchorText.slice(0, 140)}…` : c.anchorText}
                 </button>
               )}
               <div className={styles.commentMeta}>
-                <strong>{c.authorName}</strong> · {fmtDate(c.createdAt)}
-                {c.resolved && (
-                  <>
-                    {' '}
-                    · Résolu{c.resolvedByName ? ` par ${c.resolvedByName}` : ''}
-                    {c.resolvedAt ? ` le ${fmtDate(c.resolvedAt)}` : ''}
-                  </>
-                )}
+                <strong>{c.authorName}</strong> · {format.dateTime(c.createdAt)}
+                {c.resolved && <> · {resolvedLabel(c)}</>}
               </div>
               <p className={styles.commentText}>{c.body}</p>
 
               {c.replies.length > 0 && (
-                <ul className={styles.replies} aria-label="Réponses">
+                <ul className={styles.replies} aria-label={t('Réponses')}>
                   {c.replies.map((r) => (
                     <li key={r.id}>
                       <div className={styles.commentMeta}>
-                        <strong>{r.authorName}</strong> · {fmtDate(r.createdAt)}
+                        <strong>{r.authorName}</strong> · {format.dateTime(r.createdAt)}
                       </div>
                       <p className={styles.commentText}>{r.body}</p>
                     </li>
@@ -460,14 +480,13 @@ export function CommentsPanel({
 
               {canWrite && (
                 <div className={styles.commentActions}>
-                  <Button size="small" onClick={() => setReplyFor(replyFor === c.id ? null : c.id)}>
-                    Répondre
+                  <Button onClick={() => setReplyFor(replyFor === c.id ? null : c.id)}>
+                    {t('Répondre')}
                   </Button>
                   <Button
-                    size="small"
                     onClick={() => run(() => setCommentResolved(ydoc, c.id, !c.resolved, me.name))}
                   >
-                    {c.resolved ? 'Rouvrir' : 'Résoudre'}
+                    {c.resolved ? t('Rouvrir') : t('Résoudre')}
                   </Button>
                 </div>
               )}
@@ -477,9 +496,9 @@ export function CommentsPanel({
                   <Composer
                     documentId={documentId}
                     autoFocus
-                    placeholder="Votre réponse…"
-                    ariaLabel="Texte de la réponse"
-                    submitLabel="Répondre"
+                    placeholder={t('Votre réponse…')}
+                    ariaLabel={t('Texte de la réponse')}
+                    submitLabel={t('Répondre')}
                     onSubmit={(body, mentions) => {
                       addReply(ydoc, c.id, {
                         id: crypto.randomUUID(),
@@ -502,10 +521,11 @@ export function CommentsPanel({
   );
 }
 
-function safeList(ydoc: Y.Doc): EditorComment[] {
+/** `null` quand la liste n'a pas pu être lue (distinct d'une liste vide). */
+function safeList(ydoc: Y.Doc): EditorComment[] | null {
   try {
     return listComments(ydoc);
   } catch {
-    return [];
+    return null;
   }
 }

@@ -2,11 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
-import { Alert, App, Button, Skeleton, Space, Tooltip } from 'antd';
+import { Alert, Button, Skeleton, Space, Tooltip } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { HeroBanner } from '../../components/HeroBanner';
 import { DashboardSkeleton } from '../../components/skeletons';
+import { LoadFailure } from '../../components/LoadFailure';
+import { useConfirm, useNotify } from '../../components/feedback';
+import { ApiError } from '../../lib/api';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons, iconDefaults } from '../../theme/icons';
 import {
   PeriodFilter,
@@ -76,9 +80,13 @@ const DONNEES_VIDES: DonneesWidgets = {
  *     accidentel ne modifie pas une mise en page qu'on croit stable.
  */
 export default function TableauDeBordCourriersPage() {
-  const { message } = App.useApp();
+  const { t } = useT();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
 
   const [agencement, setAgencement] = useState<AgencementResponse | null>(null);
+  /** La lecture de l'agencement a échoué : on le dit (avec « Réessayer ») au lieu d'un squelette sans fin. */
+  const [agencementEchec, setAgencementEchec] = useState(false);
   /** Copie de travail du mode édition — le serveur n'est touché qu'à l'enregistrement. */
   const [brouillon, setBrouillon] = useState<WidgetResolu[] | null>(null);
   const [edition, setEdition] = useState(false);
@@ -94,6 +102,8 @@ export default function TableauDeBordCourriersPage() {
 
   const [donnees, setDonnees] = useState<DonneesWidgets>(DONNEES_VIDES);
   const [chargement, setChargement] = useState(true);
+  /** Échec de lecture PAR jeu de données : un widget en échec n'empêche pas les autres de s'afficher. */
+  const [echecs, setEchecs] = useState<Partial<Record<WidgetDataKey, boolean>>>({});
 
   // Les widgets de STOCK ne reçoivent pas de bornes de période : les envoyer laisserait croire
   // qu'elles s'y appliquent.
@@ -104,22 +114,19 @@ export default function TableauDeBordCourriersPage() {
   );
 
   // --- Agencement ----------------------------------------------------------
+  const chargerAgencement = useCallback(async () => {
+    try {
+      setAgencement(await fetchAgencement());
+      setAgencementEchec(false);
+    } catch {
+      setAgencementEchec(true);
+      setChargement(false);
+    }
+  }, []);
+
   useEffect(() => {
-    let vivant = true;
-    fetchAgencement()
-      .then((a) => {
-        if (vivant) setAgencement(a);
-      })
-      .catch((e: unknown) => {
-        if (vivant) {
-          message.error(e instanceof Error ? e.message : 'Erreur de chargement de l’agencement');
-          setChargement(false);
-        }
-      });
-    return () => {
-      vivant = false;
-    };
-  }, [message]);
+    void chargerAgencement();
+  }, [chargerAgencement]);
 
   const widgetsAffiches = brouillon ?? agencement?.widgets ?? [];
   const dataKeys = useMemo<WidgetDataKey[]>(
@@ -134,43 +141,45 @@ export default function TableauDeBordCourriersPage() {
     const requises = cleDonnees ? (cleDonnees.split(',') as WidgetDataKey[]) : [];
     if (requises.length === 0) {
       setDonnees(DONNEES_VIDES);
+      setEchecs({});
       setChargement(false);
       return;
     }
 
     setChargement(true);
-    const veut = (k: WidgetDataKey) => requises.includes(k);
+    const lecteurs: Record<WidgetDataKey, () => Promise<unknown>> = {
+      alertes: () => fetchAlertes(filtreStock),
+      files: () => fetchFiles(filtreStock),
+      synthese: () => fetchSynthese(filtrePeriode),
+      flux: () => fetchFlux({ ...filtrePeriode, granularity }),
+      repartition: () => fetchRepartition({ ...filtrePeriode, dimension }),
+      retards: () => fetchRetards(filtreStock),
+      delais: () => fetchDelais(filtrePeriode),
+      // 403 attendu hors périmètre global : absorbé (pas d'échec affiché) ; toute autre erreur en est un.
+      charge: () =>
+        fetchCharge(filtrePeriode).catch((e: unknown) => {
+          if (e instanceof ApiError && e.status === 403) return null;
+          throw e;
+        }),
+      hygiene: () => fetchHygiene(filtreStock),
+    };
     try {
-      const [alertes, files, synthese, flux, repartition, retards, delais, charge, hygiene] =
-        await Promise.all([
-          veut('alertes') ? fetchAlertes(filtreStock) : null,
-          veut('files') ? fetchFiles(filtreStock) : null,
-          veut('synthese') ? fetchSynthese(filtrePeriode) : null,
-          veut('flux') ? fetchFlux({ ...filtrePeriode, granularity }) : null,
-          veut('repartition') ? fetchRepartition({ ...filtrePeriode, dimension }) : null,
-          veut('retards') ? fetchRetards(filtreStock) : null,
-          veut('delais') ? fetchDelais(filtrePeriode) : null,
-          // 403 attendu hors périmètre global : absorbé pour ne pas faire échouer tout l'écran.
-          veut('charge') ? fetchCharge(filtrePeriode).catch(() => null) : null,
-          veut('hygiene') ? fetchHygiene(filtreStock) : null,
-        ]);
-      setDonnees({
-        alertes,
-        files,
-        synthese,
-        flux,
-        repartition,
-        retards,
-        delais,
-        charge,
-        hygiene,
+      // Une lecture par jeu de données : une seule en échec ne vide pas les autres.
+      const resultats = await Promise.allSettled(requises.map((k) => lecteurs[k]()));
+      const valeurs: Record<string, unknown> = {};
+      const manques: Partial<Record<WidgetDataKey, boolean>> = {};
+      resultats.forEach((r, i) => {
+        const cle = requises[i];
+        if (!cle) return;
+        if (r.status === 'fulfilled') valeurs[cle] = r.value;
+        else manques[cle] = true;
       });
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement du tableau de bord');
+      setDonnees({ ...DONNEES_VIDES, ...valeurs } as DonneesWidgets);
+      setEchecs(manques);
     } finally {
       setChargement(false);
     }
-  }, [cleDonnees, filtreStock, filtrePeriode, granularity, dimension, message]);
+  }, [cleDonnees, filtreStock, filtrePeriode, granularity, dimension]);
 
   const agencementCharge = agencement !== null;
   useEffect(() => {
@@ -231,28 +240,38 @@ export default function TableauDeBordCourriersPage() {
       setAgencement(a);
       setBrouillon(null);
       setEdition(false);
-      message.success('Tableau de bord enregistré');
+      notify.success(t('Tableau de bord enregistré'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur d’enregistrement');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setEnregistrement(false);
     }
   };
 
   const reinitialiser = async () => {
+    // Pas de try/catch : si la réinitialisation échoue, la confirmation reste ouverte et dit l'erreur.
     setEnregistrement(true);
     try {
       const a = await resetAgencement();
       setAgencement(a);
       setBrouillon(null);
       setEdition(false);
-      message.success('Agencement par défaut rétabli');
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de réinitialisation');
+      notify.success(t('Agencement par défaut rétabli'));
     } finally {
       setEnregistrement(false);
     }
   };
+
+  const demanderReinitialisation = () =>
+    confirm({
+      title: t('Rétablir l’agencement par défaut ?'),
+      content: t(
+        'Les changements non enregistrés et l’agencement enregistré seront remplacés par l’agencement par défaut.',
+      ),
+      kind: 'confirm',
+      okText: t('Réinitialiser'),
+      onOk: reinitialiser,
+    });
 
   const premierChargement = useRef(true);
   if (agencement) premierChargement.current = false;
@@ -267,42 +286,36 @@ export default function TableauDeBordCourriersPage() {
     onGranularityChange: setGranularity,
     dimension,
     onDimensionChange: setDimension,
+    echecs,
+    reessayer: chargerDonnees,
   };
 
   return (
     <div className="dash-readable" style={{ width: '100%' }}>
       <PageHeader
-        icon="analytics"
-        title="Tableau de bord courrier"
+        title={t('Tableau de bord courrier')}
         actions={
           <Space wrap>
             {!edition && <PeriodFilter value={period} onChange={setPeriod} />}
             {scope !== 'none' &&
               (edition ? (
                 <>
-                  <Button size="small" onClick={() => setModaleAjout(true)}>
-                    Ajouter un widget
-                  </Button>
-                  <Tooltip title="Rétablir l'agencement livré et suivre ses évolutions futures">
-                    <Button size="small" danger onClick={reinitialiser} loading={enregistrement}>
-                      Réinitialiser
+                  <Button onClick={() => setModaleAjout(true)}>{t('Ajouter un widget')}</Button>
+                  <Tooltip
+                    title={t("Rétablir l'agencement livré et suivre ses évolutions futures")}
+                  >
+                    <Button onClick={demanderReinitialisation} loading={enregistrement}>
+                      {t('Réinitialiser')}
                     </Button>
                   </Tooltip>
-                  <Button size="small" onClick={annulerEdition}>
-                    Annuler
-                  </Button>
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={enregistrer}
-                    loading={enregistrement}
-                  >
-                    Enregistrer
+                  <Button onClick={annulerEdition}>{t('Annuler')}</Button>
+                  <Button type="primary" onClick={enregistrer} loading={enregistrement}>
+                    {t('Enregistrer')}
                   </Button>
                 </>
               ) : (
-                <Button size="small" onClick={entrerEdition} disabled={!agencement}>
-                  Personnaliser
+                <Button onClick={entrerEdition} disabled={!agencement}>
+                  {t('Personnaliser')}
                 </Button>
               ))}
           </Space>
@@ -313,32 +326,37 @@ export default function TableauDeBordCourriersPage() {
         <Alert
           type="info"
           showIcon
-          message="Aucun périmètre de suivi ne vous est accordé"
-          description="Le tableau de bord reste vide tant qu'une permission de suivi (permanent ou sur vos imputations) n'a pas été attribuée à votre rôle."
+          message={t('Aucun périmètre de suivi ne vous est accordé')}
+          description={t(
+            "Le tableau de bord reste vide tant qu'une permission de suivi (permanent ou sur vos imputations) n'a pas été attribuée à votre rôle.",
+          )}
         />
       ) : (
         <>
           {!edition && (
             <HeroBanner
-              title="Bienvenue sur Docu-Courriers"
-              description="Suivez les retards, les files d'attente et les volumes de traitement en un coup d'œil."
+              title={t('Bienvenue sur Docu-Courriers')}
               actions={
                 <>
-                  <Link href="/courriers/enregistrement">
-                    <Button type="primary" icon={<icons.add {...iconDefaults} size={16} />}>
-                      Enregistrer un courrier
-                    </Button>
-                  </Link>
-                  <Link href="/courriers/controle">
-                    <Button icon={<icons.mail {...iconDefaults} size={16} />}>
-                      Courriers arrivés
-                    </Button>
-                  </Link>
-                  <Link href="/courriers/recherche">
-                    <Button icon={<icons.search {...iconDefaults} size={16} />}>
-                      Rechercher un courrier
-                    </Button>
-                  </Link>
+                  <LinkButton
+                    type="primary"
+                    href="/courriers/enregistrement"
+                    icon={<icons.add {...iconDefaults} size={16} />}
+                  >
+                    {t('Enregistrer un courrier')}
+                  </LinkButton>
+                  <LinkButton
+                    href="/courriers/controle"
+                    icon={<icons.mail {...iconDefaults} size={16} />}
+                  >
+                    {t('Courriers arrivés')}
+                  </LinkButton>
+                  <LinkButton
+                    href="/courriers/recherche"
+                    icon={<icons.search {...iconDefaults} size={16} />}
+                  >
+                    {t('Rechercher un courrier')}
+                  </LinkButton>
                 </>
               }
             />
@@ -360,13 +378,22 @@ export default function TableauDeBordCourriersPage() {
                 showIcon
                 banner
                 style={{ padding: '2px 8px' }}
-                message="Glissez l'en-tête d'un widget pour le déplacer, son coin inférieur droit pour le redimensionner."
+                message={t(
+                  "Glissez l'en-tête d'un widget pour le déplacer, son coin inférieur droit pour le redimensionner.",
+                )}
               />
             )}
           </div>
 
           {premierChargement.current && !agencement ? (
-            <DashboardSkeleton />
+            agencementEchec ? (
+              <LoadFailure
+                title={t('Le tableau de bord n’a pas pu être chargé')}
+                onRetry={chargerAgencement}
+              />
+            ) : (
+              <DashboardSkeleton />
+            )
           ) : (
             <GrilleWidgets
               widgets={widgetsAffiches}

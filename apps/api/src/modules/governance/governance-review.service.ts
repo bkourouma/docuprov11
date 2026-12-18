@@ -21,6 +21,7 @@ import {
   type GovernanceSensitivityOutput,
   type GovernanceValidateRequest,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { AuditService, type DataChangeEntry } from '../audit/audit.service';
 import { actorName, DocumentsService } from '../documents/documents.service';
 import type { AuthUser } from '../auth/auth.types';
@@ -479,7 +480,7 @@ export class GovernanceReviewService {
       }
       if (!confirmLowering) {
         throw new ConflictException(
-          `${GOVERNANCE_LOWERING_CONFIRMATION_REQUIRED} : abaisser la confidentialité exige une confirmation explicite.`,
+          `${GOVERNANCE_LOWERING_CONFIRMATION_REQUIRED} : ${t('abaisser la confidentialité exige une confirmation explicite.')}`,
         );
       }
     }
@@ -565,7 +566,7 @@ export class GovernanceReviewService {
     const next = { ...proposal.output, applied };
     if (parseGovernanceOutput(next) === null) {
       // Lève dans la transaction : statut et effet sont annulés ensemble.
-      throw new InternalServerErrorException("Trace d'application invalide : validation annulée.");
+      throw new InternalServerErrorException(t("Trace d'application invalide : validation annulée."));
     }
     await tx.gedAiDecision.update({
       where: { gedAiDecisionId: proposal.decisionId },

@@ -1,4 +1,5 @@
 import { Button, Input } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import {
   EMERGENCY_STOP_CONFIRM_WORD,
   STOP_REASON_MAX,
@@ -28,40 +29,43 @@ export interface EmergencyStopConfirmProps {
  * se rend côté serveur et se teste avec `renderToStaticMarkup`. Le bouton par défaut (focus) est « Annuler ».
  */
 export function EmergencyStopConfirm(p: EmergencyStopConfirmProps) {
-  const reason = validateStopReason(p.reason, p.active);
-  const wordOk = canConfirmEmergencyStop({ typed: p.typed });
+  const { t, format } = useT();
+  const reason = validateStopReason(p.reason, p.active, t);
+  // Mot à retaper : traduit (« ARRÊT » en français) ; la comparaison ignore casse et accents.
+  const confirmWord = t(EMERGENCY_STOP_CONFIRM_WORD);
+  const wordOk = canConfirmEmergencyStop({ typed: p.typed, expected: confirmWord });
   const canConfirm = p.active ? wordOk && reason.ok : true;
-  const scope = emergencyStopScopeLabel(p.definitionId, p.workflowName);
+  const scope = emergencyStopScopeLabel(p.definitionId, p.workflowName, t);
 
   return (
-    <div className="wfp-confirm">
-      <p className="wfp-confirm-scope">
-        <strong>Portée :</strong> {scope}
+    <div className="wfq-confirm">
+      <p className="wfq-confirm-scope">
+        <strong>{t('Portée :')}</strong> {scope}
       </p>
-      <p className="wfp-confirm-warning">{emergencyStopWarning(p.definitionId, p.active)}</p>
+      <p className="wfq-confirm-warning">{emergencyStopWarning(p.definitionId, p.active, t)}</p>
 
       {p.active && (
         <>
-          <div className="wfp-field">
-            <label htmlFor="wfp-stop-reason">Motif (recommandé, {STOP_REASON_MAX} caractères au plus)</label>
+          <div className="wfq-field">
+            <label htmlFor="wfq-stop-reason">
+              {t('Motif (recommandé, {max} caractères au plus)', { max: STOP_REASON_MAX })}
+            </label>
             <Input.TextArea
-              id="wfp-stop-reason"
+              id="wfq-stop-reason"
               value={p.reason}
               rows={3}
               onChange={(e) => p.onReasonChange(e.target.value)}
-              aria-describedby="wfp-stop-reason-msg"
+              aria-describedby="wfq-stop-reason-msg"
               status={reason.error ? 'error' : undefined}
             />
-            <p id="wfp-stop-reason-msg" className={reason.error ? 'wfp-error' : 'wf-muted'}>
-              {reason.error ?? reason.warning ?? `${p.reason.trim().length} / ${STOP_REASON_MAX}`}
+            <p id="wfq-stop-reason-msg" className={reason.error ? 'wfq-error' : 'wf-muted'}>
+              {reason.error ?? reason.warning ?? `${format.number(p.reason.trim().length)} / ${format.number(STOP_REASON_MAX)}`}
             </p>
           </div>
-          <div className="wfp-field">
-            <label htmlFor="wfp-stop-word">
-              Pour confirmer, saisissez le mot « {EMERGENCY_STOP_CONFIRM_WORD} »
-            </label>
+          <div className="wfq-field">
+            <label htmlFor="wfq-stop-word">{t('Pour confirmer, saisissez le mot « {word} »', { word: confirmWord })}</label>
             <Input
-              id="wfp-stop-word"
+              id="wfq-stop-word"
               value={p.typed}
               autoComplete="off"
               onChange={(e) => p.onTypedChange(e.target.value)}
@@ -74,14 +78,14 @@ export function EmergencyStopConfirm(p: EmergencyStopConfirmProps) {
       )}
 
       {p.error && (
-        <p className="wfp-error" role="alert">
+        <p className="wfq-error" role="alert">
           {p.error}
         </p>
       )}
 
-      <div className="wfp-confirm-buttons">
+      <div className="wfq-confirm-buttons">
         <Button autoFocus onClick={p.onCancel} disabled={p.busy}>
-          Annuler
+          {t('Annuler')}
         </Button>
         <Button
           type="primary"
@@ -90,7 +94,7 @@ export function EmergencyStopConfirm(p: EmergencyStopConfirmProps) {
           disabled={!canConfirm || p.busy}
           loading={p.busy}
         >
-          {p.active ? 'Activer l’arrêt d’urgence' : 'Lever l’arrêt d’urgence'}
+          {p.active ? t('Activer l’arrêt d’urgence') : t('Lever l’arrêt d’urgence')}
         </Button>
       </div>
     </div>

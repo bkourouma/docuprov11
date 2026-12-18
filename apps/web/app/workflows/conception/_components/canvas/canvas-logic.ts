@@ -1,10 +1,16 @@
 // Docu-Flow — logique PURE du canevas (aucun React) : testable sans navigateur.
 import type { WfTaskTypeKey } from '@archivage/types';
+import { DEFAULT_LOCALE } from '../../../../i18n/config';
+import { createTranslator } from '../../../../i18n/translate';
+import type { TFunction, TnFunction } from '../../../../i18n/types';
 import { isStepTypeKey } from '../../../_lib/labels';
 import type { Position, PositionMap } from '../../../_lib/graph-model';
 import type { EditorSelection } from './types';
 
-/** Les sept types d'étape proposés dans la palette, avec leur courte description. */
+const FR_T: TFunction = createTranslator(DEFAULT_LOCALE).t;
+const FR_TN: TnFunction = createTranslator(DEFAULT_LOCALE).tn;
+
+/** Les sept types d'étape proposés dans la palette, avec leur courte description (français : voir `paletteItems(t)`). */
 export const PALETTE_ITEMS: ReadonlyArray<{ type: WfTaskTypeKey; description: string }> = [
   { type: 'formulaire', description: 'Saisie de champs' },
   { type: 'generation', description: 'Rédaction assistée' },
@@ -14,6 +20,11 @@ export const PALETTE_ITEMS: ReadonlyArray<{ type: WfTaskTypeKey; description: st
   { type: 'decision', description: 'Choix automatique selon des conditions' },
   { type: 'agent', description: 'Un agent IA propose ou agit' },
 ];
+
+/** Palette dans la langue de l'interface (les descriptions passent par le dictionnaire). */
+export function paletteItems(t: TFunction = FR_T): ReadonlyArray<{ type: WfTaskTypeKey; description: string }> {
+  return PALETTE_ITEMS.map((item) => ({ type: item.type, description: t(item.description) }));
+}
 
 /**
  * Type d'étape lu dans un glisser-déposer. Une valeur inconnue (déposée depuis un autre onglet, une autre
@@ -47,15 +58,16 @@ export function edgesNotTouching<T extends { source: string; target: string }>(e
 export function describeSelection(
   selection: EditorSelection,
   nameOf: (key: string) => string | undefined,
+  t: TFunction = FR_T,
 ): string {
-  if (!selection) return 'Aucune sélection.';
-  if (selection.kind === 'step') return `Étape « ${nameOf(selection.key) ?? selection.key} » sélectionnée.`;
+  if (!selection) return t('Aucune sélection.');
+  if (selection.kind === 'step') return t('Étape « {name} » sélectionnée.', { name: nameOf(selection.key) ?? selection.key });
   const from = nameOf(selection.from) ?? selection.from;
   const to = nameOf(selection.to) ?? selection.to;
-  return `Transition de « ${from} » vers « ${to} » sélectionnée.`;
+  return t('Transition de « {from} » vers « {to} » sélectionnée.', { from, to });
 }
 
 /** « 1 problème » / « 3 problèmes » (le texte, jamais la seule couleur). */
-export function issueCountLabel(n: number): string {
-  return n === 1 ? '1 problème' : `${n} problèmes`;
+export function issueCountLabel(n: number, tn: TnFunction = FR_TN): string {
+  return tn(n, '{count} problème', '{count} problèmes');
 }

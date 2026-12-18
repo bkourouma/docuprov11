@@ -2,6 +2,7 @@
 
 import { Typography } from 'antd';
 import { InfoTooltip } from '../InfoTooltip';
+import { useT } from '../../i18n/LocaleProvider';
 
 /**
  * Nombre de documents d'un espace. `null` = non exposé par l'API (l'acteur n'a pas le droit de
@@ -9,12 +10,13 @@ import { InfoTooltip } from '../InfoTooltip';
  * atteignable au clavier et au doigt — plutôt qu'un « 0 » qui mentirait.
  */
 export function DocumentCount({ value }: { value: number | null | undefined }) {
+  const { t, format } = useT();
   if (value === null || value === undefined) {
     return (
-      <InfoTooltip title="Nombre non communiqué">
+      <InfoTooltip title={t('Nombre non communiqué')}>
         <Typography.Text type="secondary">—</Typography.Text>
       </InfoTooltip>
     );
   }
-  return <>{value}</>;
+  return <>{format.number(value)}</>;
 }

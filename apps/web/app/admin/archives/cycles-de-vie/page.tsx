@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  App,
   Button,
   Card,
   Col,
@@ -17,8 +16,17 @@ import {
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
-import { FormAbovePanel } from '../../../components/archives/FormAbovePanel';
+import {
+  FormAbovePanel,
+  FormAboveTrigger,
+  useFormAboveToggle,
+} from '../../../components/archives/FormAbovePanel';
+import { ListBody } from '../../../components/archives/ListBody';
+import { RestDangerButton } from '../../../components/archives/RestDangerButton';
+import { isDirty } from '../../../components/archives/form-dirty';
 import { NewItemField } from '../../../components/RefLayout';
+import { useNotify } from '../../../components/feedback';
+import { saveBlockReason, validateLifeCycle } from './lifecycle-form';
 import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
 import {
@@ -32,6 +40,9 @@ import {
   type FinalFateRow,
 } from '../../../lib/archives';
 import { InfoTooltip } from '../../../components/InfoTooltip';
+import { isForbidden } from '../../../components/archives/forbidden';
+import { useT } from '../../../i18n/LocaleProvider';
+import type { TFunction, TnFunction } from '../../../i18n/types';
 
 /**
  * Le serveur stocke et calcule les échéances en MOIS (`domain/dua.ts`, SQL `make_interval`,
@@ -43,15 +54,16 @@ const monthsToYears = (months: number): number => Math.round(months / 12);
 const yearsToMonths = (years: number): number => years * 12;
 
 /** « 0 » → immédiat, sinon accord singulier/pluriel — plus de mélange mois/ans à formatter. */
-function humanYears(years: number): string {
-  if (years === 0) return 'immédiat';
-  return `${years} an${years > 1 ? 's' : ''}`;
+function humanYears(years: number, t: TFunction, tn: TnFunction): string {
+  if (years === 0) return t('immédiat');
+  return tn(years, '{count} an', '{count} ans');
 }
 
 interface FormState {
   documentTypeId: number | null;
-  usefulnessLifespanYears: number;
-  complianceLifespanYears: number;
+  /** `null` = champ obligatoire vidé : bloque l'enregistrement (jamais converti en 0). */
+  usefulnessLifespanYears: number | null;
+  complianceLifespanYears: number | null;
   finalFateId: number | null;
   destructionModeId: number | null;
 }
@@ -78,23 +90,31 @@ const EMPTY: FormState = {
  * de conformité, sort final et mode de destruction. Saisies et affichées en ANNÉES ; c'est de ces
  * règles que l'écran « DUA expirés » tire sa liste.
  *
- * Layout aligné sur « Paramétrage des types de documents » : bouton sous le titre (aligné à
- * droite), formulaire ouvert AU-DESSUS du tableau, champs deux par ligne.
+ * Layout aligné sur « Paramétrage des types de documents » : bouton en haut à droite de
+ * l'en-tête, formulaire ouvert AU-DESSUS du tableau, champs deux par ligne.
  */
 export default function LifeCyclesPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { t, tn, locale } = useT();
   const [rows, setRows] = useState<DocumentTypeLifeCycleRow[]>([]);
   const [documentTypes, setDocumentTypes] = useState<DocumentTypeOption[]>([]);
   const [finalFates, setFinalFates] = useState<FinalFateRow[]>([]);
   const [destructionModes, setDestructionModes] = useState<DestructionModeRow[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY);
+  /** État d'origine du formulaire (vide, ou la ligne chargée) : sert à repérer une saisie non enregistrée. */
+  const [baseline, setBaseline] = useState<FormState>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   /** Ancre de recentrage : le formulaire s'ouvre en haut de page, loin de la ligne cliquée. */
   const [focusSignal, setFocusSignal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       const [lc, dt, ff, dm] = await Promise.all([
         lifeCyclesApi.list(),
@@ -106,17 +126,24 @@ export default function LifeCyclesPage() {
       setDocumentTypes(dt);
       setFinalFates(ff);
       setDestructionModes(dm);
+      setLoaded(true);
+      setLoadFailed(false);
+      setDenied(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      // Un échec ne se lit jamais comme « aucune règle » : l'écran le dit et propose de réessayer.
+      setLoadFailed(true);
+      setDenied(isForbidden(e));
+    } finally {
+      setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const typeOptions = useMemo(
-    () => documentTypes.map((t) => ({ value: t.documentTypeId, label: t.label })),
+    () => documentTypes.map((dt) => ({ value: dt.documentTypeId, label: dt.label })),
     [documentTypes],
   );
   const fateOptions = useMemo(
@@ -129,31 +156,42 @@ export default function LifeCyclesPage() {
   );
 
   /** Charge la règle existante d'un type (mois → années), ou repart sur les valeurs par défaut. */
-  const selectType = (documentTypeId: number | null) => {
+  const formFor = (documentTypeId: number | null): FormState => {
     const existing = rows.find((r) => r.documentTypeId === documentTypeId);
-    setForm(
-      existing
-        ? {
-            documentTypeId,
-            usefulnessLifespanYears: monthsToYears(existing.usefulnessLifespan),
-            complianceLifespanYears: monthsToYears(existing.complianceLifespan),
-            finalFateId: existing.finalFateId,
-            destructionModeId: existing.destructionModeId,
-          }
-        : { ...EMPTY, documentTypeId },
-    );
+    return existing
+      ? {
+          documentTypeId,
+          usefulnessLifespanYears: monthsToYears(existing.usefulnessLifespan),
+          complianceLifespanYears: monthsToYears(existing.complianceLifespan),
+          finalFateId: existing.finalFateId,
+          destructionModeId: existing.destructionModeId,
+        }
+      : { ...EMPTY, documentTypeId };
   };
+  const selectType = (documentTypeId: number | null) => setForm(formFor(documentTypeId));
 
   /** Ouvre le formulaire chargé de la règle de cette ligne (bouton crayon du tableau). */
   const editRow = (documentTypeId: number) => {
-    selectType(documentTypeId);
+    const loadedForm = formFor(documentTypeId);
+    setForm(loadedForm);
+    setBaseline(loadedForm);
     setFormOpen(true);
     // Réclame le défilement même si le panneau était déjà ouvert (clic sur une 2e ligne).
     setFocusSignal((n) => n + 1);
   };
 
+  const errors = validateLifeCycle(form, t);
+  const blockReason = saveBlockReason(errors);
+  const dirty = isDirty(form, baseline);
+
   const save = async () => {
-    if (form.documentTypeId == null) return;
+    if (
+      form.documentTypeId == null ||
+      form.complianceLifespanYears == null ||
+      form.usefulnessLifespanYears == null
+    )
+      return;
+    const typeLabel = documentTypes.find((dt) => dt.documentTypeId === form.documentTypeId)?.label;
     setBusy(true);
     try {
       await lifeCyclesApi.save({
@@ -164,11 +202,16 @@ export default function LifeCyclesPage() {
         destructionModeId: form.destructionModeId,
       });
       await load();
-      message.success('Cycle de vie enregistré');
+      notify.success(
+        typeLabel
+          ? t('Cycle de vie enregistré pour « {type} »', { type: typeLabel })
+          : t('Cycle de vie enregistré'),
+      );
       setForm(EMPTY);
+      setBaseline(EMPTY);
       setFormOpen(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Enregistrement impossible');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setBusy(false);
     }
@@ -179,27 +222,39 @@ export default function LifeCyclesPage() {
       await lifeCyclesApi.remove(ids);
       setSelected((s) => s.filter((id) => !ids.includes(id)));
       await load();
-      message.success(ids.length > 1 ? `${ids.length} règles supprimées` : 'Règle supprimée');
+      notify.success(tn(ids.length, 'Règle supprimée', '{count} règles supprimées'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      notify.error(e, t('Suppression impossible.'));
     }
   };
+
+  const toggleForm = useFormAboveToggle({
+    open: formOpen,
+    dirty,
+    onToggle: () => {
+      if (formOpen) {
+        setForm(EMPTY);
+        setBaseline(EMPTY);
+      }
+      setFormOpen((v) => !v);
+    },
+  });
 
   const dash = <Typography.Text type="secondary">—</Typography.Text>;
 
   const columns: TableColumnsType<DocumentTypeLifeCycleRow> = [
     {
-      title: 'Type de document',
+      title: t('Type de document'),
       key: 'documentType',
       render: (_, r) => <Typography.Text strong>{r.documentType.label}</Typography.Text>,
-      sorter: (a, b) => a.documentType.label.localeCompare(b.documentType.label, 'fr'),
+      sorter: (a, b) => a.documentType.label.localeCompare(b.documentType.label, locale),
     },
     {
-      title: 'Conformité',
+      title: t('Conformité'),
       key: 'complianceLifespan',
       width: 130,
       sorter: (a, b) => a.complianceLifespan - b.complianceLifespan,
-      render: (_, r) => humanYears(monthsToYears(r.complianceLifespan)),
+      render: (_, r) => humanYears(monthsToYears(r.complianceLifespan), t, tn),
     },
     {
       title: 'DUA',
@@ -207,46 +262,46 @@ export default function LifeCyclesPage() {
       width: 130,
       sorter: (a, b) => a.usefulnessLifespan - b.usefulnessLifespan,
       render: (_, r) => (
-        <InfoTooltip title="Durée d'utilité administrative — au-delà, le document apparaît dans « DUA expirés ».">
-          <span>{humanYears(monthsToYears(r.usefulnessLifespan))}</span>
+        <InfoTooltip
+          title={t(
+            "Durée d'utilité administrative — au-delà, le document apparaît dans « DUA expirés ».",
+          )}
+        >
+          <span>{humanYears(monthsToYears(r.usefulnessLifespan), t, tn)}</span>
         </InfoTooltip>
       ),
     },
-    { title: 'Sort final', key: 'finalFate', render: (_, r) => r.finalFate?.label ?? dash },
+    { title: t('Sort final'), key: 'finalFate', render: (_, r) => r.finalFate?.label ?? dash },
     {
-      title: 'Mode de destruction',
+      title: t('Mode de destruction'),
       key: 'destructionMode',
       render: (_, r) => r.destructionMode?.label ?? dash,
     },
     {
       title: '',
       key: 'actions',
-      width: 96,
+      width: 112,
       align: 'center',
       render: (_, r) => (
         <Space size={0}>
-          <Tooltip title="Charger dans le formulaire pour modifier">
+          <Tooltip title={t('Charger dans le formulaire pour modifier')}>
             <Button
               type="text"
-              size="small"
-              aria-label="Charger cette règle dans le formulaire"
+              aria-label={t('Charger cette règle dans le formulaire')}
               icon={<icons.edit size={16} />}
               onClick={() => editRow(r.documentTypeId)}
             />
           </Tooltip>
           <Popconfirm
-            title="Supprimer cette règle ?"
-            description={EFFET_UNE}
-            okText="Supprimer"
+            title={t('Supprimer cette règle ?')}
+            description={t(EFFET_UNE)}
+            okText={t('Supprimer')}
             okButtonProps={{ danger: true }}
-            cancelText="Annuler"
+            cancelText={t('Annuler')}
             onConfirm={() => void remove([r.documentTypeLifeCycleId])}
           >
-            <Button
-              type="text"
-              danger
-              size="small"
-              aria-label="Supprimer cette règle"
+            <RestDangerButton
+              aria-label={t('Supprimer cette règle')}
               icon={<icons.delete size={16} />}
             />
           </Popconfirm>
@@ -257,21 +312,19 @@ export default function LifeCyclesPage() {
 
   return (
     <div>
-      <PageHeader icon="refresh" title="Cycles de vie des documents" />
+      <PageHeader
+        title={t('Cycles de vie des documents')}
+        actions={<FormAboveTrigger open={formOpen} label={t('Nouvelle règle')} onClick={toggleForm} />}
+      />
 
       <FormAbovePanel
         open={formOpen}
-        onToggle={() => {
-          if (formOpen) setForm(EMPTY);
-          setFormOpen((v) => !v);
-        }}
-        triggerLabel="Nouvelle règle"
-        title="Définir un cycle de vie"
+        title={t('Définir un cycle de vie')}
         focusSignal={focusSignal}
       >
         <Row gutter={[16, 16]}>
           <Col xs={24} md={12}>
-            <NewItemField label="Type de document" required>
+            <NewItemField label={t('Type de document')} required>
               <Select
                 style={{ width: '100%' }}
                 value={form.documentTypeId ?? undefined}
@@ -279,43 +332,47 @@ export default function LifeCyclesPage() {
                 options={typeOptions}
                 showSearch
                 optionFilterProp="label"
-                placeholder="Sélectionner un type"
+                placeholder={t('Sélectionner un type')}
               />
             </NewItemField>
             {form.documentTypeId != null &&
               rows.some((r) => r.documentTypeId === form.documentTypeId) && (
-                // `type="warning"` retombe sur `colorWarning`, c'est-à-dire le dérivé FORT AA
-                // (#dd2a00) — le warning vif ne porte jamais de texte (règle d'or §4.1).
+                // `type="warning"` retombe sur `colorWarning`, le dérivé fort qui passe le
+                // contraste AA : le warning vif ne porte jamais de texte (règle d'or §4.1).
                 <Typography.Text
                   type="warning"
                   style={{ display: 'block', marginTop: space.xs, fontSize: fontSize.xs }}
                 >
-                  Ce type a déjà une règle : l&apos;enregistrement la remplacera.
+                  {t("Ce type a déjà une règle : l'enregistrement la remplacera.")}
                 </Typography.Text>
               )}
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Durée de conformité (années)" required>
+            <NewItemField label={t('Durée de conformité (années)')} required error={errors.compliance}>
               <InputNumber
                 style={{ width: '100%' }}
                 min={0}
                 value={form.complianceLifespanYears}
-                onChange={(v) => setForm((f) => ({ ...f, complianceLifespanYears: v ?? 0 }))}
+                onChange={(v) => setForm((f) => ({ ...f, complianceLifespanYears: v }))}
               />
             </NewItemField>
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Durée d'utilité administrative (années)" required>
+            <NewItemField
+              label={t('Durée d’utilité administrative (années)')}
+              required
+              error={errors.usefulness}
+            >
               <InputNumber
                 style={{ width: '100%' }}
                 min={0}
                 value={form.usefulnessLifespanYears}
-                onChange={(v) => setForm((f) => ({ ...f, usefulnessLifespanYears: v ?? 0 }))}
+                onChange={(v) => setForm((f) => ({ ...f, usefulnessLifespanYears: v }))}
               />
             </NewItemField>
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Sort final">
+            <NewItemField label={t('Sort final')}>
               <Select
                 style={{ width: '100%' }}
                 value={form.finalFateId ?? undefined}
@@ -324,12 +381,12 @@ export default function LifeCyclesPage() {
                 allowClear
                 showSearch
                 optionFilterProp="label"
-                placeholder="Sélectionner un sort final"
+                placeholder={t('Sélectionner un sort final')}
               />
             </NewItemField>
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Mode de destruction">
+            <NewItemField label={t('Mode de destruction')}>
               <Select
                 style={{ width: '100%' }}
                 value={form.destructionModeId ?? undefined}
@@ -340,44 +397,70 @@ export default function LifeCyclesPage() {
                 allowClear
                 showSearch
                 optionFilterProp="label"
-                placeholder="Sélectionner un mode de destruction"
+                placeholder={t('Sélectionner un mode de destruction')}
               />
             </NewItemField>
           </Col>
         </Row>
-        <Button
-          type="primary"
-          style={{ marginTop: 16 }}
-          loading={busy}
-          disabled={form.documentTypeId == null}
-          onClick={() => void save()}
+        <div
+          style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
         >
-          Enregistrer
-        </Button>
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={blockReason != null}
+            aria-describedby={blockReason ? 'cycle-save-reason' : undefined}
+            onClick={() => void save()}
+          >
+            {t('Enregistrer')}
+          </Button>
+          {blockReason && (
+            <Typography.Text
+              id="cycle-save-reason"
+              type="secondary"
+              style={{ fontSize: fontSize.xs }}
+            >
+              {blockReason}
+            </Typography.Text>
+          )}
+        </div>
       </FormAbovePanel>
 
-      <Card title="Règles de cycle de vie">
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Card
+        title={t('Règles de cycle de vie')}
+        className="da-flush-card"
+        styles={{ body: { padding: 0 } }}
+      >
+        <ListBody
+          loading={loading}
+          loaded={loaded}
+          failed={loadFailed}
+          accessDenied={denied}
+          onRetry={load}
+          columns={6}
+          failureTitle={t('Les règles n’ont pas pu être chargées')}
+        >
           {/* Emplacement RÉSERVÉ (même parti pris que BulkRefPage) : la barre de lot poussait la
-              table vers le bas à chaque coche. Le conteneur garde la hauteur d'un bouton `small`
-              (controlHeightSM = 28) et se contente d'échanger son contenu. */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 28 }}>
+              table vers le bas à chaque coche. Le conteneur garde la hauteur d'un bouton par
+              défaut (36) et se contente d'échanger son contenu. La gouttière de 16 px × 24 px
+              vient de `.da-flush-card`. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 36 }}>
             {selected.length > 0 ? (
               <Popconfirm
-                title={`Supprimer ces ${selected.length} règles ?`}
-                description={EFFET_PLUSIEURS}
-                okText="Supprimer"
+                title={t('Supprimer ces {count} règles ?', { count: selected.length })}
+                description={t(EFFET_PLUSIEURS)}
+                okText={t('Supprimer')}
                 okButtonProps={{ danger: true }}
-                cancelText="Annuler"
+                cancelText={t('Annuler')}
                 onConfirm={() => void remove(selected)}
               >
-                <Button danger size="small" icon={<icons.delete size={14} />}>
-                  Supprimer la sélection ({selected.length})
+                <Button danger icon={<icons.delete size={14} />}>
+                  {t('Supprimer la sélection ({count})', { count: selected.length })}
                 </Button>
               </Popconfirm>
             ) : (
               <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Cochez des lignes pour supprimer plusieurs règles.
+                {t('Cochez des lignes pour supprimer plusieurs règles.')}
               </Typography.Text>
             )}
           </div>
@@ -390,7 +473,8 @@ export default function LifeCyclesPage() {
             travers, et la colonne « Sort final » restait inatteignable. Le wrapper capture le
             débordement ici, au lieu de le laisser gagner toute la page.
           */}
-          <div style={{ overflowX: 'auto' }}>
+          {/* `margin: 0` : le tableau va bord à bord, sans la gouttière de `.da-flush-card`. */}
+          <div style={{ overflowX: 'auto', margin: 0 }}>
             <Table<DocumentTypeLifeCycleRow>
               rowKey="documentTypeLifeCycleId"
               dataSource={rows}
@@ -400,10 +484,15 @@ export default function LifeCyclesPage() {
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys as number[]),
               }}
-              pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `${t} règle(s)` }}
+              locale={{ emptyText: t('Aucune règle pour le moment') }}
+              pagination={{
+                pageSize: 10,
+                showSizeChanger: true,
+                showTotal: (total) => tn(total, '{count} règle', '{count} règles'),
+              }}
             />
           </div>
-        </Space>
+        </ListBody>
       </Card>
     </div>
   );

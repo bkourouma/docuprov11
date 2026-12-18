@@ -5,6 +5,7 @@ import { Alert, Button, Checkbox, Input, Radio, Select } from 'antd';
 import { directoryApi } from '../../../lib/workflows-api';
 import type { WfInboxEntry } from '../../../lib/workflows-api';
 import { icons, iconDefaults } from '../../../theme/icons';
+import { useT } from '../../../i18n/LocaleProvider';
 import {
   buildAgentResult,
   buildApprovalResult,
@@ -39,6 +40,11 @@ export interface TaskFormProps {
   submitLabel: string;
   onSubmit: (result: Record<string, unknown>) => void;
   onCancel: () => void;
+  /**
+   * Appelé quand une valeur change par un choix de liste (`Select`), qui ne remonte ni `change` ni `input`
+   * dans le DOM : le tiroir s'en sert pour savoir que la saisie est modifiée.
+   */
+  onValuesChange?: () => void;
 }
 
 /** Contexte commun passé aux formulaires par type. */
@@ -52,6 +58,8 @@ interface FormCtx {
   /** Valeurs proposées par l'agent (validation d'agent) pour préremplir. */
   prefill: Record<string, unknown> | null;
   submit: (r: BuildResult) => void;
+  /** Signale un choix de liste (voir `TaskFormProps.onValuesChange`). */
+  valuesChanged: () => void;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -88,6 +96,7 @@ function FormShell({
   onCancel: () => void;
   children: ReactNode;
 }) {
+  const { t } = useT();
   return (
     <form
       className="wfb-form"
@@ -103,7 +112,7 @@ function FormShell({
           <Alert
             type="error"
             showIcon
-            message={errors.length === 1 ? 'Une information est à corriger' : 'Des informations sont à corriger'}
+            message={errors.length === 1 ? t('Une information est à corriger') : t('Des informations sont à corriger')}
             description={
               <ul className="wfb-errors">
                 {errors.map((m) => (
@@ -126,7 +135,7 @@ function FormShell({
           {submitLabel}
         </Button>
         <Button htmlType="button" onClick={onCancel} disabled={disabled}>
-          Annuler
+          {t('Annuler')}
         </Button>
       </div>
     </form>
@@ -139,6 +148,7 @@ function FormShell({
 
 /** 0 — formulaire : champs déclarés, à défaut lignes clé/valeur libres. */
 function FormTypeForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSubmit: () => void) => ReactNode }) {
+  const { t } = useT();
   const uid = useId();
   const fields = readFields(ctx.config);
   const proposed = isRecord(ctx.prefill?.values) ? ctx.prefill.values : {};
@@ -154,7 +164,7 @@ function FormTypeForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
   if (fields.length > 0) {
     return shell(
       fields.map((f, i) => (
-        <Field key={f.key} id={`${uid}-f${i}`} label={f.required ? `${f.label} (obligatoire)` : f.label}>
+        <Field key={f.key} id={`${uid}-f${i}`} label={f.required ? t('{label} (obligatoire)', { label: f.label }) : f.label}>
           <Input
             id={`${uid}-f${i}`}
             value={values[f.key] ?? ''}
@@ -165,18 +175,17 @@ function FormTypeForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
           />
         </Field>
       )),
-      () => ctx.submit(buildFormResult(fields, values)),
+      () => ctx.submit(buildFormResult(fields, values, t)),
     );
   }
   return shell(
     <>
       <p className="wf-muted">
-        Les champs de cette étape ne sont pas connus de cet écran : saisissez les valeurs sous forme de lignes « nom /
-        valeur ».
+        {t('Les champs de cette étape ne sont pas connus de cet écran : saisissez les valeurs sous forme de lignes « nom / valeur ».')}
       </p>
       {rows.map((row, i) => (
         <div className="wfb-row" key={i}>
-          <Field id={`${uid}-k${i}`} label={`Nom du champ ${i + 1}`}>
+          <Field id={`${uid}-k${i}`} label={t('Nom du champ {n}', { n: i + 1 })}>
             <Input
               id={`${uid}-k${i}`}
               value={row.key}
@@ -184,7 +193,7 @@ function FormTypeForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
               aria-describedby={described}
             />
           </Field>
-          <Field id={`${uid}-v${i}`} label={`Valeur ${i + 1}`}>
+          <Field id={`${uid}-v${i}`} label={t('Valeur {n}', { n: i + 1 })}>
             <Input
               id={`${uid}-v${i}`}
               value={row.value}
@@ -195,7 +204,7 @@ function FormTypeForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
           {rows.length > 1 && (
             <Button
               htmlType="button"
-              aria-label={`Retirer la ligne ${i + 1}`}
+              aria-label={t('Retirer la ligne {n}', { n: i + 1 })}
               icon={<icons.delete {...iconDefaults} />}
               onClick={() => setRows((r) => r.filter((_, j) => j !== i))}
             />
@@ -207,15 +216,16 @@ function FormTypeForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
         icon={<icons.add {...iconDefaults} />}
         onClick={() => setRows((r) => [...r, { key: '', value: '' }])}
       >
-        Ajouter une ligne
+        {t('Ajouter une ligne')}
       </Button>
     </>,
-    () => ctx.submit(buildFreeFormResult(rows)),
+    () => ctx.submit(buildFreeFormResult(rows, t)),
   );
 }
 
 /** 1 — génération : contenu rédigé (prérempli par la proposition ou la suggestion) + document facultatif. */
 function GenerationForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSubmit: () => void) => ReactNode }) {
+  const { t } = useT();
   const uid = useId();
   const [content, setContent] = useState(() => initialGenerationContent(ctx.entry, ctx.taskInput));
   const [documentId, setDocumentId] = useState(() => {
@@ -225,7 +235,7 @@ function GenerationForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
   const described = ctx.invalid ? ctx.errorsId : undefined;
   return shell(
     <>
-      <Field id={`${uid}-c`} label="Contenu rédigé (obligatoire)">
+      <Field id={`${uid}-c`} label={t('Contenu rédigé (obligatoire)')}>
         <TextArea
           id={`${uid}-c`}
           value={content}
@@ -235,7 +245,7 @@ function GenerationForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
           aria-describedby={described}
         />
       </Field>
-      <Field id={`${uid}-d`} label="Numéro du document lié (facultatif)" hint="Entier supérieur à 0.">
+      <Field id={`${uid}-d`} label={t('Numéro du document lié (facultatif)')} hint={t('Entier supérieur à 0.')}>
         <Input
           id={`${uid}-d`}
           value={documentId}
@@ -245,12 +255,13 @@ function GenerationForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
         />
       </Field>
     </>,
-    () => ctx.submit(buildGenerationResult(content, documentId)),
+    () => ctx.submit(buildGenerationResult(content, documentId, t)),
   );
 }
 
 /** 2 — checklist : cases depuis `config.items`, à défaut saisie libre des éléments cochés. */
 function ChecklistForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSubmit: () => void) => ReactNode }) {
+  const { t } = useT();
   const uid = useId();
   const items = readChecklistItems(ctx.config);
   const [checked, setChecked] = useState<string[]>(() =>
@@ -261,7 +272,7 @@ function ChecklistForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, 
   if (items.length > 0) {
     return shell(
       <fieldset className="wfb-fieldset" aria-describedby={described}>
-        <legend>Éléments à cocher</legend>
+        <legend>{t('Éléments à cocher')}</legend>
         {items.map((it, i) => (
           <Checkbox
             key={it.key}
@@ -271,24 +282,27 @@ function ChecklistForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, 
               setChecked((c) => (e.target.checked ? [...c.filter((k) => k !== it.key), it.key] : c.filter((k) => k !== it.key)))
             }
           >
-            {it.required ? `${it.label} (obligatoire)` : it.label}
+            {it.required ? t('{label} (obligatoire)', { label: it.label }) : it.label}
           </Checkbox>
         ))}
       </fieldset>,
-      () => ctx.submit(buildChecklistResult(items, checked)),
+      () => ctx.submit(buildChecklistResult(items, checked, t)),
     );
   }
   return shell(
     <Field
       id={`${uid}-t`}
-      label="Éléments cochés"
-      hint="Les éléments de cette étape ne sont pas connus de cet écran : saisissez chaque élément coché puis validez avec Entrée."
+      label={t('Éléments cochés')}
+      hint={t('Les éléments de cette étape ne sont pas connus de cet écran : saisissez chaque élément coché puis validez avec Entrée.')}
     >
       <Select
         id={`${uid}-t`}
         mode="tags"
         value={checked}
-        onChange={(v: string[]) => setChecked(v)}
+        onChange={(v: string[]) => {
+          setChecked(v);
+          ctx.valuesChanged();
+        }}
         tokenSeparators={[',']}
         open={false}
         suffixIcon={null}
@@ -296,7 +310,7 @@ function ChecklistForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, 
         style={{ width: '100%' }}
       />
     </Field>,
-    () => ctx.submit(buildChecklistResult([], checked)),
+    () => ctx.submit(buildChecklistResult([], checked, t)),
   );
 }
 
@@ -304,6 +318,7 @@ type AssignKind = 'userGroupId' | 'groupId' | 'roleId';
 
 /** 3 — affectation : utilisateur, groupe ou rôle (annuaire si accessible, sinon identifiant numérique). */
 function AssignmentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSubmit: () => void) => ReactNode }) {
+  const { t } = useT();
   const uid = useId();
   const [kind, setKind] = useState<AssignKind>('userGroupId');
   const [idText, setIdText] = useState('');
@@ -338,12 +353,12 @@ function AssignmentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
   }, [kind, directory]);
 
   const options = kind === 'userGroupId' ? null : directory[kind];
-  const labels: Record<AssignKind, string> = { userGroupId: 'Utilisateur', groupId: 'Groupe', roleId: 'Rôle' };
+  const labels: Record<AssignKind, string> = { userGroupId: t('Utilisateur'), groupId: t('Groupe'), roleId: t('Rôle') };
 
   return shell(
     <>
       <fieldset className="wfb-fieldset">
-        <legend>Bénéficiaire</legend>
+        <legend>{t('Bénéficiaire')}</legend>
         <Radio.Group
           value={kind}
           onChange={(e) => {
@@ -355,18 +370,21 @@ function AssignmentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
       </fieldset>
       {kind !== 'userGroupId' && directory[kind] === undefined ? (
         <p className="wf-muted" role="status">
-          Chargement de la liste…
+          {t('Chargement de la liste…')}
         </p>
       ) : options ? (
-        <Field id={`${uid}-s`} label={`${labels[kind]} (obligatoire)`}>
+        <Field id={`${uid}-s`} label={t('{label} (obligatoire)', { label: labels[kind] })}>
           <Select
             id={`${uid}-s`}
             showSearch
             optionFilterProp="label"
             options={options}
             value={idText === '' ? undefined : Number(idText)}
-            onChange={(v: number) => setIdText(String(v))}
-            placeholder="Choisir…"
+            onChange={(v: number) => {
+              setIdText(String(v));
+              ctx.valuesChanged();
+            }}
+            placeholder={t('Choisir…')}
             aria-describedby={described}
             style={{ width: '100%' }}
           />
@@ -374,8 +392,14 @@ function AssignmentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
       ) : (
         <Field
           id={`${uid}-n`}
-          label={`Numéro ${kind === 'userGroupId' ? 'd’utilisateur' : kind === 'groupId' ? 'de groupe' : 'de rôle'} (obligatoire)`}
-          hint="La liste n’est pas accessible depuis cet écran : saisissez le numéro fourni par votre administrateur."
+          label={
+            kind === 'userGroupId'
+              ? t('Numéro d’utilisateur (obligatoire)')
+              : kind === 'groupId'
+                ? t('Numéro de groupe (obligatoire)')
+                : t('Numéro de rôle (obligatoire)')
+          }
+          hint={t('La liste n’est pas accessible depuis cet écran : saisissez le numéro fourni par votre administrateur.')}
         >
           <Input
             id={`${uid}-n`}
@@ -387,12 +411,13 @@ function AssignmentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode,
         </Field>
       )}
     </>,
-    () => ctx.submit(buildAssignmentResult({ [kind]: idText })),
+    () => ctx.submit(buildAssignmentResult({ [kind]: idText }, t)),
   );
 }
 
 /** 4 — validation : approuver ou non (clôture avec approved=false), commentaire facultatif. */
 function ApprovalForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSubmit: () => void) => ReactNode }) {
+  const { t } = useT();
   const uid = useId();
   const [approved, setApproved] = useState<boolean | null>(() =>
     typeof ctx.prefill?.approved === 'boolean' ? ctx.prefill.approved : null,
@@ -402,21 +427,22 @@ function ApprovalForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
   return shell(
     <>
       <fieldset className="wfb-fieldset" aria-describedby={described}>
-        <legend>Votre décision (obligatoire)</legend>
+        <legend>{t('Votre décision (obligatoire)')}</legend>
         <Radio.Group
           value={approved}
           onChange={(e) => setApproved(e.target.value as boolean)}
           options={[
-            { value: true, label: 'Approuver' },
-            { value: false, label: 'Ne pas approuver' },
+            { value: true, label: t('Approuver') },
+            { value: false, label: t('Ne pas approuver') },
           ]}
         />
       </fieldset>
       <p className="wf-muted">
-        « Ne pas approuver » termine la tâche avec un avis négatif ; « Rejeter » refuse la tâche et n’emprunte que les
-        voies de correction du workflow.
+        {t(
+          '« Ne pas approuver » termine la tâche avec un avis négatif ; « Rejeter » refuse la tâche et n’emprunte que les voies de correction du workflow.',
+        )}
       </p>
-      <Field id={`${uid}-c`} label="Commentaire (facultatif, 4 000 caractères au plus)">
+      <Field id={`${uid}-c`} label={t('Commentaire (facultatif, 4 000 caractères au plus)')}>
         <TextArea
           id={`${uid}-c`}
           value={comment}
@@ -427,12 +453,13 @@ function ApprovalForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
         />
       </Field>
     </>,
-    () => ctx.submit(buildApprovalResult(approved, comment)),
+    () => ctx.submit(buildApprovalResult(approved, comment, t)),
   );
 }
 
 /** 5 — décision manuelle : choix déclarés (radio), sinon texte libre. */
 function DecisionForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSubmit: () => void) => ReactNode }) {
+  const { t } = useT();
   const uid = useId();
   const choices = readChoices(ctx.config);
   const [choice, setChoice] = useState(() => (typeof ctx.prefill?.choice === 'string' ? ctx.prefill.choice : ''));
@@ -440,7 +467,7 @@ function DecisionForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
   return shell(
     choices.length > 0 ? (
       <fieldset className="wfb-fieldset" aria-describedby={described}>
-        <legend>Décision (obligatoire)</legend>
+        <legend>{t('Décision (obligatoire)')}</legend>
         <Radio.Group
           value={choice === '' ? undefined : choice}
           onChange={(e) => setChoice(e.target.value as string)}
@@ -451,26 +478,27 @@ function DecisionForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, o
     ) : (
       <Field
         id={`${uid}-d`}
-        label="Décision (obligatoire)"
-        hint="Les choix de cette étape ne sont pas connus de cet écran : saisissez la décision."
+        label={t('Décision (obligatoire)')}
+        hint={t('Les choix de cette étape ne sont pas connus de cet écran : saisissez la décision.')}
       >
         <Input id={`${uid}-d`} value={choice} onChange={(e) => setChoice(e.target.value)} aria-describedby={described} />
       </Field>
     ),
-    () => ctx.submit(buildDecisionResult(choices, choice)),
+    () => ctx.submit(buildDecisionResult(choices, choice, t)),
   );
 }
 
 /** 6 — agent : objet JSON éditable (proposition de l'agent, ou objet libre si un humain reprend l'étape). */
 function AgentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSubmit: () => void) => ReactNode }) {
+  const { t } = useT();
   const uid = useId();
   const [text, setText] = useState(() => (ctx.prefill ? prettyJson(ctx.prefill) : '{\n  \n}'));
   const described = ctx.invalid ? ctx.errorsId : undefined;
   return shell(
     <Field
       id={`${uid}-j`}
-      label="Résultat (objet JSON)"
-      hint="Le résultat doit être un objet entre accolades, par exemple {&quot;cle&quot;: &quot;valeur&quot;}."
+      label={t('Résultat (objet JSON)')}
+      hint={t('Le résultat doit être un objet entre accolades, par exemple {"cle": "valeur"}.')}
     >
       <TextArea
         id={`${uid}-j`}
@@ -482,7 +510,7 @@ function AgentForm({ ctx, shell }: { ctx: FormCtx; shell: (body: ReactNode, onSu
         aria-describedby={described}
       />
     </Field>,
-    () => ctx.submit(buildAgentResult(text)),
+    () => ctx.submit(buildAgentResult(text, t)),
   );
 }
 
@@ -506,6 +534,7 @@ export function TaskForm(props: TaskFormProps) {
     errorsId,
     invalid: errors.length > 0 || serverError !== null,
     prefill: proposalAsResult(entry),
+    valuesChanged: () => props.onValuesChange?.(),
     submit: (r) => {
       if (r.ok) {
         setErrors([]);

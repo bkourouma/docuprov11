@@ -10,6 +10,7 @@
 // `error_description` de Microsoft cite parfois des identifiants de corrélation ou l'URI demandée.
 import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { loadKeyRing, redactSecrets } from './crypto';
+import type { MessageVars } from './message-template';
 import {
   OAuthApiError,
   OAuthConfigError,
@@ -76,7 +77,8 @@ export function getProviderConfig(provider: OAuthProviderId, env: NodeJS.Process
     const missing = names.filter((n) => readVar(env, n) === undefined);
     if (missing.length > 0 || !clientId || !clientSecret) {
       throw new OAuthConfigError(
-        `Fournisseur Google non configuré : variable(s) d’environnement manquante(s) ${missing.join(', ')}.`,
+        'Fournisseur Google non configuré : variable(s) d’environnement manquante(s) {missing}.',
+        { missing: missing.join(', ') },
       );
     }
     return {
@@ -93,7 +95,8 @@ export function getProviderConfig(provider: OAuthProviderId, env: NodeJS.Process
     const missing = names.filter((n) => readVar(env, n) === undefined);
     if (missing.length > 0 || !clientId || !clientSecret || !rawTenant) {
       throw new OAuthConfigError(
-        `Fournisseur Microsoft non configuré : variable(s) d’environnement manquante(s) ${missing.join(', ')}.`,
+        'Fournisseur Microsoft non configuré : variable(s) d’environnement manquante(s) {missing}.',
+        { missing: missing.join(', ') },
       );
     }
     const tenant = normalizeTenant(rawTenant);
@@ -458,7 +461,8 @@ export interface ExchangeCodeInput {
 /** Échange le code (PKCE) contre un jeton de rafraîchissement. `OAuthFlowError('exchange_failed' | 'no_refresh_token')` sans jamais citer code, verifier, secret ni jeton. */
 export async function exchangeAuthorizationCode(input: ExchangeCodeInput): Promise<OAuthTokenResult> {
   const config = getProviderConfig(input.provider, input.env);
-  const fail = (msg: string): OAuthFlowError => new OAuthFlowError(msg, 'exchange_failed');
+  const fail = (msg: string, vars?: MessageVars): OAuthFlowError =>
+    new OAuthFlowError(msg, 'exchange_failed', vars);
   const redirectUri = normalizeRedirectUri(input.redirectUri);
   if (redirectUri === null) {
     throw new OAuthFlowError('URI de redirection invalide.', 'redirect_not_allowed');
@@ -511,9 +515,12 @@ export async function exchangeAuthorizationCode(input: ExchangeCodeInput): Promi
     const safe =
       err instanceof OAuthHostError || err instanceof OAuthNetworkError || err instanceof OAuthApiError;
     const detail = safe ? redactSecrets(err.message, sensitive) : '';
-    throw fail(
-      `Échange du code d’autorisation impossible : fournisseur injoignable${detail ? ` (${detail})` : ''}.`,
-    );
+    // Le détail (déjà filtré) reste une chaîne brute passée en variable, non traduite.
+    throw detail
+      ? fail('Échange du code d’autorisation impossible : fournisseur injoignable ({detail}).', {
+          detail,
+        })
+      : fail('Échange du code d’autorisation impossible : fournisseur injoignable.');
   }
 
   const body = parseJsonObject(res.body);
@@ -524,11 +531,11 @@ export async function exchangeAuthorizationCode(input: ExchangeCodeInput): Promi
         'Échange du code refusé (invalid_grant) : code expiré ou déjà utilisé, recommencez l’autorisation.',
       );
     }
-    throw fail(
-      code
-        ? `Échange du code refusé par le fournisseur (${code}).`
-        : `Échange du code refusé par le fournisseur (réponse ${Number(res.status) || 0}).`,
-    );
+    throw code
+      ? fail('Échange du code refusé par le fournisseur ({code}).', { code })
+      : fail('Échange du code refusé par le fournisseur (réponse {status}).', {
+          status: Number(res.status) || 0,
+        });
   }
 
   const refreshToken = body.refresh_token;

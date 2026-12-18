@@ -6,6 +6,11 @@ import type {
   AsstPostMessageResponse,
   AsstProposalDto,
 } from '@archivage/types';
+import { formatDate, formatDateTime, formatTime } from '../../../i18n/format';
+import { createTranslator, type Translator } from '../../../i18n/translate';
+
+/** Traducteur par défaut des fonctions de logique : le français (clés = texte français). */
+const FR = createTranslator('fr');
 
 const DAY_MS = 86_400_000;
 
@@ -27,9 +32,13 @@ export function sortConversations(items: AsstConversationDto[]): AsstConversatio
   });
 }
 
-function formatParts(iso: string, withDate: boolean, withTime: boolean): string {
+function formatParts(iso: string, withDate: boolean, withTime: boolean, tr: Translator): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
+  if (tr.locale !== 'fr') {
+    if (withDate && withTime) return formatDateTime(tr.locale, d);
+    return withDate ? formatDate(tr.locale, d) : formatTime(tr.locale, d);
+  }
   const options: Intl.DateTimeFormatOptions = {};
   if (withDate) Object.assign(options, { day: '2-digit', month: '2-digit', year: 'numeric' });
   if (withTime) Object.assign(options, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -41,31 +50,32 @@ function formatParts(iso: string, withDate: boolean, withTime: boolean): string 
   return withDate ? date : time;
 }
 
-/** « jj/mm/aaaa HH:mm » dans le fuseau local ; « — » si la date est invalide. */
-export function formatDateTimeFr(iso: string): string {
-  return formatParts(iso, true, true);
+/** « jj/mm/aaaa HH:mm » dans le fuseau local (format de la langue de `tr`) ; « — » si la date est invalide. */
+export function formatDateTimeFr(iso: string, tr: Translator = FR): string {
+  return formatParts(iso, true, true, tr);
 }
 
-/** « HH:mm » dans le fuseau local ; « — » si la date est invalide. */
-export function formatTimeFr(iso: string): string {
-  return formatParts(iso, false, true);
+/** « HH:mm » dans le fuseau local (format de la langue de `tr`) ; « — » si la date est invalide. */
+export function formatTimeFr(iso: string, tr: Translator = FR): string {
+  return formatParts(iso, false, true, tr);
 }
 
-/** Titre affiché : le titre s'il est renseigné, sinon « Échange du <date> ». */
-export function conversationTitle(c: AsstConversationDto): string {
-  const t = c.title?.trim();
-  if (t) return t;
-  return `Échange du ${formatDateTimeFr(c.createdAt)}`;
+/** Titre affiché : le titre s'il est renseigné (donnée serveur, jamais traduite), sinon « Échange du <date> ». */
+export function conversationTitle(c: AsstConversationDto, tr: Translator = FR): string {
+  const { t } = tr;
+  const title = c.title?.trim();
+  if (title) return title;
+  return t('Échange du {date}', { date: formatDateTimeFr(c.createdAt, tr) });
 }
 
 /** Libellé de la purge automatique (en jours entiers, arrondis au-dessus). */
-export function relativePurgeLabel(purgeAtIso: string, nowMs: number): string {
-  const t = ms(purgeAtIso);
-  if (Number.isNaN(t)) return 'Suppression automatique programmée';
-  const days = Math.ceil((t - nowMs) / DAY_MS);
-  if (days <= 0) return 'Suppression imminente';
-  if (days === 1) return 'Supprimé automatiquement dans 1 jour';
-  return `Supprimé automatiquement dans ${days} jours`;
+export function relativePurgeLabel(purgeAtIso: string, nowMs: number, tr: Translator = FR): string {
+  const { t, tn } = tr;
+  const purgeAt = ms(purgeAtIso);
+  if (Number.isNaN(purgeAt)) return t('Suppression automatique programmée');
+  const days = Math.ceil((purgeAt - nowMs) / DAY_MS);
+  if (days <= 0) return t('Suppression imminente');
+  return tn(days, 'Supprimé automatiquement dans {count} jour', 'Supprimé automatiquement dans {count} jours');
 }
 
 /** Ajoute message utilisateur puis réponse assistant, sans doublon (le plus récent l'emporte), trié par position. */

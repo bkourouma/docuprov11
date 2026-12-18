@@ -1,14 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Breadcrumb, Button, Input, InputNumber, Popconfirm, Table } from 'antd';
+import { Button, Input, InputNumber, Popconfirm, Table } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { NewItemField, NewItemForm, RefLayout } from '../../../components/RefLayout';
 import { EditableText } from '../../../components/editable';
-import { TableSkeleton } from '../../../components/skeletons';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { useNotify } from '../../../components/feedback';
 import { icons } from '../../../theme/icons';
-import { colors, fontSize, radii } from '../../../theme/tokens';
+import { colors, radii } from '../../../theme/tokens';
 import { mailObjetsApi, type MailObjetRow } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
+import { useT } from '../../../i18n/LocaleProvider';
 
 /**
  * Cellule de durée (jours) : enregistre au blur si la valeur a changé.
@@ -25,7 +28,8 @@ function DurationCell({
 }: {
   value: number;
   label: string;
-  onSave: (v: number) => Promise<void>;
+  /** Rend `true` si l'enregistrement a abouti. */
+  onSave: (v: number) => Promise<boolean>;
 }) {
   const [v, setV] = useState(value);
   const [flash, setFlash] = useState(false);
@@ -33,7 +37,12 @@ function DurationCell({
 
   const commit = async () => {
     if (v === value) return;
-    await onSave(v);
+    const saved = await onSave(v);
+    if (!saved) {
+      // Échec dit par `onSave` : la valeur affichée redevient celle qui est enregistrée.
+      setV(value);
+      return;
+    }
     setFlash(true);
     setTimeout(() => setFlash(false), 1200);
   };
@@ -66,31 +75,33 @@ function DurationCell({
 }
 
 export default function MailObjetsPage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { t, tn } = useT();
   const [rows, setRows] = useState<MailObjetRow[]>([]);
   const [label, setLabel] = useState('');
   const [ext, setExt] = useState<number>(0);
   const [int, setInt] = useState<number>(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [firstLoad, setFirstLoad] = useState(true);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
   // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel par RefLayout, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setRows(await mailObjetsApi.list());
       setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
-      setFirstLoad(false);
     }
-  }, [message]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
@@ -113,23 +124,25 @@ export default function MailObjetsPage() {
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      message.success('Objet créé');
+      notify.success(t('Objet créé'));
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
   };
 
-  const patch = async (id: number, body: Record<string, unknown>) => {
+  const patch = async (id: number, body: Record<string, unknown>): Promise<boolean> => {
     try {
       await mailObjetsApi.update(id, body);
       await load();
-      message.success('Modifié');
+      notify.success(t('Modifié'));
+      return true;
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, t('Modification impossible.'));
       await load();
+      return false;
     }
   };
 
@@ -137,43 +150,49 @@ export default function MailObjetsPage() {
     try {
       await mailObjetsApi.remove(id);
       await load();
-      message.success('Objet désactivé');
+      notify.success(t('Objet désactivé'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      notify.error(e, t('Désactivation impossible.'));
     }
   };
 
   const columns: TableColumnsType<MailObjetRow> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
-        <EditableText value={r.label} required onSave={(v) => patch(r.mailObjetId, { label: v })} />
+        <EditableText
+          value={r.label}
+          required
+          onSave={async (v) => {
+            await patch(r.mailObjetId, { label: v });
+          }}
+        />
       ),
     },
     {
-      title: 'Suivi externe (j)',
+      title: t('Suivi externe (j)'),
       dataIndex: 'dureeSuiviExterne',
       key: 'dureeSuiviExterne',
       width: 150,
       render: (_, r) => (
         <DurationCell
           value={r.dureeSuiviExterne}
-          label={`Durée de suivi externe en jours pour « ${r.label} »`}
+          label={t('Durée de suivi externe en jours pour « {label} »', { label: r.label })}
           onSave={(v) => patch(r.mailObjetId, { dureeSuiviExterne: v })}
         />
       ),
     },
     {
-      title: 'Suivi interne (j)',
+      title: t('Suivi interne (j)'),
       dataIndex: 'dureeSuiviInterne',
       key: 'dureeSuiviInterne',
       width: 150,
       render: (_, r) => (
         <DurationCell
           value={r.dureeSuiviInterne}
-          label={`Durée de suivi interne en jours pour « ${r.label} »`}
+          label={t('Durée de suivi interne en jours pour « {label} »', { label: r.label })}
           onSave={(v) => patch(r.mailObjetId, { dureeSuiviInterne: v })}
         />
       ),
@@ -188,10 +207,12 @@ export default function MailObjetsPage() {
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) => (
         <Popconfirm
-          title="Désactiver cet objet ?"
-          description="Il ne sera plus proposé à l'enregistrement ; les courriers existants le conservent, avec leur date de suivi déjà calculée."
-          okText="Désactiver"
-          cancelText="Annuler"
+          title={t('Désactiver cet objet ?')}
+          description={t(
+            "Il ne sera plus proposé à l'enregistrement ; les courriers existants le conservent, avec leur date de suivi déjà calculée.",
+          )}
+          okText={t('Désactiver')}
+          cancelText={t('Annuler')}
           okButtonProps={{ danger: true }}
           onConfirm={() => void remove(r.mailObjetId)}
         >
@@ -199,7 +220,7 @@ export default function MailObjetsPage() {
             type="text"
             danger
             size="small"
-            aria-label={`Désactiver l'objet ${r.label}`}
+            aria-label={t("Désactiver l'objet {label}", { label: r.label })}
             style={{ height: 40, minWidth: 40 }}
             icon={<icons.delete size={16} />}
           />
@@ -209,81 +230,75 @@ export default function MailObjetsPage() {
   ];
 
   return (
-    <>
-      {/* Écran hors menu : la barre latérale n'a aucun item sélectionné et la TopBar retombe
-          sur la section par défaut. Le fil d'Ariane est donc le seul repère de localisation
-          pour qui arrive par URL directe. Il est posé ici — au gabarit de celui de PageHeader —
-          parce que RefLayout n'expose pas la prop `breadcrumb`. */}
-      <Breadcrumb
-        style={{ marginBottom: 10, fontSize: fontSize.sm }}
-        items={[{ title: 'Paramétrage Courrier' }, { title: 'Objets de courrier' }]}
-      />
-      <RefLayout
-        loadFailed={loadFailed && rows.length === 0}
-        onRetry={load}
-        icon="document"
-        title="Objets de courrier"
-        tableTitle="Objets de courrier"
-        formTitle="Nouvel objet"
-        table={
-          // Sans état de chargement, la table affichait « Aucune donnée » le temps du premier appel.
-          firstLoad && loading ? (
-            <TableSkeleton rows={6} columns={4} />
-          ) : (
-            <Table<MailObjetRow>
-              rowKey="mailObjetId"
-              dataSource={rows}
-              columns={columns}
-              loading={loading}
-              size="middle"
-              scroll={{ x: 'max-content' }}
-              rowClassName={(r) => (r.mailObjetId === highlightId ? 'da-row-flash' : '')}
-              pagination={{
-                pageSize: 10,
-                showSizeChanger: true,
-                showTotal: (t) => `${t} élément(s)`,
-              }}
+    <RefLayout
+      loadFailed={loadFailed && rows.length === 0}
+      accessDenied={forbidden}
+      onRetry={load}
+      loading={loading && rows.length === 0}
+      breadcrumb={[{ label: t('Paramétrage Courrier') }, { label: t('Objets de courrier') }]}
+      icon="document"
+      title={t('Objets de courrier')}
+      tableTitle={t('Objets de courrier')}
+      formTitle={t('Nouvel objet')}
+      table={
+        // Liste vide, premier chargement et échec : états de RefLayout.
+        <>
+          {/* Relecture manquée alors que des lignes sont déjà affichées : elles peuvent être périmées. */}
+          {/* Directement dans la carte : `.da-ref-card` lui rend sa gouttière. */}
+          {loadFailed && rows.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+          <Table<MailObjetRow>
+            rowKey="mailObjetId"
+            dataSource={rows}
+            columns={columns}
+            loading={loading}
+            size="middle"
+            scroll={{ x: 'max-content' }}
+            rowClassName={(r) => (r.mailObjetId === highlightId ? 'da-row-flash' : '')}
+            pagination={{
+              pageSize: 20,
+              showSizeChanger: true,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
+            }}
+          />
+        </>
+      }
+      renderForm={(close) => (
+        <NewItemForm>
+          <NewItemField label={t('Libellé')} required>
+            <Input
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              onPressEnter={() => label.trim() && void create(close)}
+              placeholder={t('Ex. Demande de subvention')}
             />
-          )
-        }
-        renderForm={(close) => (
-          <NewItemForm>
-            <NewItemField label="Libellé" required>
-              <Input
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                onPressEnter={() => label.trim() && void create(close)}
-                placeholder="Ex. Demande de subvention"
-              />
-            </NewItemField>
-            <NewItemField label="Durée de suivi externe (jours)">
-              <InputNumber
-                min={0}
-                value={ext}
-                onChange={(v) => setExt(Number(v ?? 0))}
-                style={{ width: '100%' }}
-              />
-            </NewItemField>
-            <NewItemField label="Durée de suivi interne (jours)">
-              <InputNumber
-                min={0}
-                value={int}
-                onChange={(v) => setInt(Number(v ?? 0))}
-                style={{ width: '100%' }}
-              />
-            </NewItemField>
-            <Button
-              type="primary"
-              block
-              loading={busy}
-              disabled={!label.trim()}
-              onClick={() => void create(close)}
-            >
-              Ajouter
-            </Button>
-          </NewItemForm>
-        )}
-      />
-    </>
+          </NewItemField>
+          <NewItemField label={t('Durée de suivi externe (jours)')}>
+            <InputNumber
+              min={0}
+              value={ext}
+              onChange={(v) => setExt(Number(v ?? 0))}
+              style={{ width: '100%' }}
+            />
+          </NewItemField>
+          <NewItemField label={t('Durée de suivi interne (jours)')}>
+            <InputNumber
+              min={0}
+              value={int}
+              onChange={(v) => setInt(Number(v ?? 0))}
+              style={{ width: '100%' }}
+            />
+          </NewItemField>
+          <Button
+            type="primary"
+            block
+            loading={busy}
+            disabled={!label.trim()}
+            onClick={() => void create(close)}
+          >
+            {t('Ajouter')}
+          </Button>
+        </NewItemForm>
+      )}
+    />
   );
 }

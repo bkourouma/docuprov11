@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { App, Alert, Button, Card, Col, Progress, Row, Space, Table, Typography } from 'antd';
+import { Alert, Button, Card, Col, Progress, Row, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import dayjs from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
@@ -10,6 +10,10 @@ import { KpiCard } from '../../components/KpiCard';
 import { EmptyState } from '../../components/EmptyState';
 import { StateTag } from '../../components/documents/shared';
 import { InfoTooltip } from '../../components/InfoTooltip';
+import { LoadFailure } from '../../components/LoadFailure';
+import { TableSkeleton } from '../../components/skeletons';
+import { useConfirm, useNotify } from '../../components/feedback';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 import {
@@ -55,11 +59,19 @@ const TRANCHE = 50;
  * mesurable peut n'avoir jamais été mesuré — c'était exactement l'état de la base avant cet écran.
  */
 export default function IntegritePage() {
-  const { message } = App.useApp();
+  const { t, tn, locale, format } = useT();
+  /** Séparateur d'une énumération : la virgule arabe en arabe. */
+  const sep = locale === 'ar' ? '، ' : ', ';
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const [couverture, setCouverture] = useState<IntegrityCoverage | null>(null);
   const [nonConformes, setNonConformes] = useState<NonCompliantRow[]>([]);
   const [chargement, setChargement] = useState(true);
+  // Dernière lecture en échec : sur un écran probatoire, « Aucun écart constaté » ne se dit
+  // JAMAIS sans une réponse réussie, et un compteur illisible n'est pas un zéro.
+  const [echecChargement, setEchecChargement] = useState(false);
   const [balayage, setBalayage] = useState(false);
+  const [arretDemande, setArretDemande] = useState(false);
   const [dernierPassage, setDernierPassage] = useState<BilanBalayage | null>(null);
   const [progression, setProgression] = useState<{ faits: number; total: number } | null>(null);
   // `useRef` et non un état : la boucle de balayage lit le drapeau À CHAQUE tour, or une closure
@@ -77,12 +89,14 @@ export default function IntegritePage() {
       ]);
       setCouverture(cov);
       setNonConformes(nc);
+      setEchecChargement(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
+      setEchecChargement(true);
+      notify.error(e, t('Chargement impossible.'));
     } finally {
       setChargement(false);
     }
-  }, [message]);
+  }, [notify, t]);
 
   useEffect(() => {
     void charger();
@@ -99,12 +113,20 @@ export default function IntegritePage() {
    * demande d'arrêt de l'utilisateur.
    */
   const balayerLeFonds = async () => {
-    const total = couverture?.documents ?? 0;
+    // Sans lecture réussie du fonds, « aucun document » serait faux : on ne le dit pas.
+    if (!couverture) {
+      notify.warning(
+        t('Le fonds n’a pas pu être lu : rechargez les indicateurs avant de lancer le contrôle.'),
+      );
+      return;
+    }
+    const total = couverture.documents;
     if (total === 0) {
-      message.info('Aucun document au fonds.');
+      notify.info(t('Aucun document au fonds.'));
       return;
     }
     setBalayage(true);
+    setArretDemande(false);
     demandeArret.current = false;
     setProgression({ faits: 0, total });
 
@@ -145,21 +167,42 @@ export default function IntegritePage() {
 
       setDernierPassage(bilan);
       if (bilan.nonConformes > 0) {
-        message.error(`${bilan.nonConformes} document(s) NON conforme(s) — voir la liste ci-dessous.`);
+        // Pas d'exception à dire : `notify.error` rend sa phrase de repli.
+        notify.error(
+          undefined,
+          tn(
+            bilan.nonConformes,
+            '{count} document NON conforme — voir la liste ci-dessous.',
+            '{count} documents NON conformes — voir la liste ci-dessous.',
+          ),
+        );
       } else if (bilan.interrompu) {
-        message.warning(`Balayage interrompu après ${bilan.traites} document(s).`);
+        notify.warning(
+          tn(
+            bilan.traites,
+            'Balayage interrompu après {count} document contrôlé.',
+            'Balayage interrompu après {count} documents contrôlés.',
+          ),
+        );
       } else {
-        message.success(`${bilan.traites} document(s) contrôlé(s), tous conformes.`);
+        notify.success(
+          tn(
+            bilan.traites,
+            '{count} document contrôlé, conforme.',
+            '{count} documents contrôlés, tous conformes.',
+          ),
+        );
       }
       await charger();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Balayage impossible');
+      notify.error(e, t('Balayage impossible.'));
       // Le bilan partiel vaut mieux que rien : les tranches déjà passées ont RÉELLEMENT contrôlé
       // leurs documents, et une non-conformité déjà trouvée doit rester à l'écran.
       if (bilan.traites > 0) setDernierPassage({ ...bilan, interrompu: true });
       await charger();
     } finally {
       setBalayage(false);
+      setArretDemande(false);
       setProgression(null);
     }
   };
@@ -186,11 +229,14 @@ export default function IntegritePage() {
         if (res.scelles === 0) break;
       }
       setBilanScellement(cumul);
-      if (cumul.scelles > 0) message.success(`${cumul.scelles} document(s) scellé(s).`);
-      else message.info('Aucun document à sceller : le fonds est déjà couvert.');
+      if (cumul.scelles > 0) {
+        notify.success(tn(cumul.scelles, '{count} document scellé.', '{count} documents scellés.'));
+      } else {
+        notify.info(t('Aucun document à sceller : le fonds est déjà couvert.'));
+      }
       await charger();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Scellement impossible');
+      notify.error(e, t('Scellement impossible.'));
       if (cumul.scelles > 0) setBilanScellement(cumul);
       await charger();
     } finally {
@@ -198,9 +244,37 @@ export default function IntegritePage() {
     }
   };
 
+  /**
+   * Le scellement signe et date le document : il ne se défait pas depuis l'application. D'où la
+   * seule confirmation de l'écran (le contrôle, lui, ne modifie rien et reste en un clic).
+   */
+  const demanderScellement = () => {
+    const restants = couverture ? couverture.documents - couverture.scelles : 0;
+    confirm({
+      title: t('Sceller les documents non scellés ?'),
+      content: [
+        couverture
+          ? tn(
+              restants,
+              '{count} document n’est pas encore scellé.',
+              '{count} documents ne sont pas encore scellés.',
+            )
+          : '',
+        t(
+          'Chacun recevra une signature et une date du serveur. Un scellement ne peut pas être annulé depuis l’application.',
+        ),
+      ]
+        .filter(Boolean)
+        .join(' '),
+      kind: 'confirm',
+      okText: t('Sceller'),
+      onOk: scellerLeFonds,
+    });
+  };
+
   const colonnes: TableColumnsType<NonCompliantRow> = [
     {
-      title: 'Document',
+      title: t('Document'),
       dataIndex: 'label',
       key: 'label',
       render: (value: string, r) => (
@@ -210,17 +284,17 @@ export default function IntegritePage() {
       ),
     },
     {
-      title: 'Constaté le',
+      title: t('Constaté le'),
       dataIndex: 'dateLastVerified',
       key: 'dateLastVerified',
       width: 170,
-      render: (v: string | null) => (v ? dayjs(v).format('DD/MM/YYYY HH:mm') : '—'),
+      render: (v: string | null) => (v ? format.dateTime(dayjs(v).toDate()) || '—' : '—'),
     },
     {
       title: '',
       key: 'etat',
       width: 180,
-      render: () => <StateTag tone="danger">Intégrité non garantie</StateTag>,
+      render: () => <StateTag tone="danger">{t('Intégrité non garantie')}</StateTag>,
     },
   ];
 
@@ -229,46 +303,76 @@ export default function IntegritePage() {
   return (
     <div>
       <PageHeader
-        icon="lock"
-        title="Intégrité du fonds"
-        breadcrumb={[{ label: 'Docu-Archives' }, { label: 'Intégrité du fonds' }]}
+        title={t('Intégrité du fonds')}
+        breadcrumb={[{ label: 'Docu-Archives' }, { label: t('Intégrité du fonds') }]}
         actions={
           balayage ? (
             // Un balayage de plusieurs milliers de pièces peut durer : il doit rester
             // interruptible. La tranche en cours va à son terme — l'arrêter au milieu laisserait
             // des documents relus sans verdict enregistré.
-            <Button danger onClick={() => (demandeArret.current = true)}>
-              Arrêter après la tranche en cours
+            // Bouton NEUTRE : arrêter n'est pas un problème, le rouge est réservé à ce qui en pose un.
+            <Button
+              disabled={arretDemande}
+              onClick={() => {
+                demandeArret.current = true;
+                setArretDemande(true);
+              }}
+            >
+              {arretDemande ? t('Arrêt demandé…') : t('Arrêter après la tranche en cours')}
             </Button>
           ) : (
             <Space wrap size={space.sm}>
               <Button
                 type="primary"
                 icon={<icons.check size={16} />}
+                disabled={scellement}
                 onClick={() => void balayerLeFonds()}
               >
-                Contrôler tout le fonds
+                {t('Contrôler tout le fonds')}
               </Button>
               {/* Action SECONDAIRE : le contrôle est le geste courant, le scellement un rattrapage
                   qu'on ne fait qu'une fois — les documents acquis depuis le 15/09/2026 sont scellés
-                  d'office à l'ingestion. */}
-              <Button
-                icon={<icons.lock size={16} />}
-                loading={scellement}
-                disabled={!!couverture && couverture.scelles >= couverture.documents}
-                onClick={() => void scellerLeFonds()}
+                  d'office à l'ingestion. Grisé, il dit pourquoi. */}
+              <Tooltip
+                title={
+                  couverture && couverture.scelles >= couverture.documents
+                    ? t('Tous les documents sont déjà scellés.')
+                    : undefined
+                }
               >
-                Sceller les documents non scellés
-              </Button>
+                <span>
+                  <Button
+                    icon={<icons.lock size={16} />}
+                    loading={scellement}
+                    disabled={!!couverture && couverture.scelles >= couverture.documents}
+                    onClick={demanderScellement}
+                  >
+                    {t('Sceller les documents non scellés')}
+                  </Button>
+                </span>
+              </Tooltip>
             </Space>
           )
         }
       />
 
+      {/* Lecture en échec : les compteurs ci-dessous sont « — » (jamais 0) ou périmés, et on le dit. */}
+      {echecChargement && (
+        <LoadFailure
+          variant="inline"
+          title={
+            couverture
+              ? undefined
+              : t('Les indicateurs du fonds n’ont pas pu être chargés : aucun chiffre ci-dessous n’est fiable.')
+          }
+          onRetry={charger}
+        />
+      )}
+
       <Row gutter={[16, 16]} style={{ marginBottom: space.lg }}>
         <Col xs={24} sm={12} lg={6}>
           <KpiCard
-            label="Documents au fonds"
+            label={t('Documents au fonds')}
             value={couverture?.documents ?? null}
             icon="archive"
             loading={chargement}
@@ -276,28 +380,32 @@ export default function IntegritePage() {
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <KpiCard
-            label="Empreintes posées"
+            label={t('Empreintes posées')}
             value={
               couverture ? `${couverture.fichiersAvecEmpreinte} / ${couverture.fichiers}` : null
             }
             icon="document"
-            hint="Une empreinte rend le fichier MESURABLE. Elle est posée automatiquement à l’entrée au coffre ; un document plus ancien la reçoit à son premier contrôle."
+            hint={t(
+              'Une empreinte (SHA-256) est un code calculé à partir du contenu du fichier : il change si le fichier change. Elle rend le fichier MESURABLE. Elle est posée automatiquement à l’entrée au coffre ; un document plus ancien la reçoit à son premier contrôle.',
+            )}
             loading={chargement}
           />
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <KpiCard
-            label="Documents vérifiés"
+            label={t('Documents vérifiés')}
             value={couverture ? `${couverture.verifies} / ${couverture.documents}` : null}
             icon="check"
-            hint="Vérifié = on a relu le binaire sur le coffre et comparé son empreinte. C’est ce chiffre, et non les empreintes posées, qui dit ce qu’on a réellement contrôlé."
+            hint={t(
+              'Vérifié = on a relu le binaire (le fichier archivé lui-même) sur le coffre et comparé son empreinte. C’est ce chiffre, et non les empreintes posées, qui dit ce qu’on a réellement contrôlé.',
+            )}
             tone={resteAFaire ? 'warning' : 'success'}
             loading={chargement}
           />
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <KpiCard
-            label="Non conformes"
+            label={t('Non conformes')}
             value={couverture?.nonConformes ?? null}
             icon="alert"
             tone={couverture && couverture.nonConformes > 0 ? 'danger' : 'default'}
@@ -307,10 +415,12 @@ export default function IntegritePage() {
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <KpiCard
-            label="Documents scellés"
+            label={t('Documents scellés')}
             value={couverture ? `${couverture.scelles} / ${couverture.documents}` : null}
             icon="lock"
-            hint="Scellé = signé et daté par le serveur. Depuis le 15/09/2026 c’est automatique à l’acquisition et à la validation de l’indexation ; les documents antérieurs se rattrapent avec le bouton « Sceller les documents non scellés »."
+            hint={t(
+              'Scellé = signé et daté par le serveur. Depuis le 15/09/2026 c’est automatique à l’acquisition et à la validation de l’indexation ; les documents antérieurs se rattrapent avec le bouton « Sceller les documents non scellés ».',
+            )}
             tone={
               couverture && couverture.scelles >= couverture.documents ? 'success' : 'warning'
             }
@@ -324,8 +434,14 @@ export default function IntegritePage() {
       {progression && (
         <Card style={{ marginBottom: space.lg }}>
           <Space direction="vertical" size={space.xs} style={{ width: '100%' }}>
-            <Text strong>
-              Contrôle en cours : {progression.faits} / {progression.total} document(s)
+            {/* Annoncé aux lecteurs d'écran à chaque tranche, sans interrompre la lecture. */}
+            <Text strong role="status" aria-live="polite">
+              {tn(
+                progression.total,
+                'Contrôle en cours : {faits} / {count} document',
+                'Contrôle en cours : {faits} / {count} documents',
+                { faits: progression.faits },
+              )}
             </Text>
             <Progress
               percent={
@@ -336,8 +452,10 @@ export default function IntegritePage() {
               status="active"
             />
             <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              Le fonds est parcouru par tranches de {TRANCHE} documents, les jamais contrôlés
-              d’abord. Vous pouvez arrêter à tout moment : ce qui est déjà contrôlé reste acquis.
+              {t(
+                'Le fonds est parcouru par tranches de {tranche} documents, les jamais contrôlés d’abord. Vous pouvez arrêter à tout moment : ce qui est déjà contrôlé reste acquis.',
+                { tranche: TRANCHE },
+              )}
             </Text>
           </Space>
         </Card>
@@ -348,17 +466,30 @@ export default function IntegritePage() {
           style={{ marginBottom: space.lg }}
           type={bilanScellement.echecs.length > 0 ? 'warning' : 'success'}
           showIcon
-          message={`Scellement : ${bilanScellement.scelles} document(s) scellé(s)`}
+          message={tn(
+            bilanScellement.scelles,
+            'Scellement : {count} document scellé',
+            'Scellement : {count} documents scellés',
+          )}
           description={
             <Space direction="vertical" size={2}>
               {bilanScellement.restants > 0 && (
-                <span>{bilanScellement.restants} document(s) restent non scellés.</span>
+                <span>
+                  {tn(
+                    bilanScellement.restants,
+                    '{count} document reste non scellé.',
+                    '{count} documents restent non scellés.',
+                  )}
+                </span>
               )}
               {bilanScellement.echecs.length > 0 && (
                 <span>
-                  {bilanScellement.echecs.length} échec(s) :{' '}
-                  {bilanScellement.echecs.map((e) => `#${e.documentId}`).join(', ')}. Un document
-                  sans empreinte de référence ne peut pas être scellé — lancez d’abord un contrôle.
+                  {tn(
+                    bilanScellement.echecs.length,
+                    '{count} échec : {ids}. Un document sans empreinte de référence ne peut pas être scellé — lancez d’abord un contrôle.',
+                    '{count} échecs : {ids}. Un document sans empreinte de référence ne peut pas être scellé — lancez d’abord un contrôle.',
+                    { ids: bilanScellement.echecs.map((e) => `#${e.documentId}`).join(sep) },
+                  )}
                 </span>
               )}
             </Space>
@@ -381,34 +512,60 @@ export default function IntegritePage() {
           showIcon
           message={
             dernierPassage.interrompu
-              ? `Balayage interrompu : ${dernierPassage.traites} document(s) contrôlé(s)`
-              : `Fonds contrôlé : ${dernierPassage.traites} document(s)`
+              ? tn(
+                  dernierPassage.traites,
+                  'Balayage interrompu : {count} document contrôlé',
+                  'Balayage interrompu : {count} documents contrôlés',
+                )
+              : tn(
+                  dernierPassage.traites,
+                  'Fonds contrôlé : {count} document',
+                  'Fonds contrôlé : {count} documents',
+                )
           }
           description={
             <Space direction="vertical" size={2}>
               <span>
-                {dernierPassage.conformes} conforme(s), {dernierPassage.nonConformes} non
-                conforme(s)
-                {dernierPassage.empreintesPosees > 0 &&
-                  `, ${dernierPassage.empreintesPosees} empreinte(s) de référence posée(s)`}
+                {[
+                  tn(dernierPassage.conformes, '{count} conforme', '{count} conformes'),
+                  tn(dernierPassage.nonConformes, '{count} non conforme', '{count} non conformes'),
+                  ...(dernierPassage.empreintesPosees > 0
+                    ? [
+                        tn(
+                          dernierPassage.empreintesPosees,
+                          '{count} empreinte de référence posée',
+                          '{count} empreintes de référence posées',
+                        ),
+                      ]
+                    : []),
+                ].join(sep)}
                 .
               </span>
               {dernierPassage.restants > 0 && (
                 <span>
-                  {dernierPassage.restants} document(s) n’ont encore jamais été contrôlés. Relancez
-                  le balayage : il reprend là où il s’est arrêté.
+                  {tn(
+                    dernierPassage.restants,
+                    '{count} document n’a encore jamais été contrôlé.',
+                    '{count} documents n’ont encore jamais été contrôlés.',
+                  )}{' '}
+                  {t('Relancez le balayage : il reprend là où il s’est arrêté.')}
                 </span>
               )}
               {dernierPassage.interrompu && dernierPassage.restants === 0 && (
                 <span>
-                  Le fonds n’a pas été parcouru en entier. Relancez le balayage : il reprend par
-                  les documents dont le contrôle est le plus ancien.
+                  {t(
+                    'Le fonds n’a pas été parcouru en entier. Relancez le balayage : il reprend par les documents dont le contrôle est le plus ancien.',
+                  )}
                 </span>
               )}
               {dernierPassage.echecs.length > 0 && (
                 <span>
-                  {dernierPassage.echecs.length} document(s) n’ont pas pu être contrôlés (erreur
-                  technique) : {dernierPassage.echecs.map((e) => `#${e.documentId}`).join(', ')}.
+                  {tn(
+                    dernierPassage.echecs.length,
+                    '{count} document n’a pas pu être contrôlé (erreur technique) : {ids}.',
+                    '{count} documents n’ont pas pu être contrôlés (erreur technique) : {ids}.',
+                    { ids: dernierPassage.echecs.map((e) => `#${e.documentId}`).join(sep) },
+                  )}
                 </span>
               )}
             </Space>
@@ -419,26 +576,42 @@ export default function IntegritePage() {
       <Card
         title={
           <Space size={space.sm}>
-            <span>Documents non conformes</span>
-            <InfoTooltip title="Le binaire a changé sur le coffre depuis son archivage, ou il a disparu. Ouvrez la fiche pour voir quel fichier est en cause.">
+            <span>{t('Documents non conformes')}</span>
+            <InfoTooltip
+              title={t(
+                'Le binaire (le fichier archivé lui-même) a changé sur le coffre depuis son archivage, ou il a disparu. Ouvrez la fiche pour voir quel fichier est en cause.',
+              )}
+            >
               <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                que signale cette liste ?
+                {t('que signale cette liste ?')}
               </Text>
             </InfoTooltip>
           </Space>
         }
+        className="da-flush-card"
+        styles={{ body: { padding: 0 } }}
         style={{ marginBottom: space.lg }}
       >
-        {!chargement && nonConformes.length === 0 ? (
+        {chargement && !couverture ? (
+          // Premier chargement : squelette, pas une phrase rassurante en attendant la réponse.
+          <TableSkeleton columns={3} label={t('Chargement des documents non conformes…')} />
+        ) : echecChargement ? (
+          // Échec de lecture : JAMAIS « Aucun écart constaté » sans réponse réussie.
+          <LoadFailure
+            compact
+            title={t('La liste des documents non conformes n’a pas pu être chargée')}
+            onRetry={charger}
+          />
+        ) : !chargement && nonConformes.length === 0 ? (
           <Space direction="vertical" size={space.xs} style={{ width: '100%' }}>
-            <EmptyState compact icon="check" title="Aucun écart constaté" />
+            <EmptyState compact icon="check" title={t('Aucun écart constaté')} />
             {/* Formulation prudente à dessein : ne rien avoir constaté n'est PAS la même chose
                 qu'avoir tout contrôlé. Sur un écran d'archivage probatoire, laisser croire l'un
                 pour l'autre serait le pire service à rendre. */}
             <Text type="secondary" style={{ fontSize: fontSize.xs, textAlign: 'center' }}>
               {resteAFaire
-                ? 'Sur les documents déjà contrôlés — il en reste à passer en revue.'
-                : 'Sur l’ensemble des documents du fonds, tous contrôlés.'}
+                ? t('Sur les documents déjà contrôlés — il en reste à passer en revue.')
+                : t('Sur l’ensemble des documents du fonds, tous contrôlés.')}
             </Text>
           </Space>
         ) : (
@@ -457,18 +630,17 @@ export default function IntegritePage() {
       <Alert
         type="info"
         showIcon
-        message="Ce que ce contrôle établit"
+        message={t('Ce que ce contrôle établit')}
         description={
           <>
-            Le balayage relit chaque binaire sur le coffre et compare son empreinte SHA-256 à celle
-            enregistrée. Il parcourt le fonds par tranches de {TRANCHE} documents, en commençant par
-            ceux qui n’ont jamais été contrôlés — le découpage évite de tenir le serveur des minutes
-            durant sur un fonds volumineux, mais les tranches s’enchaînent seules jusqu’au bout.
+            {t(
+              'Le balayage relit chaque binaire (le fichier archivé lui-même) sur le coffre et compare son empreinte SHA-256 (un code calculé à partir du contenu du fichier : il change dès que le fichier change) à celle enregistrée. Il parcourt le fonds par tranches de {tranche} documents, en commençant par ceux qui n’ont jamais été contrôlés — le découpage évite de tenir le serveur des minutes durant sur un fonds volumineux, mais les tranches s’enchaînent seules jusqu’au bout.',
+              { tranche: TRANCHE },
+            )}
             <br />
-            Un document sans empreinte de référence — cas du fonds antérieur au 15/09/2026 — la
-            reçoit à son premier passage. Cela authentifie les contrôles suivants, mais n’établit
-            rien sur le passé du fichier. Le scellement, lui, reste un geste par document, depuis
-            l’onglet « Sécurité et conformité » de sa fiche.
+            {t(
+              'Un document sans empreinte de référence — cas du fonds antérieur au 15/09/2026 — la reçoit à son premier passage. Cela authentifie les contrôles suivants, mais n’établit rien sur le passé du fichier. Le scellement, lui, reste un geste par document, depuis l’onglet « Sécurité et conformité » de sa fiche.',
+            )}
           </>
         }
       />

@@ -2,6 +2,10 @@
 
 import { useId, useState } from 'react';
 import { Alert, Input, Modal } from 'antd';
+import { useConfirm } from '../../../components/feedback';
+import { KEEP_EDITING_LABEL } from '../../../components/abandon-labels';
+import { useT } from '../../../i18n/LocaleProvider';
+import { ABANDON_CONTENT, ABANDON_OK, ABANDON_TITLE, hasTypedInput } from '../../_lib/inbox-dirty';
 import { parseComment, parseDelegateInput } from '../../_lib/inbox-logic';
 
 const { TextArea } = Input;
@@ -24,12 +28,30 @@ export function RejectModal({
   onConfirm: (comment: string | undefined) => Promise<string | null>;
   onCancel: () => void;
 }) {
+  const { t } = useT();
   const uid = useId();
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const { confirm } = useConfirm();
+
+  /** Échap ou croix : confirmation si un commentaire a été saisi (le bouton « Annuler » ferme sans confirmer). */
+  const cancel = () => {
+    if (!hasTypedInput([comment])) {
+      onCancel();
+      return;
+    }
+    confirm({
+      title: t(ABANDON_TITLE),
+      content: t(ABANDON_CONTENT),
+      kind: 'confirm',
+      okText: t(ABANDON_OK),
+      cancelText: t(KEEP_EDITING_LABEL),
+      onOk: onCancel,
+    });
+  };
 
   const submit = async () => {
-    const c = parseComment(comment);
+    const c = parseComment(comment, t);
     if (!c.ok) {
       setError(c.error);
       return;
@@ -42,13 +64,13 @@ export function RejectModal({
   return (
     <Modal
       open={open}
-      title="Rejeter cette tâche ?"
-      okText="Confirmer le refus"
+      title={t('Rejeter cette tâche ?')}
+      okText={t('Confirmer le refus')}
       okButtonProps={{ danger: true, loading: busy }}
-      cancelText="Annuler"
-      cancelButtonProps={{ disabled: busy }}
+      cancelText={t('Annuler')}
+      cancelButtonProps={{ disabled: busy, onClick: onCancel }}
       onOk={submit}
-      onCancel={busy ? undefined : onCancel}
+      onCancel={busy ? undefined : cancel}
       maskClosable={false}
       keyboard={!busy}
       destroyOnHidden
@@ -58,13 +80,15 @@ export function RejectModal({
       }}
     >
       <p>
-        Vous allez refuser « <strong>{title}</strong> ».
+        {t('Vous allez refuser « {title} ».', { title })}
       </p>
       <p className="wf-muted">
-        Le refus n’emprunte que les voies conditionnées du workflow ; sans voie de correction le workflow est suspendu.
+        {t(
+          'Le refus n’emprunte que les voies conditionnées du workflow ; sans voie de correction le workflow est suspendu.',
+        )}
       </p>
       <div className="wf-field wfb-field">
-        <label htmlFor={`${uid}-c`}>Commentaire (facultatif, 4 000 caractères au plus)</label>
+        <label htmlFor={`${uid}-c`}>{t('Commentaire (facultatif, 4 000 caractères au plus)')}</label>
         <TextArea
           id={`${uid}-c`}
           value={comment}
@@ -101,13 +125,31 @@ export function DelegateModal({
   onConfirm: (toUserGroupId: number, comment: string | undefined) => Promise<string | null>;
   onCancel: () => void;
 }) {
+  const { t } = useT();
   const uid = useId();
   const [userText, setUserText] = useState('');
   const [comment, setComment] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
+  const { confirm } = useConfirm();
+
+  /** Échap ou croix : confirmation si un numéro ou un commentaire a été saisi (le bouton « Annuler » ferme sans confirmer). */
+  const cancel = () => {
+    if (!hasTypedInput([userText, comment])) {
+      onCancel();
+      return;
+    }
+    confirm({
+      title: t(ABANDON_TITLE),
+      content: t(ABANDON_CONTENT),
+      kind: 'confirm',
+      okText: t(ABANDON_OK),
+      cancelText: t(KEEP_EDITING_LABEL),
+      onOk: onCancel,
+    });
+  };
 
   const submit = async () => {
-    const parsed = parseDelegateInput(userText, comment, selfUserGroupId);
+    const parsed = parseDelegateInput(userText, comment, selfUserGroupId, t);
     if (!parsed.ok) {
       setErrors(parsed.errors);
       return;
@@ -120,13 +162,13 @@ export function DelegateModal({
   return (
     <Modal
       open={open}
-      title="Déléguer cette tâche"
-      okText="Déléguer"
+      title={t('Déléguer cette tâche')}
+      okText={t('Déléguer')}
       okButtonProps={{ loading: busy }}
-      cancelText="Annuler"
-      cancelButtonProps={{ disabled: busy }}
+      cancelText={t('Annuler')}
+      cancelButtonProps={{ disabled: busy, onClick: onCancel }}
       onOk={submit}
-      onCancel={busy ? undefined : onCancel}
+      onCancel={busy ? undefined : cancel}
       maskClosable={false}
       keyboard={!busy}
       destroyOnHidden
@@ -137,10 +179,10 @@ export function DelegateModal({
       }}
     >
       <p>
-        Vous allez confier « <strong>{title}</strong> » à un autre utilisateur.
+        {t('Vous allez confier « {title} » à un autre utilisateur.', { title })}
       </p>
       <div className="wf-field wfb-field">
-        <label htmlFor={`${uid}-u`}>Numéro d’utilisateur du destinataire (obligatoire)</label>
+        <label htmlFor={`${uid}-u`}>{t('Numéro d’utilisateur du destinataire (obligatoire)')}</label>
         <Input
           id={`${uid}-u`}
           value={userText}
@@ -151,12 +193,13 @@ export function DelegateModal({
           aria-describedby={`${uid}-h${errors.length > 0 ? ` ${uid}-e` : ''}`}
         />
         <span id={`${uid}-h`} className="wf-muted">
-          L’annuaire n’est pas accessible depuis cet écran : saisissez le numéro d’utilisateur fourni par votre
-          administrateur.
+          {t(
+            'L’annuaire n’est pas accessible depuis cet écran : saisissez le numéro d’utilisateur fourni par votre administrateur.',
+          )}
         </span>
       </div>
       <div className="wf-field wfb-field">
-        <label htmlFor={`${uid}-c`}>Commentaire (facultatif, 4 000 caractères au plus)</label>
+        <label htmlFor={`${uid}-c`}>{t('Commentaire (facultatif, 4 000 caractères au plus)')}</label>
         <TextArea
           id={`${uid}-c`}
           value={comment}

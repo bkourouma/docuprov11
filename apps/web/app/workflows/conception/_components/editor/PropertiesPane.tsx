@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import type { WfEdge, WfGraph, WfStep } from '@archivage/types';
 import type { WfDefinitionIssue, WfToolCatalogEntry } from '../../../../lib/workflows-api';
 import { isFallbackEdge } from '../../../_lib/graph-model';
@@ -39,6 +40,7 @@ export interface PropertiesPaneProps {
 
 /** Contenu du panneau de propriétés : étape, transition, ou fiche du workflow. Une `key` par élément. */
 export function PropertiesPane(p: PropertiesPaneProps) {
+  const { t } = useT();
   const sel = p.selection;
 
   if (sel?.kind === 'step') {
@@ -51,7 +53,7 @@ export function PropertiesPane(p: PropertiesPaneProps) {
       return (
         <div className="wfe-props-content">
           <Button type="link" size="small" className="wfe-back" onClick={p.onShowInfo}>
-            Fiche du workflow
+            {t('Fiche du workflow')}
           </Button>
           <StepPropertiesPanel
             key={`step:${step.key}`}
@@ -83,7 +85,7 @@ export function PropertiesPane(p: PropertiesPaneProps) {
       return (
         <div className="wfe-props-content">
           <Button type="link" size="small" className="wfe-back" onClick={p.onShowInfo}>
-            Fiche du workflow
+            {t('Fiche du workflow')}
           </Button>
           <EdgePropertiesPanel
             key={`${sel.from}->${sel.to}`}

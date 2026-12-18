@@ -1,7 +1,7 @@
 'use client';
 
 import { Tooltip, type TooltipProps } from 'antd';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 /**
  * Infobulle **porteuse d'information**, atteignable au doigt.
@@ -31,15 +31,20 @@ export function InfoTooltip({
   TooltipProps,
   'title' | 'children' | 'trigger'
 >) {
+  // Pas de rôle « bouton » (rien ne se déclenche) : le contenu de l'infobulle est lu comme
+  // description de l'élément focalisable, qu'elle soit ouverte ou non.
+  const descId = useId();
   return (
     <Tooltip title={title} trigger={['hover', 'focus', 'click']} {...rest}>
       <span
         tabIndex={0}
-        role="button"
-        aria-label={typeof title === 'string' ? title : undefined}
+        aria-describedby={descId}
         style={{ display: 'inline-flex', alignItems: 'center', cursor: 'help' }}
       >
         {children}
+        <span id={descId} className="da-sr-only">
+          {title}
+        </span>
       </span>
     </Tooltip>
   );

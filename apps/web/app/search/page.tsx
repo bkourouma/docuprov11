@@ -1,9 +1,9 @@
 'use client';
 
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  App,
   Badge,
   Button,
   Card,
@@ -24,14 +24,27 @@ import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { SorterResult } from 'antd/es/table/interface';
 import { AnimatePresence, motion } from 'motion/react';
 import dayjs, { type Dayjs } from 'dayjs';
-import { API_BASE, apiJson } from '../lib/api';
+import { apiDownload, apiJson } from '../lib/api';
+import { AccessDenied } from '../components/AccessDenied';
+import { isForbidden } from '../components/archives/forbidden';
 import { PageHeader } from '../components/PageHeader';
 import { CountBadge } from '../components/CountBadge';
 import { EmptyState } from '../components/EmptyState';
+import { FormField } from '../components/FieldLabel';
+import { LoadFailure } from '../components/LoadFailure';
 import { TableSkeleton } from '../components/skeletons';
+import { useNotify } from '../components/feedback';
 import { icons } from '../theme/icons';
-import { colors } from '../theme/tokens';
 import { chip, fade } from '../theme/motion';
+import { useT } from '../i18n/LocaleProvider';
+import {
+  type Criteria,
+  type Sort,
+  PAGE_SIZE_OPTIONS,
+  parseSearchParams,
+  serializeSearchParams,
+  sortOrderFor,
+} from './search-params';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -80,19 +93,6 @@ interface TreeOpt {
   children?: TreeOpt[];
 }
 
-type Sort = { field: string; dir: 'asc' | 'desc' };
-
-/** Criteria actually sent to the API (committed by "Rechercher" / chip removal). */
-interface Criteria {
-  fullText?: string;
-  documentTypeId?: number;
-  dossierId?: number;
-  planId?: number;
-  fileTypeId?: number;
-  documentDateFrom?: string;
-  documentDateTo?: string;
-}
-
 /** Build antd TreeSelect data from a flat, parentId-linked list. */
 function buildTree<T extends { parentId: number | null }>(
   rows: T[],
@@ -111,64 +111,93 @@ function buildTree<T extends { parentId: number | null }>(
   return roots;
 }
 
-/** Labelled field wrapper for the advanced filter grid. */
-function Field({ label, children }: { label: string; children: ReactNode }) {
+const toDayjs = (iso?: string): Dayjs | null => (iso ? dayjs(iso) : null);
+
+/** La page lit l'adresse (`useSearchParams`) : Next 15 exige une frontière Suspense. */
+export default function SearchPage() {
   return (
-    <div>
-      <Text type="secondary" style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>
-        {label}
-      </Text>
-      {children}
-    </div>
+    <Suspense fallback={<TableSkeleton rows={8} columns={6} />}>
+      <SearchContent />
+    </Suspense>
   );
 }
 
-export default function SearchPage() {
-  const { message } = App.useApp();
+function SearchContent() {
+  const { t, tn, format } = useT();
+  const notify = useNotify();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  // État de départ pris dans l'adresse (retour d'une fiche) ; lu une seule fois.
+  const initial = useRef(parseSearchParams(searchParams)).current;
 
   // --- referentials ---
   const [types, setTypes] = useState<TypeRow[]>([]);
   const [dossiers, setDossiers] = useState<DossierRow[]>([]);
   const [plans, setPlans] = useState<PlanRow[]>([]);
   const [fileTypes, setFileTypes] = useState<FileTypeRow[]>([]);
+  const [refsFailed, setRefsFailed] = useState(false);
 
   // --- draft filter form (edited, not yet applied) ---
-  const [qDraft, setQDraft] = useState('');
-  const [typeDraft, setTypeDraft] = useState<number | null>(null);
-  const [dossierDraft, setDossierDraft] = useState<number | null>(null);
-  const [planDraft, setPlanDraft] = useState<number | null>(null);
-  const [fileTypeDraft, setFileTypeDraft] = useState<number | null>(null);
-  const [dateDraft, setDateDraft] = useState<[Dayjs | null, Dayjs | null] | null>(null);
+  const [qDraft, setQDraft] = useState(initial.criteria.fullText ?? '');
+  const [typeDraft, setTypeDraft] = useState<number | null>(initial.criteria.documentTypeId ?? null);
+  const [dossierDraft, setDossierDraft] = useState<number | null>(initial.criteria.dossierId ?? null);
+  const [planDraft, setPlanDraft] = useState<number | null>(initial.criteria.planId ?? null);
+  const [fileTypeDraft, setFileTypeDraft] = useState<number | null>(initial.criteria.fileTypeId ?? null);
+  const [dateDraft, setDateDraft] = useState<[Dayjs | null, Dayjs | null] | null>(
+    initial.criteria.documentDateFrom || initial.criteria.documentDateTo
+      ? [toDayjs(initial.criteria.documentDateFrom), toDayjs(initial.criteria.documentDateTo)]
+      : null,
+  );
 
   // --- applied criteria + results ---
-  const [applied, setApplied] = useState<Criteria>({});
+  const [applied, setApplied] = useState<Criteria>(initial.criteria);
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [sort, setSort] = useState<Sort[]>([]);
+  const [page, setPage] = useState(initial.page);
+  const [pageSize, setPageSize] = useState(initial.pageSize);
+  const [sort, setSort] = useState<Sort[]>(initial.sort);
   const [loading, setLoading] = useState(false);
   const [firstLoad, setFirstLoad] = useState(true);
+  const [exporting, setExporting] = useState<string | null>(null);
 
+  // Critères, tri et page vivent aussi dans l'adresse (remplacée, sans défilement) : au retour
+  // d'une fiche, la recherche est retrouvée telle qu'elle était.
   useEffect(() => {
-    void (async () => {
-      // Each referential loads independently: a single failing endpoint (e.g. a newly added one
-      // not yet served) must not wipe out all the others — so no all-or-nothing Promise.all.
-      const [t, d, p, ft] = await Promise.all([
-        apiJson<TypeRow[]>('/referentials/document-types').catch(() => [] as TypeRow[]),
-        apiJson<DossierRow[]>('/referentials/dossiers').catch(() => [] as DossierRow[]),
-        apiJson<PlanRow[]>('/referentials/plans').catch(() => [] as PlanRow[]),
-        apiJson<FileTypeRow[]>('/referentials/file-types').catch(() => [] as FileTypeRow[]),
-      ]);
-      setTypes(t);
-      setDossiers(d);
-      setPlans(p);
-      setFileTypes(ft);
-    })();
+    const next = serializeSearchParams({ criteria: applied, sort, page, pageSize });
+    if (next !== window.location.search.replace(/^\?/, '')) {
+      router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
+    }
+  }, [applied, sort, page, pageSize, pathname, router]);
+
+  const loadRefs = useCallback(async () => {
+    // Each referential loads independently: a single failing endpoint (e.g. a newly added one
+    // not yet served) must not wipe out all the others — so no all-or-nothing Promise.all.
+    let failed = false;
+    const safe = <T,>(path: string) =>
+      apiJson<T[]>(path).catch(() => {
+        failed = true;
+        return [] as T[];
+      });
+    const [tp, d, p, ft] = await Promise.all([
+      safe<TypeRow>('/referentials/document-types'),
+      safe<DossierRow>('/referentials/dossiers'),
+      safe<PlanRow>('/referentials/plans'),
+      safe<FileTypeRow>('/referentials/file-types'),
+    ]);
+    setTypes(tp);
+    setDossiers(d);
+    setPlans(p);
+    setFileTypes(ft);
+    setRefsFailed(failed);
   }, []);
 
+  useEffect(() => {
+    void loadRefs();
+  }, [loadRefs]);
+
   const typeOptions = useMemo(
-    () => types.map((t) => ({ value: t.documentTypeId, label: t.label })),
+    () => types.map((x) => ({ value: x.documentTypeId, label: x.label })),
     [types],
   );
   const dossierTree = useMemo(
@@ -195,7 +224,7 @@ export default function SearchPage() {
     [fileTypes],
   );
 
-  const typeLabel = useMemo(() => new Map(types.map((t) => [t.documentTypeId, t.label])), [types]);
+  const typeLabel = useMemo(() => new Map(types.map((x) => [x.documentTypeId, x.label])), [types]);
   const dossierLabel = useMemo(
     () => new Map(dossiers.map((d) => [d.dossierId, d.label])),
     [dossiers],
@@ -209,6 +238,8 @@ export default function SearchPage() {
     [fileTypes],
   );
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -218,13 +249,18 @@ export default function SearchPage() {
       });
       setRows(res.rows);
       setTotal(res.total);
+      setLoadFailed(false);
+      setDenied(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de recherche');
+      // L'échec est dit dans la zone des résultats (« Réessayer » ou « accès refusé ») : pas de
+      // message flottant en plus.
+      setLoadFailed(true);
+      setDenied(isForbidden(e));
     } finally {
       setLoading(false);
       setFirstLoad(false);
     }
-  }, [applied, page, pageSize, sort, message]);
+  }, [applied, page, pageSize, sort]);
 
   useEffect(() => {
     void load();
@@ -275,43 +311,46 @@ export default function SearchPage() {
     setPage(1);
   };
 
-  const fmt = (iso?: string) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '…');
+  // Date métier « AAAA-MM-JJ » : lue en heure locale (dayjs), pas en UTC, pour ne pas décaler le jour.
+  const fmt = (iso?: string) => (iso ? format.date(dayjs(iso).toDate()) : '…');
 
   const chips: { key: string; text: string; onClose: () => void }[] = [];
   if (applied.fullText)
     chips.push({
       key: 'q',
-      text: `Texte : « ${applied.fullText} »`,
+      text: t('Texte : « {text} »', { text: applied.fullText }),
       onClose: () => clearFilter('fullText'),
     });
   if (applied.documentTypeId)
     chips.push({
       key: 'type',
-      text: `Type : ${typeLabel.get(applied.documentTypeId) ?? applied.documentTypeId}`,
+      text: t('Type : {value}', { value: typeLabel.get(applied.documentTypeId) ?? applied.documentTypeId }),
       onClose: () => clearFilter('documentTypeId'),
     });
   if (applied.dossierId)
     chips.push({
       key: 'dossier',
-      text: `Dossier : ${dossierLabel.get(applied.dossierId) ?? applied.dossierId}`,
+      text: t('Dossier : {value}', { value: dossierLabel.get(applied.dossierId) ?? applied.dossierId }),
       onClose: () => clearFilter('dossierId'),
     });
   if (applied.planId)
     chips.push({
       key: 'plan',
-      text: `Plan : ${planLabel.get(applied.planId) ?? applied.planId}`,
+      text: t('Plan : {value}', { value: planLabel.get(applied.planId) ?? applied.planId }),
       onClose: () => clearFilter('planId'),
     });
   if (applied.fileTypeId)
     chips.push({
       key: 'ftype',
-      text: `Type de fichier : ${fileTypeLabel.get(applied.fileTypeId) ?? applied.fileTypeId}`,
+      text: t('Type de fichier : {value}', {
+        value: fileTypeLabel.get(applied.fileTypeId) ?? applied.fileTypeId,
+      }),
       onClose: () => clearFilter('fileTypeId'),
     });
   if (applied.documentDateFrom || applied.documentDateTo)
     chips.push({
       key: 'date',
-      text: `Date : ${fmt(applied.documentDateFrom)} → ${fmt(applied.documentDateTo)}`,
+      text: t('Date : {from} → {to}', { from: fmt(applied.documentDateFrom), to: fmt(applied.documentDateTo) }),
       onClose: () => clearFilter('date'),
     });
 
@@ -329,36 +368,36 @@ export default function SearchPage() {
   const canReset = hasDraft || chips.length > 0 || sort.length > 0;
 
   const exportAs = useCallback(
-    async (format: string) => {
-      const token = window.localStorage.getItem('token');
-      const res = await fetch(`${API_BASE}/documents/export`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ ...applied, sort, format }),
-      });
-      if (!res.ok) {
-        message.error(`Export impossible (HTTP ${res.status})`);
-        return;
+    async (format: string, formatLabel: string) => {
+      if (exporting) return;
+      setExporting(format);
+      try {
+        const name = await apiDownload(
+          '/documents/export',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...applied, sort, format }),
+          },
+          `documents.${format}`,
+        );
+        notify.success(t('Export {format} prêt : {name}', { format: formatLabel, name }));
+      } catch (e) {
+        notify.error(e, t('Export impossible.'));
+      } finally {
+        setExporting(null);
       }
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `documents.${format}`;
-      a.click();
-      URL.revokeObjectURL(url);
     },
-    [applied, sort, message],
+    [applied, sort, exporting, notify, t],
   );
 
   const columns: TableColumnsType<Row> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       sorter: true,
+      sortOrder: sortOrderFor(sort, 'label'),
       // Libellé sur deux lignes au maximum, puis coupe avec « … ».
       // Pas d'`ellipsis: true` : AntD poserait `white-space: nowrap` sur la cellule, ce qui
       // interdit la seconde ligne. Et pas de `width` de colonne non plus : le tableau est en
@@ -381,36 +420,40 @@ export default function SearchPage() {
       ),
     },
     {
-      title: 'Type de document',
+      title: t('Type de document'),
       dataIndex: 'documentType',
       key: 'documentType',
       sorter: true,
+      sortOrder: sortOrderFor(sort, 'documentType'),
       width: 190,
       ellipsis: true,
       render: (v) => v || '—',
     },
     {
-      title: 'Enregistré le',
+      title: t('Enregistré le'),
       dataIndex: 'createdAt',
       key: 'createdAt',
       sorter: true,
+      sortOrder: sortOrderFor(sort, 'createdAt'),
       width: 160,
-      render: (v: string) => dayjs(v).format('DD/MM/YYYY HH:mm'),
+      render: (v: string) => format.dateTime(v),
     },
     {
-      title: 'Dossier',
+      title: t('Dossier'),
       dataIndex: 'dossier',
       key: 'dossier',
       sorter: true,
+      sortOrder: sortOrderFor(sort, 'dossier'),
       width: 180,
       ellipsis: true,
       render: (v) => v || '—',
     },
     {
-      title: 'Plan de classement',
+      title: t('Plan de classement'),
       dataIndex: 'plan',
       key: 'plan',
       sorter: true,
+      sortOrder: sortOrderFor(sort, 'plan'),
       width: 190,
       ellipsis: true,
       render: (v) => v || '—',
@@ -441,7 +484,7 @@ export default function SearchPage() {
 
   return (
     <div>
-      <PageHeader icon="search" title="Recherche" />
+      <PageHeader title={t('Recherche')} />
 
       <Card style={{ marginBottom: 16 }}>
         <Row gutter={[12, 12]} align="middle">
@@ -455,7 +498,8 @@ export default function SearchPage() {
                   style={{ color: 'var(--ant-color-text-tertiary)' }}
                 />
               }
-              placeholder="Rechercher dans le libellé, la référence et le texte OCR…"
+              aria-label={t('Rechercher dans les documents')}
+              placeholder={t('Rechercher dans le libellé, la référence et le texte OCR…')}
               value={qDraft}
               onChange={(e) => setQDraft(e.target.value)}
               onPressEnter={apply}
@@ -469,14 +513,25 @@ export default function SearchPage() {
                 loading={loading}
                 onClick={apply}
               >
-                Rechercher
+                {t('Rechercher')}
               </Button>
               <Button icon={<icons.reset size={16} />} disabled={!canReset} onClick={resetAll}>
-                Réinitialiser
+                {t('Réinitialiser')}
               </Button>
             </Space>
           </Col>
         </Row>
+
+        {/* Hors du panneau replié : l'échec se voit sans ouvrir « Filtres avancés ». */}
+        {refsFailed && (
+          <div style={{ marginTop: 12 }}>
+            <LoadFailure
+              compact
+              title={t('Certaines listes de choix n’ont pas pu être chargées')}
+              onRetry={loadRefs}
+            />
+          </div>
+        )}
 
         <Collapse
           ghost
@@ -492,16 +547,17 @@ export default function SearchPage() {
               label: (
                 <Space>
                   <icons.filter size={16} strokeWidth={1.75} />
-                  Filtres avancés
+                  {t('Filtres avancés')}
                   {advancedAppliedCount > 0 && (
                     <Badge count={advancedAppliedCount} color="var(--ant-color-primary)" />
                   )}
                 </Space>
               ),
               children: (
+                <>
                 <Row gutter={[16, 16]}>
                   <Col xs={24} md={12} lg={8}>
-                    <Field label="Type de document">
+                    <FormField label={t('Type de document')}>
                       <Select
                         style={{ width: '100%' }}
                         value={typeDraft ?? undefined}
@@ -510,12 +566,12 @@ export default function SearchPage() {
                         allowClear
                         showSearch
                         optionFilterProp="label"
-                        placeholder="Tous les types"
+                        placeholder={t('Tous les types')}
                       />
-                    </Field>
+                    </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <Field label="Dossier">
+                    <FormField label={t('Dossier')}>
                       <TreeSelect
                         style={{ width: '100%' }}
                         value={dossierDraft ?? undefined}
@@ -525,12 +581,12 @@ export default function SearchPage() {
                         allowClear
                         showSearch
                         treeNodeFilterProp="title"
-                        placeholder="Tous les dossiers"
+                        placeholder={t('Tous les dossiers')}
                       />
-                    </Field>
+                    </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <Field label="Plan de classement">
+                    <FormField label={t('Plan de classement')}>
                       <TreeSelect
                         style={{ width: '100%' }}
                         value={planDraft ?? undefined}
@@ -540,12 +596,12 @@ export default function SearchPage() {
                         allowClear
                         showSearch
                         treeNodeFilterProp="title"
-                        placeholder="Tous les plans"
+                        placeholder={t('Tous les plans')}
                       />
-                    </Field>
+                    </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <Field label="Type de fichier">
+                    <FormField label={t('Type de fichier')}>
                       <Select
                         style={{ width: '100%' }}
                         value={fileTypeDraft ?? undefined}
@@ -554,12 +610,12 @@ export default function SearchPage() {
                         allowClear
                         showSearch
                         optionFilterProp="label"
-                        placeholder="Tous les types de fichier"
+                        placeholder={t('Tous les types de fichier')}
                       />
-                    </Field>
+                    </FormField>
                   </Col>
                   <Col xs={24} md={12} lg={8}>
-                    <Field label="Date du document">
+                    <FormField label={t('Date du document')}>
                       <RangePicker
                         style={{ width: '100%' }}
                         value={dateDraft}
@@ -568,11 +624,12 @@ export default function SearchPage() {
                         }
                         format="DD/MM/YYYY"
                         allowEmpty={[true, true]}
-                        placeholder={['Du', 'Au']}
+                        placeholder={[t('Du'), t('Au')]}
                       />
-                    </Field>
+                    </FormField>
                   </Col>
                 </Row>
+                </>
               ),
             },
           ]}
@@ -581,7 +638,7 @@ export default function SearchPage() {
         {chips.length > 0 && (
           <div style={{ marginTop: 12 }}>
             <Space size={[8, 8]} wrap>
-              <Text type="secondary">Filtres actifs :</Text>
+              <Text type="secondary">{t('Filtres actifs :')}</Text>
               <AnimatePresence initial={false}>
                 {chips.map((c) => (
                   <motion.span
@@ -594,7 +651,6 @@ export default function SearchPage() {
                   >
                     <Tag
                       className="da-pill"
-                      color={colors.primary}
                       closable
                       style={{ margin: 0, paddingInline: 10 }}
                       onClose={(e) => {
@@ -607,45 +663,59 @@ export default function SearchPage() {
                   </motion.span>
                 ))}
               </AnimatePresence>
-              <a onClick={resetAll}>Tout effacer</a>
+              <Button type="link" onClick={resetAll}>
+                {t('Tout effacer')}
+              </Button>
             </Space>
           </div>
         )}
       </Card>
 
       <Card
+        className="da-flush-card"
+        styles={{ body: { padding: 0 } }}
         title={
           loading && firstLoad ? (
-            'Recherche…'
+            t('Recherche…')
+          ) : loadFailed && total === 0 ? (
+            t('Recherche')
           ) : (
-            <CountBadge value={total} label={`résultat${total > 1 ? 's' : ''}`} />
+            <CountBadge value={format.number(total)} label={tn(total, 'résultat', 'résultats')} />
           )
         }
         extra={
           <Dropdown
-            disabled={total === 0}
+            disabled={total === 0 || exporting !== null}
             menu={{
               items: exportButtons.map((b) => ({
                 key: b.format,
                 label: b.label,
                 icon: <icons.download size={14} strokeWidth={1.75} />,
-                onClick: () => void exportAs(b.format),
+                onClick: () => void exportAs(b.format, b.label),
               })),
             }}
           >
-            <Button size="small" icon={<icons.download size={15} />}>
-              Exporter <icons.chevronDown size={13} strokeWidth={2} />
+            <Button
+              loading={exporting !== null}
+              disabled={total === 0}
+              icon={<icons.download size={15} />}
+            >
+              {t('Exporter')} <icons.chevronDown size={13} strokeWidth={2} />
             </Button>
           </Dropdown>
         }
       >
         {firstLoad && loading ? (
           <TableSkeleton rows={8} columns={6} />
+        ) : denied && !loading ? (
+          <AccessDenied compact />
+        ) : loadFailed && total === 0 && !loading ? (
+          <LoadFailure title={t('La recherche n’a pas pu aboutir')} onRetry={load} />
         ) : total === 0 && !loading ? (
           <EmptyState
             icon="search"
-            title="Aucun document ne correspond à ces critères"
-            action={canReset ? <Button onClick={resetAll}>Tout effacer</Button> : undefined}
+            title={t('Aucun document ne correspond à ces critères')}
+            action={canReset ? <Button onClick={resetAll}>{t('Tout effacer')}</Button> : undefined}
           />
         ) : (
           <motion.div
@@ -653,7 +723,14 @@ export default function SearchPage() {
             variants={fade}
             initial="hidden"
             animate="show"
+            style={{ margin: 0 }}
           >
+            {loadFailed && !loading && (
+              // Actualisation manquée : les lignes affichées sont celles de la recherche précédente.
+              <div style={{ padding: '0 24px 12px' }}>
+                <LoadFailure variant="inline" onRetry={load} />
+              </div>
+            )}
             <Table<Row>
               rowKey="documentId"
               columns={columns}
@@ -668,8 +745,8 @@ export default function SearchPage() {
                 pageSize,
                 total,
                 showSizeChanger: true,
-                pageSizeOptions: [10, 20, 50, 100],
-                showTotal: (t) => `${t} document(s)`,
+                pageSizeOptions: PAGE_SIZE_OPTIONS,
+                showTotal: (n) => tn(n, '{count} document', '{count} documents'),
               }}
               onChange={onChange}
             />

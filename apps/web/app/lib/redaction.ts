@@ -12,7 +12,10 @@ import {
   type GedDraftTemplateDetail,
   type GedDraftTemplatesResponse,
 } from '@archivage/types';
-import { API_BASE } from './api';
+import { API_BASE, authHeaders, httpErrorMessage } from './api';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+import { handleSessionExpired, readSessionToken } from './session';
 
 export {
   GED_DRAFT_EMPTY_TEMPLATE_ID,
@@ -40,15 +43,6 @@ export class RedactionApiError extends Error {
   }
 }
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Valeur de l'en-tête Retry-After (secondes entières) ; null si absente ou invalide. */
 export function parseRetryAfter(value: string | null | undefined): number | null {
   if (!value) return null;
@@ -57,28 +51,25 @@ export function parseRetryAfter(value: string | null | undefined): number | null
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { ...authHeader(), ...(init.headers ?? {}) },
+      headers: { ...authHeaders(sentToken), ...(init.headers ?? {}) },
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     throw new RedactionApiError('Le serveur est injoignable. Vérifiez votre connexion.', 0);
   }
   if (!res.ok) {
-    if (res.status === 401 && typeof window !== 'undefined') {
-      window.localStorage.removeItem('token');
-      if (window.location.pathname !== '/login') window.location.href = '/login';
-    }
+    if (res.status === 401) handleSessionExpired(sentToken);
     const body = (await res.json().catch(() => ({}))) as { message?: unknown };
-    const msg = Array.isArray(body.message)
-      ? body.message.join(' ')
-      : typeof body.message === 'string'
-        ? body.message
-        : `HTTP ${res.status}`;
-    throw new RedactionApiError(msg, res.status, parseRetryAfter(res.headers.get('Retry-After')));
+    throw new RedactionApiError(
+      httpErrorMessage(res.status, body.message),
+      res.status,
+      parseRetryAfter(res.headers.get('Retry-After')),
+    );
   }
   return res;
 }
@@ -99,17 +90,20 @@ export const redactionApi = {
     (await request('/drafting/documents', postJson(body))).json() as Promise<GedCollabCreated>,
 };
 
-/** Message français adapté à l'erreur ; ne reprend le message serveur que pour un 400 (utile à l'humain). */
-export function describeDraftError(status: number, message: string): string {
-  if (status === 0) return 'Le serveur est injoignable. Vérifiez votre connexion : votre consigne est conservée.';
-  if (status === 429) return 'Trop de demandes, patientez quelques secondes.';
-  if (status === 404) return 'Ce modèle ou ce document n’est plus accessible.';
-  if (status === 409) return 'Opération impossible en l’état : le document a changé. Rechargez la page puis réessayez.';
+/**
+ * Message adapté à l'erreur ; ne reprend le message serveur (brut, tel quel) que pour un 400 (utile à l'humain).
+ * `t` : traducteur facultatif (défaut : français), à passer depuis `useT()`.
+ */
+export function describeDraftError(status: number, message: string, t: TFunction = getTranslator('fr').t): string {
+  if (status === 0) return t('Le serveur est injoignable. Vérifiez votre connexion : votre consigne est conservée.');
+  if (status === 429) return t('Trop de demandes, patientez quelques secondes.');
+  if (status === 404) return t('Ce modèle ou ce document n’est plus accessible.');
+  if (status === 409) return t('Opération impossible en l’état : le document a changé. Rechargez la page puis réessayez.');
   if (status === 502 || status === 503)
-    return 'Le service de rédaction est momentanément indisponible. Réessayez dans un instant.';
+    return t('Le service de rédaction est momentanément indisponible. Réessayez dans un instant.');
   if (status === 400 && message.trim()) return message.trim();
-  if (status === 403) return 'Vous n’avez pas le droit d’effectuer cette action.';
-  return 'La rédaction a échoué. Réessayez.';
+  if (status === 403) return t('Vous n’avez pas le droit d’effectuer cette action.');
+  return t('La rédaction a échoué. Réessayez.');
 }
 
 /** Un brouillon est insérable s'il n'est pas vide et reste sous la taille maximale du contrat. */

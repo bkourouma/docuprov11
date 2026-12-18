@@ -10,7 +10,16 @@
  * à toutes les tailles.
  */
 import { theme as antdAlgorithm, type ThemeConfig } from 'antd';
-import { colors, colorsDark, fonts, fontSize, radii, shadows, type ColorScheme } from './tokens';
+import {
+  SELECTION_COLUMN_WIDTH,
+  colors,
+  colorsDark,
+  fonts,
+  fontSize,
+  radii,
+  shadows,
+  type ColorScheme,
+} from './tokens';
 
 type Mode = 'light' | 'dark';
 
@@ -29,6 +38,17 @@ function buildToken(c: ColorScheme, mode: Mode): ThemeConfig['token'] {
     colorPrimaryActive: c.primaryActive,
     colorPrimaryBg: c.primarySoft,
     colorPrimaryBgHover: mode === 'dark' ? c.primarySoft : '#D3E5DA',
+    // Bandeaux d'alerte : fonds et filets épinglés sur la palette. Dérivés par l'algorithme
+    // d'AntD depuis des encres aussi sombres, ils sortaient grisâtres (le bandeau
+    // d'information de la gouvernance, par exemple).
+    colorSuccessBg: c.successSoft,
+    colorSuccessBorder: c.successBorder,
+    colorWarningBg: c.warningSoft,
+    colorWarningBorder: c.warningBorder,
+    colorErrorBg: c.dangerSoft,
+    colorErrorBorder: c.dangerBorder,
+    colorInfoBg: c.infoSoft,
+    colorInfoBorder: c.infoBorder,
 
     colorBgLayout: c.bgLayout,
     colorBgContainer: c.bgContainer,
@@ -119,6 +139,11 @@ function buildComponents(c: ColorScheme, mode: Mode): ThemeConfig['components'] 
       cellPaddingBlockSM: 7,
       headerBorderRadius: radii.card,
       fontWeightStrong: 700,
+      // Colonne de sélection : 24 px de gouttière + case de 16 px + 8 px, puis le remplissage de la
+      // cellule suivante (globals.css, `.ant-table-selection-column`). Par défaut AntD prend la
+      // hauteur d'un contrôle (36 px), trop étroite pour la gouttière : la case touchait le texte.
+      // 48 px : au moins 12 px entre la case et le texte (9 px mesurés à l'écran avec 44).
+      selectionColumnWidth: SELECTION_COLUMN_WIDTH,
     },
     // Champs : rayon `radii.field` à TOUTES les tailles, bordure neutre calibrée AA
     // (la convention « bordure primaire » de l'ancien thème disparaît).
@@ -145,6 +170,10 @@ function buildComponents(c: ColorScheme, mode: Mode): ThemeConfig['components'] 
       controlHeight: 36,
       colorBorder: c.borderControl,
     },
+    // Pagination : DESIGN.md fixe les contrôles à 36 px sans rien dire de la pagination ; ses
+    // éléments restent plus discrets (32 px, la taille par défaut d'AntD) au lieu des 24-28 px
+    // de la variante `small`. 44 px au pointeur grossier : `globals.css`.
+    Pagination: { itemSize: 32, itemSizeSM: 32 },
     TreeSelect: { borderRadius: radii.field, colorBorder: c.borderControl },
     DatePicker: {
       borderRadius: radii.field,

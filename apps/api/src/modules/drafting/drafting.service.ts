@@ -20,6 +20,7 @@ import {
   type GedDraftTemplateDetail,
   type GedDraftTemplatesResponse,
 } from '@archivage/types';
+import { t } from '../../i18n';
 import { AiConfigurationError } from '../ai/ai-provider.factory';
 import { AiService } from '../ai/ai.service';
 import { AiMaskingRequiredError, AiProviderError } from '../ai/ai.types';
@@ -62,24 +63,24 @@ export class DraftingService {
     const status = await this.ai.status();
     return {
       aiEnabled: status.enabled,
-      ...(status.message ? { aiMessage: status.message } : {}),
+      ...(status.message ? { aiMessage: t(status.message) } : {}),
       templates: DRAFT_TEMPLATES.map(({ id, label, description, category }) => ({
         id,
-        label,
-        description,
+        label: t(label),
+        description: t(description),
         category,
       })),
     };
   }
 
   getTemplate(id: string, _user: AuthUser): GedDraftTemplateDetail {
-    const t = this.requireTemplate(id);
+    const template = this.requireTemplate(id);
     return {
-      id: t.id,
-      label: t.label,
-      description: t.description,
-      category: t.category,
-      skeletonHtml: t.skeletonHtml,
+      id: template.id,
+      label: t(template.label),
+      description: t(template.description),
+      category: template.category,
+      skeletonHtml: template.skeletonHtml,
     };
   }
 
@@ -94,7 +95,7 @@ export class DraftingService {
     }
 
     const status = await this.ai.status();
-    if (!status.enabled) return { disabled: true, message: GED_AI_DISABLED_MESSAGE };
+    if (!status.enabled) return { disabled: true, message: t(GED_AI_DISABLED_MESSAGE) };
 
     // Les refus (404 uniforme) remontent tels quels, AVANT tout appel à l'IA.
     const context = await this.context.load(
@@ -121,13 +122,13 @@ export class DraftingService {
     } catch (err) {
       throw this.mapAiError(err, user);
     }
-    if (run.disabled) return { disabled: true, message: run.message };
+    if (run.disabled) return { disabled: true, message: t(run.message) };
 
     let finalized: { html: string; text: string };
     try {
       finalized = finalizeDraftHtml(run.data.html, collectSourceText(dto.instruction, context));
     } catch (err) {
-      if (err instanceof DraftOutputError) throw new BadGatewayException(UNUSABLE_DRAFT);
+      if (err instanceof DraftOutputError) throw new BadGatewayException(t(UNUSABLE_DRAFT));
       throw err;
     }
 
@@ -140,7 +141,7 @@ export class DraftingService {
       decisionId: run.decisionId == null ? null : run.decisionId.toString(),
       provider: run.provider,
       model: run.model,
-      notice: GED_DRAFT_REVIEW_NOTICE,
+      notice: t(GED_DRAFT_REVIEW_NOTICE),
     };
   }
 
@@ -171,15 +172,17 @@ export class DraftingService {
     const kind = err instanceof Error ? err.name : 'inconnue';
     this.logger.warn(`Génération de brouillon en échec (${kind}) pour le profil ${user.userGroupId}`);
     // Sortie du modèle inexploitable (JSON invalide, champ en trop, trop longue) levée dans `run`.
-    if (err instanceof DraftOutputError) return new BadGatewayException(UNUSABLE_DRAFT);
+    if (err instanceof DraftOutputError) return new BadGatewayException(t(UNUSABLE_DRAFT));
     if (err instanceof AiMaskingRequiredError) return new ConflictException(err.message);
     if (err instanceof AiConfigurationError) {
       return new ServiceUnavailableException(
-        "La configuration de l'IA est incomplète ou invalide. Contactez un administrateur.",
+        t("La configuration de l'IA est incomplète ou invalide. Contactez un administrateur."),
       );
     }
     if (err instanceof AiProviderError) {
-      return new BadGatewayException("Le service d'IA n'a pas pu produire de brouillon. Réessayez plus tard.");
+      return new BadGatewayException(
+        t("Le service d'IA n'a pas pu produire de brouillon. Réessayez plus tard."),
+      );
     }
     return err instanceof Error ? err : new Error('Erreur inconnue');
   }

@@ -15,7 +15,12 @@ import {
   type GedSpacePublishResult,
   type GedSpaceSummary,
 } from '@archivage/types';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 import { apiJson } from './api';
+
+/** Traducteur français : valeur par défaut des paramètres `t` facultatifs de ce module. */
+const frT: TFunction = getTranslator('fr').t;
 
 export {
   GedSpaceKind,
@@ -105,6 +110,20 @@ export const KIND_HELP: Record<number, string> = {
   [GedSpaceKind.Collaboration]:
     'Espace de travail commun : les membres contributeurs y rattachent et détachent des documents.',
 };
+
+/** `KIND_HELP` du type donné dans la langue du traducteur `t` (défaut : français). */
+export const kindHelp = (kind: number, t: TFunction = frT): string => {
+  const text = KIND_HELP[kind];
+  return text ? t(text) : '';
+};
+
+/** Libellé d'un type d'espace (`GED_SPACE_KIND_LABELS`) traduit ; `t` facultatif (défaut : français). */
+export const spaceKindLabel = (kind: GedSpaceKind, t: TFunction = frT): string =>
+  t(GED_SPACE_KIND_LABELS[kind] ?? String(kind));
+
+/** Libellé d'un droit sur un espace (`GED_SPACE_PERMISSION_LABELS`) traduit ; `t` facultatif. */
+export const spacePermissionLabel = (permission: GedSpacePermission, t: TFunction = frT): string =>
+  t(GED_SPACE_PERMISSION_LABELS[permission] ?? String(permission));
 
 /** Types proposables à la création/modification (la publication passe par « Publier »). */
 export const EDITABLE_KINDS = [

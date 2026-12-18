@@ -2,14 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Grid, Select } from 'antd';
-import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import type { WfAgentConfigDetailDto, WfEvalCaseDto, WfEvalRunDto, WfEvalSetDto } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { PageHeader } from '../../../../components/PageHeader';
+import { LinkButton } from '../../../../components/LinkButton';
+import { LoadFailure } from '../../../../components/LoadFailure';
 import { CardsSkeleton } from '../../../../components/skeletons';
 import { workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
 import type { WfDefinitionDetail, WfEvalStatus } from '../../../../lib/workflows-api';
 import { useWorkflowAccess } from '../../../_lib/useWorkflowAccess';
+import { AccessCheckFailed } from '../../../_components/AccessCheckFailed';
 import { AccessDenied } from '../../../instances/_components/AccessDenied';
 import { canAddCase, evalRunVerdict, isRunInProgress } from '../../../_lib/eval-logic';
 import { evaluationHref } from '../../../_lib/guardrails-links';
@@ -24,6 +27,7 @@ import {
   activeCaseCount,
   agentStepsOfDraftAgents,
   agentStepsOfGraph,
+  baseReadOutcome,
   caseLabelMap,
   hasPassedRun,
   latestVersionNumber,
@@ -51,8 +55,9 @@ export function EvaluationView() {
   const searchParams = useSearchParams();
   const requestedStep = searchParams?.get('etape') ?? null;
   const router = useRouter();
+  const { t, tn, locale } = useT();
   const { modal, message } = App.useApp();
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
   const screens = Grid.useBreakpoint();
   const isDesktop = Boolean(screens.md);
 
@@ -62,6 +67,7 @@ export function EvaluationView() {
   const [drafts, setDrafts] = useState<WfAgentConfigDetailDto[] | null>(null);
   const [baseError, setBaseError] = useState<string | null>(null);
   const [loadingBase, setLoadingBase] = useState(true);
+  const [baseAttempt, setBaseAttempt] = useState(0);
 
   // Éligibilité
   const [status, setStatus] = useState<WfEvalStatus | null | undefined>(undefined);
@@ -112,7 +118,7 @@ export function EvaluationView() {
       setStatusError(null);
     } catch (e) {
       if (!alive.current || id !== statusReq.current) return;
-      setStatusError(workflowErrorMessage(e));
+      setStatusError(workflowErrorMessage(e, t));
       setStatus((prev) => (prev === undefined ? null : prev));
     } finally {
       if (alive.current && id === statusReq.current) setStatusLoading(false);
@@ -131,6 +137,8 @@ export function EvaluationView() {
         if (cancelled) return;
         setDefinition(detail);
         let found: AgentStepOption[] = [];
+        let versionReadFailed = false;
+        let draftsReadFailed = false;
         const latest = latestVersionNumber(detail.versions);
         if (latest !== null) {
           try {
@@ -138,6 +146,7 @@ export function EvaluationView() {
             found = agentStepsOfGraph(version.graph);
           } catch {
             found = [];
+            versionReadFailed = true;
           }
         }
         let agents: WfAgentConfigDetailDto[] | null = null;
@@ -145,13 +154,19 @@ export function EvaluationView() {
           agents = await workflowsApi.listDraftAgents(definitionId);
         } catch {
           agents = null;
+          draftsReadFailed = true;
         }
         if (cancelled) return;
         if (found.length === 0 && agents) found = agentStepsOfDraftAgents(agents);
+        // Une lecture en échec sans étape trouvée ailleurs n'est pas « aucune étape agent » : échec avec « Réessayer ».
+        if (baseReadOutcome({ stepCount: found.length, versionReadFailed, draftsReadFailed }) === 'read-failed') {
+          setBaseError(t('Les étapes agent du workflow n’ont pas pu être lues.'));
+          return;
+        }
         setDrafts(agents);
         setSteps(found);
       } catch (e) {
-        if (!cancelled) setBaseError(workflowErrorMessage(e));
+        if (!cancelled) setBaseError(workflowErrorMessage(e, t));
       } finally {
         if (!cancelled) setLoadingBase(false);
       }
@@ -160,7 +175,7 @@ export function EvaluationView() {
     return () => {
       cancelled = true;
     };
-  }, [definitionId, canDesign, refreshStatus]);
+  }, [definitionId, canDesign, refreshStatus, baseAttempt, t]);
 
   // ---- Jeux --------------------------------------------------------------
   const loadSets = useCallback(async () => {
@@ -173,7 +188,7 @@ export function EvaluationView() {
     } catch (e) {
       if (!alive.current) return;
       setSets((prev) => prev ?? []);
-      setSetsError(workflowErrorMessage(e));
+      setSetsError(workflowErrorMessage(e, t));
     }
   }, [definitionId]);
 
@@ -190,7 +205,7 @@ export function EvaluationView() {
     return stepStatus?.evalSetId ?? null;
   }, [drafts, stepKey, stepStatus]);
 
-  const visibleSets = useMemo(() => setsForStep(sets, stepKey), [sets, stepKey]);
+  const visibleSets = useMemo(() => setsForStep(sets, stepKey, locale), [sets, stepKey, locale]);
   const selectedSet = useMemo(
     () => visibleSets.find((s) => s.wfEvalSetId === selectedSetId) ?? null,
     [visibleSets, selectedSetId],
@@ -210,10 +225,10 @@ export function EvaluationView() {
   const { watch, stop, running: polling, pollError } = useEvalRunPolling({
     onUpdate: (run) => {
       setRuns((prev) => upsertRun(prev ?? [], run));
-      setAnnounce(runAnnouncement(run));
+      setAnnounce(runAnnouncement(run, t));
     },
     onSettled: (run) => {
-      if (run) setAnnounce(`${runAnnouncement(run)} ${evalRunVerdict(run).detail}.`);
+      if (run) setAnnounce(`${runAnnouncement(run, t)} ${evalRunVerdict(run, t, locale).detail}.`);
       void refreshStatus();
     },
   });
@@ -229,7 +244,7 @@ export function EvaluationView() {
     } catch (e) {
       if (!alive.current || id !== caseReq.current) return;
       setCases([]);
-      setCasesError(workflowErrorMessage(e));
+      setCasesError(workflowErrorMessage(e, t));
     }
   }, []);
 
@@ -247,7 +262,7 @@ export function EvaluationView() {
       } catch (e) {
         if (!alive.current || id !== runsReq.current) return;
         setRuns([]);
-        setRunsError(workflowErrorMessage(e));
+        setRunsError(workflowErrorMessage(e, t));
       }
     },
     [watch],
@@ -277,19 +292,22 @@ export function EvaluationView() {
     activeCases: activeCount,
     running: polling || launching,
     casesLoaded: cases !== null,
-  });
+  }, t);
 
   const selectedIsLinked = selectedSetId !== null && selectedSetId === linkedSetId;
   const eligible = stepStatus?.eligible === true;
-  const checklist = buildChecklist({
-    isLowRisk: definition?.definition.isLowRisk === true,
-    evalSetLinked: linkedSetId !== null,
-    activeCases: selectedIsLinked ? activeCount : eligible ? 1 : 0,
-    hasPassedRun: selectedIsLinked ? hasPassedRun(runs) : eligible,
-  });
+  const checklist = buildChecklist(
+    {
+      isLowRisk: definition?.definition.isLowRisk === true,
+      evalSetLinked: linkedSetId !== null,
+      activeCases: selectedIsLinked ? activeCount : eligible ? 1 : 0,
+      hasPassedRun: selectedIsLinked ? hasPassedRun(runs) : eligible,
+    },
+    t,
+  );
   const checklistNote =
     linkedSetId !== null && !selectedIsLinked && !eligible
-      ? 'Les conditions « cas » et « run réussi » se lisent sur le jeu lié : sélectionnez-le pour les voir à jour.'
+      ? t('Les conditions « cas » et « run réussi » se lisent sur le jeu lié : sélectionnez-le pour les voir à jour.')
       : null;
 
   // ---- Actions --------------------------------------------------------------
@@ -312,14 +330,14 @@ export function EvaluationView() {
       const saved = await workflowsApi.updateDraftAgent(definitionId, stepKey, linkSetInput(set ? set.wfEvalSetId : null));
       if (!alive.current) return;
       setDrafts(current.map((a) => (a.stepKey === stepKey ? saved : a)));
-      message.success(set ? 'Jeu lié à l’étape.' : 'Jeu délié de l’étape.');
+      message.success(set ? t('Jeu lié à l’étape.') : t('Jeu délié de l’étape.'));
       void refreshStatus();
     } catch (e) {
       if (!alive.current) return;
       setLinkError(
         e instanceof Error && e.message === 'NOT_IN_DRAFT'
-          ? 'Cette étape ne figure pas dans le brouillon du workflow : ouvrez l’éditeur et enregistrez-le, puis réessayez.'
-          : workflowErrorMessage(e),
+          ? t('Cette étape ne figure pas dans le brouillon du workflow : ouvrez l’éditeur et enregistrez-le, puis réessayez.')
+          : workflowErrorMessage(e, t),
       );
     } finally {
       if (alive.current) setLinkBusy(null);
@@ -330,21 +348,26 @@ export function EvaluationView() {
     if (selectedSet === null || stepKey === null || !launch.allowed) return;
     const set = selectedSet;
     modal.confirm({
-      title: 'Lancer une évaluation ?',
+      title: t('Lancer une évaluation ?'),
       content: (
         <div>
           <p>
-            Le jeu « {set.name} » sera exécuté sur l’étape « {stepKey} » avec le modèle IA configuré, cas par cas
-            ({activeCount} cas actif{activeCount > 1 ? 's' : ''}).
+            {tn(
+              activeCount,
+              'Le jeu « {name} » sera exécuté sur l’étape « {step} » avec le modèle IA configuré, cas par cas ({count} cas actif).',
+              'Le jeu « {name} » sera exécuté sur l’étape « {step} » avec le modèle IA configuré, cas par cas ({count} cas actifs).',
+              { name: set.name, step: stepKey },
+            )}
           </p>
           <p>
-            Cette évaluation peut avoir un coût : elle est comptée dans le budget des agents. Elle s’exécute en arrière-plan ;
-            vous pouvez suivre son avancement sur cet écran.
+            {t(
+              'Cette évaluation peut avoir un coût : elle est comptée dans le budget des agents. Elle s’exécute en arrière-plan ; vous pouvez suivre son avancement sur cet écran.',
+            )}
           </p>
         </div>
       ),
-      okText: 'Lancer l’évaluation',
-      cancelText: 'Annuler',
+      okText: t('Lancer l’évaluation'),
+      cancelText: t('Annuler'),
       onOk: async () => {
         setLaunching(true);
         setLaunchError(null);
@@ -352,10 +375,10 @@ export function EvaluationView() {
           const run = await workflowsApi.runEvalSet(set.wfEvalSetId, { stepKey });
           if (!alive.current) return;
           setRuns((prev) => upsertRun(prev ?? [], run));
-          setAnnounce(runAnnouncement(run));
+          setAnnounce(runAnnouncement(run, t));
           watch(run);
         } catch (e) {
-          if (alive.current) setLaunchError(workflowErrorMessage(e));
+          if (alive.current) setLaunchError(workflowErrorMessage(e, t));
         } finally {
           if (alive.current) setLaunching(false);
         }
@@ -373,10 +396,13 @@ export function EvaluationView() {
     if (selectedSetId === null) return;
     const setId = selectedSetId;
     modal.confirm({
-      title: 'Désactiver ce cas ?',
-      content: `Le cas « ${c.label} » ne sera plus évalué. Si un run a déjà réussi, il faudra relancer une évaluation pour retrouver l’éligibilité. Vous pourrez le réactiver ensuite.`,
-      okText: 'Désactiver le cas',
-      cancelText: 'Annuler',
+      title: t('Désactiver ce cas ?'),
+      content: t(
+        'Le cas « {label} » ne sera plus évalué. Si un run a déjà réussi, il faudra relancer une évaluation pour retrouver l’éligibilité. Vous pourrez le réactiver ensuite.',
+        { label: c.label },
+      ),
+      okText: t('Désactiver le cas'),
+      cancelText: t('Annuler'),
       okButtonProps: { danger: true },
       onOk: async () => {
         setCaseBusy(c.wfEvalCaseId);
@@ -385,7 +411,7 @@ export function EvaluationView() {
           await workflowsApi.removeEvalCase(setId, c.wfEvalCaseId);
           if (alive.current) afterCaseChange();
         } catch (e) {
-          if (alive.current) setCaseActionError(workflowErrorMessage(e));
+          if (alive.current) setCaseActionError(workflowErrorMessage(e, t));
         } finally {
           if (alive.current) setCaseBusy(null);
         }
@@ -401,7 +427,7 @@ export function EvaluationView() {
       await workflowsApi.updateEvalCase(selectedSetId, c.wfEvalCaseId, { isActive: true });
       if (alive.current) afterCaseChange();
     } catch (e) {
-      if (alive.current) setCaseActionError(workflowErrorMessage(e));
+      if (alive.current) setCaseActionError(workflowErrorMessage(e, t));
     } finally {
       if (alive.current) setCaseBusy(null);
     }
@@ -412,17 +438,16 @@ export function EvaluationView() {
   const editorHref = definitionId !== null ? `/workflows/conception/${definitionId}` : '/workflows/conception';
   const header = (
     <PageHeader
-      title="Évaluation des agents"
-      icon="tune"
+      title={t('Évaluation des agents')}
       breadcrumb={[
-        { label: 'Conception', href: '/workflows/conception' },
+        { label: t('Conception'), href: '/workflows/conception' },
         ...(name && definitionId !== null ? [{ label: name, href: editorHref }] : []),
-        { label: 'Évaluation' },
+        { label: t('Évaluation') },
       ]}
       actions={
-        <Link href={editorHref} aria-label="Retour à l’éditeur du workflow">
-          <Button tabIndex={-1}>Retour à l’éditeur</Button>
-        </Link>
+        <LinkButton href={editorHref} aria-label={t('Retour à l’éditeur du workflow')}>
+          {t('Retour à l’éditeur')}
+        </LinkButton>
       }
     />
   );
@@ -431,7 +456,16 @@ export function EvaluationView() {
     return (
       <div>
         {header}
-        <AccessDenied message="Ce workflow est introuvable : l’adresse est invalide." />
+        <AccessDenied message={t('Ce workflow est introuvable : l’adresse est invalide.')} />
+      </div>
+    );
+  }
+  // Une panne de lecture du profil n'est pas un refus : elle passe avant tout « Accès refusé ».
+  if (accessError) {
+    return (
+      <div>
+        {header}
+        <AccessCheckFailed onRetry={retryAccess} />
       </div>
     );
   }
@@ -447,7 +481,11 @@ export function EvaluationView() {
     return (
       <div>
         {header}
-        <AccessDenied message="Accès refusé. Votre rôle ne permet pas de concevoir des workflows ni d’évaluer leurs agents. Demandez l’accès à un administrateur." />
+        <AccessDenied
+          message={t(
+            'Accès refusé. Votre rôle ne permet pas de concevoir des workflows ni d’évaluer leurs agents. Demandez l’accès à un administrateur.',
+          )}
+        />
       </div>
     );
   }
@@ -463,7 +501,7 @@ export function EvaluationView() {
     return (
       <div>
         {header}
-        <Alert type="error" showIcon message={baseError} role="alert" />
+        <LoadFailure title={baseError} onRetry={() => setBaseAttempt((n) => n + 1)} />
       </div>
     );
   }
@@ -485,32 +523,34 @@ export function EvaluationView() {
         type="info"
         showIcon
         className="wfev-reminder"
-        message="L’évaluation porte sur la dernière version enregistrée du workflow, brouillon compris."
-        description="Toute modification de l’agent (objectif, outils, seuil de confiance) ou des cas après un run réussi invalide l’éligibilité à l’autonomie : il faut alors relancer une évaluation."
+        message={t('L’évaluation porte sur la dernière version enregistrée du workflow, brouillon compris.')}
+        description={t(
+          'Toute modification de l’agent (objectif, outils, seuil de confiance) ou des cas après un run réussi invalide l’éligibilité à l’autonomie : il faut alors relancer une évaluation.',
+        )}
       />
 
       <div className="wf-toolbar">
         <div className="wf-field" style={{ minWidth: 280 }}>
-          <label htmlFor="wfev-step">Étape agent à évaluer</label>
+          <label htmlFor="wfev-step">{t('Étape agent à évaluer')}</label>
           <Select
             id="wfev-step"
             value={stepKey ?? undefined}
             options={stepOptions}
             onChange={(v: string) => changeStep(v)}
-            placeholder="Aucune étape agent"
+            placeholder={t('Aucune étape agent')}
             disabled={stepOptions.length === 0}
           />
         </div>
-        {name && <div className="wf-muted">Workflow : {name}</div>}
+        {name && <div className="wf-muted">{t('Workflow : {name}', { name })}</div>}
       </div>
 
       {stepKey === null ? (
         <Card>
           <div role="status">
             <p>
-              <strong>Ce workflow ne contient aucune étape agent.</strong>
+              <strong>{t('Ce workflow ne contient aucune étape agent.')}</strong>
             </p>
-            <p className="wf-muted">Ajoutez une étape de type agent depuis l’éditeur, enregistrez-la, puis revenez ici.</p>
+            <p className="wf-muted">{t('Ajoutez une étape de type agent depuis l’éditeur, enregistrez-la, puis revenez ici.')}</p>
           </div>
         </Card>
       ) : (
@@ -563,7 +603,7 @@ export function EvaluationView() {
               <section className="wfev-panel" aria-labelledby="wfev-runs-title">
                 <div className="wfev-panel-head">
                   <h2 id="wfev-runs-title" className="wfev-h2">
-                    Évaluations (runs)
+                    {t('Évaluations (runs)')}
                   </h2>
                   <Button
                     type="primary"
@@ -572,40 +612,31 @@ export function EvaluationView() {
                     loading={launching}
                     aria-describedby="wfev-launch-help"
                   >
-                    Lancer une évaluation
+                    {t('Lancer une évaluation')}
                   </Button>
                 </div>
                 <p id="wfev-launch-help" className="wf-muted">
                   {launch.reason ??
-                    'L’évaluation utilise le modèle IA configuré : elle peut avoir un coût (budget des agents) et s’exécute en arrière-plan.'}
+                    t(
+                      'L’évaluation utilise le modèle IA configuré : elle peut avoir un coût (budget des agents) et s’exécute en arrière-plan.',
+                    )}
                 </p>
                 {polling && (
                   <Alert
                     type="info"
                     showIcon
-                    message="Évaluation en cours : les résultats s’afficheront ici dès la fin du run."
+                    message={t('Évaluation en cours : les résultats s’afficheront ici dès la fin du run.')}
                     style={{ marginBottom: 12 }}
                   />
                 )}
                 {pollError && <Alert type="warning" showIcon message={pollError} style={{ marginBottom: 12 }} />}
                 {launchError && <Alert type="error" showIcon role="alert" message={launchError} style={{ marginBottom: 12 }} />}
                 {runsError && (
-                  <Alert
-                    type="error"
-                    showIcon
-                    role="alert"
-                    message={runsError}
-                    style={{ marginBottom: 12 }}
-                    action={
-                      <Button size="small" onClick={() => void loadRuns(selectedSet.wfEvalSetId)}>
-                        Réessayer
-                      </Button>
-                    }
-                  />
+                  <LoadFailure variant="inline" title={runsError} onRetry={() => void loadRuns(selectedSet.wfEvalSetId)} />
                 )}
                 {runs === null ? (
-                  <p className="wf-muted">Chargement de l’historique…</p>
-                ) : (
+                  <p className="wf-muted">{t('Chargement de l’historique…')}</p>
+                ) : runsError && runs.length === 0 ? null : (
                   <RunsList runs={runs} caseLabels={labels} layout={isDesktop ? 'table' : 'cards'} />
                 )}
               </section>

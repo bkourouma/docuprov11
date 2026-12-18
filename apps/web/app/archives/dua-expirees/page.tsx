@@ -1,44 +1,39 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import {
-  App,
-  Button,
-  Card,
-  Input,
-  Popconfirm,
-  Select,
-  Space,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Card, Input, Select, Space, Table, Typography } from 'antd';
 import type { TableColumnsType, TablePaginationConfig } from 'antd';
 import type { SorterResult } from 'antd/es/table/interface';
 import dayjs from 'dayjs';
 import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
+import { useConfirm, useNotify } from '../../components/feedback';
+import { StateMark } from '../../components/StateMark';
+import { ListBody } from '../../components/archives/ListBody';
+import { formatDuaDelay, type Delay } from '../../components/archives/delay';
+import { splitNames } from '../../components/archives/wording';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 import { icons } from '../../theme/icons';
-import { colors } from '../../theme/tokens';
+import { SELECTION_COLUMN_WIDTH } from '../../theme/tokens';
 import { complianceApi, type ComplianceResult, type ComplianceRow } from '../../lib/archives';
 import { InfoTooltip } from '../../components/InfoTooltip';
-
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
-
-/**
- * Badge plein AA : le fond porte le dérivé FORT de la sémantique (la teinte vive ne passe pas
- * le contraste sous du texte) et AntD pose le blanc via `ant-tag-has-color`. La taille 11 px
- * vient du thème (`Tag.fontSizeSM`) : seule la graisse est à forcer ici.
- */
-const badgeStyle = { fontWeight: 600 } as const;
+import { isForbidden } from '../../components/archives/forbidden';
 
 /** Fenêtres d'anticipation proposées — au-delà de l'échu strict, on prépare une campagne. */
-const HORIZONS = [
-  { value: 0, label: 'Échu aujourd’hui' },
-  { value: 3, label: 'Échu dans les 3 mois' },
-  { value: 6, label: 'Échu dans les 6 mois' },
-  { value: 12, label: 'Échu dans les 12 mois' },
+const horizons = (t: TFunction) => [
+  { value: 0, label: t('Échu aujourd’hui') },
+  { value: 3, label: t('Échu dans les 3 mois') },
+  { value: 6, label: t('Échu dans les 6 mois') },
+  { value: 12, label: t('Échu dans les 12 mois') },
 ];
+
+/** Délai écrit (« échue depuis 3 j », « échue aujourd’hui », « dans 2 j ») dans la langue courante. */
+function delayText(delay: Delay, t: TFunction): string {
+  if (delay.days < 0) return t('échue depuis {days} j', { days: -delay.days });
+  if (delay.days === 0) return t('échue aujourd’hui');
+  return t('dans {days} j', { days: delay.days });
+}
 
 /**
  * Docu-Archives §1 — DUA expirés.
@@ -52,7 +47,11 @@ const HORIZONS = [
  * relève du mode de destruction et demeure une opération distincte.
  */
 export default function DuaExpireesPage() {
-  const { message } = App.useApp();
+  const { t, tn, locale, format } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(dayjs(iso).toDate()) || '—' : '—');
+  const horizonOptions = useMemo(() => horizons(t), [t]);
+  const notify = useNotify();
+  const { confirm } = useConfirm();
   const [data, setData] = useState<ComplianceResult>({
     total: 0,
     page: 1,
@@ -73,21 +72,31 @@ export default function DuaExpireesPage() {
     search: undefined as string | undefined,
   });
 
+  // Au moins une lecture a réussi : avant, squelette ; un échec n'est jamais dit « aucun document ».
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setData(await complianceApi.expired(query));
+      setLoaded(true);
+      setLoadFailed(false);
+      setDenied(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoadFailed(true);
+      setDenied(isForbidden(e));
+      notify.error(e, t('Chargement de la liste impossible.'));
     } finally {
       setLoading(false);
     }
-  }, [query, message]);
+  }, [query, notify, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  /** Un échec remonte à la confirmation, qui le dit dans sa fenêtre et reste ouverte. */
   const purge = async () => {
     if (!selected.length) return;
     setPurging(true);
@@ -95,21 +104,72 @@ export default function DuaExpireesPage() {
       const r = await complianceApi.purge(selected);
       setSelected([]);
       await load();
+      const done = tn(r.purged, '{count} document épuré', '{count} documents épurés');
       if (r.blocked.length > 0) {
-        message.warning(
-          `${r.purged} document(s) épuré(s). Non épuré(s), encore communiqué(s) : ${r.blocked
-            .map((b) => b.label)
-            .join(', ')}`,
-          8,
+        notify.warning(
+          tn(
+            r.blocked.length,
+            '{done}. Non épuré, encore communiqué : {labels}',
+            '{done}. Non épurés, encore communiqués : {labels}',
+            {
+              done,
+              labels: r.blocked.map((b) => b.label).join(locale === 'ar' ? '، ' : ', '),
+            },
+          ),
         );
       } else {
-        message.success(`${r.purged} document(s) épuré(s)`);
+        notify.success(done);
       }
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Épuration impossible');
     } finally {
       setPurging(false);
     }
+  };
+
+  /**
+   * La sélection ne survit pas à un changement de filtre, de recherche, de tri ou de page : elle
+   * pourrait porter sur des lignes qui ne sont plus à l'écran, et l'épuration s'applique à ce qui
+   * est coché.
+   */
+  const resetQuery = (patch: (q: typeof query) => typeof query) => {
+    setSelected([]);
+    setQuery(patch);
+  };
+
+  /** La confirmation NOMME ce qui va être épuré (cinq noms, puis « et n autres »). */
+  const askPurge = () => {
+    const byId = new Map(data.rows.map((r) => [r.documentId, r]));
+    const names = selected.map((id) => {
+      const r = byId.get(id);
+      if (!r) return t('Document n° {id}', { id });
+      const label = r.label.trim();
+      return r.cote && r.cote.trim()
+        ? t('{label} (N° pièce {cote})', { label, cote: r.cote.trim() })
+        : label;
+    });
+    const { shown, rest } = splitNames(names);
+    const one = selected.length === 1;
+    confirm({
+      title: tn(
+        selected.length,
+        'Déclarer épuré ce document ?',
+        'Déclarer épurés ces {count} documents ?',
+      ),
+      content: (
+        <div>
+          <ul style={{ margin: '0 0 8px', paddingInlineStart: 20 }}>
+            {shown.map((n, i) => (
+              <li key={i}>{n}</li>
+            ))}
+            {rest > 0 && <li>{tn(rest, 'et {count} autre', 'et {count} autres')}</li>}
+          </ul>
+          {one
+            ? t('Il quittera cette liste et rejoindra « Documents épurés ».')
+            : t('Ils quitteront cette liste et rejoindront « Documents épurés ».')}
+        </div>
+      ),
+      okText: t('Épurer'),
+      onOk: purge,
+    });
   };
 
   const onTableChange = (
@@ -118,7 +178,7 @@ export default function DuaExpireesPage() {
     sorter: SorterResult<ComplianceRow> | SorterResult<ComplianceRow>[],
   ) => {
     const s = Array.isArray(sorter) ? sorter[0] : sorter;
-    setQuery((q) => ({
+    resetQuery((q) => ({
       ...q,
       page: pagination.current ?? 1,
       pageSize: pagination.pageSize ?? 25,
@@ -135,133 +195,157 @@ export default function DuaExpireesPage() {
 
   const columns: TableColumnsType<ComplianceRow> = [
     {
-      title: 'Document',
+      title: t('Document'),
       key: 'label',
       sorter: true,
-      // Deux lignes par défaut : les libellés portent le type, le lot et l'opération, et tiennent
-      // rarement sur une seule. Même traitement que la colonne « Libellé » de la recherche.
-      render: (_, r) => (
-        <span title={r.label} className="line-clamp-2" style={{ maxWidth: 420 }}>
-          {r.label}
-        </span>
-      ),
+      // Une ligne, tronquée avec « … » (le libellé complet est en infobulle) : toutes les colonnes
+      // tiennent dans la carte sans défilement horizontal.
+      ellipsis: true,
+      render: (_, r) => r.label,
     },
     {
-      title: 'Type',
+      title: t('Type'),
       key: 'documentType',
-      width: 160,
+      width: 110,
       sorter: true,
-      render: (_, r) => (r.documentTypeName ? <Tag>{r.documentTypeName}</Tag> : dash),
+      render: (_, r) => r.documentTypeName ?? dash,
     },
-    { title: 'Dossier', key: 'dossier', width: 170, render: (_, r) => r.dossierName ?? dash },
+    { title: t('Dossier'), key: 'dossier', width: 120, render: (_, r) => r.dossierName ?? dash },
     {
-      title: 'Départ',
+      title: t('Départ du décompte'),
       key: 'startDate',
-      width: 120,
+      width: 100,
       sorter: true,
       render: (_, r) => (
-        <InfoTooltip title="Date du document, à défaut sa date de création — point de départ du décompte.">
+        <InfoTooltip
+          title={t('Date du document, à défaut sa date de création — point de départ du décompte.')}
+        >
           <span>{fmt(r.startDate)}</span>
         </InfoTooltip>
       ),
     },
     {
-      title: 'Échéance DUA',
+      title: t('Échéance DUA'),
       key: 'usefulnessLifespan',
-      width: 150,
+      width: 140,
       sorter: true,
       defaultSortOrder: 'ascend',
-      // Échu = danger, à venir dans la fenêtre d'anticipation = warning : deux badges pleins
-      // sur les dérivés AA, la teinte vive ne pouvant pas porter de texte.
+      // La date, puis le délai écrit : « échue depuis 3 j » (rouge, seul l'échu est un problème),
+      // « échue aujourd’hui » (rouge : le serveur compte le jour même comme échu) ou « dans 2 j » (ambre à trois jours ou moins). La couleur ne porte jamais
+      // seule l'information.
       render: (_, r) => {
-        const overdue =
-          r.usefulnessLifespan != null && !dayjs(r.usefulnessLifespan).isAfter(dayjs(), 'day');
-        return r.usefulnessLifespan ? (
-          <Tag color={overdue ? colors.danger : colors.warning} style={badgeStyle}>
-            {fmt(r.usefulnessLifespan)}
-          </Tag>
-        ) : (
-          dash
+        if (!r.usefulnessLifespan) return dash;
+        const delay = formatDuaDelay(r.usefulnessLifespan, new Date(), t);
+        return (
+          <Space direction="vertical" size={0}>
+            <span>{fmt(r.usefulnessLifespan)}</span>
+            {delay && <StateMark tone={delay.tone}>{delayText(delay, t)}</StateMark>}
+          </Space>
         );
       },
     },
     {
-      title: 'Échéance conformité',
+      // Terme métier gardé en entier : l'en-tête passe sur deux lignes (retour à la ligne permis).
+      title: t('Échéance conformité'),
       key: 'complianceLifespan',
-      width: 170,
+      width: 120,
       sorter: true,
       render: (_, r) => fmt(r.complianceLifespan),
     },
-    { title: 'Sort final', key: 'finalFate', render: (_, r) => r.finalFateName ?? dash },
+    { title: t('Sort final'), key: 'finalFate', width: 110, render: (_, r) => r.finalFateName ?? dash },
     {
-      title: 'Mode de destruction',
+      title: t('Mode de destruction'),
       key: 'destructionMode',
+      width: 130,
       render: (_, r) => r.destructionModeName ?? dash,
     },
   ];
 
+  // Largeur minimale chiffrée : colonnes à largeur fixe + sélection + 200 px pour « Document ».
+  // En dessous, le tableau défile dans sa carte (jamais la page) ; au-dessus, tout tient.
+  const minTableWidth =
+    columns.reduce((sum, c) => sum + (typeof c.width === 'number' ? c.width : 0), 0) +
+    SELECTION_COLUMN_WIDTH +
+    200;
+
   return (
     <div>
       <PageHeader
-        icon="alert"
-        title="DUA expirés"
+        title={t('DUA expirés')}
         actions={
           <Button icon={<icons.refresh size={16} />} onClick={() => void load()}>
-            Actualiser
+            {t('Actualiser')}
           </Button>
         }
       />
 
-      <Card>
+      <Card className="da-ref-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Space wrap>
             <Select
+              aria-label={t('Fenêtre d’échéance')}
               style={{ minWidth: 220 }}
               value={query.monthsAhead}
-              onChange={(v) => setQuery((q) => ({ ...q, monthsAhead: v, page: 1 }))}
-              options={HORIZONS}
+              onChange={(v) => resetQuery((q) => ({ ...q, monthsAhead: v, page: 1 }))}
+              options={horizonOptions}
             />
             <Input.Search
+              aria-label={t('Rechercher un document échu')}
               allowClear
               style={{ width: 420, maxWidth: '100%' }}
-              placeholder="Rechercher un document, un n° de pièce, un type…"
+              placeholder={t('Rechercher un document, un n° de pièce, un type…')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onSearch={(v) => setQuery((q) => ({ ...q, search: v.trim() || undefined, page: 1 }))}
+              onSearch={(v) =>
+                resetQuery((q) => ({ ...q, search: v.trim() || undefined, page: 1 }))
+              }
             />
             {data.cutoff && (
               <Typography.Text type="secondary">
-                Échéance au plus tard le {fmt(data.cutoff)}
+                {t('Échéance au plus tard le {date}', { date: fmt(data.cutoff) })}
               </Typography.Text>
             )}
           </Space>
 
-          <Table<ComplianceRow>
-            rowKey="documentId"
-            dataSource={data.rows}
-            columns={columns}
+          <ListBody
             loading={loading}
-            size="small"
-            scroll={{ x: 'max-content' }}
-            onChange={onTableChange}
-            rowSelection={{
-              selectedRowKeys: selected,
-              onChange: (keys) => setSelected(keys as number[]),
-            }}
-            locale={{
-              emptyText: (
-                <EmptyState compact icon="alert" title="Aucun document échu sur cette période" />
-              ),
-            }}
-            pagination={{
-              current: data.page,
-              pageSize: data.pageSize,
-              total: data.total,
-              showSizeChanger: true,
-              pageSizeOptions: ['10', '25', '50', '100'],
-              showTotal: (t) => `${t} document(s)`,
-            }}
-          />
+            loaded={loaded}
+            failed={loadFailed}
+            accessDenied={denied}
+            onRetry={load}
+            columns={columns.length}
+          >
+            <Table<ComplianceRow>
+              rowKey="documentId"
+              dataSource={data.rows}
+              columns={columns}
+              loading={loading}
+              size="small"
+              scroll={{ x: minTableWidth }}
+              onChange={onTableChange}
+              rowSelection={{
+                selectedRowKeys: selected,
+                onChange: (keys) => setSelected(keys as number[]),
+              }}
+              locale={{
+                emptyText: (
+                  <EmptyState
+                    compact
+                    icon="archive"
+                    title={t('Aucun document échu sur cette période')}
+                  />
+                ),
+              }}
+              pagination={{
+                current: data.page,
+                pageSize: data.pageSize,
+                total: data.total,
+                showSizeChanger: true,
+                pageSizeOptions: ['10', '25', '50', '100'],
+                showTotal: (total) => tn(total, '{count} document', '{count} documents'),
+              }}
+            />
+          </ListBody>
         </Space>
       </Card>
 
@@ -270,20 +354,20 @@ export default function DuaExpireesPage() {
           gouttière de .da-page (--da-page-pad-x), sinon il se désynchronise du padding. */}
       {selected.length > 0 && (
         <div className="da-sticky-actions">
-          <Typography.Text strong>{selected.length} document(s) sélectionné(s)</Typography.Text>
+          <Typography.Text strong>
+            {tn(selected.length, '{count} document sélectionné', '{count} documents sélectionnés')}
+          </Typography.Text>
           <Space>
-            <Button onClick={() => setSelected([])}>Tout désélectionner</Button>
-            <Popconfirm
-              title={`Déclarer épurés ces ${selected.length} document(s) ?`}
-              description="Ils quitteront cette liste et rejoindront « Documents épurés »."
-              okText="Épurer"
-              cancelText="Annuler"
-              onConfirm={() => void purge()}
+            <Button onClick={() => setSelected([])}>{t('Tout désélectionner')}</Button>
+            <Button
+              type="primary"
+              danger
+              loading={purging}
+              icon={<icons.archive size={16} />}
+              onClick={askPurge}
             >
-              <Button type="primary" danger loading={purging} icon={<icons.archive size={16} />}>
-                Épurer la sélection
-              </Button>
-            </Popconfirm>
+              {t('Épurer la sélection')}
+            </Button>
           </Space>
         </div>
       )}

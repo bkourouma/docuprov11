@@ -9,13 +9,14 @@ import {
   type DateButoireAlert,
 } from '@archivage/types';
 import { space } from '../../theme/tokens';
+import { useT } from '../../i18n/LocaleProvider';
 
 /**
  * Ton du bandeau par palier — le retard et le jour J appellent une action immédiate.
  *
  * Chaque ton d'`Alert` se sert dans le thème (`colorInfo`/`colorWarning`/`colorError`), donc dans
- * les dérivés FORTS AA de la palette (`info` #007e95, `warning` #dd2a00, `danger` #e50047) et
- * jamais dans les vives : la teinte porte l'icône et la bordure, pas le texte.
+ * les dérivés FORTS AA de la palette (`info`, `warning`, `danger` de `theme/tokens.ts`) et
+ * jamais dans les vives (`*-vivid`) : la teinte porte l'icône et la bordure, pas le texte.
  */
 const TYPE: Record<DateButoireAlert, 'info' | 'warning' | 'error'> = {
   PREMIERE_ALERTE: 'info',
@@ -42,6 +43,7 @@ export function DeadlineAlert({
   dateButoire: string | null;
   treated: boolean;
 }) {
+  const { t, tn, format } = useT();
   if (!dateButoire || treated) return null;
 
   const deadline = dayjs(dateButoire);
@@ -53,6 +55,7 @@ export function DeadlineAlert({
 
   const retard = alert === 'RETARD';
   const jours = Math.abs(days);
+  const date = format.date(deadline.toDate());
 
   return (
     <Alert
@@ -67,14 +70,19 @@ export function DeadlineAlert({
       */
       message={
         <span style={{ color: 'var(--ant-color-text)', fontWeight: 600 }}>
-          {DATE_BUTOIRE_LABELS[alert]}
+          {t(DATE_BUTOIRE_LABELS[alert])}
         </span>
       }
       description={
         <span style={{ color: 'var(--ant-color-text)' }}>
           {retard
-            ? `Ce courrier devait être traité le ${deadline.format('DD/MM/YYYY')} — ${jours} jour${jours > 1 ? 's' : ''} de retard.`
-            : `Date butoir : ${deadline.format('DD/MM/YYYY')}.`}
+            ? tn(
+                jours,
+                'Ce courrier devait être traité le {date} — {count} jour de retard.',
+                'Ce courrier devait être traité le {date} — {count} jours de retard.',
+                { date },
+              )
+            : t('Date butoir : {date}.', { date })}
         </span>
       }
     />

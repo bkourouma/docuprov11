@@ -11,7 +11,7 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import type { ExportFormat } from '@archivage/exports';
+import { contentDisposition, type ExportFormat } from '@archivage/exports';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireAdmin, RequireMenu } from '../auth/require-menu.decorator';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
@@ -70,7 +70,7 @@ export class ReferentialsController {
     const { buffer, contentType, filename } = await this.service.exportDocumentTypes(exportFormat(format));
     return new StreamableFile(buffer, {
       type: contentType,
-      disposition: `attachment; filename="${filename}"`,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 
@@ -133,7 +133,7 @@ export class ReferentialsController {
     const { buffer, contentType, filename } = await this.service.exportPlans(exportFormat(format));
     return new StreamableFile(buffer, {
       type: contentType,
-      disposition: `attachment; filename="${filename}"`,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 
@@ -168,7 +168,7 @@ export class ReferentialsController {
     const { buffer, contentType, filename } = await this.service.exportLocations(exportFormat(format));
     return new StreamableFile(buffer, {
       type: contentType,
-      disposition: `attachment; filename="${filename}"`,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 
@@ -206,7 +206,7 @@ export class ReferentialsController {
     const { buffer, contentType, filename } = await this.service.exportDossiers(exportFormat(format));
     return new StreamableFile(buffer, {
       type: contentType,
-      disposition: `attachment; filename="${filename}"`,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 

@@ -4,9 +4,11 @@ import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Card, Skeleton, Typography } from 'antd';
 import { icons, iconDefaults, type IconName } from '../theme/icons';
-import { fmtInt, fmtPct } from '../theme/charts';
+import { useT } from '../i18n/LocaleProvider';
+import { figureText } from './figure-format';
 import { fontSize, motion } from '../theme/tokens';
 import { InfoTooltip } from './InfoTooltip';
+import { TileFailure } from './TileFailure';
 
 /**
  * Tuile de chiffre clé. Le dépôt n'utilise `Statistic` d'AntD nulle part : les nombres y sont
@@ -43,6 +45,8 @@ export function KpiCard({
   href,
   loading,
   compact,
+  error,
+  onRetry,
 }: {
   label: string;
   value: number | string | null;
@@ -55,11 +59,17 @@ export function KpiCard({
   href?: string;
   loading?: boolean;
   compact?: boolean;
+  /** La lecture a échoué : la tuile dit « Non chargé » au lieu de « — » (lu comme « aucune donnée »). */
+  error?: boolean;
+  /** Relance la lecture ; affiche « Réessayer » dans la tuile en échec. */
+  onRetry?: () => void | Promise<void>;
 }) {
+  const { locale } = useT();
   const couleur = COULEURS[tone];
-  const affichage = value === null ? '—' : typeof value === 'number' ? fmtInt(value) : value;
+  const affichage = figureText(value, locale);
   const Glyph = icon ? icons[icon] : null;
-  const cliquable = Boolean(href);
+  // Une tuile en échec n'est pas un lien : « Réessayer » est un bouton (pas d'interactif imbriqué).
+  const cliquable = Boolean(href) && !error;
   const [survolee, setSurvolee] = useState(false);
 
   const corps = (
@@ -75,25 +85,29 @@ export function KpiCard({
         </Typography.Text>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-        <span
-          className="da-figure"
-          style={{
-            fontSize: compact ? 22 : 28,
-            fontWeight: 600,
-            lineHeight: 1.1,
-            color: couleur,
-          }}
-        >
-          {affichage}
-        </span>
-        {suffix && (
-          <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-            {suffix}
-          </Typography.Text>
-        )}
-        {variation && <BadgeVariation variation={variation} defavorable={hausseDefavorable} />}
-      </div>
+      {error ? (
+        <TileFailure label={label} onRetry={onRetry} compact={compact} />
+      ) : (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+          <span
+            className="da-figure"
+            style={{
+              fontSize: compact ? 22 : 28,
+              fontWeight: 600,
+              lineHeight: 1.1,
+              color: couleur,
+            }}
+          >
+            {affichage}
+          </span>
+          {suffix && (
+            <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
+              {suffix}
+            </Typography.Text>
+          )}
+          {variation && <BadgeVariation variation={variation} defavorable={hausseDefavorable} />}
+        </div>
+      )}
 
       {hint && (
         <div style={{ marginTop: 4 }}>
@@ -121,7 +135,7 @@ export function KpiCard({
     >
       {loading ? (
         <Skeleton active paragraph={false} title={{ width: '70%' }} />
-      ) : href ? (
+      ) : cliquable && href ? (
         <Link href={href} style={{ display: 'block', color: 'inherit' }}>
           {corps}
         </Link>
@@ -145,9 +159,10 @@ function BadgeVariation({
   variation: KpiVariation;
   defavorable: boolean;
 }) {
+  const { t, format } = useT();
   if (variation.ratio === null || variation.sens === 'indetermine') {
     return (
-      <InfoTooltip title="Aucune comparaison possible : la période précédente est à zéro.">
+      <InfoTooltip title={t('Aucune comparaison possible : la période précédente est à zéro.')}>
         <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
           —
         </Typography.Text>
@@ -166,14 +181,29 @@ function BadgeVariation({
   const hausse = variation.sens === 'hausse';
   const bon = hausse !== defavorable;
   return (
-    <InfoTooltip title="Comparé à la période précédente de même durée">
+    <InfoTooltip title={t('Comparé à la période précédente de même durée')}>
       <Typography.Text
+        // Le sens est dit en toutes lettres aux lecteurs d'écran : la flèche est décorative.
+        aria-label={
+          hausse
+            ? t('Hausse de {valeur}', { valeur: format.percent(Math.abs(variation.ratio), 0) })
+            : t('Baisse de {valeur}', { valeur: format.percent(Math.abs(variation.ratio), 0) })
+        }
         style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 2,
           fontSize: fontSize.xs,
+          fontWeight: 600,
           color: bon ? 'var(--ant-color-success)' : 'var(--ant-color-error)',
         }}
       >
-        {hausse ? '▲' : '▼'} {fmtPct(Math.abs(variation.ratio), 0)}
+        {hausse ? (
+          <icons.arrowUp size={12} strokeWidth={2.25} aria-hidden />
+        ) : (
+          <icons.arrowDown size={12} strokeWidth={2.25} aria-hidden />
+        )}
+        {format.percent(Math.abs(variation.ratio), 0)}
       </Typography.Text>
     </InfoTooltip>
   );

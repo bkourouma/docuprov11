@@ -1,9 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Alert, Button, Col, Row, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Col, Row, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
-import dayjs from 'dayjs';
 import {
   documentsApi,
   type DocumentIntegrityResult,
@@ -11,25 +10,21 @@ import {
   type DocumentSealView,
 } from '../../lib/archives';
 import { InfoCard, InfoRow } from '../InfoCard';
+import { useNotify } from '../feedback';
+import { LoadFailure } from '../LoadFailure';
 // Les deux intertitres de cet onglet partagent leur ligne avec un badge de verdict : ils gardent
 // leur `Text strong` en flex plutôt que le `SectionTitle` en bloc des autres onglets.
 import { StateTag, TabSkeleton, sectionDivider, type StateTone } from './shared';
+import type { TFunction } from '../../i18n/types';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
 const { Text } = Typography;
 
-/** Poids lisible — le coffre stocke des PDF, pas des octets qu'on lit à l'unité. */
-function formatBytes(n: number | null): string {
-  if (n == null) return '—';
-  if (n < 1024) return `${n} o`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko`;
-  return `${(n / 1024 / 1024).toFixed(1)} Mo`;
-}
-
 /**
  * Verdict d'un coup d'œil : les états du cachet ne se résument pas à « valide / invalide ».
- * L'absence de verdict (non scellé, clé inconnue) reste un Tag neutre — colorer un « on ne sait
+ * L'absence de verdict (non scellé, clé inconnue) reste une marque neutre — colorer un « on ne sait
  * pas » lui donnerait un sens qu'il n'a pas.
  *
  * `integrityOk` entre dans le verdict depuis le 2026-09-15, et c'est une correction de fond.
@@ -43,30 +38,41 @@ function formatBytes(n: number | null): string {
  * On ne corrige PAS en faisant relire le coffre au cachet : l'onglet serait alors relu à chaque
  * consultation, ce que toute l'architecture de cet écran évite. On corrige le verdict.
  */
-function sealVerdict(seal: DocumentSealView | null, integrityOk: boolean | null | undefined) {
-  if (!seal?.sealed) return <Tag>Non scellé</Tag>;
-  if (seal.knownKey === false) return <Tag>Clé inconnue</Tag>;
-  if (!seal.signatureValid) return <StateTag tone="danger">Cachet invalide</StateTag>;
+function sealVerdict(
+  seal: DocumentSealView | null,
+  integrityOk: boolean | null | undefined,
+  t: TFunction,
+) {
+  if (!seal?.sealed) return <StateTag tone="neutral">{t('Non scellé')}</StateTag>;
+  if (seal.knownKey === false) return <StateTag tone="neutral">{t('Clé inconnue')}</StateTag>;
+  if (!seal.signatureValid) return <StateTag tone="danger">{t('Cachet invalide')}</StateTag>;
   // Ordre délibéré : un horodatage retouché est une falsification, à annoncer avant une simple
   // évolution de contenu — qui, elle, peut être parfaitement légitime.
-  if (seal.timestampMatches === false) return <StateTag tone="danger">Horodatage altéré</StateTag>;
+  if (seal.timestampMatches === false) return <StateTag tone="danger">{t('Horodatage altéré')}</StateTag>;
   // Le coffre diverge de ce qui est scellé : le cachet reste authentique, mais il n'atteste plus
   // le binaire présent. DISTINCT de `contentMatches` ci-dessous — celui-là signale une évolution
   // des références (nouvelle version réindexée), qui est légitime et se règle en re-scellant.
-  if (integrityOk === false) return <StateTag tone="danger">Contenu du coffre altéré</StateTag>;
-  if (!seal.contentMatches) return <StateTag tone="warning">Contenu modifié depuis</StateTag>;
-  return <StateTag tone="success">Scellé et intact</StateTag>;
+  if (integrityOk === false) return <StateTag tone="danger">{t('Contenu du coffre altéré')}</StateTag>;
+  if (!seal.contentMatches) return <StateTag tone="warning">{t('Contenu modifié depuis')}</StateTag>;
+  return <StateTag tone="success">{t('Scellé et intact')}</StateTag>;
 }
 
-const STATUS_TAG: Record<
-  DocumentIntegrityResult['files'][number]['status'],
-  { tone: StateTone; label: string }
-> = {
-  ok: { tone: 'success', label: 'Empreinte conforme' },
-  imprinted: { tone: 'brand', label: 'Empreinte de référence posée' },
-  mismatch: { tone: 'danger', label: 'Empreinte NON conforme' },
-  missing: { tone: 'danger', label: 'Fichier absent du coffre' },
-};
+/** Teinte et libellé de l'état d'un fichier au dernier passage (libellés traduits à l'appel). */
+function statusTag(
+  status: DocumentIntegrityResult['files'][number]['status'],
+  t: TFunction,
+): { tone: StateTone; label: string } {
+  switch (status) {
+    case 'ok':
+      return { tone: 'success', label: t('Empreinte conforme') };
+    case 'imprinted':
+      return { tone: 'brand', label: t('Empreinte de référence posée') };
+    case 'mismatch':
+      return { tone: 'danger', label: t('Empreinte NON conforme') };
+    case 'missing':
+      return { tone: 'danger', label: t('Fichier absent du coffre') };
+  }
+}
 
 /**
  * Onglet « Sécurité et conformité » : intégrité RÉELLEMENT vérifiable des binaires.
@@ -100,38 +106,47 @@ export function SecurityTab({
   canVerify: boolean;
   canSeal: boolean;
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { t, format } = useT();
   const [view, setView] = useState<DocumentIntegrityView | null>(null);
   const [seal, setSeal] = useState<DocumentSealView | null>(null);
   const [loading, setLoading] = useState(true);
+  // Échecs de lecture mémorisés : ils ne se lisent jamais « Jamais vérifié » ni « Non scellé ».
+  const [failed, setFailed] = useState(false);
+  const [sealFailed, setSealFailed] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [sealing, setSealing] = useState(false);
   const [lastRun, setLastRun] = useState<DocumentIntegrityResult | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [integrity, sealState] = await Promise.all([
+  // `silent` : actualisation après une action, sans remplacer l'onglet par un squelette (les
+  // boutons en attente resteraient démontés en plein geste).
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setFailed(false);
+      setSealFailed(false);
+      const [integrity, sealState] = await Promise.allSettled([
         documentsApi.integrity(documentId),
-        documentsApi.seal(documentId).catch(() => null),
+        documentsApi.seal(documentId),
       ]);
-      setView(integrity);
-      setSeal(sealState);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
-    } finally {
+      if (integrity.status === 'fulfilled') setView(integrity.value);
+      else setFailed(true);
+      if (sealState.status === 'fulfilled') setSeal(sealState.value);
+      else setSealFailed(true);
       setLoading(false);
-    }
-  }, [documentId, message]);
+    },
+    [documentId],
+  );
 
   const applySeal = async () => {
+    if (sealing || verifying) return;
     setSealing(true);
     try {
       await documentsApi.applySeal(documentId);
-      message.success('Cachet apposé.');
-      await load();
+      notify.success(t('Cachet apposé.'));
+      await load(true);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Scellement impossible');
+      notify.error(e, t('Le cachet n’a pas pu être apposé.'));
     } finally {
       setSealing(false);
     }
@@ -142,20 +157,22 @@ export function SecurityTab({
   }, [load]);
 
   const verify = async () => {
+    if (sealing || verifying) return;
     setVerifying(true);
     try {
       const res = await documentsApi.verifyIntegrity(documentId);
       setLastRun(res);
       if (res.integrityOk === false) {
-        message.error('Intégrité NON conforme — voir le détail par fichier.');
+        const text = t('Intégrité NON conforme — voir le détail par fichier.');
+        notify.error(text, text);
       } else if (res.files.some((f) => f.status === 'imprinted')) {
-        message.success('Empreinte de référence posée.');
+        notify.success(t('Empreinte de référence posée.'));
       } else {
-        message.success('Intégrité conforme.');
+        notify.success(t('Intégrité conforme.'));
       }
-      await load();
+      await load(true);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Vérification impossible');
+      notify.error(e, t('La vérification n’a pas pu être faite.'));
     } finally {
       setVerifying(false);
     }
@@ -165,44 +182,70 @@ export function SecurityTab({
     return <TabSkeleton rows={6} />;
   }
 
+  // Aucune lecture d'intégrité : rien à afficher qui ne mente (« Jamais vérifié », 0 fichier).
+  if (failed && !view) {
+    return (
+      <LoadFailure
+        title={t('L’intégrité du document n’a pas pu être chargée')}
+        onRetry={() => load()}
+      />
+    );
+  }
+
   const verdict =
     view?.integrityOk == null ? (
-      <Tag>Jamais vérifié</Tag>
+      <StateTag tone="neutral">{t('Jamais vérifié')}</StateTag>
     ) : view.integrityOk ? (
-      <StateTag tone="success">Conforme</StateTag>
+      <StateTag tone="success">{t('Conforme')}</StateTag>
     ) : (
-      <StateTag tone="danger">Non conforme</StateTag>
+      <StateTag tone="danger">{t('Non conforme')}</StateTag>
     );
 
   const fileColumns: TableColumnsType<NonNullable<DocumentIntegrityView['files']>[number]> = [
-    { title: 'Fichier', key: 'name', render: (_, r) => r.originalName || r.vaultName },
+    { title: t('Fichier'), key: 'name', render: (_, r) => r.originalName || r.vaultName },
     {
-      title: 'Nom au coffre',
+      title: t('Nom au coffre'),
       key: 'vault',
       width: 140,
       render: (_, r) => <span className="da-mono">{r.vaultName}</span>,
     },
-    { title: 'Taille', key: 'size', width: 100, render: (_, r) => formatBytes(r.byteLength) },
     {
-      title: 'Empreinte SHA-256',
+      title: t('Taille'),
+      key: 'size',
+      width: 100,
+      render: (_, r) => (r.byteLength == null ? '—' : format.fileSize(r.byteLength)),
+    },
+    {
+      title: (
+        <Tooltip
+          title={t('Code calculé à partir du contenu du fichier : s’il change, le fichier a été modifié.')}
+        >
+          <span tabIndex={0}>{t('Empreinte (SHA-256)')}</span>
+        </Tooltip>
+      ),
       key: 'hash',
       render: (_, r) =>
         r.hash ? (
-          <Text className="da-mono" style={{ fontSize: fontSize.xs }} copyable={{ text: r.hash }}>
+          <Text
+            className="da-mono"
+            dir="ltr"
+            style={{ fontSize: fontSize.xs }}
+            copyable={{ text: r.hash }}
+          >
             {r.hash.slice(0, 16)}…
           </Text>
         ) : (
-          <Text type="secondary">Non posée</Text>
+          <Text type="secondary">{t('Non posée')}</Text>
         ),
     },
     {
-      title: 'Dernier passage',
+      title: t('Dernier passage'),
       key: 'status',
       width: 220,
       render: (_, r) => {
         const run = lastRun?.files.find((f) => f.fileId === r.fileId);
         if (!run) return '—';
-        const tag = STATUS_TAG[run.status];
+        const tag = statusTag(run.status, t);
         return <StateTag tone={tag.tone}>{tag.label}</StateTag>;
       },
     },
@@ -221,7 +264,7 @@ export function SecurityTab({
       >
         <Space size={space.sm}>
           <Text strong style={{ fontSize: fontSize.sm }}>
-            Intégrité du document
+            {t('Intégrité du document')}
           </Text>
           {verdict}
         </Space>
@@ -230,47 +273,63 @@ export function SecurityTab({
             type="primary"
             icon={<icons.check size={16} />}
             loading={verifying}
+            disabled={sealing}
             onClick={() => void verify()}
           >
-            Vérifier maintenant
+            {t('Vérifier maintenant')}
           </Button>
         ) : (
           <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-            Niveau Modification requis pour lancer une vérification
+            {t('Niveau Modification requis pour lancer une vérification')}
           </Text>
         )}
       </div>
+
+      {failed && (
+        <LoadFailure
+          variant="inline"
+          title={t('L’actualisation a échoué. Les données affichées peuvent ne plus être à jour.')}
+          onRetry={() => load(true)}
+        />
+      )}
 
       {view?.integrityOk === false && (
         <Alert
           type="error"
           showIcon
-          message="L’intégrité de ce document n’est pas garantie"
-          description="Au moins un binaire est absent du coffre ou son empreinte ne correspond plus à celle enregistrée. Le document a pu être modifié ou remplacé hors de l’application."
+          message={t('L’intégrité de ce document n’est pas garantie')}
+          description={t(
+            'Au moins un binaire est absent du coffre ou son empreinte ne correspond plus à celle enregistrée. Le document a pu être modifié ou remplacé hors de l’application.',
+          )}
         />
       )}
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
-          <InfoCard icon="check" title="Vérification">
+          <InfoCard icon="check" title={t('Vérification')}>
             <InfoRow
-              label="Dernière vérification"
+              label={t('Dernière vérification')}
               value={
                 view?.dateLastVerified
-                  ? dayjs(view.dateLastVerified).format('DD/MM/YYYY HH:mm')
-                  : 'Jamais'
+                  ? format.dateTime(view.dateLastVerified)
+                  : t('Jamais')
               }
             />
-            <InfoRow label="Algorithme" value="SHA-256" />
+            <InfoRow label={t('Algorithme')} value="SHA-256" />
           </InfoCard>
         </Col>
         <Col xs={24} lg={12}>
-          <InfoCard icon="document" title="Fichiers">
-            <InfoRow label="Fichiers contrôlés" value={view?.files.length ?? 0} />
+          <InfoCard icon="document" title={t('Fichiers')}>
+            <InfoRow label={t('Fichiers contrôlés')} value={view?.files.length ?? 0} />
             <InfoRow
-              label="Empreintes posées"
+              label={t('Empreintes posées')}
               value={
-                view ? `${view.files.filter((f) => f.hash).length} / ${view.files.length}` : '—'
+                view
+                  ? t('{done} / {total}', {
+                      done: format.number(view.files.filter((f) => f.hash).length),
+                      total: format.number(view.files.length),
+                    })
+                  : '—'
               }
             />
           </InfoCard>
@@ -300,55 +359,67 @@ export function SecurityTab({
         >
           <Space size={space.sm}>
             <Text strong style={{ fontSize: fontSize.sm }}>
-              Cachet serveur
+              {t('Cachet serveur')}
             </Text>
-            {sealVerdict(seal, view?.integrityOk)}
+            {!sealFailed && sealVerdict(seal, view?.integrityOk, t)}
           </Space>
           {canSeal ? (
             <Button
               icon={<icons.lock size={16} />}
               loading={sealing}
+              // Sans lecture du cachet, on ne sait pas s'il faut l'apposer ou le renouveler.
+              disabled={verifying || sealFailed}
               onClick={() => void applySeal()}
             >
-              {seal?.sealed ? 'Renouveler le cachet' : 'Apposer le cachet'}
+              {seal?.sealed ? t('Renouveler le cachet') : t('Apposer le cachet')}
             </Button>
           ) : (
             <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              Niveau Archivistique requis pour {seal?.sealed ? 'renouveler' : 'apposer'} un cachet
+              {seal?.sealed
+                ? t('Niveau Archivistique requis pour renouveler un cachet')
+                : t('Niveau Archivistique requis pour apposer un cachet')}
             </Text>
           )}
         </div>
 
-        {seal?.sealed ? (
+        {sealFailed ? (
+          <LoadFailure
+            compact
+            title={t('Le cachet serveur n’a pas pu être chargé')}
+            onRetry={() => load(true)}
+          />
+        ) : seal?.sealed ? (
           <>
             <Row gutter={[16, 16]}>
               <Col xs={24} lg={12}>
-                <InfoCard icon="dates" title="Horodatage">
+                <InfoCard icon="dates" title={t('Horodatage')}>
                   <InfoRow
-                    label="Horodaté le"
+                    label={t('Horodaté le')}
                     value={
                       <Space size={6}>
-                        {seal.sealedAt ? dayjs(seal.sealedAt).format('DD/MM/YYYY HH:mm:ss') : '—'}
+                        {seal.sealedAt
+                          ? format.dateTime(seal.sealedAt, { dateStyle: 'short', timeStyle: 'medium' })
+                          : '—'}
                         {seal.timestampMatches === false && (
-                          <StateTag tone="danger">Altéré en base</StateTag>
+                          <StateTag tone="danger">{t('Altéré en base')}</StateTag>
                         )}
                       </Space>
                     }
                   />
-                  <InfoRow label="Algorithme" value={seal.algorithm ?? '—'} />
+                  <InfoRow label={t('Algorithme')} value={seal.algorithm ?? '—'} />
                 </InfoCard>
               </Col>
               <Col xs={24} lg={12}>
-                <InfoCard icon="lock" title="Signature">
+                <InfoCard icon="lock" title={t('Signature')}>
                   <InfoRow
-                    label="Signature"
+                    label={t('Signature')}
                     value={
                       seal.knownKey === false ? (
-                        <Tag>Clé inconnue</Tag>
+                        <StateTag tone="neutral">{t('Clé inconnue')}</StateTag>
                       ) : seal.signatureValid ? (
-                        <StateTag tone="success">Authentique</StateTag>
+                        <StateTag tone="success">{t('Authentique')}</StateTag>
                       ) : (
-                        <StateTag tone="danger">Invalide</StateTag>
+                        <StateTag tone="danger">{t('Invalide')}</StateTag>
                       )
                     }
                   />
@@ -358,22 +429,23 @@ export function SecurityTab({
                       une affirmation que cette ligne n'est pas en mesure de faire : le coffre,
                       c'est la vérification d'intégrité au-dessus qui en répond. */}
                   <InfoRow
-                    label="Empreintes scellées"
+                    label={t('Empreintes scellées')}
                     value={
                       seal.knownKey === false ? (
-                        <Tag>Non vérifiable</Tag>
+                        <StateTag tone="neutral">{t('Non vérifiable')}</StateTag>
                       ) : seal.contentMatches ? (
-                        <StateTag tone="success">Inchangées</StateTag>
+                        <StateTag tone="success">{t('Inchangées')}</StateTag>
                       ) : (
-                        <StateTag tone="warning">Modifiées depuis le scellement</StateTag>
+                        <StateTag tone="warning">{t('Modifiées depuis le scellement')}</StateTag>
                       )
                     }
                   />
                   <InfoRow
-                    label="Empreinte de la clé"
+                    label={t('Empreinte de la clé')}
                     value={
                       <Text
                         className="da-mono"
+                        dir="ltr"
                         style={{ fontSize: fontSize.xs }}
                         copyable={{ text: seal.keyFingerprint }}
                       >
@@ -390,8 +462,10 @@ export function SecurityTab({
                 style={{ marginTop: space.md }}
                 type="warning"
                 showIcon
-                message="Cachet apposé par une autre clé"
-                description="Ce cachet vient d’une autre installation, ou la clé de scellement a changé. Rien ne peut en être conclu : renouvelez le cachet pour repartir d’une attestation vérifiable."
+                message={t('Cachet apposé par une autre clé')}
+                description={t(
+                  'Ce cachet vient d’une autre installation, ou la clé de scellement a changé. Rien ne peut en être conclu : renouvelez le cachet pour repartir d’une attestation vérifiable.',
+                )}
               />
             )}
             {seal.knownKey !== false && seal.signatureValid === false && (
@@ -399,8 +473,10 @@ export function SecurityTab({
                 style={{ marginTop: space.md }}
                 type="error"
                 showIcon
-                message="Cachet invalide"
-                description="La signature ne correspond pas à la charge scellée : le cachet a été altéré en base. Il ne prouve plus rien."
+                message={t('Cachet invalide')}
+                description={t(
+                  'La signature ne correspond pas à la charge scellée : le cachet a été altéré en base. Il ne prouve plus rien.',
+                )}
               />
             )}
             {/* Le cas que le verdict vert masquait avant le 2026-09-15 : cachet parfaitement
@@ -414,8 +490,10 @@ export function SecurityTab({
                   style={{ marginTop: space.md }}
                   type="error"
                   showIcon
-                  message="Le cachet n’atteste plus le fichier présent au coffre"
-                  description="La signature et les empreintes scellées sont intactes : le cachet n’a pas été touché. Mais la vérification d’intégrité ci-dessus établit que le binaire du coffre ne correspond plus à ces empreintes. Le fichier a donc été modifié ou remplacé hors de l’application, après le scellement. Restaurez le binaire d’origine ; ne renouvelez le cachet qu’une fois le contenu rétabli — re-sceller maintenant reviendrait à attester le fichier altéré."
+                  message={t('Le cachet n’atteste plus le fichier présent au coffre')}
+                  description={t(
+                    'La signature et les empreintes scellées sont intactes : le cachet n’a pas été touché. Mais la vérification d’intégrité ci-dessus établit que le binaire du coffre ne correspond plus à ces empreintes. Le fichier a donc été modifié ou remplacé hors de l’application, après le scellement. Restaurez le binaire d’origine ; ne renouvelez le cachet qu’une fois le contenu rétabli — re-sceller maintenant reviendrait à attester le fichier altéré.',
+                  )}
                 />
               )}
             {seal.knownKey !== false &&
@@ -425,8 +503,10 @@ export function SecurityTab({
                   style={{ marginTop: space.md }}
                   type="error"
                   showIcon
-                  message="Horodatage altéré en base"
-                  description="La date enregistrée diverge de celle couverte par la signature. La date affichée ci-dessus est la date SIGNÉE, seule digne de foi ; celle de la base a été modifiée hors de l’application."
+                  message={t('Horodatage altéré en base')}
+                  description={t(
+                    'La date enregistrée diverge de celle couverte par la signature. La date affichée ci-dessus est la date SIGNÉE, seule digne de foi ; celle de la base a été modifiée hors de l’application.',
+                  )}
                 />
               )}
             {/* `integrityOk !== false` en garde : quand le coffre est altéré, l'alerte ci-dessus
@@ -440,15 +520,18 @@ export function SecurityTab({
                   style={{ marginTop: space.md }}
                   type="warning"
                   showIcon
-                  message="Nouvelle version depuis le scellement"
-                  description="Le cachet est authentique, mais les empreintes de référence ont changé depuis qu’il a été apposé — c’est ce qui se produit après une réindexation ou une nouvelle version numérisée. Il n’atteste donc plus le contenu actuel. Renouvelez-le si cette évolution est légitime."
+                  message={t('Nouvelle version depuis le scellement')}
+                  description={t(
+                    'Le cachet est authentique, mais les empreintes de référence ont changé depuis qu’il a été apposé — c’est ce qui se produit après une réindexation ou une nouvelle version numérisée. Il n’atteste donc plus le contenu actuel. Renouvelez-le si cette évolution est légitime.',
+                  )}
                 />
               )}
           </>
         ) : (
           <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-            Aucun cachet. L’apposer signe les empreintes des binaires et l’instant du scellement :
-            toute modification ultérieure du contenu — ou de la date elle-même — devient détectable.
+            {t(
+              'Aucun cachet. L’apposer signe les empreintes des binaires et l’instant du scellement : toute modification ultérieure du contenu — ou de la date elle-même — devient détectable.',
+            )}
           </Text>
         )}
       </div>

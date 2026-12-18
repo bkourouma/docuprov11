@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { Button, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { GovernanceKind, type GovernanceProposalPage, type GovernanceProposalView } from '@archivage/types';
-import { icons } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
+import { icons, iconDefaults } from '../../theme/icons';
 import { ReviewActions } from './ReviewActions';
 import { KindTag, ProposalSummary, StatusTag, docName, formatDateTime, percent } from './labels';
 
@@ -20,6 +21,7 @@ export function ProposalsTable({
   data,
   loading,
   busyId,
+  busyAction,
   onPage,
   onOpen,
   onValidate,
@@ -30,6 +32,8 @@ export function ProposalsTable({
   data: GovernanceProposalPage;
   loading: boolean;
   busyId: string | null;
+  /** Action en cours sur la proposition `busyId`. */
+  busyAction?: 'validate' | 'reject' | null;
   onPage: (page: number, pageSize: number) => void;
   onOpen: (view: GovernanceProposalView) => void;
   onValidate: (view: GovernanceProposalView) => void;
@@ -37,31 +41,32 @@ export function ProposalsTable({
   onAskLowering: (view: GovernanceProposalView) => void;
   onGroup: (groupKey: string) => void;
 }) {
+  const { t, tn, locale, dir } = useT();
   const Group = icons.filter;
 
   const columns: TableColumnsType<GovernanceProposalView> = [
     {
-      title: 'Nature',
+      title: t('Nature'),
       dataIndex: 'kind',
       render: (k: GovernanceKind) => <KindTag kind={k} />,
     },
     {
-      title: 'Document',
+      title: t('Document'),
       key: 'document',
       render: (_, r) => (
         <div style={{ minWidth: 160, overflowWrap: 'anywhere' }}>
           {r.documentId != null ? (
             <Link href={`/documents/${r.documentId}`} onClick={stop} onKeyDown={stop}>
-              {docName(r.documentId, r.documentLabel)}
+              {docName(r.documentId, r.documentLabel, t)}
             </Link>
           ) : (
-            <Typography.Text type="secondary">Document inconnu</Typography.Text>
+            <Typography.Text type="secondary">{t('Document inconnu')}</Typography.Text>
           )}
         </div>
       ),
     },
     {
-      title: 'Détail',
+      title: t('Détail'),
       key: 'summary',
       render: (_, r) => (
         <div>
@@ -69,46 +74,47 @@ export function ProposalsTable({
           {r.groupKey && (r.kind === GovernanceKind.DoublonExact || r.kind === GovernanceKind.QuasiDoublon) && (
             <Button
               type="link"
-              size="small"
+              size="large"
               style={{ paddingInline: 0 }}
-              icon={<Group size={14} />}
+              icon={<Group size={iconDefaults.size} />}
               onClick={(e) => {
                 stop(e);
                 onGroup(r.groupKey as string);
               }}
               onKeyDown={stop}
             >
-              Voir le groupe
+              {t('Voir le groupe')}
             </Button>
           )}
         </div>
       ),
     },
     {
-      title: 'Confiance',
+      title: t('Confiance'),
       dataIndex: 'confidence',
-      align: 'right',
-      render: (v: number | null) => percent(v),
+      align: dir === 'rtl' ? 'left' : 'right',
+      render: (v: number | null) => percent(v, locale),
     },
     {
-      title: 'Statut',
+      title: t('Statut'),
       dataIndex: 'status',
       render: (_, r) => <StatusTag status={r.status} />,
     },
     {
-      title: 'Date',
+      title: t('Date'),
       dataIndex: 'createdAt',
-      render: (v: string) => formatDateTime(v),
+      render: (v: string) => formatDateTime(v, locale),
     },
     {
-      title: 'Actions',
+      title: t('Actions'),
       key: 'actions',
-      fixed: 'right',
+      fixed: dir === 'rtl' ? 'left' : 'right',
       render: (_, r) => (
         <div onClick={stop} onKeyDown={stop}>
           <ReviewActions
             view={r}
             busy={busyId === r.id}
+            busyAction={busyId === r.id ? busyAction : null}
             onValidate={onValidate}
             onReject={onReject}
             onAskLowering={onAskLowering}
@@ -131,7 +137,7 @@ export function ProposalsTable({
         total: data.total,
         showSizeChanger: true,
         pageSizeOptions: [10, 25, 50],
-        showTotal: (total) => `${total} proposition(s)`,
+        showTotal: (total) => tn(total, '{count} proposition', '{count} propositions'),
         onChange: onPage,
       }}
       onRow={(r) => ({

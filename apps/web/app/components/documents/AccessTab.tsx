@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  App,
   Button,
   DatePicker,
   Popconfirm,
@@ -13,7 +12,7 @@ import {
   Typography,
 } from 'antd';
 import type { TableColumnsType } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
+import type { Dayjs } from 'dayjs';
 import {
   documentsApi,
   lookups,
@@ -23,8 +22,12 @@ import {
 import { apiJson } from '../../lib/api';
 import { filterByLabel } from '../../lib/filters';
 import { personName } from '../mail/mailFormat';
+import { useNotify } from '../feedback';
 import { EmptyState } from '../EmptyState';
+import { FieldLabel, FormField } from '../FieldLabel';
+import { LoadFailure } from '../LoadFailure';
 import { StateTag } from './shared';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
@@ -41,8 +44,6 @@ const { Text } = Typography;
  */
 const ROW_ACTION_SIZE = 40;
 const ROW_ACTION_BLEED = -7;
-
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
 
 interface LevelRow {
   permissionLevelId: number;
@@ -75,7 +76,9 @@ export function AccessTab({
   canManage: boolean;
   scope: 'user' | 'group';
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { t, dir, format } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
   const isGroup = scope === 'group';
 
   const [rows, setRows] = useState<DocumentPermissionRow[]>([]);
@@ -88,44 +91,76 @@ export function AccessTab({
   const [startDate, setStartDate] = useState<Dayjs | null>(null);
   const [endDate, setEndDate] = useState<Dayjs | null>(null);
   const [busy, setBusy] = useState(false);
+  // Échecs de lecture mémorisés : ils ne se lisent jamais « Aucun droit explicite » ni comme une
+  // liste de choix vide.
+  const [failed, setFailed] = useState(false);
+  const [choicesLoading, setChoicesLoading] = useState(true);
+  const [choicesFailed, setChoicesFailed] = useState(false);
+  // Les erreurs de champ n'apparaissent qu'après une tentative d'envoi : pas d'alerte avant la saisie.
+  const [submitted, setSubmitted] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setFailed(false);
     try {
       const all = await documentsApi.permissions(documentId);
       setRows(all.filter((r) => r.scope === scope));
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [documentId, message, scope]);
+  }, [documentId, scope]);
+
+  // Niveaux + candidats (utilisateurs ou profils) : sans eux le formulaire ne peut rien proposer.
+  const loadChoices = useCallback(async () => {
+    setChoicesLoading(true);
+    setChoicesFailed(false);
+    try {
+      const [lv, candidates] = await Promise.all([
+        apiJson<LevelRow[]>('/referentials/permission-levels'),
+        // Lookup déjà exposé pour l'administration des utilisateurs — pas de second endpoint à créer.
+        isGroup ? apiJson<GroupRow[]>('/users/groups/all') : lookups.actors(),
+      ]);
+      setLevels(lv);
+      if (isGroup) setGroups(candidates as GroupRow[]);
+      else setActors(candidates as ActorOption[]);
+    } catch {
+      setChoicesFailed(true);
+    } finally {
+      setChoicesLoading(false);
+    }
+  }, [isGroup]);
 
   useEffect(() => {
     void load();
-    void apiJson<LevelRow[]>('/referentials/permission-levels')
-      .then(setLevels)
-      .catch(() => setLevels([]));
-    if (isGroup) {
-      // Lookup déjà exposé pour l'administration des utilisateurs — pas de second endpoint à créer.
-      void apiJson<GroupRow[]>('/users/groups/all')
-        .then(setGroups)
-        .catch(() => setGroups([]));
-    } else {
-      void lookups
-        .actors()
-        .then(setActors)
-        .catch(() => undefined);
-    }
-  }, [load, isGroup]);
+  }, [load]);
+
+  useEffect(() => {
+    void loadChoices();
+  }, [loadChoices]);
+
+  const targetError =
+    submitted && targetId == null
+      ? isGroup
+        ? t('Choisissez un profil.')
+        : t('Choisissez un utilisateur.')
+      : undefined;
+  const levelError = submitted && levelId == null ? t('Choisissez un niveau.') : undefined;
+  const endError =
+    startDate && endDate && endDate.isBefore(startDate, 'day')
+      ? t('La date de fin précède la date de début.')
+      : undefined;
+  // Raison affichée sur le bouton quand il est inactif (liste de choix absente).
+  const blockedReason = choicesLoading
+    ? t('Chargement des choix en cours.')
+    : choicesFailed
+      ? t('Les choix n’ont pas pu être chargés.')
+      : null;
 
   const grant = async () => {
-    if (targetId == null || levelId == null) {
-      message.warning(
-        isGroup ? 'Choisissez un profil et un niveau.' : 'Choisissez un utilisateur et un niveau.',
-      );
-      return;
-    }
+    setSubmitted(true);
+    if (targetId == null || levelId == null || endError) return;
     setBusy(true);
     try {
       await documentsApi.grantPermission(documentId, {
@@ -134,14 +169,15 @@ export function AccessTab({
         ...(startDate ? { startDate: startDate.format('YYYY-MM-DD') } : {}),
         ...(endDate ? { endDate: endDate.format('YYYY-MM-DD') } : {}),
       });
-      message.success('Droit accordé.');
+      notify.success(t('Droit accordé.'));
+      setSubmitted(false);
       setTargetId(null);
       setLevelId(null);
       setStartDate(null);
       setEndDate(null);
       await load();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec');
+      notify.error(e, t('Le droit n’a pas pu être accordé.'));
     } finally {
       setBusy(false);
     }
@@ -150,10 +186,10 @@ export function AccessTab({
   const revoke = async (permissionId: number) => {
     try {
       await documentsApi.revokePermission(documentId, permissionId);
-      message.success('Droit retiré.');
+      notify.success(t('Droit retiré.'));
       await load();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec');
+      notify.error(e, t('Le droit n’a pas pu être retiré.'));
     }
   };
 
@@ -161,33 +197,33 @@ export function AccessTab({
     {
       // Nom sur UNE ligne : « Admin Système » se coupait en deux dans une colonne étroite. Le
       // débordement éventuel part dans le défilement horizontal de la table (`scroll.x`).
-      title: isGroup ? 'Profil' : 'Utilisateur',
+      title: isGroup ? t('Profil') : t('Utilisateur'),
       key: 'label',
       render: (_, r) => <span style={{ whiteSpace: 'nowrap' }}>{r.label}</span>,
     },
     {
-      title: 'Niveau',
+      title: t('Niveau'),
       key: 'level',
       width: 190,
       render: (_, r) => <StateTag tone="brand">{r.permissionLevelName}</StateTag>,
     },
     {
-      title: 'Accordé le',
+      title: t('Accordé le'),
       key: 'grantedAt',
       width: 140,
-      render: (_, r) => dayjs(r.grantedAt).format('DD/MM/YYYY'),
+      render: (_, r) => format.date(r.grantedAt),
     },
     {
-      title: 'Période',
+      title: t('Période'),
       key: 'period',
       width: 210,
       render: (_, r) =>
         r.startDate || r.endDate ? (
           <span style={{ whiteSpace: 'nowrap' }}>
-            {fmt(r.startDate)} → {fmt(r.endDate)}
+            {fmt(r.startDate)} {dir === 'rtl' ? '←' : '→'} {fmt(r.endDate)}
           </span>
         ) : (
-          <Text type="secondary">Sans limite</Text>
+          <Text type="secondary">{t('Sans limite')}</Text>
         ),
     },
     ...(canManage
@@ -199,21 +235,22 @@ export function AccessTab({
             align: 'center' as const,
             render: (_: unknown, r: DocumentPermissionRow) => (
               <Popconfirm
-                title="Retirer ce droit ?"
+                title={t('Retirer ce droit ?')}
                 description={
                   isGroup
-                    ? 'Le profil perdra l’accès nominatif à ce document.'
-                    : 'L’utilisateur perdra l’accès nominatif à ce document.'
+                    ? t('Le profil perdra l’accès nominatif à ce document.')
+                    : t('L’utilisateur perdra l’accès nominatif à ce document.')
                 }
-                okText="Retirer"
+                okText={t('Retirer')}
                 okButtonProps={{ danger: true }}
-                cancelText="Annuler"
+                cancelText={t('Annuler')}
                 onConfirm={() => void revoke(r.documentPermissionId)}
               >
-                <Tooltip title="Retirer ce droit">
+                <Tooltip title={t('Retirer ce droit')}>
                   <Button
                     type="text"
                     danger
+                    aria-label={t('Retirer ce droit')}
                     icon={<icons.delete size={16} />}
                     style={{
                       width: ROW_ACTION_SIZE,
@@ -232,56 +269,99 @@ export function AccessTab({
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       {canManage && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: space.sm, width: '100%' }}>
-          <Select
-            style={{ flex: '1 1 260px', minWidth: 260 }}
-            value={targetId ?? undefined}
-            onChange={(v) => setTargetId((v as number) ?? null)}
-            options={
-              isGroup
-                ? groups.map((g) => ({ value: g.groupId, label: g.name }))
-                : // `Actor.label` vaut « Nom — Groupe » : on ne garde que la personne, le groupe
-                  // n'étant plus affiché nulle part sur cet onglet (colonne retirée le 2026-09-08).
-                  actors.map((a) => ({ value: a.userGroupId, label: personName(a.label) }))
-            }
-            showSearch
-            allowClear
-            filterOption={filterByLabel}
-            placeholder={isGroup ? 'Profil…' : 'Utilisateur…'}
-          />
-          <Select
-            style={{ minWidth: 200 }}
-            value={levelId ?? undefined}
-            onChange={(v) => setLevelId((v as number) ?? null)}
-            options={levels.map((l) => ({ value: l.permissionLevelId, label: l.name }))}
-            allowClear
-            placeholder="Niveau…"
-          />
-          <DatePicker
-            value={startDate}
-            onChange={setStartDate}
-            format="DD/MM/YYYY"
-            placeholder="Date de début (facultatif)"
-          />
-          <DatePicker
-            value={endDate}
-            onChange={setEndDate}
-            format="DD/MM/YYYY"
-            placeholder="Date de fin (facultatif)"
-          />
-          <Button
-            type="primary"
-            icon={<icons.add size={16} />}
-            loading={busy}
-            onClick={() => void grant()}
-          >
-            Accorder
-          </Button>
-        </div>
+        <>
+          {choicesFailed && (
+            <LoadFailure
+              compact
+              title={
+                isGroup
+                  ? t('Les profils et les niveaux n’ont pas pu être chargés')
+                  : t('Les utilisateurs et les niveaux n’ont pas pu être chargés')
+              }
+              onRetry={loadChoices}
+            />
+          )}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: space.sm, width: '100%' }}>
+            <FormField
+              label={isGroup ? t('Profil') : t('Utilisateur')}
+              required
+              error={targetError}
+              style={{ flex: '1 1 260px', minWidth: 260 }}
+            >
+              <Select
+                style={{ width: '100%' }}
+                value={targetId ?? undefined}
+                onChange={(v) => setTargetId((v as number) ?? null)}
+                options={
+                  isGroup
+                    ? groups.map((g) => ({ value: g.groupId, label: g.name }))
+                    : // `Actor.label` vaut « Nom — Groupe » : on ne garde que la personne, le groupe
+                      // n'étant plus affiché nulle part sur cet onglet (colonne retirée le 2026-09-08).
+                      actors.map((a) => ({ value: a.userGroupId, label: personName(a.label) }))
+                }
+                showSearch
+                allowClear
+                filterOption={filterByLabel}
+                loading={choicesLoading}
+                placeholder={isGroup ? t('Choisir un profil') : t('Choisir un utilisateur')}
+              />
+            </FormField>
+            <FormField label={t('Niveau')} required error={levelError} style={{ minWidth: 200 }}>
+              <Select
+                style={{ width: '100%' }}
+                value={levelId ?? undefined}
+                onChange={(v) => setLevelId((v as number) ?? null)}
+                options={levels.map((l) => ({ value: l.permissionLevelId, label: l.name }))}
+                allowClear
+                loading={choicesLoading}
+                placeholder={t('Choisir un niveau')}
+              />
+            </FormField>
+            <FormField label={t('Date de début')} optional>
+              <DatePicker
+                value={startDate}
+                onChange={setStartDate}
+                format="DD/MM/YYYY"
+                placeholder={t('JJ/MM/AAAA')}
+              />
+            </FormField>
+            <FormField label={t('Date de fin')} optional error={endError}>
+              <DatePicker
+                value={endDate}
+                onChange={setEndDate}
+                format="DD/MM/YYYY"
+                placeholder={t('JJ/MM/AAAA')}
+              />
+            </FormField>
+            <div>
+              {/* Même hauteur qu'un libellé de champ : le bouton s'aligne sur les champs, pas sur
+                  leurs messages d'erreur éventuels. */}
+              <FieldLabel>
+                <span aria-hidden>&nbsp;</span>
+              </FieldLabel>
+              {/* Une seule action primaire par écran : « Accorder » reste secondaire, le primaire
+                  de la fiche est « Visualiser le document ». Inactif, il dit pourquoi. */}
+              <Tooltip title={blockedReason}>
+                <span style={{ display: 'inline-block' }}>
+                  <Button
+                    icon={<icons.add size={16} />}
+                    loading={busy}
+                    disabled={blockedReason != null}
+                    onClick={() => void grant()}
+                  >
+                    {t('Accorder')}
+                  </Button>
+                </span>
+              </Tooltip>
+            </div>
+          </div>
+        </>
       )}
 
-      {!loading && rows.length === 0 ? (
-        <EmptyState compact icon={isGroup ? 'roles' : 'users'} title="Aucun droit explicite" />
+      {failed ? (
+        <LoadFailure compact title={t('Les droits n’ont pas pu être chargés')} onRetry={load} />
+      ) : !loading && rows.length === 0 ? (
+        <EmptyState compact icon={isGroup ? 'roles' : 'users'} title={t('Aucun droit explicite')} />
       ) : (
         <Table<DocumentPermissionRow>
           rowKey="documentPermissionId"
@@ -294,7 +374,7 @@ export function AccessTab({
         />
       )}
       <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-        Les droits par TYPE de document se gèrent dans l’administration, pas ici.
+        {t('Les droits par TYPE de document se gèrent dans l’administration, pas ici.')}
       </Text>
     </Space>
   );

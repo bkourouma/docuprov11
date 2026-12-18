@@ -19,6 +19,9 @@ model AppUser {
   /// Habilitation de l'utilisateur : rang minimal qu'il peut consulter. `null` = aucune
   /// habilitation, donc aucun document porteur d'un niveau.
   confidentialiteId Int?  @map("confidentialite_id")
+  /// Langue de l'utilisateur (fr | en | es | ar) : celle de ses e-mails et notifications. La
+  /// contrainte CHECK `ck_app_user_locale` est posée en SQL brut (migration 20261209120000).
+  locale        String   @default("fr") @db.VarChar(5)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
 
   userGroups      AppUserGroup[]

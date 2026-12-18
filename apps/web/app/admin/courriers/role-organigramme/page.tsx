@@ -1,12 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Card, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
 import { EditableLocation, type TreeOption } from '../../../components/editable';
+import { AccessDenied } from '../../../components/AccessDenied';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { StateMark } from '../../../components/StateMark';
+import { useNotify } from '../../../components/feedback';
 import { TableSkeleton } from '../../../components/skeletons';
-import { colors } from '../../../theme/tokens';
 import {
   assignRoleOrganigramme,
   listOrganigramme,
@@ -14,6 +17,8 @@ import {
   type OrganigrammeNode,
   type RoleAssignmentRow,
 } from '../../../lib/courriers';
+import { ApiError } from '../../../lib/api';
+import { useT } from '../../../i18n/LocaleProvider';
 
 function buildTree(rows: OrganigrammeNode[]): TreeOption[] {
   const byId = new Map<number, TreeOption>();
@@ -29,10 +34,15 @@ function buildTree(rows: OrganigrammeNode[]): TreeOption[] {
 }
 
 export default function RoleOrganigrammePage() {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { t, tn } = useT();
   const [roles, setRoles] = useState<RoleAssignmentRow[]>([]);
   const [nodes, setNodes] = useState<OrganigrammeNode[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture mémorisé : l'écran ne doit jamais l'annoncer comme « aucun rôle ».
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,12 +50,16 @@ export default function RoleOrganigrammePage() {
       const [r, n] = await Promise.all([listRoleAssignments(), listOrganigramme()]);
       setRoles(r);
       setNodes(n);
+      setLoadFailed(false);
+      setForbidden(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      // Pas de message flottant : l'échec est dit dans la carte.
+      setLoadFailed(true);
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [notify]);
 
   useEffect(() => {
     void load();
@@ -57,17 +71,17 @@ export default function RoleOrganigrammePage() {
     try {
       await assignRoleOrganigramme(roleId, organigrammeId);
       await load();
-      message.success('Assignation enregistrée');
+      notify.success(t('Assignation enregistrée'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Assignation impossible');
+      notify.error(e, t('Assignation impossible'));
       await load();
     }
   };
 
   const columns: TableColumnsType<RoleAssignmentRow> = [
-    { title: 'Rôle', dataIndex: 'name', key: 'name' },
+    { title: t('Rôle'), dataIndex: 'name', key: 'name' },
     {
-      title: 'Organigramme assigné',
+      title: t('Organigramme assigné'),
       key: 'organigramme',
       width: 320,
       render: (_, r) => (
@@ -80,15 +94,10 @@ export default function RoleOrganigrammePage() {
           />
           {r.organigrammeId == null && (
             // Un rôle non rattaché produit des courriers sans organigramme : le tiret d'une
-            // cellule vide ne le disait pas. Fond AA (blanc dessus : 4,77:1), constant dans
-            // les deux thèmes — les vifs ne portent jamais de texte (règle d'or §4.1).
-            <Tag
-              color={colors.warning}
-              style={{ margin: 0, fontWeight: 600 }}
-              title="Aucun nœud d'organigramme n'est assigné à ce rôle."
-            >
-              Non rattaché
-            </Tag>
+            // cellule vide ne le disait pas. C'est un état : marque d'état, pas une étiquette pleine.
+            <StateMark tone="warning" title={t("Aucun nœud d'organigramme n'est assigné à ce rôle.")}>
+              {t('Non rattaché')}
+            </StateMark>
           )}
         </span>
       ),
@@ -97,29 +106,39 @@ export default function RoleOrganigrammePage() {
 
   return (
     <div>
-      <PageHeader icon="roles" title="Rôles ↔ organigramme" />
+      <PageHeader title={t('Rôles ↔ organigramme')} />
       <Alert
         type="info"
         showIcon
         style={{ marginBottom: 16 }}
-        message="À quoi sert ce rattachement ?"
-        description="À l'enregistrement d'un courrier, l'organigramme est dérivé du rôle de son destinataire. Il n'existe pas de table dédiée : l'assignation est portée par une colonne du rôle."
+        message={t('À quoi sert ce rattachement ?')}
+        description={t(
+          "À l'enregistrement d'un courrier, l'organigramme est dérivé du rôle de son destinataire. Il n'existe pas de table dédiée : l'assignation est portée par une colonne du rôle.",
+        )}
       />
-      <Card title="Rôles">
-        {loading ? (
-          <TableSkeleton rows={6} columns={2} />
+      <Card title={t('Rôles')} className="da-flush-card" styles={{ body: { padding: 0 } }}>
+        {loading && roles.length === 0 && !loadFailed ? (
+          <div>
+            <TableSkeleton rows={6} columns={2} />
+          </div>
+        ) : forbidden ? (
+          <AccessDenied />
+        ) : loadFailed && roles.length === 0 ? (
+          <LoadFailure title={t('Les rôles n’ont pas pu être chargés')} onRetry={load} />
         ) : (
           <>
-            <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
-              Un rôle sans organigramme laisse le courrier sans rattachement organisationnel.
+            {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
+            <Typography.Paragraph type="secondary">
+              {t('Un rôle sans organigramme laisse le courrier sans rattachement organisationnel.')}
             </Typography.Paragraph>
             <Table<RoleAssignmentRow>
               rowKey="roleId"
               dataSource={roles}
               columns={columns}
               size="middle"
+              loading={loading}
               scroll={{ x: 'max-content' }}
-              pagination={{ pageSize: 20, showTotal: (t) => `${t} rôle(s)` }}
+              pagination={{ pageSize: 20, showTotal: (total) => tn(total, '{count} rôle', '{count} rôles') }}
             />
           </>
         )}

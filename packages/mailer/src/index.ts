@@ -16,6 +16,16 @@ export {
 };
 
 export {
+  createMailTranslator,
+  MAIL_INTL_TAGS,
+  MAILER_MESSAGES,
+  normalizeMailLocale,
+  type MailEntry,
+  type MailLocale,
+  type MailVars,
+} from './messages';
+
+export {
   brandFromRow,
   createBrandLoader,
   type BrandLoaderOptions,
@@ -25,6 +35,7 @@ export {
 
 export { loadInlineLogo, type InlineLogo } from './logo';
 import type { InlineLogo } from './logo';
+import { createMailTranslator, normalizeMailLocale } from './messages';
 
 /** Content-ID de référence du logo embarqué, partagé entre la pièce jointe et le `<img src>`. */
 const LOGO_CID = 'emaillogo';
@@ -70,13 +81,14 @@ export interface Mailer {
 }
 
 /** Version texte, pour les clients qui refusent le HTML (et pour l'anti-spam, qui l'attend). */
-function toPlainText(input: SendMailInput, actionUrl: string | null): string {
+export function renderNotificationText(input: EmailContent, actionUrl: string | null): string {
+  const tr = createMailTranslator(normalizeMailLocale(input.locale));
   const lines = [input.title, '', input.body];
   if (input.details?.length) {
-    lines.push('', 'Détails du courrier :');
+    lines.push('', `${tr('Détails du courrier')} :`);
     for (const d of input.details) lines.push(`  ${d.label} : ${d.value}`);
   }
-  if (actionUrl) lines.push('', `${input.actionLabel ?? 'Consulter le courrier'} : ${actionUrl}`);
+  if (actionUrl) lines.push('', `${input.actionLabel ?? tr('Consulter le courrier')} : ${actionUrl}`);
   if (input.footerNote) lines.push('', input.footerNote);
   return lines.join('\n');
 }
@@ -157,7 +169,7 @@ export function createMailer(
           to: input.to,
           subject: input.subject ?? input.title,
           html: renderNotificationEmail({ ...input, actionUrl }, brand),
-          text: toPlainText(input, actionUrl),
+          text: renderNotificationText(input, actionUrl),
           attachments,
         });
         return true;

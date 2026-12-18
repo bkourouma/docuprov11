@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  App,
   Button,
   Card,
   DatePicker,
@@ -10,20 +9,22 @@ import {
   Select,
   Space,
   Table,
-  Tag,
   Typography,
 } from 'antd';
 import type { TableColumnsType } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
+import type { Dayjs } from 'dayjs';
 import { apiJson } from '../../lib/api';
 import { lookups, type DocumentTypeOption } from '../../lib/archives';
-import { typePermissionsApi, type TypePermissionRow } from '../../lib/security';
+import { actorTotalLabel, rightsCountLabel, typePermissionsApi, type TypePermissionRow } from '../../lib/security';
 import { filterByLabel } from '../../lib/filters';
+import { useT } from '../../i18n/LocaleProvider';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
-import { useThemeMode } from '../Providers';
+import { LoadFailure } from '../LoadFailure';
+import { useNotify } from '../feedback';
+import { TableSkeleton } from '../skeletons';
 import { icons, type IconName } from '../../theme/icons';
-import { colors, colorsDark, fontSize, space } from '../../theme/tokens';
+import { fontSize, space } from '../../theme/tokens';
 
 const { Text } = Typography;
 
@@ -64,16 +65,12 @@ interface ActorRow {
   label: string;
 }
 
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
-
 /** Un groupe = un bénéficiaire (acteur ou rôle) et les droits qui lui sont accordés. */
 interface ActorGroup {
   key: string;
   actor: string;
   items: TypePermissionRow[];
 }
-
-const byLabel = (a: string, b: string) => a.localeCompare(b, 'fr');
 
 /**
  * Sécurité Documentaire — droits par TYPE de document, un seul composant paramétré par `scope` :
@@ -104,17 +101,22 @@ export function TypeSecurityPage({
   actorPlaceholder: string;
   actorsLoader: () => Promise<ActorRow[]>;
 }) {
-  const { message } = App.useApp();
-  const { mode } = useThemeMode();
-  // Fond des lignes de groupe : le ton d'en-tête de table (#f8f9fb / #1e1e20), qui détache le
-  // repli de la carte blanche sans lui donner le poids d'une ligne de données.
-  const groupBg = (mode === 'dark' ? colorsDark : colors).theadBg;
+  const notify = useNotify();
+  const { t, tn, locale, format, dir } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
+  // Fond des lignes de groupe : le ton d'en-tête de table, identique au fond de carte dans les
+  // deux thèmes (theadBg === bgContainer) : la variable du thème suffit, sans branche claire/sombre.
+  const groupBg = 'var(--ant-color-bg-container)';
 
   const [rows, setRows] = useState<TypePermissionRow[]>([]);
   const [types, setTypes] = useState<DocumentTypeOption[]>([]);
   const [actors, setActors] = useState<ActorRow[]>([]);
   const [levels, setLevels] = useState<LevelRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Échecs de lecture : les droits (tableau) et les listes de choix (barre d'octroi) se disent
+  // séparément et se relancent, au lieu de laisser un tableau ou des listes vides.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [lookupsFailed, setLookupsFailed] = useState(false);
 
   const [actorIds, setActorIds] = useState<number[]>([]);
   const [typeIds, setTypeIds] = useState<number[]>([]);
@@ -128,32 +130,36 @@ export function TypeSecurityPage({
     try {
       const all = await typePermissionsApi.list();
       setRows(all.filter((r) => r.scope === scope));
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement impossible');
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [message, scope]);
+  }, [scope]);
+
+  const loadLookups = useCallback(async () => {
+    const results = await Promise.allSettled([
+      lookups.documentTypes(),
+      actorsLoader(),
+      apiJson<LevelRow[]>('/referentials/permission-levels'),
+    ]);
+    if (results[0].status === 'fulfilled') setTypes(results[0].value);
+    if (results[1].status === 'fulfilled') setActors(results[1].value);
+    if (results[2].status === 'fulfilled') setLevels(results[2].value);
+    setLookupsFailed(results.some((r) => r.status === 'rejected'));
+    // `actorsLoader` est stable côté appelant (fonction module-level) : ne pas le mettre en
+    // dépendance éviterait une boucle si un appelant en passait une nouvelle à chaque rendu.
+  }, []);
 
   useEffect(() => {
     void load();
-    void lookups
-      .documentTypes()
-      .then(setTypes)
-      .catch(() => undefined);
-    void actorsLoader()
-      .then(setActors)
-      .catch(() => undefined);
-    void apiJson<LevelRow[]>('/referentials/permission-levels')
-      .then(setLevels)
-      .catch(() => setLevels([]));
-    // `actorsLoader` est stable côté appelant (fonction module-level) : ne pas le mettre en
-    // dépendance éviterait une boucle si un appelant en passait une nouvelle à chaque rendu.
-  }, [load]);
+    void loadLookups();
+  }, [load, loadLookups]);
 
   const grant = async () => {
     if (actorIds.length === 0 || typeIds.length === 0 || levelId == null) {
-      message.warning('Choisissez au moins un bénéficiaire, un type et un niveau.');
+      notify.warning(t('Choisissez au moins un bénéficiaire, un type et un niveau.'));
       return;
     }
     setBusy(true);
@@ -171,7 +177,7 @@ export function TypeSecurityPage({
           ),
         ),
       );
-      message.success(`Droit accordé (${actorIds.length} × ${typeIds.length}).`);
+      notify.success(t('Droit accordé ({actors} × {types}).', { actors: actorIds.length, types: typeIds.length }));
       setActorIds([]);
       setTypeIds([]);
       setLevelId(null);
@@ -179,7 +185,7 @@ export function TypeSecurityPage({
       setEndDate(null);
       await load();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec de l’octroi');
+      notify.error(e, t('Octroi impossible.'));
     } finally {
       setBusy(false);
     }
@@ -192,10 +198,10 @@ export function TypeSecurityPage({
   const revoke = async (ids: number[]) => {
     try {
       await Promise.all(ids.map((id) => typePermissionsApi.revoke(id)));
-      message.success(ids.length > 1 ? `${ids.length} droits retirés.` : 'Droit retiré.');
+      notify.success(tn(ids.length, 'Droit retiré.', '{count} droits retirés.'));
       await load();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Échec');
+      notify.error(e, t('Retrait impossible.'));
     }
   };
 
@@ -211,10 +217,11 @@ export function TypeSecurityPage({
       group.items.push(r);
       groups.set(key, group);
     }
+    const byLabel = (a: string, b: string) => a.localeCompare(b, locale);
     const list = [...groups.values()].sort((a, b) => byLabel(a.actor, b.actor));
     list.forEach((g) => g.items.sort((a, b) => byLabel(a.documentTypeLabel, b.documentTypeLabel)));
     return list;
-  }, [rows]);
+  }, [rows, locale]);
 
   /** Ligne d'en-tête (accordéon) : le bénéficiaire et le nombre de droits qu'il détient. */
   const outerColumns: TableColumnsType<ActorGroup> = [
@@ -224,9 +231,7 @@ export function TypeSecurityPage({
       render: (_, g) => (
         <Space>
           <Text strong>{g.actor}</Text>
-          <Tag>
-            {g.items.length} droit{g.items.length > 1 ? 's' : ''}
-          </Tag>
+          <Text type="secondary">{rightsCountLabel(g.items.length, tn)}</Text>
         </Space>
       ),
     },
@@ -234,25 +239,25 @@ export function TypeSecurityPage({
       title: '',
       key: 'actions',
       width: 160,
-      align: 'right',
+      align: 'end',
       // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
       // fallait faire défiler toute la ligne pour atteindre l'action.
-      fixed: 'right',
+      fixed: dir === 'rtl' ? 'left' : 'right',
       render: (_, g) => (
         <Popconfirm
-          title={
-            g.items.length > 1
-              ? `Retirer les ${g.items.length} droits de ce bénéficiaire ?`
-              : 'Retirer le droit de ce bénéficiaire ?'
-          }
-          description="Il perdra l’accès aux types de documents concernés."
-          okText="Tout retirer"
+          title={tn(
+            g.items.length,
+            'Retirer le droit de ce bénéficiaire ?',
+            'Retirer les {count} droits de ce bénéficiaire ?',
+          )}
+          description={t('Il perdra l’accès aux types de documents concernés.')}
+          okText={t('Tout retirer')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void revoke(g.items.map((i) => i.documentTypePermissionId))}
         >
-          <Button danger size="small" icon={<icons.delete size={14} />}>
-            Tout retirer
+          <Button danger icon={<icons.delete size={14} />}>
+            {t('Tout retirer')}
           </Button>
         </Popconfirm>
       ),
@@ -261,22 +266,16 @@ export function TypeSecurityPage({
 
   /** Contenu déplié : le détail des droits de ce bénéficiaire, retrait individuel possible. */
   const innerColumns: TableColumnsType<TypePermissionRow> = [
-    { title: 'Type de document', key: 'type', render: (_, r) => r.documentTypeLabel },
+    { title: t('Type de document'), key: 'type', render: (_, r) => r.documentTypeLabel },
     {
-      title: 'Niveau',
+      title: t('Niveau'),
       key: 'level',
       width: 190,
-      // Badge plein : le niveau est une donnée de classement, pas une alerte — il prend le
-      // primaire (blanc dessus, 9,25:1) posé par AntD via `ant-tag-has-color`. La taille 11 px
-      // vient du thème (`Tag.fontSizeSM`), seule la graisse est à forcer.
-      render: (_, r) => (
-        <Tag color={colors.primary} style={{ fontWeight: 600 }}>
-          {r.permissionLevelName}
-        </Tag>
-      ),
+      // Le niveau est une donnée de classement, pas un état : texte simple, sans étiquette pleine.
+      render: (_, r) => r.permissionLevelName,
     },
     {
-      title: 'Période',
+      title: t('Période'),
       key: 'period',
       width: 210,
       render: (_, r) =>
@@ -285,7 +284,7 @@ export function TypeSecurityPage({
             {fmt(r.startDate)} → {fmt(r.endDate)}
           </span>
         ) : (
-          <Text type="secondary">Sans limite</Text>
+          <Text type="secondary">{t('Sans limite')}</Text>
         ),
     },
     {
@@ -295,14 +294,21 @@ export function TypeSecurityPage({
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Retirer ce droit ?"
-          description="Le bénéficiaire perdra l’accès à ce type de document."
-          okText="Retirer"
+          title={t('Retirer ce droit ?')}
+          description={t('Le bénéficiaire perdra l’accès à ce type de document.')}
+          okText={t('Retirer')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void revoke([r.documentTypePermissionId])}
         >
-          <Button type="text" danger size="small" icon={<icons.delete size={16} />} />
+          <Button
+            type="text"
+            danger
+            aria-label={t('Retirer ce droit')}
+            // Cible portée par la boîte du bouton, pas par la taille de l'icône.
+            style={{ height: 40, minWidth: 40 }}
+            icon={<icons.delete size={16} />}
+          />
         </Popconfirm>
       ),
     },
@@ -310,13 +316,13 @@ export function TypeSecurityPage({
 
   return (
     <div>
-      <PageHeader icon={icon} title={title} />
-      <Card>
+      <PageHeader title={title} />
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {/* Les libellés alignent leurs contrôles par le BAS (`align="end"`) : le bouton, qui
               n'en porte pas, reste sur la même ligne de base que les champs. */}
           <Space wrap align="end" size={[space.lg, space.md]} style={{ width: '100%' }}>
-            <GrantField htmlFor="grant-actors" label={`${actorLabel}s`}>
+            <GrantField htmlFor="grant-actors" label={scope === 'role' ? t('Rôles') : t('Utilisateurs')}>
               <Select
                 id="grant-actors"
                 mode="multiple"
@@ -330,7 +336,7 @@ export function TypeSecurityPage({
                 maxTagCount="responsive"
               />
             </GrantField>
-            <GrantField htmlFor="grant-types" label="Types de document">
+            <GrantField htmlFor="grant-types" label={t('Types de document')}>
               <Select
                 id="grant-types"
                 mode="multiple"
@@ -340,11 +346,11 @@ export function TypeSecurityPage({
                 options={types.map((t) => ({ value: t.documentTypeId, label: t.label }))}
                 showSearch
                 filterOption={filterByLabel}
-                placeholder="Types de document…"
+                placeholder={t('Types de document…')}
                 maxTagCount="responsive"
               />
             </GrantField>
-            <GrantField htmlFor="grant-level" label="Niveau de permission">
+            <GrantField htmlFor="grant-level" label={t('Niveau de permission')}>
               <Select
                 id="grant-level"
                 style={{ minWidth: 200 }}
@@ -352,25 +358,25 @@ export function TypeSecurityPage({
                 onChange={(v) => setLevelId((v as number) ?? null)}
                 options={levels.map((l) => ({ value: l.permissionLevelId, label: l.name }))}
                 allowClear
-                placeholder="Niveau…"
+                placeholder={t('Niveau…')}
               />
             </GrantField>
-            <GrantField htmlFor="grant-start" label="Début" hint="(facultatif)">
+            <GrantField htmlFor="grant-start" label={t('Début')} hint={t('(facultatif)')}>
               <DatePicker
                 id="grant-start"
                 value={startDate}
                 onChange={setStartDate}
                 format="DD/MM/YYYY"
-                placeholder="JJ/MM/AAAA"
+                placeholder={t('JJ/MM/AAAA')}
               />
             </GrantField>
-            <GrantField htmlFor="grant-end" label="Fin" hint="(facultatif)">
+            <GrantField htmlFor="grant-end" label={t('Fin')} hint={t('(facultatif)')}>
               <DatePicker
                 id="grant-end"
                 value={endDate}
                 onChange={setEndDate}
                 format="DD/MM/YYYY"
-                placeholder="JJ/MM/AAAA"
+                placeholder={t('JJ/MM/AAAA')}
               />
             </GrantField>
             <Button
@@ -379,25 +385,36 @@ export function TypeSecurityPage({
               loading={busy}
               onClick={() => void grant()}
             >
-              Accorder
+              {t('Accorder')}
             </Button>
           </Space>
 
-          {!loading && rows.length === 0 ? (
-            <EmptyState compact icon={icon} title="Aucun droit" />
+          {/* Un échec de lecture ne s'annonce jamais « Aucun droit » : il se dit et se relance. */}
+          {lookupsFailed && (
+            <LoadFailure
+              compact
+              title={t('Les listes de choix n’ont pas pu être chargées')}
+              onRetry={loadLookups}
+            />
+          )}
+
+          {loading && rows.length === 0 && !loadFailed ? (
+            <TableSkeleton rows={6} columns={2} />
+          ) : loadFailed && rows.length === 0 ? (
+            <LoadFailure onRetry={load} />
+          ) : rows.length === 0 ? (
+            <EmptyState compact icon={icon} title={t('Aucun droit')} />
           ) : (
-            // Le wrapper capture le débordement horizontal dans SA propre zone de défilement
-            // (même patron que « Paramétrage des types de documents ») : sur un petit écran, la
-            // largeur cumulée des colonnes dépasse la carte, `scroll.x` seul suffit déjà à
-            // contenir la table, ce `div` évite qu'un dépassement résiduel gagne toute la page.
-            <div style={{ overflowX: 'auto' }}>
+            // La table est enfant direct de son élément d'espace : `.da-flush-card` la porte alors
+            // bord à bord. `scroll.x` suffit à contenir la largeur cumulée des colonnes.
+            <>
+              {loadFailed && <LoadFailure variant="inline" onRetry={load} />}
               {/* Un bénéficiaire = une ligne d'en-tête repliée par défaut ; on déplie ceux qu'on
                   veut inspecter, plutôt que d'imposer tous les droits d'un coup. */}
               <Table<ActorGroup>
                 rowKey="key"
                 dataSource={groupedByActor}
                 columns={outerColumns}
-                loading={loading}
                 size="middle"
                 scroll={{ x: 'max-content' }}
                 onRow={() => ({ style: { background: groupBg } })}
@@ -405,9 +422,9 @@ export function TypeSecurityPage({
                   pageSize: 20,
                   showSizeChanger: true,
                   // La pagination porte sur les lignes d'EN-TÊTE, donc sur les bénéficiaires et non
-                  // sur les droits — le total le dit, sinon « 3 droit(s) » pour trente lignes
+                  // sur les droits — le total le dit, sinon « 3 droits » pour trente lignes
                   // dépliées serait faux.
-                  showTotal: (t) => `${t} ${actorLabel.toLowerCase()}(s) — ${rows.length} droit(s)`,
+                  showTotal: (total) => actorTotalLabel(total, scope, rows.length, t, tn),
                 }}
                 expandable={{
                   expandedRowRender: (g) => (
@@ -422,7 +439,7 @@ export function TypeSecurityPage({
                   ),
                 }}
               />
-            </div>
+            </>
           )}
         </Space>
       </Card>

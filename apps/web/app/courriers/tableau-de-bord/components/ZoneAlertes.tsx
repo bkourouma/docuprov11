@@ -2,6 +2,8 @@
 
 import { Alert, Col, Row, Skeleton } from 'antd';
 import { StatusTile } from '../../../components/StatusTile';
+import { LoadFailure } from '../../../components/LoadFailure';
+import { useT } from '../../../i18n/LocaleProvider';
 import type { AlertesResponse } from '../lib/api';
 
 /**
@@ -15,7 +17,24 @@ import type { AlertesResponse } from '../lib/api';
  * Quand tout est à zéro, on affiche **une ligne verte discrète** plutôt que trois tuiles « 0 » :
  * un tableau d'alertes vide doit se lire d'un coup d'œil, pas occuper le tiers de l'écran.
  */
-export function ZoneAlertes({ data, loading }: { data: AlertesResponse | null; loading: boolean }) {
+export function ZoneAlertes({
+  data,
+  loading,
+  failed,
+  onRetry,
+}: {
+  data: AlertesResponse | null;
+  loading: boolean;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
+}) {
+  const { t } = useT();
+  // L'échec passe avant le squelette : le bouton « Réessayer » garde son attente pendant la relance.
+  if (failed && !data) {
+    return (
+      <LoadFailure compact title={t('Les alertes n’ont pas pu être chargées')} onRetry={onRetry} />
+    );
+  }
   if (loading && !data) return <Skeleton active paragraph={{ rows: 1 }} />;
   if (!data) return null;
 
@@ -27,7 +46,7 @@ export function ZoneAlertes({ data, loading }: { data: AlertesResponse | null; l
       <Alert
         type="success"
         showIcon
-        message="Aucune alerte : pas de retard, pas de courrier sans imputation."
+        message={t('Aucune alerte : pas de retard, pas de courrier sans imputation.')}
       />
     );
   }
@@ -39,9 +58,9 @@ export function ZoneAlertes({ data, loading }: { data: AlertesResponse | null; l
           <StatusTile
             icon="alert"
             tone="danger"
-            label="Courriers en retard"
+            label={t('Courriers en retard')}
             value={courriersEnRetard}
-            hint="Échéance dépassée — au-delà de 3 jours, plus aucune relance n'est envoyée."
+            hint={t("Échéance dépassée — au-delà de 3 jours, plus aucune relance n'est envoyée.")}
             href="/courriers/suivi"
           />
         </Col>
@@ -51,9 +70,9 @@ export function ZoneAlertes({ data, loading }: { data: AlertesResponse | null; l
           <StatusTile
             icon="pending"
             tone="danger"
-            label="Imputations en retard"
+            label={t('Imputations en retard')}
             value={imputationsEnRetard}
-            hint="Échues : les rappels automatiques se sont tus."
+            hint={t('Échues : les rappels automatiques se sont tus.')}
             href="/courriers/parapheur"
           />
         </Col>
@@ -63,9 +82,9 @@ export function ZoneAlertes({ data, loading }: { data: AlertesResponse | null; l
           <StatusTile
             icon="alert"
             tone="warning"
-            label="Courriers sans imputation"
+            label={t('Courriers sans imputation')}
             value={sansImputation}
-            hint="En cours et affectés à personne."
+            hint={t('En cours et affectés à personne.')}
             href="/courriers/controle"
           />
         </Col>

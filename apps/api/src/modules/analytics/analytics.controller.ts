@@ -9,7 +9,8 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import { exportRows } from '@archivage/exports';
+import { contentDisposition, exportRows } from '@archivage/exports';
+import { currentLocale, t } from '../../i18n';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
@@ -104,17 +105,18 @@ export class AnalyticsController {
   ): Promise<StreamableFile> {
     const rows = await this.analytics.overviewRows(body, user);
     const { buffer, contentType, filename } = await exportRows(body.format, {
-      title: 'Tableau de bord — synthèse',
+      title: t('Tableau de bord — synthèse'),
+      locale: currentLocale(),
       columns: [
-        { key: 'section', header: 'Section' },
-        { key: 'libelle', header: 'Libellé' },
-        { key: 'valeur', header: 'Valeur' },
+        { key: 'section', header: t('Section') },
+        { key: 'libelle', header: t('Libellé') },
+        { key: 'valeur', header: t('Valeur') },
       ],
       rows,
     });
     return new StreamableFile(buffer, {
       type: contentType,
-      disposition: `attachment; filename="${filename}"`,
+      disposition: contentDisposition('attachment', filename),
     });
   }
 }

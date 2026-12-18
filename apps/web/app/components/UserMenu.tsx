@@ -4,6 +4,7 @@ import { cloneElement, type CSSProperties, type ReactElement } from 'react';
 import { useRouter } from 'next/navigation';
 import { Avatar, Divider, Dropdown, theme, type MenuProps } from 'antd';
 import { icons } from '../theme/icons';
+import { useT } from '../i18n/LocaleProvider';
 
 export interface ShellUser {
   username: string;
@@ -38,6 +39,7 @@ export function UserMenu({
   variant: 'rail' | 'bar';
 }) {
   const router = useRouter();
+  const { t, dir } = useT();
   const { token } = theme.useToken();
   const onRail = variant === 'rail';
   const name = me?.fullName ?? me?.username ?? '—';
@@ -46,14 +48,14 @@ export function UserMenu({
     {
       key: 'profile',
       icon: <icons.users size={16} strokeWidth={1.75} />,
-      label: 'Mon profil',
+      label: t('Mon profil'),
       onClick: () => router.push('/profil'),
     },
     { type: 'divider' },
     {
       key: 'logout',
       icon: <icons.logout size={16} strokeWidth={1.75} />,
-      label: 'Déconnexion',
+      label: t('Déconnexion'),
       onClick: onLogout,
     },
   ];
@@ -62,8 +64,10 @@ export function UserMenu({
     <Dropdown
       menu={{ items }}
       trigger={['click']}
-      placement={onRail ? 'topLeft' : 'bottomRight'}
-      dropdownRender={(menu) => (
+      placement={
+        dir === 'rtl' ? (onRail ? 'topRight' : 'bottomLeft') : onRail ? 'topLeft' : 'bottomRight'
+      }
+      popupRender={(menu) => (
         <div
           style={{
             minWidth: 208,
@@ -77,7 +81,7 @@ export function UserMenu({
             {me?.username && (
               <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
                 {me.username}
-                {me.isAdmin ? ' · admin' : ''}
+                {me.isAdmin ? ` · ${t('admin')}` : ''}
               </div>
             )}
           </div>
@@ -91,14 +95,14 @@ export function UserMenu({
       )}
     >
       <button
-        aria-label={`Menu utilisateur : ${name}`}
+        aria-label={t('Menu utilisateur : {name}', { name })}
         className={onRail ? 'da-rail-user' : 'da-bar-user'}
       >
         <Avatar
           size={onRail ? 36 : 32}
           style={{
             background: onRail ? 'var(--da-rail-hover)' : 'var(--da-topbar-avatar-bg)',
-            color: onRail ? '#ffffff' : 'var(--da-topbar-avatar-fg)',
+            color: onRail ? 'var(--da-on-brand)' : 'var(--da-topbar-avatar-fg)',
             fontSize: 13,
             fontWeight: 600,
           }}

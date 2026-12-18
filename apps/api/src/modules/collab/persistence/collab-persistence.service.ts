@@ -828,7 +828,11 @@ export class CollabPersistenceService implements CollabPersistencePort {
     try {
       await this.notifications.createMany(
         toSend,
-        `${actorName(actor)} vous a mentionné dans le document « ${doc.label} »`,
+        {
+          key: '{actor} vous a mentionné dans le document « {document} »',
+          // Nom et titre sont des données : jamais traduits ; la phrase l'est dans la langue de chaque destinataire.
+          vars: { actor: actorName(actor), document: doc.label },
+        },
         { type: 'document', id: documentId },
       );
     } catch (e) {

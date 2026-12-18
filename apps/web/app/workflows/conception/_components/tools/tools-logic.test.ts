@@ -49,7 +49,7 @@ test('validation : plafond invalide, outil désactivé ou orphelin coché bloque
   assert.equal(hasBlockingErrors(edit(b, 'doc.read', { maxCallsText: '0' })), true);
   assert.equal(hasBlockingErrors(edit(b, 'old.tool', { granted: true })), true);
   const orphan = toEditRows(buildGrantRows(catalog, [{ toolKey: 'zzz', maxCallsPerInstance: null }]));
-  assert.match(rowError(orphan.find((r) => r.orphan)!) ?? '', /n'existe plus/);
+  assert.match(rowError(orphan.find((r) => r.orphan)!) ?? '', /n’existe plus/);
   // Une ligne non cochée n'est pas contrôlée.
   assert.equal(hasBlockingErrors(edit(b, 'mail.send', { maxCallsText: 'zz' })), false);
 });
@@ -67,7 +67,7 @@ test('payload et récapitulatif', () => {
 test('outils utilisés : index, libellé, manquants', () => {
   const idx = usedByIndex(graph);
   assert.deepEqual(idx.get('doc.read'), ['Lecture', 'Relecture']);
-  assert.equal(usedByLabel(['Lecture']), "utilisé par l'étape « Lecture »");
+  assert.equal(usedByLabel(['Lecture']), "utilisé par l’étape « Lecture »");
   assert.equal(usedByLabel(['A', 'B']), 'utilisé par les étapes « A », « B »');
   assert.equal(usedByLabel([]), '');
   assert.deepEqual(

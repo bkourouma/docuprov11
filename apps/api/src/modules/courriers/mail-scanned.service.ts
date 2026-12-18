@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { DiskFileStore } from '@archivage/storage';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 import { WorkflowEventBus, documentDepositedEvent } from '../workflow-triggers/bus';
@@ -149,7 +150,10 @@ export class MailScannedDocumentsService {
     const ext = extname(file.originalname ?? '').toLowerCase();
     if (!ACCEPTED_EXTENSIONS[ext]) {
       throw new BadRequestException(
-        `Extension non acceptée (${ext || 'inconnue'}) — attendu : ${Object.keys(ACCEPTED_EXTENSIONS).join(', ')}`,
+        t('Extension non acceptée ({ext}) — attendu : {attendu}', {
+          ext: ext || t('inconnue'),
+          attendu: Object.keys(ACCEPTED_EXTENSIONS).join(', '),
+        }),
       );
     }
 
@@ -208,7 +212,7 @@ export class MailScannedDocumentsService {
     const rawExt = extname(scan.filePath).toLowerCase();
     const ext = ACCEPTED_EXTENSIONS[rawExt] ?? rawExt;
     const fileType = await this.prisma.fileType.findUnique({ where: { extension: ext } });
-    if (!fileType) throw new BadRequestException(`Type de fichier inconnu pour l’extension ${ext}`);
+    if (!fileType) throw new BadRequestException(t('Type de fichier inconnu pour l’extension {ext}', { ext }));
 
     const buffer = await readFile(scan.filePath);
 

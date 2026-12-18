@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LOCALES } from '../../i18n/config';
 
 export const loginSchema = z.object({
   username: z.string().trim().min(1),
@@ -28,3 +29,8 @@ export const changePasswordSchema = z.object({
 });
 
 export type ChangePasswordDto = z.infer<typeof changePasswordSchema>;
+
+/** Langue d'interface du compte connecte : fr | en | es | ar. */
+export const updateLocaleSchema = z.object({ locale: z.enum(LOCALES) });
+
+export type UpdateLocaleDto = z.infer<typeof updateLocaleSchema>;

@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { DiskFileStore } from '@archivage/storage';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 import type { IndexationDto } from './documents.dto';
 import {
@@ -493,7 +494,7 @@ export class DocumentsService {
       const meta = allowed.get(raw.metaDataId);
       if (!meta) {
         throw new BadRequestException(
-          `La métadonnée #${raw.metaDataId} n'est pas rattachée à ce type de document`,
+          t("La métadonnée #{id} n'est pas rattachée à ce type de document", { id: raw.metaDataId }),
         );
       }
       let normalized;
@@ -501,7 +502,9 @@ export class DocumentsService {
         normalized = normalizeMetadataValue(meta.dataType, raw);
       } catch (e) {
         if (e instanceof MetadataValueError) {
-          throw new BadRequestException(`« ${meta.label} » : ${e.message}`);
+          throw new BadRequestException(
+            t('« {label} » : {message}', { label: meta.label, message: t(e.message) }),
+          );
         }
         throw e;
       }
@@ -519,7 +522,7 @@ export class DocumentsService {
           select: { metaDataId: true },
         });
         if (item?.metaDataId !== raw.metaDataId) {
-          throw new BadRequestException(`« ${meta.label} » : valeur de liste inconnue`);
+          throw new BadRequestException(t('« {label} » : valeur de liste inconnue', { label: meta.label }));
         }
       }
       await tx.documentMetadataValue.upsert({

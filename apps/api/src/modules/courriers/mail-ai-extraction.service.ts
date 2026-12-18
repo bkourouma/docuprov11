@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, ServiceUnavailableException } 
 import { extname } from 'node:path';
 import { z } from 'zod';
 import { GedAiTask } from '@archivage/types';
+import { t } from '../../i18n';
 import { AiService } from '../ai/ai.service';
 import {
   AiDisabledError,
@@ -140,12 +141,16 @@ export class MailAiExtractionService {
     const mediaType = MEDIA_TYPES[ext];
     if (!mediaType) {
       throw new BadRequestException(
-        `Format non pris en charge par l'analyse (${ext || 'inconnu'}). Formats acceptés : PDF, JPG, PNG, GIF, WebP.`,
+        t("Format non pris en charge par l'analyse ({ext}). Formats acceptés : PDF, JPG, PNG, GIF, WebP.", {
+          ext: ext || t('inconnu'),
+        }),
       );
     }
     if (file.size > MAX_BYTES) {
       throw new BadRequestException(
-        `Fichier trop volumineux pour l'analyse (${Math.round(file.size / 1024 / 1024)} Mo, maximum 10 Mo).`,
+        t("Fichier trop volumineux pour l'analyse ({taille} Mo, maximum 10 Mo).", {
+          taille: Math.round(file.size / 1024 / 1024),
+        }),
       );
     }
 

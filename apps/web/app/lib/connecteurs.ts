@@ -23,6 +23,13 @@ import {
   type GedSourceSyncRunView,
 } from '@archivage/types';
 import { apiJson } from './api';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/config';
+import { formatDateTime as formatDateTimeIn } from '../i18n/format';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+
+/** Traducteur français : valeur par défaut des paramètres `t` facultatifs de ce module. */
+const frT: TFunction = getTranslator('fr').t;
 
 export {
   GedSourceConnectorStatus,
@@ -128,10 +135,15 @@ export const connecteursApi = {
 };
 
 /**
- * `apiJson` ne conserve que le message d'erreur, pas le code HTTP : on reconnaît le refus d'accès
- * à son texte (garde « Réservé aux administrateurs » / « Vous n'avez pas accès », ou repli « HTTP 403 »).
+ * Refus d'accès (403). `apiJson` lève une `ApiError` qui porte le statut (et dont le message est
+ * réécrit en français) : on se fie au STATUT. Une erreur sans statut (autre client, ancien repli)
+ * est reconnue à son texte (garde « Réservé aux administrateurs » / « Vous n'avez pas accès »,
+ * repli « HTTP 403 », « forbidden »).
  */
 export function isForbiddenError(e: unknown): boolean {
+  if (typeof e === 'object' && e !== null && typeof (e as { status?: unknown }).status === 'number') {
+    return (e as { status: number }).status === 403;
+  }
   if (!(e instanceof Error)) return false;
   const m = e.message.toLowerCase();
   return (
@@ -157,6 +169,28 @@ export const MODE_HELP: Record<GedSourceMode, string> = {
 
 export const RIGHTS_HELP =
   'Un document n’est jamais plus ouvert qu’à la source. Sans correspondance, il n’est visible que des groupes de repli. Par défaut : votre groupe.';
+
+/** `MODE_HELP` du mode donné dans la langue du traducteur `t` (défaut : français). */
+export const modeHelp = (mode: GedSourceMode, t: TFunction = frT): string => t(MODE_HELP[mode] ?? '');
+
+/** `RIGHTS_HELP` dans la langue du traducteur `t` (défaut : français). */
+export const rightsHelp = (t: TFunction = frT): string => t(RIGHTS_HELP);
+
+/** Libellé d'un mode de source (`GED_SOURCE_MODE_LABELS`) traduit ; `t` facultatif (défaut : français). */
+export const sourceModeLabel = (mode: GedSourceMode, t: TFunction = frT): string =>
+  t(GED_SOURCE_MODE_LABELS[mode] ?? String(mode));
+
+/** Libellé d'un statut de connecteur (`GED_SOURCE_CONNECTOR_STATUS_LABELS`) traduit ; `t` facultatif. */
+export const connectorStatusLabel = (status: GedSourceConnectorStatus, t: TFunction = frT): string =>
+  t(GED_SOURCE_CONNECTOR_STATUS_LABELS[status] ?? String(status));
+
+/** Libellé d'un statut d'exécution de synchro (`GED_SYNC_RUN_STATUS_LABELS`) traduit ; `t` facultatif. */
+export const syncRunStatusLabel = (status: GedSyncRunStatus, t: TFunction = frT): string =>
+  t(GED_SYNC_RUN_STATUS_LABELS[status] ?? String(status));
+
+/** Libellé d'un état d'élément de source (`GED_SOURCE_ITEM_STATE_LABELS`) traduit ; `t` facultatif. */
+export const sourceItemStateLabel = (state: GedSourceItemState, t: TFunction = frT): string =>
+  t(GED_SOURCE_ITEM_STATE_LABELS[state] ?? String(state));
 
 // ---------------------------------------------------------------------------
 // Conversion formulaire <-> API (fonctions pures)
@@ -358,18 +392,22 @@ export function buildUpdateBody(
 // Affichage
 // ---------------------------------------------------------------------------
 
-/** Date et heure locales courtes ; chaîne vide si absente. */
-export const formatDateTime = (iso: string | null | undefined): string =>
-  iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+/** Date et heure courtes dans la langue donnée (français par défaut) ; chaîne vide si absente. */
+export const formatDateTime = (iso: string | null | undefined, locale: Locale = DEFAULT_LOCALE): string =>
+  formatDateTimeIn(locale, iso);
 
 /** Tronque un texte long (empreinte, erreur) en gardant le début. */
 export function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
-/** Config prête à l'affichage : sans la clé `rights` (présentée à part) ; valeurs aplaties en texte. */
+/**
+ * Config prête à l'affichage : sans la clé `rights` (présentée à part) ; valeurs aplaties en texte.
+ * `t` : traducteur facultatif (défaut : français) pour « Oui » / « Non ».
+ */
 export function displayConfig(
   config: Record<string, unknown> | null,
+  t: TFunction = frT,
 ): { key: string; value: string }[] {
   return Object.entries(config ?? {})
     .filter(([k]) => k !== RIGHTS_KEY)
@@ -381,8 +419,8 @@ export function displayConfig(
           ? JSON.stringify(v)
           : typeof v === 'boolean'
             ? v
-              ? 'Oui'
-              : 'Non'
+              ? t('Oui')
+              : t('Non')
             : String(v ?? ''),
     }));
 }
@@ -399,6 +437,10 @@ export const OAUTH_STATUS_LABELS: Record<Exclude<OAuthStatus, 'not_applicable'>,
   expiring: 'Expire bientôt',
   authorized: 'Autorisé',
 };
+
+/** Libellé d'un état d'autorisation OAuth traduit ; `t` facultatif (défaut : français). */
+export const oauthStatusLabel = (status: Exclude<OAuthStatus, 'not_applicable'>, t: TFunction = frT): string =>
+  t(OAUTH_STATUS_LABELS[status]);
 
 /** Délai en deçà duquel une autorisation est signalée « Expire bientôt ». */
 export const OAUTH_EXPIRING_DAYS = 7;
@@ -432,17 +474,53 @@ export const OAUTH_PROVIDER_LABELS: Record<GedConnectorOAuthInfo['provider'], st
   microsoft: 'Microsoft',
 };
 
-/** « Autoriser avec Google » ; « Autoriser de nouveau avec Microsoft » si déjà autorisé ou expiré. */
-export function oauthButtonLabel(oauth: GedConnectorOAuthInfo, status: OAuthStatus): string {
+/**
+ * « Autoriser avec Google » ; « Autoriser de nouveau avec Microsoft » si déjà autorisé ou expiré.
+ * `t` : traducteur facultatif (défaut : français).
+ */
+export function oauthButtonLabel(oauth: GedConnectorOAuthInfo, status: OAuthStatus, t: TFunction = frT): string {
   const provider = OAUTH_PROVIDER_LABELS[oauth.provider];
   return status === 'missing' || status === 'not_applicable'
-    ? `Autoriser avec ${provider}`
-    : `Autoriser de nouveau avec ${provider}`;
+    ? t('Autoriser avec {provider}', { provider })
+    : t('Autoriser de nouveau avec {provider}', { provider });
 }
 
-/** Texte d'aide des périmètres demandés (lecture seule). */
-export function oauthScopesHelp(oauth: GedConnectorOAuthInfo): string {
-  return `Accès en lecture seule : ${oauth.scopes.join(', ')}.`;
+/** Périmètres sans effet sur les éléments du compte (identité, jeton de renouvellement). */
+const NEUTRAL_SCOPES = new Set(['openid', 'profile', 'email', 'offline_access']);
+
+/** Périmètre en lecture seule : `…readonly` (Google), `….Read`, `….Read.All`, `….ReadBasic…` (Microsoft). */
+const isReadOnlyScope = (scope: string): boolean =>
+  NEUTRAL_SCOPES.has(scope) || /(\.readonly|\.read(\.all|basic(\.all)?)?)$/i.test(scope);
+
+/**
+ * Texte d'aide des périmètres demandés : la phrase est dérivée des périmètres eux-mêmes. « Lecture
+ * seule » et « jamais les modifier ni les supprimer » ne sont affirmés que si TOUS les périmètres
+ * sont en lecture seule ; le nom des éléments (messages, fichiers) suit les périmètres de messagerie.
+ * Les noms techniques des périmètres restent en fin de phrase. `t` : traducteur facultatif (défaut : français).
+ */
+export function oauthScopesHelp(oauth: GedConnectorOAuthInfo, t: TFunction = frT): string {
+  const list = t('Autorisations demandées : {scopes}.', { scopes: oauth.scopes.join(', ') });
+  const concerned = oauth.scopes.filter((s) => !NEUTRAL_SCOPES.has(s));
+  if (concerned.length === 0 || !concerned.every(isReadOnlyScope)) {
+    return t('DocuPro demande l’accès aux éléments du compte relié. {list}', { list });
+  }
+  const mail = concerned.filter((s) => /mail/i.test(s)).length;
+  if (mail === concerned.length) {
+    return t(
+      'DocuPro demande un accès en lecture seule : il peut lire les messages du compte relié, jamais les modifier ni les supprimer. {list}',
+      { list },
+    );
+  }
+  if (mail === 0) {
+    return t(
+      'DocuPro demande un accès en lecture seule : il peut lire les fichiers du compte relié, jamais les modifier ni les supprimer. {list}',
+      { list },
+    );
+  }
+  return t(
+    'DocuPro demande un accès en lecture seule : il peut lire les éléments (fichiers, messages) du compte relié, jamais les modifier ni les supprimer. {list}',
+    { list },
+  );
 }
 
 /**

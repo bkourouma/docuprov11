@@ -39,6 +39,39 @@ export const deleteEmailLogo = (): Promise<EmailTemplateSetting> =>
   apiJson<EmailTemplateSetting>(`${BASE}/logo`, { method: 'DELETE' });
 
 /**
+ * Dépôt ou retrait du logo : seul le logo de la réponse est repris. Les autres champs de l'écran
+ * (saisie en cours, valeurs serveur déjà affichées) ne bougent pas : le logo est enregistré tout de
+ * suite par l'API, indépendamment du formulaire.
+ */
+export function mergeLogoOnly(
+  prev: EmailTemplateSetting | null,
+  next: EmailTemplateSetting,
+): EmailTemplateSetting {
+  if (!prev) return next;
+  return {
+    ...prev,
+    logoFileName: next.logoFileName,
+    logoOriginalName: next.logoOriginalName,
+    updatedAt: next.updatedAt,
+  };
+}
+
+/**
+ * État de l'écran de paramétrage : `loading` (squelette), `failed` (lecture non réussie : rien à
+ * enregistrer, des valeurs vides écraseraient les réglages) ou `ready`. « Pas encore de réglages »
+ * n'est pas une panne : l'API répond alors 200 avec des champs à `null`.
+ */
+export function emailSettingsState(input: {
+  loading: boolean;
+  loadFailed: boolean;
+  hasSetting: boolean;
+}): 'loading' | 'failed' | 'ready' {
+  if (input.loadFailed) return 'failed';
+  if (input.loading || !input.hasSetting) return 'loading';
+  return 'ready';
+}
+
+/**
  * URL d'aperçu du logo pour l'écran de paramétrage (l'admin qui visualise sa config). Les e-mails,
  * eux, embarquent le logo et n'utilisent pas cette route. Le paramètre anti-cache force le
  * rafraîchissement après un remplacement, la route étant mise en cache une heure.

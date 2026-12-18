@@ -27,9 +27,9 @@ const render = (rows = toEditRows(buildGrantRows(catalog, [{ toolKey: 'doc.read'
 test('liste : en-têtes, cases accessibles, effet en texte, outil utilisé marqué', () => {
   const html = render();
   assert.match(html, /<th scope="col">Autoriser<\/th>/);
-  assert.match(html, /Plafond d&#x27;appels par instance/);
-  assert.match(html, /Autoriser<span class="wf-sr-only"> l&#x27;outil Lire un document/);
-  assert.match(html, /utilisé par l&#x27;étape « Lecture »/);
+  assert.match(html, /Plafond d’appels par instance/);
+  assert.match(html, /Autoriser<span class="wf-sr-only"> l’outil Lire un document/);
+  assert.match(html, /utilisé par l’étape « Lecture »/);
   assert.match(html, /Lecture seule/i);
   assert.match(html, /irréversible, validation obligatoire/);
   assert.match(html, /value="3"/);
@@ -39,7 +39,7 @@ test('liste : outil désactivé non autorisable, explication, orpheline signalé
   const html = render();
   assert.match(html, /Désactivé dans le catalogue : cet outil ne peut pas être autorisé/);
   assert.match(html, /Absent du catalogue/);
-  assert.match(html, /n&#x27;existe plus dans le catalogue/);
+  assert.match(html, /n’existe plus dans le catalogue/);
 });
 
 test('liste : texte de l\'API échappé, erreur de plafond sous le champ', () => {

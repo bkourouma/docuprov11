@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { isWfTriggerEventType, type WfAuthoringTriggerSuggestion, type WfTriggerEventType } from '@archivage/types';
 import { sanitizeText, replaceAngles, truncateSafe } from '../workflow-agents/injection/untrusted';
 import { WF_EVENT_CATALOG } from '../workflow-triggers/domain/event-catalog';
@@ -199,7 +200,7 @@ function buildConditions(event: WfTriggerEventType, rawModel: unknown, descripti
       continue;
     }
     if (isReferenceField(name)) {
-      const line = `subject.${name} : à choisir`;
+      const line = t('subject.{name} : à choisir', { name });
       if (!incomplete.includes(line)) incomplete.push(line);
       continue;
     }
@@ -212,8 +213,8 @@ function buildConditions(event: WfTriggerEventType, rawModel: unknown, descripti
   if (ignored > 0) {
     incomplete.push(
       ignored === 1
-        ? 'Une condition proposée ne respecte pas le catalogue : elle a été ignorée.'
-        : `${ignored} conditions proposées ne respectent pas le catalogue : elles ont été ignorées.`,
+        ? t('Une condition proposée ne respecte pas le catalogue : elle a été ignorée.')
+        : t('{count} conditions proposées ne respectent pas le catalogue : elles ont été ignorées.', { count: ignored }),
     );
   }
 
@@ -234,16 +235,16 @@ function buildConditions(event: WfTriggerEventType, rawModel: unknown, descripti
 
   // 3) Seuil : la métadonnée est un identifiant de référentiel, jamais inventé ni repris du modèle.
   if (event === 'threshold.crossed') {
-    const t = isPlainRecord(raw.threshold) ? raw.threshold : {};
+    const thr = isPlainRecord(raw.threshold) ? raw.threshold : {};
     const op: 'gt' | 'gte' =
-      t.op === 'gt' || t.op === 'gte'
-        ? t.op
+      thr.op === 'gt' || thr.op === 'gte'
+        ? thr.op
         : /\b(?:atteint|atteignent|au\s+moins|egal\w*\s+ou\s+superieur\w*|superieur\w*\s+ou\s+egal\w*)\b/.test(folded)
           ? 'gte'
           : 'gt';
     let value: number | null = null;
-    if (typeof t.value === 'number' && Number.isFinite(t.value) && Math.abs(t.value) <= THRESHOLD_ABS_MAX) {
-      value = Math.round(t.value);
+    if (typeof thr.value === 'number' && Number.isFinite(thr.value) && Math.abs(thr.value) <= THRESHOLD_ABS_MAX) {
+      value = Math.round(thr.value);
     } else {
       value = readThresholdValueFromDescription(description, folded);
     }
@@ -251,14 +252,14 @@ function buildConditions(event: WfTriggerEventType, rawModel: unknown, descripti
     if (value !== null) threshold.value = value;
     out.threshold = threshold;
     probeAll.threshold = { metaDataId: 1, op, value: value ?? 0 };
-    incomplete.push('threshold.metaDataId : à choisir');
-    if (value === null) incomplete.push('threshold.value : à renseigner');
+    incomplete.push(t('threshold.metaDataId : à choisir'));
+    if (value === null) incomplete.push(t('threshold.value : à renseigner'));
   }
 
   // 4) Dernière barrière : le catalogue a le dernier mot.
   const final = parseTriggerConditions(event, probeAll);
   if (!final.ok) {
-    incomplete.push('Les conditions proposées ne respectent pas le catalogue : elles ont été écartées.');
+    incomplete.push(t('Les conditions proposées ne respectent pas le catalogue : elles ont été écartées.'));
     const fallback: Record<string, unknown> = {};
     if (event === 'deadline.reached') fallback.deadline = { leadHours: 0 };
     if (event === 'threshold.crossed') fallback.threshold = { op: 'gt' };
@@ -302,11 +303,12 @@ export function suggestTrigger(input: SuggestTriggerInput): WfAuthoringTriggerSu
   const { conditions, incomplete } = buildConditions(event, rawConditions, description);
 
   const modelReason = modelEvent === event ? cleanReason(input.modelTrigger?.reason) : '';
-  const reason = modelReason || (origin === 'hint' ? REASON_FROM_HINT : REASONS[event]);
+  const reason = modelReason || t(origin === 'hint' ? REASON_FROM_HINT : REASONS[event]);
 
   return {
     eventType: event,
-    label: WF_EVENT_CATALOG[event].label,
+    // Libellé du catalogue d'événements : traduit si une entrée existe (repli : français).
+    label: t(WF_EVENT_CATALOG[event].label),
     conditions,
     reason,
     incomplete,

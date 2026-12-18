@@ -1,65 +1,22 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  App,
-  Button,
-  Card,
-  Checkbox,
-  Col,
-  Collapse,
-  Input,
-  Row,
-  Space,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
-import type { TableColumnsType } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Card, Col, Input, Row, Space, Table, Typography } from 'antd';
+import type { InputRef, TableColumnsType } from 'antd';
 import { apiJson } from '../../lib/api';
 import { PageHeader } from '../../components/PageHeader';
 import { StatTile } from '../../components/StatTile';
-import { useFeedback } from '../../components/feedback';
+import { StateMark } from '../../components/StateMark';
+import { FormField } from '../../components/FieldLabel';
+import { TableSkeleton } from '../../components/skeletons';
+import { useConfirm, useNotify } from '../../components/feedback';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
-import { colors, fontSize, space } from '../../theme/tokens';
-
-/**
- * Ligne du rôle en cours d'édition : le formulaire est à droite, la table à gauche, et rien
- * ne reliait les deux. Teinte du primaire à 10 % posée sur les cellules — la ligne ne porte
- * aucun texte inversé, le contraste du libellé est donc intact dans les deux thèmes.
- */
-const EDITING_ROW_CLASS =
-  '[&>td]:!bg-[color-mix(in_srgb,var(--ant-color-primary)_10%,transparent)]';
-
-/** Libellé de champ du formulaire de rôle : un vrai `<label>` associé au champ. */
-function FieldLabel({
-  htmlFor,
-  required = false,
-  children,
-}: {
-  htmlFor: string;
-  required?: boolean;
-  children: string;
-}) {
-  return (
-    <label
-      htmlFor={htmlFor}
-      style={{
-        display: 'block',
-        marginBottom: space.sm,
-        fontSize: fontSize.base,
-        color: 'var(--ant-color-text)',
-      }}
-    >
-      {children}
-      {required && (
-        <span aria-hidden style={{ marginLeft: 4, color: 'var(--ant-color-error)' }}>
-          *
-        </span>
-      )}
-    </label>
-  );
-}
+import { fontSize } from '../../theme/tokens';
+import { EmptyState } from '../../components/EmptyState';
+import { LoadFailure } from '../../components/LoadFailure';
+import { PermissionMatrix } from './PermissionMatrix';
+import { countGranted, grantedSummary, groupBySection } from './permissions-matrix';
 
 /** Deux jeux de menus identiques à l'ordre près : la comparaison porte sur l'ensemble. */
 const sameKeys = (a: string[], b: string[]) => {
@@ -85,8 +42,9 @@ interface MenuPermission {
 }
 
 export default function RolesAdminPage() {
-  const { message } = App.useApp();
-  const { confirm } = useFeedback();
+  const { t, tn, dir } = useT();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
 
   const [roles, setRoles] = useState<RoleDto[]>([]);
   const [menus, setMenus] = useState<MenuPermission[]>([]);
@@ -94,10 +52,17 @@ export default function RolesAdminPage() {
   // Formulaire (création ou édition selon editingId).
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState('');
+  // Lu depuis le rôle ouvert et renvoyé tel quel à l'API : aucun champ ne le saisit (voir `submit`).
   const [description, setDescription] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
-  const [openSections, setOpenSections] = useState<string[]>([]); // accordéons « Menus accessibles »
   const [busy, setBusy] = useState(false);
+  // Erreur « nom manquant » : affichée après une tentative d'enregistrement.
+  const [nameError, setNameError] = useState(false);
+  // Arrivée sur le formulaire : « Permissions » doit le montrer, y compris sous 992 px où il est
+  // sous le tableau.
+  const formRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<InputRef>(null);
+  const [focusTick, setFocusTick] = useState(0);
   const [highlightId, setHighlightId] = useState<number | null>(null);
   // État du formulaire au moment où il a été ouvert : sert de référence pour détecter les
   // coches modifiées et prévenir avant de changer de rôle.
@@ -111,6 +76,8 @@ export default function RolesAdminPage() {
     selected: [],
   });
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
     try {
       const [r, m] = await Promise.all([
@@ -119,32 +86,35 @@ export default function RolesAdminPage() {
       ]);
       setRoles(r);
       setMenus(m);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setLoadFailed(false);
+    } catch {
+      // Pas de message flottant : l'échec est dit dans la carte (bloc vide ou bandeau).
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
     }
-  }, [message]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   // Menus regroupés par section, dans l'ordre du catalogue.
-  const sections = useMemo(() => {
-    const map = new Map<string, MenuPermission[]>();
-    for (const m of menus) {
-      const arr = map.get(m.section) ?? [];
-      arr.push(m);
-      map.set(m.section, arr);
-    }
-    return [...map.entries()];
-  }, [menus]);
+  const sections = useMemo(() => groupBySection(menus), [menus]);
 
-  // Tout déplié par défaut une fois le catalogue chargé.
+  // À l'ouverture d'un rôle : amener le formulaire dans la vue et y placer le focus.
   useEffect(() => {
-    setOpenSections(sections.map(([section]) => section));
-  }, [sections]);
+    if (focusTick === 0) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    formRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
+    // Rôle système : le nom est verrouillé, le focus va au bloc du formulaire.
+    const input = nameRef.current;
+    if (input?.input && !input.input.disabled) input.focus({ preventScroll: true });
+    else formRef.current?.focus({ preventScroll: true });
+  }, [focusTick]);
 
   const resetForm = () => {
+    setNameError(false);
     setEditingId(null);
     setName('');
     setDescription('');
@@ -153,11 +123,13 @@ export default function RolesAdminPage() {
   };
 
   const editRole = (role: RoleDto) => {
+    setNameError(false);
     setEditingId(role.roleId);
     setName(role.name);
     setDescription(role.description ?? '');
     setSelected(role.menuKeys);
     setBaseline({ name: role.name, description: role.description ?? '', selected: role.menuKeys });
+    setFocusTick((n) => n + 1);
   };
 
   const isDirty =
@@ -175,11 +147,11 @@ export default function RolesAdminPage() {
       return;
     }
     confirm({
-      title: 'Abandonner les modifications non enregistrées ?',
+      title: t('Abandonner les modifications non enregistrées ?'),
       content: editingId
-        ? 'Les menus cochés pour le rôle en cours d’édition ne seront pas enregistrés.'
-        : 'Le rôle en cours de création ne sera pas enregistré.',
-      okText: 'Abandonner',
+        ? t('Les menus cochés pour le rôle en cours d’édition ne seront pas enregistrés.')
+        : t('Le rôle en cours de création ne sera pas enregistré.'),
+      okText: t('Abandonner'),
       danger: true,
       onOk: () => editRole(role),
     });
@@ -192,17 +164,12 @@ export default function RolesAdminPage() {
       return;
     }
     confirm({
-      title: 'Abandonner les modifications non enregistrées ?',
-      content: 'Les menus cochés ne seront pas enregistrés.',
-      okText: 'Abandonner',
+      title: t('Abandonner les modifications non enregistrées ?'),
+      content: t('Les menus cochés ne seront pas enregistrés.'),
+      okText: t('Abandonner'),
       danger: true,
       onOk: resetForm,
     });
-  };
-
-  /** Coche/décoche un bloc de menus (une section) sans toucher aux autres sections. */
-  const onSectionChange = (sectionKeys: string[], vals: string[]) => {
-    setSelected((prev) => [...prev.filter((k) => !sectionKeys.includes(k)), ...vals]);
   };
 
   const canSubmit = name.trim().length > 0;
@@ -211,7 +178,11 @@ export default function RolesAdminPage() {
   const lockMenus = !!editingRole?.isSystem; // rôle système : permissions verrouillées
 
   const submit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit) {
+      setNameError(true);
+      nameRef.current?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const body = {
@@ -225,7 +196,7 @@ export default function RolesAdminPage() {
             body: JSON.stringify(body),
           })
         : await apiJson<RoleDto>('/roles', { method: 'POST', body: JSON.stringify(body) });
-      message.success(editingId ? 'Rôle mis à jour' : 'Rôle créé');
+      notify.success(editingId ? t('Rôle mis à jour') : t('Rôle créé'));
       resetForm();
       await load();
       if (saved?.roleId) {
@@ -233,7 +204,7 @@ export default function RolesAdminPage() {
         setTimeout(() => setHighlightId(null), 1400);
       }
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Enregistrement impossible');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setBusy(false);
     }
@@ -241,92 +212,101 @@ export default function RolesAdminPage() {
 
   const removeRole = (role: RoleDto) =>
     confirm({
-      title: `Supprimer le rôle « ${role.name} » ?`,
+      title: t('Supprimer le rôle « {name} » ?', { name: role.name }),
       content:
         role.userCount > 0
-          ? `${role.userCount} utilisateur(s) perdront ce rôle (ils ne verront plus que l'accueil).`
-          : 'Cette action est définitive.',
-      okText: 'Supprimer',
-      danger: true,
+          ? tn(
+              role.userCount,
+              '{count} utilisateur perdra ce rôle (il ne verra plus que l’accueil).',
+              '{count} utilisateurs perdront ce rôle (ils ne verront plus que l’accueil).',
+            )
+          : t('Cette action est définitive.'),
+      kind: 'delete',
+      // Un échec reste dit dans la modale, qui reste ouverte pour réessayer.
       onOk: async () => {
-        try {
-          await apiJson(`/roles/${role.roleId}`, { method: 'DELETE' });
-          message.success('Rôle supprimé');
-          if (editingId === role.roleId) resetForm();
-          await load();
-        } catch (e) {
-          message.error(e instanceof Error ? e.message : 'Suppression impossible');
-        }
+        await apiJson(`/roles/${role.roleId}`, { method: 'DELETE' });
+        notify.success(t('Rôle supprimé'));
+        if (editingId === role.roleId) resetForm();
+        await load();
       },
     });
 
   const columns: TableColumnsType<RoleDto> = [
     {
-      title: 'Rôle',
+      title: t('Rôle'),
       dataIndex: 'name',
       key: 'name',
       render: (v: string, r) => (
         <Space size={8}>
           <strong>{v}</strong>
-          {/* Badge plein neutre (blanc à 4,74:1) : « Système » qualifie le rôle, ce n'est ni
-              une alerte ni un état d'avancement. */}
-          {r.isSystem && (
-            <Tag color={colors.secondaryStrong} style={{ fontWeight: 600 }}>
-              Système
-            </Tag>
-          )}
+          {/* « Système » qualifie le rôle : marque neutre, ni alerte ni avancement. */}
+          {r.isSystem && <StateMark tone="neutral">{t('Système')}</StateMark>}
         </Space>
       ),
     },
     {
       title: '',
       key: 'actions',
-      align: 'right',
+      // `align` est un `text-align` physique : « fin » de ligne = gauche en RTL.
+      align: dir === 'rtl' ? 'left' : 'right',
       render: (_, r) =>
         r.isSystem ? (
           // Rôle système : non modifiable → consultation seule.
-          <Button size="small" icon={<icons.view size={16} />} onClick={() => askRole(r)}>
-            Voir
+          <Button
+            icon={<icons.view size={16} />}
+            style={{ height: 40 }}
+            aria-label={t('Voir les permissions du rôle {name}', { name: r.name })}
+            onClick={() => askRole(r)}
+          >
+            {t('Voir')}
           </Button>
         ) : (
           <Space size={8}>
-            <Button size="small" icon={<icons.edit size={16} />} onClick={() => askRole(r)}>
-              Permissions
+            <Button
+              icon={<icons.edit size={16} />}
+              style={{ height: 40 }}
+              aria-label={t('Permissions du rôle {name}', { name: r.name })}
+              onClick={() => askRole(r)}
+            >
+              {t('Permissions')}
             </Button>
             <Button
               type="text"
-              size="small"
               danger
               icon={<icons.delete size={16} />}
+              style={{ height: 40, minWidth: 40 }}
               onClick={() => removeRole(r)}
-              aria-label="Supprimer"
+              aria-label={t('Supprimer le rôle {name}', { name: r.name })}
             />
           </Space>
         ),
     },
   ];
 
+  const failed = loadFailed && roles.length === 0;
+  const granted = countGranted(menus, selected);
+
   return (
     <div>
-      <PageHeader icon="roles" title="Rôles" />
+      <PageHeader title={t('Rôles')} />
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={12} md={8}>
-          <StatTile tone="ink" label="Rôles" value={roles.length} icon="roles" />
+          <StatTile tone="ink" label={t('Rôles')} value={failed ? null : roles.length} icon="roles" />
         </Col>
         <Col xs={12} md={8}>
           <StatTile
             tone="sky"
-            label="Personnalisés"
-            value={roles.filter((r) => !r.isSystem).length}
+            label={t('Personnalisés')}
+            value={failed ? null : roles.filter((r) => !r.isSystem).length}
             icon="edit"
           />
         </Col>
         <Col xs={24} md={8}>
           <StatTile
             tone="violet"
-            label="Système"
-            value={roles.filter((r) => r.isSystem).length}
+            label={t('Système')}
+            value={failed ? null : roles.filter((r) => r.isSystem).length}
             icon="lock"
           />
         </Col>
@@ -334,131 +314,128 @@ export default function RolesAdminPage() {
 
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={14}>
-          <Card title="Rôles">
-            <Table<RoleDto>
-              rowKey="roleId"
-              dataSource={roles}
-              columns={columns}
-              size="middle"
-              scroll={{ x: 'max-content' }}
-              rowClassName={(r) =>
-                r.roleId === highlightId
-                  ? 'da-row-flash'
-                  : r.roleId === editingId
-                    ? EDITING_ROW_CLASS
-                    : ''
-              }
-              pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `${t} rôle(s)` }}
-            />
+          <Card title={t('Rôles')} className="da-flush-card" styles={{ body: { padding: 0 } }}>
+            {loading && roles.length === 0 ? (
+              <TableSkeleton columns={2} label={t('Chargement des rôles…')} />
+            ) : (
+              <>
+                {/* Relecture manquée alors que des rôles sont déjà affichés : ils peuvent être périmés. */}
+                {loadFailed && roles.length > 0 && <LoadFailure variant="inline" onRetry={load} />}
+                <Table<RoleDto>
+                  rowKey="roleId"
+                  dataSource={roles}
+                  columns={columns}
+                  size="middle"
+                  scroll={{ x: 'max-content' }}
+                  rowClassName={(r) => (r.roleId === highlightId ? 'da-row-flash' : '')}
+                  // Rôle en cours d'édition : teinte du primaire posée sur la ligne, sans texte inversé.
+                  onRow={(r) =>
+                    r.roleId === editingId
+                      ? { style: { background: 'var(--ant-color-primary-bg)' } }
+                      : {}
+                  }
+                  locale={{
+                    emptyText: failed ? (
+                      <LoadFailure title={t('Les rôles n’ont pas pu être chargés')} onRetry={load} compact />
+                    ) : (
+                      <EmptyState icon="roles" compact title={t('Aucun rôle')} />
+                    ),
+                  }}
+                  pagination={{
+                    pageSize: 10,
+                    showSizeChanger: false,
+                    showTotal: (total) => tn(total, '{count} rôle', '{count} rôles'),
+                  }}
+                />
+              </>
+            )}
           </Card>
         </Col>
 
         <Col xs={24} lg={10}>
-          <Card
-            title={
-              editingId
-                ? lockMenus
-                  ? 'Permissions du rôle (lecture seule)'
-                  : 'Modifier le rôle'
-                : 'Nouveau rôle'
-            }
-            extra={
-              editingId ? (
-                <Button type="text" size="small" onClick={askReset}>
-                  {lockMenus ? 'Fermer' : 'Annuler'}
-                </Button>
-              ) : null
-            }
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div>
-                <FieldLabel htmlFor="role-name" required>
-                  Nom du rôle
-                </FieldLabel>
-                <Input
-                  id="role-name"
-                  aria-required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="ex. Agent de saisie"
-                  disabled={lockMenus}
-                />
-              </div>
+          <div ref={formRef} tabIndex={-1} style={{ outline: 'none' }}>
+            <Card
+              title={
+                <span>
+                  {editingId
+                    ? lockMenus
+                      ? t('Permissions du rôle (lecture seule)')
+                      : t('Modifier le rôle')
+                    : t('Nouveau rôle')}
+                  {menus.length > 0 && (
+                    <Typography.Text
+                      type="secondary"
+                      style={{ marginInlineStart: 8, fontSize: fontSize.base, fontWeight: 400 }}
+                    >
+                      {grantedSummary(granted.granted, granted.total, tn, t)}
+                    </Typography.Text>
+                  )}
+                </span>
+              }
+              extra={
+                editingId ? (
+                  <Button type="text" onClick={askReset}>
+                    {lockMenus ? t('Fermer') : t('Annuler')}
+                  </Button>
+                ) : null
+              }
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <FormField
+                  label={t('Nom du rôle')}
+                  required
+                  error={nameError && !name.trim() ? t('Saisissez un nom pour le rôle.') : undefined}
+                >
+                  <Input
+                    id="role-name"
+                    ref={nameRef}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={t('ex. Agent de saisie')}
+                    disabled={lockMenus}
+                  />
+                </FormField>
 
-              <div>
-                <Typography.Text type="secondary">Menus accessibles</Typography.Text>
-                <Collapse
-                  size="small"
-                  style={{ marginTop: 8 }}
-                  activeKey={openSections}
-                  onChange={(keys) => setOpenSections(keys as string[])}
-                  items={sections.map(([section, items]) => {
-                    const sectionKeys = items.map((i) => i.key);
-                    const value = selected.filter((k) => sectionKeys.includes(k));
-                    return {
-                      key: section,
-                      // Motif d'intitulé de section de l'interface : 11 px / 600, capitales.
-                      label: (
-                        <Typography.Text
-                          strong
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 600,
-                            textTransform: 'uppercase',
-                            letterSpacing: 0.4,
-                          }}
-                        >
-                          {section}
-                        </Typography.Text>
-                      ),
-                      extra: (
-                        <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                          {value.length}/{items.length}
-                        </Typography.Text>
-                      ),
-                      children: (
-                        <Checkbox.Group
-                          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
-                          options={items.map((i) => ({ label: i.label, value: i.key }))}
-                          value={value}
-                          disabled={lockMenus}
-                          onChange={(vals) => onSectionChange(sectionKeys, vals as string[])}
-                        />
-                      ),
-                    };
-                  })}
-                />
-                {lockMenus && (
+                <div>
+                  <Typography.Text type="secondary">{t('Menus accessibles')}</Typography.Text>
+                  <PermissionMatrix
+                    sections={sections}
+                    selected={selected}
+                    onChange={setSelected}
+                    locked={lockMenus}
+                  />
+                  {lockMenus && (
+                    <Typography.Text
+                      type="warning"
+                      style={{ fontSize: fontSize.xs, display: 'block', marginTop: 8 }}
+                    >
+                      {t('Rôle système : accès complet, non modifiable et non supprimable.')}
+                    </Typography.Text>
+                  )}
                   <Typography.Text
-                    type="warning"
-                    style={{ fontSize: fontSize.xs, display: 'block', marginTop: 8 }}
+                    type="secondary"
+                    style={{ fontSize: fontSize.xs, display: 'block', marginTop: 10 }}
                   >
-                    Rôle système : accès complet, non modifiable et non supprimable.
+                    {t(
+                      'Le tableau de bord (accueil) reste toujours visible. Les administrateurs voient tous les menus.',
+                    )}
                   </Typography.Text>
-                )}
-                <Typography.Text
-                  type="secondary"
-                  style={{ fontSize: fontSize.xs, display: 'block', marginTop: 10 }}
-                >
-                  Le tableau de bord (accueil) reste toujours visible. Les administrateurs voient
-                  tous les menus.
-                </Typography.Text>
-              </div>
+                </div>
 
-              {!lockMenus && (
-                <Button
-                  type="primary"
-                  block
-                  icon={<icons.check size={16} />}
-                  loading={busy}
-                  disabled={!canSubmit}
-                  onClick={() => void submit()}
-                >
-                  {editingId ? 'Enregistrer' : 'Créer le rôle'}
-                </Button>
-              )}
-            </div>
-          </Card>
+                {!lockMenus && (
+                  <Button
+                    type="primary"
+                    block
+                    icon={<icons.check size={16} />}
+                    loading={busy}
+                    onClick={() => void submit()}
+                  >
+                    {editingId ? t('Enregistrer') : t('Créer le rôle')}
+                  </Button>
+                )}
+              </div>
+            </Card>
+          </div>
         </Col>
       </Row>
     </div>

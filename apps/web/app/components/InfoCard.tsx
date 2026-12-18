@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { Card, Space, Typography } from 'antd';
 import { icons } from '../theme/icons';
+import { useT } from '../i18n/LocaleProvider';
 
 const { Text } = Typography;
 
@@ -49,9 +50,10 @@ export function InfoCard({
 
 /** Une ligne « Libellé : valeur » d'un `InfoCard` en lecture seule. */
 export function InfoRow({ label, value }: { label: string; value: ReactNode }) {
+  const { t } = useT();
   return (
     <div style={{ marginBottom: 10 }}>
-      <Text strong>{label} : </Text>
+      <Text strong>{t('{label} :', { label })} </Text>
       <Text>{value}</Text>
     </div>
   );

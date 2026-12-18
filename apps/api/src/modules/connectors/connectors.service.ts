@@ -44,6 +44,13 @@ import {
   type GedSourceSyncRunView,
   type GedSyncRunStatus,
 } from '@archivage/types';
+import { t } from '../../i18n';
+import {
+  connectorErrorText,
+  isConnectorTemplateError,
+  STORED_MESSAGE_MAX_LENGTH,
+  translateStoredConnectorError,
+} from './connector-error-text';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -87,6 +94,7 @@ const MESSAGE_MAX = 500;
 /** Réglages dont le changement invalide le jeton de changement : la source n'est plus la même. */
 const SOURCE_IDENTITY_KEYS = ['rootPath', 'host', 'mailbox'] as const;
 
+/** Clé de dictionnaire : traduite à la levée (le filtre global ne traduit pas les erreurs 5xx). */
 const MISSING_KEY_MESSAGE =
   'Clé de chiffrement des connecteurs absente (GED_CONNECTOR_KEY) : identifiants non enregistrables';
 
@@ -373,7 +381,7 @@ export class ConnectorsService {
         this.testTimeoutMs,
         () => controller.abort(),
       );
-      return { ok: true, message: 'Connexion réussie.' };
+      return { ok: true, message: t('Connexion réussie.') };
     } catch (e) {
       return { ok: false, message: this.describeFailure(e, credentials) };
     } finally {
@@ -610,12 +618,12 @@ export class ConnectorsService {
   private requireKeyRing(): KeyRing {
     const raw = this.env.GED_CONNECTOR_KEY;
     if (raw == null || raw.trim() === '')
-      throw new ServiceUnavailableException(MISSING_KEY_MESSAGE);
+      throw new ServiceUnavailableException(t(MISSING_KEY_MESSAGE));
     try {
       return loadKeyRing(this.env);
     } catch (e) {
       // Clé présente mais invalide : le message de la bibliothèque ne cite jamais la clé.
-      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(e.message);
+      if (e instanceof CredentialsCryptoError) throw new ServiceUnavailableException(connectorErrorText(e));
       throw e;
     }
   }
@@ -624,7 +632,7 @@ export class ConnectorsService {
     try {
       return resolveCredentialsRef(ref, this.env);
     } catch (e) {
-      if (e instanceof CredentialsCryptoError) throw new BadRequestException(e.message);
+      if (e instanceof CredentialsCryptoError) throw new BadRequestException(connectorErrorText(e));
       throw e;
     }
   }
@@ -694,7 +702,9 @@ export class ConnectorsService {
     const known = new Set(found.map((g) => g.userGroupId));
     const missing = wanted.filter((g) => !known.has(g));
     if (missing.length > 0) {
-      throw new BadRequestException(`Groupe(s) de droits inexistant(s) : ${missing.join(', ')}`);
+      throw new BadRequestException(
+        t('Groupe(s) de droits inexistant(s) : {liste}', { liste: missing.join(', ') }),
+      );
     }
     if (targetDossierId !== null) {
       const dossier = await this.prisma.dossier.findUnique({
@@ -712,7 +722,11 @@ export class ConnectorsService {
   }
 
   private safeMessage(e: unknown, creds: ConnectorCredentials): string {
-    const raw = e instanceof Error ? e.message : 'erreur inconnue';
+    const raw = isConnectorTemplateError(e)
+      ? connectorErrorText(e)
+      : e instanceof Error
+        ? translateStoredConnectorError(e.message.slice(0, STORED_MESSAGE_MAX_LENGTH))
+        : t('erreur inconnue');
     return redactSecrets(raw, creds).slice(0, MESSAGE_MAX);
   }
 
@@ -720,18 +734,22 @@ export class ConnectorsService {
   private describeFailure(e: unknown, creds: ConnectorCredentials): string {
     const detail = this.safeMessage(e, creds);
     if (e instanceof TimeoutError) {
-      return `Délai dépassé : la source n’a pas répondu en ${Math.round(this.testTimeoutMs / 1000)} s`;
+      return t('Délai dépassé : la source n’a pas répondu en {secondes} s', {
+        secondes: Math.round(this.testTimeoutMs / 1000),
+      });
     }
     if (e instanceof ConnectorAuthError) {
-      const head = e.expired ? 'Autorisation expirée' : 'Authentification refusée';
-      return detail ? `${head} : ${detail}` : head;
+      const head = e.expired ? t('Autorisation expirée') : t('Authentification refusée');
+      return detail ? t('{entete} : {detail}', { entete: head, detail }) : head;
     }
     if (e instanceof ConnectorQuotaError) {
-      return `Limite de débit de la source atteinte : réessayez plus tard${detail ? ` (${detail})` : ''}`;
+      return detail
+        ? t('Limite de débit de la source atteinte : réessayez plus tard ({detail})', { detail })
+        : t('Limite de débit de la source atteinte : réessayez plus tard');
     }
-    if (e instanceof SsrfError) return `Adresse refusée : ${detail}`;
+    if (e instanceof SsrfError) return t('Adresse refusée : {detail}', { detail });
     if (e instanceof ConnectorConfigError || e instanceof CredentialsCryptoError) return detail;
-    return `Échec de la connexion : ${detail}`;
+    return t('Échec de la connexion : {detail}', { detail });
   }
 
   /** Journal d'audit : référence et nature du changement seulement, jamais une valeur de configuration. */
@@ -763,7 +781,7 @@ export class ConnectorsService {
       targetDossierId: r.targetDossierId,
       lastSyncAt: iso(r.lastSyncAt),
       lastSuccessAt: iso(r.lastSuccessAt),
-      lastError: r.lastError,
+      lastError: translateStoredConnectorError(r.lastError),
       isActive: r.isActive,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
@@ -783,7 +801,7 @@ export class ConnectorsService {
       itemsDeleted: r.itemsDeleted,
       itemsDuplicate: r.itemsDuplicate,
       itemsFailed: r.itemsFailed,
-      errorMessage: r.errorMessage,
+      errorMessage: translateStoredConnectorError(r.errorMessage),
     };
   }
 
@@ -809,7 +827,7 @@ export class ConnectorsService {
       state: r.state as GedSourceItemState,
       documentId: r.documentId,
       duplicateOfId: r.duplicateOfId == null ? null : Number(r.duplicateOfId),
-      errorMessage: r.errorMessage,
+      errorMessage: translateStoredConnectorError(r.errorMessage),
       firstSeenAt: r.firstSeenAt.toISOString(),
       lastSeenAt: r.lastSeenAt.toISOString(),
     };

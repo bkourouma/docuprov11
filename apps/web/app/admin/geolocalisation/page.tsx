@@ -3,15 +3,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Input, Popconfirm, Table, TreeSelect } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { apiJson } from '../../lib/api';
+import { apiJson, errorMessage } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
+import { isForbidden } from '../../components/archives/forbidden';
 
 /**
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
  * une DÉSACTIVATION en cascade côté serveur (la branche entière passe à `isActive = false`), jamais
  * un effacement des documents qui y sont localisés.
+ * Clé du dictionnaire (traduite à l'affichage, jamais au niveau du module).
  */
 const EFFET_SUPPRESSION =
   'Les sous-éléments partent avec lui. Les documents déjà localisés restent lisibles, mais l’emplacement ne sera plus proposé.';
@@ -54,6 +57,7 @@ function toTreeSelect(nodes: LocNode[]): TreeOpt[] {
 }
 
 export default function GeolocalisationPage() {
+  const { t, tn } = useT();
   const { message } = App.useApp();
   const [rows, setRows] = useState<Loc[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<number[]>([]);
@@ -63,19 +67,26 @@ export default function GeolocalisationPage() {
   const [busy, setBusy] = useState(false);
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
-  // Échec du chargement : le référentiel ne doit pas s'annoncer vide (cf. RefLayout).
+  // Premier chargement (squelette, jamais « vide ») et échec de lecture (« Réessayer ») : cf. RefLayout.
+  const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    setDenied(false);
     try {
       const data = await apiJson<Loc[]>('/referentials/locations');
       setRows(data);
       setExpandedKeys(data.map((r) => r.locationId)); // org-chart view: fully expanded
-      setLoadFailed(false);
     } catch (e) {
       setLoadFailed(true);
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      setDenied(isForbidden(e));
+      message.error(errorMessage(e, t('Erreur de chargement'), t));
+    } finally {
+      setLoading(false);
     }
-  }, [message]);
+  }, [message, t]);
 
   useEffect(() => {
     void load();
@@ -105,10 +116,10 @@ export default function GeolocalisationPage() {
       setParentId(null);
       await load();
       if (created?.locationId) flash(created.locationId);
-      message.success('Élément créé');
+      message.success(t('Élément créé'));
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      message.error(errorMessage(e, t('Création impossible'), t));
     } finally {
       setBusy(false);
     }
@@ -121,9 +132,9 @@ export default function GeolocalisationPage() {
         body: JSON.stringify(patch),
       });
       await load();
-      message.success('Modifié');
+      message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      message.error(errorMessage(e, t('Modification impossible'), t));
       await load();
     }
   };
@@ -132,15 +143,15 @@ export default function GeolocalisationPage() {
     try {
       await apiJson(`/referentials/locations/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Élément supprimé');
+      message.success(t('Élément désactivé'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Suppression impossible');
+      message.error(errorMessage(e, t('Désactivation impossible'), t));
     }
   };
 
   const columns: TableColumnsType<LocNode> = [
     {
-      title: "Nom de l'élément",
+      title: t('Nom de l’élément'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -152,7 +163,7 @@ export default function GeolocalisationPage() {
       ),
     },
     {
-      title: 'Code',
+      title: t('Code'),
       dataIndex: 'code',
       key: 'code',
       width: 200,
@@ -172,19 +183,19 @@ export default function GeolocalisationPage() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Supprimer cet élément et ses sous-éléments ?"
-          description={EFFET_SUPPRESSION}
-          okText="Supprimer"
+          title={t('Désactiver cet élément et ses sous-éléments ?')}
+          description={t(EFFET_SUPPRESSION)}
+          okText={t('Désactiver')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void remove(r.locationId)}
         >
           <Button
             type="text"
-            danger
+            className="da-ref-remove"
             size="small"
-            aria-label="Supprimer cet élément"
-            icon={<icons.delete size={16} />}
+            aria-label={t('Désactiver cet élément')}
+            icon={<icons.disable size={16} />}
           />
         </Popconfirm>
       ),
@@ -193,16 +204,18 @@ export default function GeolocalisationPage() {
 
   return (
     <RefLayout
+      loading={loading && rows.length === 0}
       loadFailed={loadFailed && rows.length === 0}
+      accessDenied={denied && rows.length === 0}
       onRetry={load}
       icon="geolocalisation"
-      title="Gestion de la géolocalisation"
-      // Écran hors menu : rien d'autre ne signale à l'utilisateur arrivé par lien direct où il se
-      // trouve (le fil d'Ariane demandé par l'audit suppose une prop de RefLayout qui n'existe pas).
+      title={t('Gestion de la géolocalisation')}
+      // Écran hors menu : pas de fil d'Ariane ici (la prop `breadcrumb` de RefLayout existe), faute
+      // de rubrique de menu à nommer ; l'en-tête de page porte seul le titre de l'écran.
       exportPath="/referentials/locations/export"
       exportFilename="geolocalisation"
-      tableTitle="Éléments de géolocalisation"
-      formTitle="Nouvel élément"
+      tableTitle={t('Éléments de géolocalisation')}
+      formTitle={t('Nouvel élément')}
       tableSpan={16}
       table={
         <Table<LocNode>
@@ -227,7 +240,7 @@ export default function GeolocalisationPage() {
             pageSizeOptions: ['10', '20', '50', '100'],
             // La pagination porte sur les RACINES : l'arbre étant déplié, « 10 » peut couvrir
             // beaucoup plus de lignes à l'écran — le compteur le dit plutôt que de le masquer.
-            showTotal: (total) => `${total} racine(s)`,
+            showTotal: (total) => tn(total, '{count} racine', '{count} racines'),
           }}
           expandable={{
             expandedRowKeys: expandedKeys,
@@ -239,23 +252,23 @@ export default function GeolocalisationPage() {
         // Ordre Nom → Code → Parent, identique aux deux autres arbres (plan de classement,
         // dossiers) : l'identité de l'élément d'abord, son emplacement ensuite.
         <NewItemForm>
-          <NewItemField label="Nom de l'élément" required>
+          <NewItemField label={t('Nom de l’élément')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && code.trim() && void create(close)}
-              placeholder="Ex. Direction des Archives"
+              placeholder={t('Ex. Direction des Archives')}
             />
           </NewItemField>
-          <NewItemField label="Code" required>
+          <NewItemField label={t('Code')} required>
             <Input
               value={code}
               onChange={(e) => setCode(e.target.value)}
               onPressEnter={() => label.trim() && code.trim() && void create(close)}
-              placeholder="Ex. DA"
+              placeholder={t('Ex. DA')}
             />
           </NewItemField>
-          <NewItemField label="Élément parent">
+          <NewItemField label={t('Élément parent')}>
             <TreeSelect
               style={{ width: '100%' }}
               value={parentId ?? undefined}
@@ -265,7 +278,7 @@ export default function GeolocalisationPage() {
               allowClear
               showSearch
               treeNodeFilterProp="title"
-              placeholder="Aucun (élément racine)"
+              placeholder={t('Aucun (élément racine)')}
             />
           </NewItemField>
           <Button
@@ -275,7 +288,7 @@ export default function GeolocalisationPage() {
             disabled={!label.trim() || !code.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

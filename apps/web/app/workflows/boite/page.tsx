@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button } from 'antd';
+import { LoadFailure } from '../../components/LoadFailure';
 import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
 import { CardsSkeleton } from '../../components/skeletons';
 import { icons, iconDefaults } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 import { WorkflowApiError, workflowErrorMessage, workflowsApi } from '../../lib/workflows-api';
 import type { WfInboxEntry } from '../../lib/workflows-api';
 import { useWorkflowAccess } from '../_lib/useWorkflowAccess';
@@ -24,9 +26,13 @@ import {
   type InboxSort,
   type InboxStatusGroup,
 } from '../_lib/inbox-logic';
+import { clearInboxMemory, readInboxMemory, writeInboxMemory } from '../_lib/inbox-persist';
 import { InboxCard } from './_components/InboxCard';
 import { InboxDrawer, type DrawerActions, type PendingAction } from './_components/InboxDrawer';
 import { InboxFilters } from './_components/InboxFilters';
+// `workflows.css` porte la mise en ligne des filtres (`.wf-toolbar`, `.wf-field`) : sans cet
+// import, un accès direct à la boîte les affichait empilés sur toute la largeur.
+import '../workflows.css';
 import './boite.css';
 
 const AUTO_REFRESH_MS = 60_000;
@@ -51,8 +57,9 @@ async function fetchPages(statuses: number[], atLeast: number): Promise<{ items:
  * Les droits sont jugés par le serveur (403/404/409/422 traduits en français, jamais de détail technique).
  */
 export default function BoitePage() {
+  const { t, tn, format } = useT();
   const { message } = App.useApp();
-  const { access } = useWorkflowAccess();
+  const { access, error: accessError, retry: retryAccess } = useWorkflowAccess();
 
   const [group, setGroup] = useState<InboxStatusGroup>(DEFAULT_STATUS_GROUP);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
@@ -68,6 +75,10 @@ export default function BoitePage() {
   const [now, setNow] = useState(() => new Date());
   const [announce, setAnnounce] = useState('');
   const [refreshFailed, setRefreshFailed] = useState<string | null>(null);
+
+  // Mémoire de session : lue dans un effet (pas au rendu initial, pour éviter l'écart d'hydratation).
+  const [hydrated, setHydrated] = useState(false);
+  const restoreCount = useRef(0);
 
   const [selected, setSelected] = useState<WfInboxEntry | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -97,8 +108,9 @@ export default function BoitePage() {
     setMoreError(null);
     setRefreshFailed(null);
     try {
-      const r = await fetchPages(statuses, INBOX_PAGE_SIZE);
+      const r = await fetchPages(statuses, Math.max(INBOX_PAGE_SIZE, restoreCount.current));
       if (id !== requestId.current) return;
+      restoreCount.current = 0;
       setItems(r.items);
       setTotal(r.total);
       setNow(new Date());
@@ -107,17 +119,33 @@ export default function BoitePage() {
       if (id !== requestId.current) return;
       setItems([]);
       setTotal(0);
-      setError(workflowErrorMessage(e));
+      setError(workflowErrorMessage(e, t));
     } finally {
       if (id === requestId.current) setLoading(false);
     }
   }, [statuses]);
 
+  // Retour d'un détail : filtres, tri, statut et quantité chargée sont relus (valeurs validées).
   useEffect(() => {
+    const memory = readInboxMemory();
+    setGroup(memory.group);
+    setFilters(memory.filters);
+    setSort(memory.sort);
+    restoreCount.current = memory.loaded;
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
     setSelected(null);
     setDrawerOpen(false);
     void loadInitial();
-  }, [loadInitial]);
+  }, [loadInitial, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated || loading) return;
+    writeInboxMemory({ group, filters, sort, loaded: items.length });
+  }, [hydrated, loading, group, filters, sort, items.length]);
 
   /**
    * Actualisation : recharge ce qui est déjà affiché sans toucher aux filtres ni au tiroir ouvert.
@@ -137,14 +165,14 @@ export default function BoitePage() {
         setRefreshFailed(null);
         lastRefresh.current = Date.now();
         if (opts.announce) {
-          setAnnounce('Boîte actualisée');
+          setAnnounce(t('Boîte actualisée'));
           if (announceTimer.current) clearTimeout(announceTimer.current);
           // Vidée ensuite : la prochaine actualisation sera de nouveau annoncée.
           announceTimer.current = setTimeout(() => setAnnounce(''), 4000);
         }
       } catch (e) {
         if (id !== requestId.current) return;
-        setRefreshFailed(workflowErrorMessage(e));
+        setRefreshFailed(workflowErrorMessage(e, t));
       } finally {
         if (id === requestId.current) {
           setRefreshing(false);
@@ -152,7 +180,7 @@ export default function BoitePage() {
         }
       }
     },
-    [statuses],
+    [statuses, t],
   );
 
   const refreshRef = useRef(refresh);
@@ -198,20 +226,21 @@ export default function BoitePage() {
       setTotal(page.total);
     } catch (e) {
       if (id !== requestId.current) return;
-      setMoreError(workflowErrorMessage(e));
+      setMoreError(workflowErrorMessage(e, t));
     } finally {
       if (id === requestId.current) setLoadingMore(false);
     }
   };
 
   const visible = useMemo(() => sortEntries(filterEntries(items, filters, now), sort, now), [items, filters, sort, now]);
-  const summary = countSummary(visible, now);
+  const summary = countSummary(visible, now, t, tn);
   const canReset = !filtersAreDefault(filters) || sort !== DEFAULT_SORT || group !== DEFAULT_STATUS_GROUP;
 
   const resetFilters = () => {
     setFilters(DEFAULT_FILTERS);
     setSort(DEFAULT_SORT);
     setGroup(DEFAULT_STATUS_GROUP);
+    clearInboxMemory();
   };
 
   const openEntry = (entry: WfInboxEntry) => {
@@ -237,7 +266,7 @@ export default function BoitePage() {
     closeDrawer: boolean,
   ): Promise<string | null> => {
     // Une action est déjà en cours : on NE renvoie PAS null (= succès, la saisie se fermerait) mais un message.
-    if (pendingRef.current) return 'Une action est déjà en cours : patientez quelques secondes puis réessayez.';
+    if (pendingRef.current) return t('Une action est déjà en cours : patientez quelques secondes puis réessayez.');
     pendingRef.current = true;
     setPending(kind);
     try {
@@ -248,10 +277,10 @@ export default function BoitePage() {
       return null;
     } catch (e) {
       if (e instanceof WorkflowApiError && e.status === 409) {
-        message.info('Actualisation…');
+        message.info(t('Actualisation…'));
         void refresh({ announce: false });
       }
-      return workflowErrorMessage(e);
+      return workflowErrorMessage(e, t);
     } finally {
       pendingRef.current = false;
       setPending(null);
@@ -260,17 +289,17 @@ export default function BoitePage() {
 
   const itemId = selected?.item.wfInboxItemId ?? '';
   const actions: DrawerActions = {
-    onClaim: () => perform('claim', () => workflowsApi.claim(itemId), 'Tâche prise en charge.', false),
+    onClaim: () => perform('claim', () => workflowsApi.claim(itemId), t('Tâche prise en charge.'), false),
     onComplete: (result, rowVersion, accepted) =>
       perform(
         accepted ? 'accept' : 'complete',
         () => workflowsApi.complete(itemId, result, rowVersion),
-        accepted ? 'Proposition acceptée.' : 'Tâche terminée.',
+        accepted ? t('Proposition acceptée.') : t('Tâche terminée.'),
         true,
       ),
-    onReject: (comment) => perform('reject', () => workflowsApi.reject(itemId, comment), 'Tâche rejetée.', true),
+    onReject: (comment) => perform('reject', () => workflowsApi.reject(itemId, comment), t('Tâche rejetée.'), true),
     onDelegate: (to, comment) =>
-      perform('delegate', () => workflowsApi.delegate(itemId, to, comment), 'Tâche déléguée.', true),
+      perform('delegate', () => workflowsApi.delegate(itemId, to, comment), t('Tâche déléguée.'), true),
   };
 
   const hasItems = items.length > 0;
@@ -279,11 +308,10 @@ export default function BoitePage() {
   return (
     <div className="wfb-page">
       <PageHeader
-        title="Boîte de tâches"
-        icon="acquisition"
+        title={t('Boîte de tâches')}
         actions={
           <Button icon={<icons.refresh {...iconDefaults} />} loading={refreshing} onClick={() => void refresh({ announce: true })}>
-            Actualiser
+            {t('Actualiser')}
           </Button>
         }
       />
@@ -301,19 +329,26 @@ export default function BoitePage() {
 
       {/* Régions vivantes : le compteur suit les filtres, la seconde annonce les actualisations. */}
       <p className="wfb-count" role="status" aria-live="polite">
-        {loading ? 'Chargement…' : error && !hasItems ? '' : summary.text}
-        {!loading && remaining > 0 && <span className="wf-muted">{` · ${items.length} chargés sur ${total}`}</span>}
+        {loading ? t('Chargement…') : error && !hasItems ? '' : summary.text}
+        {!loading && remaining > 0 && (
+          <span className="wf-muted">{` · ${t('{loaded} chargés sur {total}', { loaded: format.number(items.length), total: format.number(total) })}`}</span>
+        )}
       </p>
       <div className="wf-sr-only" role="status" aria-live="polite">
         {announce}
       </div>
+      {accessError != null && (
+        <LoadFailure
+          variant="inline"
+          title={t('Vos droits d’accès n’ont pas pu être vérifiés.')}
+          onRetry={retryAccess}
+        />
+      )}
       {refreshFailed && (
-        <Alert
-          type="warning"
-          showIcon
-          className="wfb-gap"
-          message="Actualisation impossible"
-          description={`${refreshFailed} La liste affichée peut ne plus être à jour.`}
+        <LoadFailure
+          variant="inline"
+          title={t('Actualisation impossible. {error} La liste affichée peut ne plus être à jour.', { error: refreshFailed })}
+          onRetry={() => refresh({ announce: false })}
         />
       )}
 
@@ -321,35 +356,28 @@ export default function BoitePage() {
         {loading ? (
           <CardsSkeleton count={4} />
         ) : error && !hasItems ? (
-          <Alert
-            type="error"
-            showIcon
-            message="La boîte n’a pas pu être chargée"
-            description={error}
-            action={
-              <Button size="small" onClick={() => void loadInitial()}>
-                Réessayer
-              </Button>
-            }
-          />
+          <>
+            <LoadFailure title={t('La boîte n’a pas pu être chargée')} onRetry={loadInitial} />
+            <p className="wf-muted wfb-error-detail">{error}</p>
+          </>
         ) : !hasItems ? (
           <EmptyState
             icon="validated"
-            title={group === 'open' ? 'Rien à traiter' : 'Aucun élément dans cette catégorie'}
-            action={group !== 'open' ? <Button onClick={() => setGroup('open')}>Voir ce qui est à traiter</Button> : undefined}
+            title={group === 'open' ? t('Rien à traiter') : t('Aucun élément dans cette catégorie')}
+            action={group !== 'open' ? <Button onClick={() => setGroup('open')}>{t('Voir ce qui est à traiter')}</Button> : undefined}
           />
         ) : visible.length === 0 ? (
           <EmptyState
             icon="search"
-            title="Aucun résultat pour ces filtres"
+            title={t('Aucun résultat pour ces filtres')}
             action={
               <Button icon={<icons.reset {...iconDefaults} />} onClick={resetFilters}>
-                Réinitialiser les filtres
+                {t('Réinitialiser les filtres')}
               </Button>
             }
           />
         ) : (
-          <ul role="list" className="wfb-list" aria-label="Éléments de la boîte de tâches">
+          <ul role="list" className="wfb-list" aria-label={t('Éléments de la boîte de tâches')}>
             {visible.map((entry) => (
               <InboxCard
                 key={entry.item.wfInboxItemId}
@@ -370,9 +398,11 @@ export default function BoitePage() {
           <div className="wfb-more">
             {moreError && <Alert type="error" showIcon message={moreError} />}
             <Button loading={loadingMore} onClick={() => void loadMore()}>
-              Charger plus
+              {t('Charger plus')}
             </Button>
-            <span className="wf-muted">{`${remaining} élément${remaining > 1 ? 's' : ''} restant${remaining > 1 ? 's' : ''}`}</span>
+            <span className="wf-muted">
+              {tn(remaining, '{count} élément restant', '{count} éléments restants')}
+            </span>
           </div>
         )}
       </div>

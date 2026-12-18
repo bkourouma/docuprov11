@@ -20,6 +20,8 @@ import {
   type NodeChange,
 } from '@xyflow/react';
 import { Grid } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
+import type { TFunction } from '../../../../i18n/types';
 import type { WfGraph, WfTaskTypeKey } from '@archivage/types';
 import type { WfDefinitionIssue } from '../../../../lib/workflows-api';
 import {
@@ -51,24 +53,34 @@ export interface FlowCanvasProps {
 
 type StepFlowEdge = Edge<StepEdgeData>;
 
-/** Textes de React Flow en français (contrôles, mini-carte, aides vocales des nœuds et des transitions). */
-const ARIA_LABELS: Partial<AriaLabelConfig> = {
-  'node.a11yDescription.default':
-    'Appuyez sur Entrée ou Espace pour sélectionner l’étape. Suppr pour la retirer, Échap pour annuler.',
-  'node.a11yDescription.keyboardDisabled':
-    'Appuyez sur Entrée ou Espace pour sélectionner l’étape. Les flèches la déplacent ensuite. Suppr pour la retirer, Échap pour annuler.',
-  'node.a11yDescription.ariaLiveMessage': ({ direction, x, y }) =>
-    `Étape déplacée (${direction}). Nouvelle position : x ${Math.round(x)}, y ${Math.round(y)}.`,
-  'edge.a11yDescription.default':
-    'Appuyez sur Entrée ou Espace pour sélectionner la transition. Suppr pour la retirer, Échap pour annuler.',
-  'controls.ariaLabel': 'Commandes du canevas',
-  'controls.zoomIn.ariaLabel': 'Zoom avant',
-  'controls.zoomOut.ariaLabel': 'Zoom arrière',
-  'controls.fitView.ariaLabel': 'Ajuster la vue à toutes les étapes',
-  'controls.interactive.ariaLabel': 'Activer ou désactiver les interactions',
-  'minimap.ariaLabel': 'Mini-carte du workflow',
-  'handle.ariaLabel': 'Point de connexion',
-};
+/** Textes de React Flow dans la langue de l'interface (contrôles, mini-carte, aides vocales des nœuds et des transitions). */
+function ariaLabels(t: TFunction): Partial<AriaLabelConfig> {
+  return {
+    'node.a11yDescription.default': t(
+      'Appuyez sur Entrée ou Espace pour sélectionner l’étape. Suppr pour la retirer, Échap pour annuler.',
+    ),
+    'node.a11yDescription.keyboardDisabled': t(
+      'Appuyez sur Entrée ou Espace pour sélectionner l’étape. Les flèches la déplacent ensuite. Suppr pour la retirer, Échap pour annuler.',
+    ),
+    // `direction` est fourni par la bibliothèque (« up », « down », « left », « right ») : non traduit.
+    'node.a11yDescription.ariaLiveMessage': ({ direction, x, y }) =>
+      t('Étape déplacée ({direction}). Nouvelle position : x {x}, y {y}.', {
+        direction,
+        x: Math.round(x),
+        y: Math.round(y),
+      }),
+    'edge.a11yDescription.default': t(
+      'Appuyez sur Entrée ou Espace pour sélectionner la transition. Suppr pour la retirer, Échap pour annuler.',
+    ),
+    'controls.ariaLabel': t('Commandes du canevas'),
+    'controls.zoomIn.ariaLabel': t('Zoom avant'),
+    'controls.zoomOut.ariaLabel': t('Zoom arrière'),
+    'controls.fitView.ariaLabel': t('Ajuster la vue à toutes les étapes'),
+    'controls.interactive.ariaLabel': t('Activer ou désactiver les interactions'),
+    'minimap.ariaLabel': t('Mini-carte du workflow'),
+    'handle.ariaLabel': t('Point de connexion'),
+  };
+}
 
 const DELETE_KEYS = ['Delete', 'Backspace'];
 
@@ -87,9 +99,11 @@ function CanvasInner({
 }: FlowCanvasProps) {
   const { screenToFlowPosition } = useReactFlow();
   const screens = Grid.useBreakpoint();
+  const { t, tn } = useT();
+  const ariaLabelConfig = useMemo(() => ariaLabels(t), [t]);
 
   // Vue dérivée : la page reste la source de vérité, on ne garde aucune copie métier du graphe.
-  const flow = useMemo(() => graphToFlow(graph, positions, issues), [graph, positions, issues]);
+  const flow = useMemo(() => graphToFlow(graph, positions, issues, t, tn), [graph, positions, issues, t, tn]);
 
   const derivedNodes = useMemo<StepFlowNode[]>(
     () => flow.nodes.map((n) => ({ ...n, selected: selection?.kind === 'step' && selection.key === n.id })),
@@ -186,12 +200,14 @@ function CanvasInner({
   );
 
   return (
-    <div className="wfc-canvas" onDragOver={onDragOver} onDrop={onDrop}>
+    // Géométrie du canevas conservée en sens gauche-droite même en arabe (les nœuds et les transitions sont
+    // positionnés en coordonnées absolues) ; les textes des nœuds suivent leur propre sens (dir="auto").
+    <div className="wfc-canvas" dir="ltr" onDragOver={onDragOver} onDrop={onDrop}>
       <p id="wfc-canvas-help" className="wfc-sr-only">
-        Éditeur graphique. Pour une saisie au clavier ou avec un lecteur d’écran, utilisez la vue liste.
+        {t('Éditeur graphique. Pour une saisie au clavier ou avec un lecteur d’écran, utilisez la vue liste.')}
       </p>
       <div className="wfc-sr-only" role="status" aria-live="polite">
-        {describeSelection(selection, stepName)}
+        {describeSelection(selection, stepName, t)}
       </div>
       <ReactFlow<StepFlowNode, StepFlowEdge>
         nodes={nodes}
@@ -213,7 +229,7 @@ function CanvasInner({
         nodesFocusable
         edgesFocusable
         connectionRadius={36}
-        ariaLabelConfig={ARIA_LABELS}
+        ariaLabelConfig={ariaLabelConfig}
         aria-describedby="wfc-canvas-help"
         fitView
         minZoom={0.2}
@@ -221,7 +237,7 @@ function CanvasInner({
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.5} />
         <Controls showInteractive={false} />
-        {screens.md && <MiniMap pannable zoomable ariaLabel="Mini-carte du workflow" />}
+        {screens.md && <MiniMap pannable zoomable ariaLabel={t('Mini-carte du workflow')} />}
       </ReactFlow>
     </div>
   );

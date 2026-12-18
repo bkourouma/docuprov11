@@ -337,3 +337,10 @@ test('templateTagsLabel, usableTemplates, filterTemplates', () => {
   assert.equal(filterTemplates(list, '  ').length, 2);
   assert.equal(filterTemplates(list, 'zzz').length, 0);
 });
+
+test('validateDescription (traduction en)', async () => {
+  const { createTranslator } = await import('../../i18n/translate');
+  const en = createTranslator('en').t;
+  assert.equal(validateDescription('', en), 'Describe the need in a few sentences.');
+  assert.match(validateDescription('court', en) ?? '', /too short/);
+});

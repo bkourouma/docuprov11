@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { WfDefinitionSource, type WfGraph } from '@archivage/types';
+import { t } from '../../../i18n';
 import { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../auth/auth.types';
 import { EvalService } from '../../workflow-agents/eval/eval.service';
@@ -27,18 +28,19 @@ export class TemplatesService {
   ) {}
 
   list(): WorkflowTemplateSummary[] {
-    return ALL_TEMPLATES.map((t) => ({
-      key: t.key,
-      name: t.name,
-      description: t.description,
-      agentKey: t.agentKey,
-      tags: [...t.tags],
+    // Nom et description (données du dépôt, en français) traduits à la lecture ; le brouillon créé garde le texte source.
+    return ALL_TEMPLATES.map((template) => ({
+      key: template.key,
+      name: t(template.name),
+      description: t(template.description),
+      agentKey: template.agentKey,
+      tags: [...template.tags],
     }));
   }
 
   async instantiate(key: string, name: string | undefined, actor: AuthUser): Promise<InstantiateTemplateResult> {
-    const template = ALL_TEMPLATES.find((t) => t.key === key);
-    if (!template) throw new NotFoundException('Modèle de workflow introuvable.');
+    const template = ALL_TEMPLATES.find((tpl) => tpl.key === key);
+    if (!template) throw new NotFoundException(t('Modèle de workflow introuvable.'));
 
     const definitionId = await this.createDraft(template, name?.trim() || template.name, actor);
     try {

@@ -5,6 +5,7 @@ import {
   type OptionsAgencement,
   type PlacementWidget,
 } from '../../common/agencement.service';
+import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 import { mailScopeFromMenuKeys, type MailScope } from './domain';
 import {
@@ -84,8 +85,8 @@ export class DashboardLayoutService {
       ...placement,
       // Titre et bornes viennent TOUJOURS du catalogue, jamais du JSON : sinon un agencement
       // ancien figerait un libellé corrigé depuis.
-      titre: def.titre,
-      description: def.description,
+      titre: t(def.titre),
+      description: t(def.description),
       dataKey: def.dataKey,
       minW: def.minW,
       minH: def.minH,
@@ -95,7 +96,11 @@ export class DashboardLayoutService {
       scope,
       colonnes: GRILLE_COLONNES,
       widgets,
-      disponibles: catalogueAutorise(menuKeys, scope, isAdmin),
+      disponibles: catalogueAutorise(menuKeys, scope, isAdmin).map((d) => ({
+        ...d,
+        titre: t(d.titre),
+        description: t(d.description),
+      })),
       parDefaut,
       dataKeys: [...new Set(widgets.map((w) => w.dataKey))],
     };

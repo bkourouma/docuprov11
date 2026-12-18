@@ -8,6 +8,7 @@
 // clair ni un fragment de texte clair. Ces messages remontent dans les journaux et dans l'API
 // d'administration ; un secret qui y passe une fois est perdu.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { fillTemplate, type MessageVars } from './message-template';
 import type { ConnectorCredentials } from './types';
 
 export interface KeyRing {
@@ -18,8 +19,12 @@ export interface KeyRing {
 
 /** Erreur de chiffrement/déchiffrement/configuration des identifiants. Message sûr à journaliser. */
 export class CredentialsCryptoError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(
+    /** Modèle français avec variables {nom} (clé de traduction côté API). */
+    readonly template: string,
+    readonly vars?: MessageVars,
+  ) {
+    super(fillTemplate(template, vars));
     this.name = 'CredentialsCryptoError';
   }
 }
@@ -69,17 +74,19 @@ function decodeStrictBase64(value: string): Buffer | null {
   return buf;
 }
 
-function parseKey(raw: string, label: string): Buffer {
+function parseKey(raw: string, label: string, vars?: MessageVars): Buffer {
   const buf = decodeStrictBase64(raw.trim());
   if (!buf) {
     throw new CredentialsCryptoError(
       `${label} : la clé doit être encodée en base64 standard (ex. « openssl rand -base64 32 »)`,
+      vars,
     );
   }
   if (buf.length !== KEY_BYTES) {
     // La taille réelle n'est pas donnée : « 32 octets attendus » suffit à corriger.
     throw new CredentialsCryptoError(
-      `${label} : la clé doit faire exactement ${KEY_BYTES} octets (AES-256)`,
+      `${label} : la clé doit faire exactement {bytes} octets (AES-256)`,
+      { ...vars, bytes: KEY_BYTES },
     );
   }
   return buf;
@@ -114,22 +121,25 @@ export function loadKeyRing(env: NodeJS.ProcessEnv): KeyRing {
   const previous = (env.GED_CONNECTOR_KEY_PREVIOUS ?? '').trim();
   if (previous !== '') {
     previous.split(',').forEach((item, index) => {
-      const pos = `GED_CONNECTOR_KEY_PREVIOUS (entrée n° ${index + 1})`;
+      // Préfixe sous forme de modèle : le numéro d'entrée est une variable.
+      const pos = 'GED_CONNECTOR_KEY_PREVIOUS (entrée n° {n})';
+      const posVars = { n: index + 1 };
       const sep = item.indexOf(':');
       if (sep <= 0) {
-        throw new CredentialsCryptoError(`${pos} : format attendu « identifiant:clé_base64 »`);
+        throw new CredentialsCryptoError(`${pos} : format attendu « identifiant:clé_base64 »`, posVars);
       }
       const id = item.slice(0, sep).trim();
       if (!KEY_ID_REGEX.test(id)) {
         throw new CredentialsCryptoError(
           `${pos} : identifiant invalide (1 à 50 caractères parmi lettres, chiffres, « _ » et « - »)`,
+          posVars,
         );
       }
       if (Object.hasOwn(keys, id)) {
         // Deux clés sous le même nom : laquelle déchiffre ? On refuse plutôt que de choisir.
-        throw new CredentialsCryptoError(`${pos} : identifiant de clé en double`);
+        throw new CredentialsCryptoError(`${pos} : identifiant de clé en double`, posVars);
       }
-      keys[id] = parseKey(item.slice(sep + 1), pos);
+      keys[id] = parseKey(item.slice(sep + 1), pos, posVars);
     });
   }
 
@@ -141,20 +151,20 @@ export function loadKeyRing(env: NodeJS.ProcessEnv): KeyRing {
  * la résolution par référence : les trois doivent produire exactement la même forme.
  * Le message ne cite jamais de valeur, ni même de nom de champ (qui peut être parlant).
  */
-function toCredentials(value: unknown, context: string): ConnectorCredentials {
+function toCredentials(value: unknown, context: string, vars?: MessageVars): ConnectorCredentials {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new CredentialsCryptoError(`${context} : objet « nom → valeur » attendu`);
+    throw new CredentialsCryptoError(`${context} : objet « nom → valeur » attendu`, vars);
   }
   const out: ConnectorCredentials = {};
   for (const key of Object.keys(value)) {
     // `__proto__` issu d'un JSON.parse est une clé PROPRE ; l'affecter sur un objet ordinaire
     // changerait son prototype au lieu de créer un champ. On le refuse franchement.
     if (key === '__proto__') {
-      throw new CredentialsCryptoError(`${context} : nom de champ interdit`);
+      throw new CredentialsCryptoError(`${context} : nom de champ interdit`, vars);
     }
     const v = (value as Record<string, unknown>)[key];
     if (typeof v !== 'string') {
-      throw new CredentialsCryptoError(`${context} : toutes les valeurs doivent être des chaînes`);
+      throw new CredentialsCryptoError(`${context} : toutes les valeurs doivent être des chaînes`, vars);
     }
     out[key] = v;
   }
@@ -331,10 +341,10 @@ export function resolveCredentialsRef(ref: string, env: NodeJS.ProcessEnv): Conn
   const raw = env[ref];
   if (raw == null || raw.trim() === '') {
     // Le nom (déjà validé par la liste blanche) n'est pas un secret et aide l'exploitant.
-    throw new CredentialsCryptoError(`Variable d’environnement ${ref} absente ou vide`);
+    throw new CredentialsCryptoError('Variable d’environnement {ref} absente ou vide', { ref });
   }
   if (Buffer.byteLength(raw, 'utf8') > MAX_PLAINTEXT_BYTES) {
-    throw new CredentialsCryptoError(`Variable d’environnement ${ref} trop volumineuse`);
+    throw new CredentialsCryptoError('Variable d’environnement {ref} trop volumineuse', { ref });
   }
   let parsed: unknown;
   try {
@@ -342,8 +352,9 @@ export function resolveCredentialsRef(ref: string, env: NodeJS.ProcessEnv): Conn
   } catch {
     // Surtout pas le message de `SyntaxError` : il cite un extrait de la valeur.
     throw new CredentialsCryptoError(
-      `Variable d’environnement ${ref} : JSON invalide (objet « nom → valeur » attendu)`,
+      'Variable d’environnement {ref} : JSON invalide (objet « nom → valeur » attendu)',
+      { ref },
     );
   }
-  return toCredentials(parsed, `Variable d’environnement ${ref}`);
+  return toCredentials(parsed, 'Variable d’environnement {ref}', { ref });
 }

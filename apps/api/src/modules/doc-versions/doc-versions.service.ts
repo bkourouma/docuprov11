@@ -18,6 +18,7 @@ import {
 } from '@archivage/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 import { DocumentsService, actorName } from '../documents/documents.service';
 import {
@@ -247,7 +248,10 @@ export class DocVersionsService {
     for (const f of source.files) {
       if (!(await store.exists(f.fileId, f.fileExtension))) {
         throw new ConflictException(
-          `Binaire de la version v${source.versionNumber} introuvable sur le coffre disque (fichier ${f.fileId})`,
+          t('Binaire de la version v{version} introuvable sur le coffre disque (fichier {fileId})', {
+            version: source.versionNumber,
+            fileId: f.fileId,
+          }),
         );
       }
       const buffer = await store.read(f.fileId, f.fileExtension);

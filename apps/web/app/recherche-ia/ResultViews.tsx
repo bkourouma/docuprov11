@@ -7,20 +7,31 @@ import type { GedCitation, GedSemanticHit } from '@archivage/types';
 import { EmptyState } from '../components/EmptyState';
 import { icons } from '../theme/icons';
 import { fontSize, space } from '../theme/tokens';
+import { createTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+import { useT } from '../i18n/LocaleProvider';
+
+/** Traducteur par défaut des fonctions pures : le français tel quel. */
+const frT: TFunction = createTranslator('fr').t;
 
 const { Text } = Typography;
 
 /** Libellé de pages : « p. 3 » ou « p. 3 à 5 » ; vide si aucune page connue. */
-export function pagesLabel(from: number | null, to: number | null): string | null {
+export function pagesLabel(from: number | null, to: number | null, t: TFunction = frT): string | null {
   if (from == null && to == null) return null;
   const a = from ?? to;
   const b = to ?? from;
-  return a === b ? `p. ${a}` : `p. ${a} à ${b}`;
+  return a === b ? t('p. {page}', { page: a as number }) : t('p. {from} à {to}', { from: a as number, to: b as number });
 }
 
 /** Ligne de références : version, pages (éléments absents omis). */
-function metaLine(versionNumber: number | null, pageFrom: number | null, pageTo: number | null): string {
-  return [versionNumber != null ? `version ${versionNumber}` : null, pagesLabel(pageFrom, pageTo)]
+function metaLine(
+  versionNumber: number | null,
+  pageFrom: number | null,
+  pageTo: number | null,
+  t: TFunction = frT,
+): string {
+  return [versionNumber != null ? t('version {n}', { n: versionNumber }) : null, pagesLabel(pageFrom, pageTo, t)]
     .filter(Boolean)
     .join(' · ');
 }
@@ -36,8 +47,8 @@ function documentHref(documentId: number): string {
 
 const excerptStyle = {
   margin: `${space.sm}px 0 0`,
-  paddingLeft: space.md,
-  borderLeft: '2px solid var(--ant-color-border)',
+  paddingInlineStart: space.md,
+  borderInlineStart: '2px solid var(--ant-color-border)',
   color: 'var(--ant-color-text-secondary)',
   fontSize: fontSize.base,
   overflowWrap: 'anywhere' as const,
@@ -54,6 +65,7 @@ export function AnswerText({
   markers: Set<number>;
   onMarker: (marker: number) => void;
 }) {
+  const { t } = useT();
   const parts = text.split(/(\[\d{1,3}\])/g);
   return (
     <p style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.7 }}>
@@ -66,7 +78,7 @@ export function AnswerText({
               key={i}
               type="button"
               className="ria-marker"
-              aria-label={`Aller à la source ${n}`}
+              aria-label={t('Aller à la source {n}', { n })}
               onClick={() => onMarker(n)}
             >
               [{n}]
@@ -80,8 +92,9 @@ export function AnswerText({
 }
 
 export function CitationList({ citations }: { citations: GedCitation[] }) {
+  const { t } = useT();
   return (
-    <ol className="ria-list" aria-label="Sources citées">
+    <ol className="ria-list" aria-label={t('Sources citées')}>
       {citations.map((c) => (
         <li key={c.marker} id={`ria-source-${c.marker}`} tabIndex={-1} className="ria-item">
           <div className="ria-item-head">
@@ -89,12 +102,12 @@ export function CitationList({ citations }: { citations: GedCitation[] }) {
               {c.marker}
             </span>
             <div style={{ minWidth: 0 }}>
-              <Link href={documentHref(c.documentId)} aria-label={`Source ${c.marker} : ouvrir ${c.documentLabel}`}>
+              <Link href={documentHref(c.documentId)} aria-label={t('Source {marker} : ouvrir {label}', { marker: c.marker, label: c.documentLabel })}>
                 {c.documentLabel}
               </Link>
               <div>
                 <Text type="secondary" style={{ fontSize: fontSize.sm }}>
-                  {metaLine(c.versionNumber, c.pageFrom, c.pageTo)}
+                  {metaLine(c.versionNumber, c.pageFrom, c.pageTo, t)}
                 </Text>
               </div>
             </div>
@@ -107,10 +120,11 @@ export function CitationList({ citations }: { citations: GedCitation[] }) {
 }
 
 export function HitList({ hits, label }: { hits: GedSemanticHit[]; label: string }) {
+  const { t, format } = useT();
   return (
     <ul className="ria-list" aria-label={label}>
       {hits.map((h, i) => {
-        const meta = metaLine(h.versionNumber, h.pageFrom, h.pageTo);
+        const meta = metaLine(h.versionNumber, h.pageFrom, h.pageTo, t);
         return (
           <li key={`${h.documentId}-${h.chunkIndex ?? 'doc'}-${i}`} className="ria-item">
             <div className="ria-item-head" style={{ justifyContent: 'space-between' }}>
@@ -126,7 +140,7 @@ export function HitList({ hits, label }: { hits: GedSemanticHit[]; label: string
               </div>
               {h.score != null && (
                 <Text type="secondary" style={{ fontSize: fontSize.sm, flex: 'none' }}>
-                  {Math.round(Math.min(1, Math.max(0, h.score)) * 100)} % de pertinence
+                  {t('{score} de pertinence', { score: format.percent(Math.min(1, Math.max(0, h.score))) })}
                 </Text>
               )}
             </div>
@@ -140,19 +154,21 @@ export function HitList({ hits, label }: { hits: GedSemanticHit[]; label: string
 
 /** Bandeau « IA désactivée » (repli plein texte). */
 export function FulltextBanner({ message }: { message?: string }) {
+  const { t } = useT();
   return (
     <Alert
       type="info"
       showIcon
       style={{ marginBottom: space.lg }}
-      message="L’IA est désactivée"
-      description={message ?? 'Les résultats proviennent de la recherche plein texte.'}
+      message={t('L’IA est désactivée')}
+      description={message ?? t('Les résultats proviennent de la recherche plein texte.')}
     />
   );
 }
 
 /** État « je ne sais pas » : sobre, sans source, avec suggestion de reformuler. */
 export function UnknownState({ answer }: { answer: string }) {
+  const { t } = useT();
   const Glyph = icons.search;
   return (
     <div className="ria-unknown">
@@ -161,12 +177,13 @@ export function UnknownState({ answer }: { answer: string }) {
       </span>
       <div style={{ minWidth: 0 }}>
         <Text strong style={{ display: 'block' }}>
-          Aucune réponse fiable trouvée
+          {t('Aucune réponse fiable trouvée')}
         </Text>
         <p style={{ margin: `${space.xs}px 0 0`, overflowWrap: 'anywhere' }}>{answer}</p>
         <p style={{ margin: `${space.sm}px 0 0`, color: 'var(--ant-color-text-secondary)' }}>
-          Essayez de reformuler votre question avec d’autres mots, ou de la rendre plus précise (nom du
-          document, de la période ou du sujet).
+          {t(
+            'Essayez de reformuler votre question avec d’autres mots, ou de la rendre plus précise (nom du document, de la période ou du sujet).',
+          )}
         </p>
       </div>
     </div>
@@ -174,8 +191,9 @@ export function UnknownState({ answer }: { answer: string }) {
 }
 
 export function ResultsSkeleton() {
+  const { t } = useT();
   return (
-    <Card aria-busy="true" aria-label="Chargement des résultats">
+    <Card aria-busy="true" aria-label={t('Chargement des résultats')}>
       <Skeleton active title={{ width: 140 }} paragraph={{ rows: 4 }} />
       <Skeleton active title={{ width: 110 }} paragraph={{ rows: 2 }} style={{ marginTop: space.lg }} />
     </Card>
@@ -183,5 +201,6 @@ export function ResultsSkeleton() {
 }
 
 export function EmptyResults({ children }: { children?: ReactNode }) {
-  return <EmptyState icon="search" title="Aucun résultat pour cette recherche" action={children} compact />;
+  const { t } = useT();
+  return <EmptyState icon="search" title={t('Aucun résultat pour cette recherche')} action={children} compact />;
 }

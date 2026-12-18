@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { App, Button, Input, Select, Space, Table, Tooltip, Typography } from 'antd';
+import { Button, Input, Select, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../../components/EmptyState';
+import { useNotify } from '../../components/feedback';
+import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
 import { space as spacing } from '../../theme/tokens';
 import {
@@ -17,15 +20,17 @@ import {
   type GedSourceItemView,
 } from '../../lib/connecteurs';
 import { ItemStateTag } from './ConnectorBadges';
+import { itemStateLabel } from './connector-text';
+import { buildItemsSearch, parseItemsUrl } from './items-query';
 
 const PAGE_SIZE = 25;
+/** Hauteur d'une action de ligne (44 px au pointeur grossier, règle globale des boutons). */
+const ROW_ACTION_HEIGHT = 40;
 const HASH_PREVIEW = 12;
 const FIELD = spacing.xxxl * 5;
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
 
-const STATE_OPTIONS = (
-  Object.keys(GED_SOURCE_ITEM_STATE_LABELS).map(Number) as GedSourceItemState[]
-).map((s) => ({ value: s, label: GED_SOURCE_ITEM_STATE_LABELS[s] }));
+const STATE_CODES = Object.keys(GED_SOURCE_ITEM_STATE_LABELS).map(Number) as GedSourceItemState[];
 
 /** Lien cliquable seulement pour http(s) : toute autre origine (file:, chemin…) reste du texte. */
 function OriginText({ item }: { item: GedSourceItemView }) {
@@ -47,12 +52,13 @@ function OriginText({ item }: { item: GedSourceItemView }) {
 
 /** Détail repliable d'une ligne : droits d'origine (ACL de la source) et message d'erreur. */
 function ItemExpanded({ item }: { item: GedSourceItemView }) {
+  const { t } = useT();
   const acl = item.originAcl;
   return (
     <Space direction="vertical" size={spacing.sm} style={{ width: '100%' }}>
-      <Typography.Text strong>Droits d’origine</Typography.Text>
+      <Typography.Text strong>{t('Droits d’origine')}</Typography.Text>
       {acl === null || acl === undefined ? (
-        <Typography.Text type="secondary">Aucun droit d’origine enregistré.</Typography.Text>
+        <Typography.Text type="secondary">{t('Aucun droit d’origine enregistré.')}</Typography.Text>
       ) : (
         <Typography.Paragraph>
           <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
@@ -61,7 +67,9 @@ function ItemExpanded({ item }: { item: GedSourceItemView }) {
         </Typography.Paragraph>
       )}
       {item.errorMessage && (
-        <Typography.Text type="danger">Erreur : {item.errorMessage}</Typography.Text>
+        <Typography.Text type="danger">
+          {t('Erreur : {message}', { message: item.errorMessage })}
+        </Typography.Text>
       )}
     </Space>
   );
@@ -81,15 +89,26 @@ export function ConnectorItemsTab({
    */
   variant?: 'default' | 'messages';
 }) {
+  const { t, locale } = useT();
   const messages = variant === 'messages';
-  const { message } = App.useApp();
+  const notify = useNotify();
   const router = useRouter();
+  // Filtres relus dans l'URL au montage (l'onglet n'est jamais rendu côté serveur : la fiche
+  // attend sa lecture avant d'afficher ses onglets) et réécrits à chaque changement.
+  const [initial] = useState(() =>
+    parseItemsUrl(typeof window === 'undefined' ? '' : window.location.search),
+  );
   const [items, setItems] = useState<GedSourceItemView[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [state, setState] = useState<GedSourceItemState | undefined>();
-  const [q, setQ] = useState('');
+  const [page, setPage] = useState(initial.page);
+  const [state, setState] = useState<GedSourceItemState | undefined>(
+    initial.state as GedSourceItemState | undefined,
+  );
+  const [q, setQ] = useState(initial.q);
+  const [draft, setDraft] = useState(initial.q);
   const [loading, setLoading] = useState(true);
+  // Échec de lecture mémorisé : il ne doit jamais se lire comme « Aucun élément ».
+  const [failed, setFailed] = useState(false);
   const [opening, setOpening] = useState<number | null>(null);
 
   const load = useCallback(async () => {
@@ -98,16 +117,27 @@ export function ConnectorItemsTab({
       const r = await connecteursApi.items(connectorId, { state, q, page, pageSize: PAGE_SIZE });
       setItems(r.items);
       setTotal(r.total);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Chargement des éléments impossible');
+      setFailed(false);
+    } catch {
+      // Aucune ligne de l'ancien filtre ne doit rester affichée sous le nouveau.
+      setItems([]);
+      setTotal(0);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [connectorId, state, q, page, message]);
+  }, [connectorId, state, q, page]);
 
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    const current = window.location.search.replace(/^\?/, '');
+    const next = buildItemsSearch(window.location.search, { q, state, page });
+    if (next === current) return;
+    router.replace(`${window.location.pathname}${next ? `?${next}` : ''}`, { scroll: false });
+  }, [q, state, page, router]);
 
   /** « Doublon » : renvoie à l'original (son document s'il existe, sinon son nom). */
   const openOriginal = async (itemId: number) => {
@@ -115,42 +145,45 @@ export function ConnectorItemsTab({
     try {
       const original = await connecteursApi.item(connectorId, itemId);
       if (original.documentId) router.push(`/documents/${original.documentId}`);
-      else message.info(`Original : « ${original.name} » (aucun document associé).`);
+      else notify.info(t('Original : « {name} » (aucun document associé).', { name: original.name }));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : "Chargement de l'original impossible");
+      notify.error(e, t('Chargement de l’original impossible'));
     } finally {
       setOpening(null);
     }
   };
 
+  const stateOptions = STATE_CODES.map((s) => ({ value: s, label: itemStateLabel(s, t) }));
+  const openDocument = t('Ouvrir le document');
+
   const columns: TableColumnsType<GedSourceItemView> = [
     {
-      title: 'Nom',
+      title: t('Nom'),
       dataIndex: 'name',
       render: (v: string) => <Typography.Text strong>{truncate(v, 60)}</Typography.Text>,
     },
-    { title: 'Origine', key: 'origin', render: (_, r) => <OriginText item={r} /> },
-    { title: 'Auteur', dataIndex: 'originAuthor', render: (v: string | null) => v ?? dash },
+    { title: t('Origine'), key: 'origin', render: (_, r) => <OriginText item={r} /> },
+    { title: t('Auteur'), dataIndex: 'originAuthor', render: (v: string | null) => v ?? dash },
     {
-      title: 'Dates d’origine',
+      title: t('Dates d’origine'),
       key: 'dates',
       render: (_, r) => (
         <Space direction="vertical" size={0}>
           <Typography.Text type="secondary">
-            Créé : {formatDateTime(r.originCreatedAt) || '—'}
+            {t('Créé : {date}', { date: formatDateTime(r.originCreatedAt, locale) || '—' })}
           </Typography.Text>
           <Typography.Text type="secondary">
-            Modifié : {formatDateTime(r.originModifiedAt) || '—'}
+            {t('Modifié : {date}', { date: formatDateTime(r.originModifiedAt, locale) || '—' })}
           </Typography.Text>
         </Space>
       ),
     },
     {
-      title: 'Empreinte',
+      title: t('Empreinte'),
       dataIndex: 'contentHash',
       render: (h: string | null) =>
         h ? (
-          <Typography.Text code copyable={{ text: h, tooltips: ['Copier l’empreinte', 'Copiée'] }}>
+          <Typography.Text code copyable={{ text: h, tooltips: [t('Copier l’empreinte'), t('Copiée')] }}>
             {truncate(h, HASH_PREVIEW)}
           </Typography.Text>
         ) : (
@@ -158,7 +191,7 @@ export function ConnectorItemsTab({
         ),
     },
     {
-      title: 'État',
+      title: t('État'),
       dataIndex: 'state',
       render: (s: GedSourceItemState, r) => (
         <Space direction="vertical" size={spacing.xs}>
@@ -166,67 +199,83 @@ export function ConnectorItemsTab({
           {s === GedSourceItemState.Doublon && r.duplicateOfId != null && (
             <Button
               type="link"
-              size="small"
-              style={{ padding: 0 }}
+              style={{ padding: 0, minHeight: ROW_ACTION_HEIGHT }}
               loading={opening === r.duplicateOfId}
               onClick={() => void openOriginal(r.duplicateOfId as number)}
             >
-              Voir l’original (n° {r.duplicateOfId})
+              {t('Voir l’original (n° {id})', { id: r.duplicateOfId })}
             </Button>
           )}
         </Space>
       ),
     },
     {
-      title: 'Document',
+      title: t('Document'),
       dataIndex: 'documentId',
       render: (id: number | null) =>
-        id ? <Link href={`/documents/${id}`}>Ouvrir le document</Link> : dash,
+        id ? <Link href={`/documents/${id}`}>{openDocument}</Link> : dash,
     },
   ];
 
   const messageColumns: TableColumnsType<GedSourceItemView> = [
     {
-      title: 'Nom',
+      title: t('Nom'),
       dataIndex: 'name',
       render: (v: string) => <Typography.Text strong>{truncate(v, 60)}</Typography.Text>,
     },
     {
-      title: 'Reçu le',
+      title: t('Reçu le'),
       dataIndex: 'firstSeenAt',
-      render: (v: string) => formatDateTime(v) || '—',
+      render: (v: string) => formatDateTime(v, locale) || '—',
     },
     {
-      title: 'État',
+      title: t('État'),
       dataIndex: 'state',
       render: (s: GedSourceItemState) => <ItemStateTag state={s} />,
     },
     {
-      title: 'Motif d’erreur',
+      title: t('Motif d’erreur'),
       dataIndex: 'errorMessage',
       render: (v: string | null) =>
         v ? <Typography.Text type="danger">{truncate(v, 120)}</Typography.Text> : dash,
     },
     {
-      title: 'Document',
+      title: t('Document'),
       dataIndex: 'documentId',
       render: (id: number | null) =>
-        id ? <Link href={`/documents/${id}`}>Ouvrir le document</Link> : dash,
+        id ? <Link href={`/documents/${id}`}>{openDocument}</Link> : dash,
     },
   ];
 
+  // Gouttière 16 px × 24 px de ce qui accompagne le tableau (la carte de la fiche est bord à bord).
+  const gutter = `${spacing.lg}px ${spacing.xl}px`;
+
   if (loading && items.length === 0 && !q && state === undefined) {
-    return <TableSkeleton rows={5} columns={messages ? 5 : 7} />;
+    return (
+      <div style={{ padding: gutter }}>
+        <TableSkeleton rows={5} columns={messages ? 5 : 7} />
+      </div>
+    );
   }
 
   return (
     <>
-      <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap', marginBottom: spacing.lg }}>
+      <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap', padding: gutter }}>
         <Input.Search
           allowClear
-          placeholder={messages ? 'Rechercher un nom' : 'Rechercher un nom ou un chemin'}
-          aria-label={messages ? 'Rechercher parmi les messages' : 'Rechercher parmi les éléments'}
+          placeholder={messages ? t('Rechercher un nom') : t('Rechercher un nom ou un chemin')}
+          aria-label={
+            messages ? t('Rechercher parmi les messages') : t('Rechercher parmi les éléments')
+          }
           style={{ flex: `1 1 ${FIELD}px`, maxWidth: FIELD * 2 }}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (e.target.value === '' && q !== '') {
+              setPage(1);
+              setQ('');
+            }
+          }}
           onSearch={(v) => {
             setPage(1);
             setQ(v);
@@ -234,48 +283,70 @@ export function ConnectorItemsTab({
         />
         <Select<GedSourceItemState>
           allowClear
-          placeholder="Tous les états"
-          aria-label="Filtrer par état"
+          placeholder={t('Tous les états')}
+          aria-label={t('Filtrer par état')}
           style={{ flex: `0 1 ${FIELD}px`, minWidth: FIELD }}
           value={state}
           onChange={(v) => {
             setPage(1);
             setState(v);
           }}
-          options={STATE_OPTIONS}
+          options={stateOptions}
         />
       </div>
-      <Table<GedSourceItemView>
-        rowKey="gedSourceItemId"
-        loading={loading}
-        columns={messages ? messageColumns : columns}
-        dataSource={items}
-        scroll={{ x: 'max-content' }}
-        expandable={messages ? undefined : { expandedRowRender: (r) => <ItemExpanded item={r} /> }}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total,
-          showSizeChanger: false,
-          hideOnSinglePage: true,
-          onChange: (p) => setPage(p),
-        }}
-        locale={{
-          emptyText: (
-            <EmptyState
-              compact
-              icon="search"
-              title={
-                q || state !== undefined
-                  ? 'Aucun élément ne correspond à ce filtre.'
-                  : messages
-                    ? 'Aucun message reçu pour l’instant : les documents envoyés par WhatsApp apparaîtront ici.'
-                    : 'Aucun élément pour l’instant : ils apparaîtront après la première synchronisation.'
-              }
-            />
-          ),
-        }}
-      />
+      {failed ? (
+        <LoadFailure
+          compact
+          title={
+            messages
+              ? t('Les messages n’ont pas pu être chargés')
+              : t('Les éléments n’ont pas pu être chargés')
+          }
+          onRetry={load}
+        />
+      ) : (
+        <Table<GedSourceItemView>
+          rowKey="gedSourceItemId"
+          loading={loading}
+          columns={messages ? messageColumns : columns}
+          dataSource={items}
+          scroll={{ x: 'max-content' }}
+          expandable={
+            messages ? undefined : { expandedRowRender: (r) => <ItemExpanded item={r} /> }
+          }
+          pagination={{
+            current: page,
+            pageSize: PAGE_SIZE,
+            total,
+            showSizeChanger: false,
+            hideOnSinglePage: true,
+            onChange: (p) => setPage(p),
+          }}
+          locale={{
+            emptyText:
+              q || state !== undefined ? (
+                <EmptyState
+                  compact
+                  icon="search"
+                  title={t('Aucun élément ne correspond à ce filtre.')}
+                />
+              ) : (
+                <EmptyState
+                  compact
+                  icon="search"
+                  title={messages ? t('Aucun message') : t('Aucun élément')}
+                  action={
+                    <Typography.Text type="secondary">
+                      {messages
+                        ? t('Les documents envoyés par WhatsApp apparaîtront ici.')
+                        : t('Ils apparaîtront après la première synchronisation.')}
+                    </Typography.Text>
+                  }
+                />
+              ),
+          }}
+        />
+      )}
     </>
   );
 }

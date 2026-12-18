@@ -11,17 +11,9 @@
 // que PDFKit ne sait pas faire). DejaVu le porte, et sa licence Bitstream Vera autorise la
 // redistribution.
 
-import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
-
-const require_ = createRequire(__filename);
-
-/** Chemin de la police embarquée, résolu depuis le paquet (pas de binaire versionné). */
-function dejaVuPath(weight: 'regular' | 'bold'): string {
-  const pkg = require_.resolve('dejavu-fonts-ttf/package.json');
-  const dir = pkg.slice(0, pkg.lastIndexOf('package.json'));
-  return `${dir}ttf/DejaVuSans${weight === 'bold' ? '-Bold' : ''}.ttf`;
-}
+import { createExportTranslator, normalizeExportLocale, type ExportLocale } from './messages';
+import { RLM, drawRtlLine, registerDejaVu, rtlLineHeight, wrapRtl } from './pdf-rtl';
 
 /** Une ligne « libellé : valeur » de la fiche. */
 export interface FicheField {
@@ -37,26 +29,34 @@ export interface FicheSection {
 export interface FichePdfDoc {
   title: string;
   sections: FicheSection[];
+  /** Langue du document (`ar` : mise en page droite-à-gauche). Absente = français. */
+  locale?: ExportLocale;
 }
 
 /**
  * Construit la structure du PDF depuis les substitutions du gabarit : les deux rendus (DOCX et PDF)
  * partent ainsi des mêmes valeurs, et ne peuvent pas diverger sur le fond.
  */
-export function fichePdfDoc(template: string, r: Record<string, string>): FichePdfDoc {
+export function fichePdfDoc(
+  template: string,
+  r: Record<string, string>,
+  locale: ExportLocale = 'fr',
+): FichePdfDoc {
+  const t = createExportTranslator(normalizeExportLocale(locale));
+  // `template` est un NOM DE FICHIER de gabarit, pas un texte à traduire.
   const isAlternate = template.includes('Copie');
   const sections: FicheSection[] = [
     {
-      title: 'I. INFORMATIONS GÉNÉRALES',
+      title: t('I. INFORMATIONS GÉNÉRALES'),
       fields: [
-        { label: 'Date d’arrivée du courrier', value: r['%date_arrivee%'] ?? '' },
-        { label: 'Date du courrier', value: r['%date_courrier%'] ?? '' },
-        { label: 'Numéro d’enregistrement', value: r['%numero_enregistrement%'] ?? '' },
-        { label: 'N° d’origine', value: r['%numero_origine%'] ?? '' },
-        { label: 'Provenance', value: r['%correspondant%'] ?? '' },
-        { label: 'Destinataire', value: r['%destinataire%'] ?? '' },
-        { label: 'Objet du courrier', value: r['%objet%'] ?? '' },
-        { label: 'Pièces jointes', value: r['%description%'] ?? '' },
+        { label: t('Date d’arrivée du courrier'), value: r['%date_arrivee%'] ?? '' },
+        { label: t('Date du courrier'), value: r['%date_courrier%'] ?? '' },
+        { label: t('Numéro d’enregistrement'), value: r['%numero_enregistrement%'] ?? '' },
+        { label: t('N° d’origine'), value: r['%numero_origine%'] ?? '' },
+        { label: t('Provenance'), value: r['%correspondant%'] ?? '' },
+        { label: t('Destinataire'), value: r['%destinataire%'] ?? '' },
+        { label: t('Objet du courrier'), value: r['%objet%'] ?? '' },
+        { label: t('Pièces jointes'), value: r['%description%'] ?? '' },
       ],
     },
   ];
@@ -64,35 +64,35 @@ export function fichePdfDoc(template: string, r: Record<string, string>): FicheP
   // Le gabarit alternatif est un formulaire vierge : mêmes intitulés, sans valeur (§09, règle 2).
   sections.push(
     isAlternate
-      ? { title: 'II. IMPUTATION DU COURRIER', block: 'DESTINATAIRES\n\nINSTRUCTIONS' }
+      ? { title: t('II. IMPUTATION DU COURRIER'), block: `${t('DESTINATAIRES')}\n\n${t('INSTRUCTIONS')}` }
       : {
-          title: 'II. IMPUTATION DU COURRIER',
+          title: t('II. IMPUTATION DU COURRIER'),
           fields: [
-            { label: 'Imputations principales', value: r['%imputations%'] ?? '' },
-            { label: 'Instruction', value: r['%instructions%'] ?? '' },
-            { label: 'Date butoire', value: r['%datebutoire%'] ?? '' },
-            { label: 'Copie à', value: r['%copies%'] ?? '' },
+            { label: t('Imputations principales'), value: r['%imputations%'] ?? '' },
+            { label: t('Instruction'), value: r['%instructions%'] ?? '' },
+            { label: t('Date butoire'), value: r['%datebutoire%'] ?? '' },
+            { label: t('Copie à'), value: r['%copies%'] ?? '' },
           ],
         },
   );
 
   sections.push({
-    title: 'III. TRAITEMENT DU COURRIER',
+    title: t('III. TRAITEMENT DU COURRIER'),
     fields: [
-      { label: 'Agent du Service courrier', value: r['%name_stamp%'] ?? '' },
-      { label: 'Date', value: r['%date_now%'] ?? '' },
+      { label: t('Agent du Service courrier'), value: r['%name_stamp%'] ?? '' },
+      { label: t('Date'), value: r['%date_now%'] ?? '' },
     ],
   });
 
   // Le formulaire vierge n'a pas de section historique.
   if (!isAlternate) {
     sections.push({
-      title: 'IV. HISTORIQUE DE TRAITEMENT DU COURRIER',
+      title: t('IV. HISTORIQUE DE TRAITEMENT DU COURRIER'),
       block: r['%grid_historique%'] ?? '',
     });
   }
 
-  return { title: 'FICHE DE TRAITEMENT DU COURRIER', sections };
+  return { title: t('FICHE DE TRAITEMENT DU COURRIER'), sections, locale };
 }
 
 /**
@@ -111,8 +111,98 @@ const BRAND = {
   rule: '#8d95a5', // filets de section (cf. ci-dessus)
 } as const;
 
-/** Rend la fiche en PDF. */
-export function renderFichePdf(doc: FichePdfDoc): Promise<Buffer> {
+type Pdf = InstanceType<typeof PDFDocument>;
+
+/**
+ * Mise en page droite-à-gauche (arabe) : titres et blocs alignés à droite, chaque champ en deux
+ * colonnes (libellé à droite, valeur à sa gauche). Le texte est posé ligne à ligne par `pdf-rtl`
+ * (voir ce module pour la parade sur les espaces et le latin), la pagination est donc gérée ici.
+ */
+function renderRtl(pdf: Pdf, doc: FichePdfDoc): void {
+  const left = pdf.page.margins.left;
+  const width = pdf.page.width - pdf.page.margins.left - pdf.page.margins.right;
+  const bottom = () => pdf.page.height - pdf.page.margins.bottom;
+  let y = pdf.page.margins.top;
+  const ensure = (h: number) => {
+    if (y + h > bottom()) {
+      pdf.addPage();
+      y = pdf.page.margins.top;
+    }
+  };
+
+  const bold = (size: number) => ({ font: 'DejaVu-Bold', size });
+  const regular = (size: number) => ({ font: 'DejaVu', size });
+
+  const titleStyle = bold(14);
+  pdf.fillColor(BRAND.primary);
+  for (const line of wrapRtl(pdf, doc.title, width, titleStyle)) {
+    const lh = rtlLineHeight(pdf, titleStyle);
+    ensure(lh);
+    drawRtlLine(pdf, line, left, y, width, titleStyle, 'center');
+    y += lh;
+  }
+  y += rtlLineHeight(pdf, titleStyle);
+  pdf.fillColor(BRAND.text);
+
+  for (const section of doc.sections) {
+    const sectionStyle = bold(11);
+    const lhS = rtlLineHeight(pdf, sectionStyle);
+    ensure(lhS * 3);
+    for (const line of wrapRtl(pdf, section.title, width, sectionStyle)) {
+      drawRtlLine(pdf, line, left, y, width, sectionStyle);
+      y += lhS;
+    }
+    pdf
+      .moveTo(left, y + 2)
+      .lineTo(left + width, y + 2)
+      .lineWidth(0.5)
+      .strokeColor(BRAND.rule)
+      .stroke();
+    y += lhS * 0.6;
+
+    const small = regular(9);
+    const labelStyle = bold(9);
+    const lh = rtlLineHeight(pdf, small);
+    const labelWidth = width * 0.38;
+    const gap = 10;
+    const valueWidth = width - labelWidth - gap;
+    for (const f of section.fields ?? []) {
+      const labelLines = wrapRtl(pdf, `${f.label}:`, labelWidth, labelStyle);
+      const valueLines = wrapRtl(pdf, f.value || '—', valueWidth, small);
+      const rows = Math.max(labelLines.length, valueLines.length);
+      // Une valeur longue qui franchit le bas de page continue sur la page suivante, ligne à ligne.
+      ensure(lh * Math.min(rows, 2));
+      for (let i = 0; i < rows; i++) {
+        ensure(lh);
+        const labelLine = labelLines[i];
+        if (labelLine !== undefined) {
+          drawRtlLine(pdf, labelLine, left + width - labelWidth, y, labelWidth, labelStyle);
+        }
+        const valueLine = valueLines[i];
+        if (valueLine !== undefined) drawRtlLine(pdf, valueLine, left, y, valueWidth, small);
+        y += lh;
+      }
+      y += lh * 0.25;
+    }
+
+    if (section.block !== undefined) {
+      const blockStyle = regular(8);
+      const lhB = rtlLineHeight(pdf, blockStyle);
+      // Historique tabulé : les tabulations deviennent des séparateurs visibles (colonnes mixtes).
+      const text = (section.block || '—').replace(/\t+/g, `  ${RLM}|${RLM}  `);
+      for (const line of wrapRtl(pdf, text, width, blockStyle)) {
+        ensure(lhB);
+        drawRtlLine(pdf, line, left, y, width, blockStyle);
+        y += lhB;
+      }
+    }
+    y += lhS * 0.8;
+  }
+}
+
+/** Rend la fiche en PDF. `locale` (sinon `doc.locale`, sinon français) : `ar` = droite-à-gauche. */
+export function renderFichePdf(doc: FichePdfDoc, locale?: ExportLocale): Promise<Buffer> {
+  const lang = normalizeExportLocale(locale ?? doc.locale);
   return new Promise((resolve, reject) => {
     const pdf = new PDFDocument({ size: 'A4', margin: 48 });
     const chunks: Buffer[] = [];
@@ -120,8 +210,20 @@ export function renderFichePdf(doc: FichePdfDoc): Promise<Buffer> {
     pdf.on('end', () => resolve(Buffer.concat(chunks)));
     pdf.on('error', reject);
 
-    pdf.registerFont('DejaVu', dejaVuPath('regular'));
-    pdf.registerFont('DejaVu-Bold', dejaVuPath('bold'));
+    registerDejaVu(pdf);
+
+    if (lang === 'ar') {
+      try {
+        renderRtl(pdf, doc);
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+      pdf.end();
+      return;
+    }
+
+    // Français : « libellé : valeur » (espace avant les deux-points) ; autres langues : « libellé: ».
+    const colon = lang === 'fr' ? ' : ' : ': ';
 
     pdf
       .font('DejaVu-Bold')
@@ -145,7 +247,7 @@ export function renderFichePdf(doc: FichePdfDoc): Promise<Buffer> {
       pdf.moveDown(0.6);
 
       for (const f of section.fields ?? []) {
-        pdf.font('DejaVu-Bold').fontSize(9).text(`${f.label} : `, { continued: true });
+        pdf.font('DejaVu-Bold').fontSize(9).text(`${f.label}${colon}`, { continued: true });
         // Une valeur multi-ligne (imputations, copies…) doit rester lisible : PDFKit gère le \n.
         pdf.font('DejaVu').text(f.value || '—');
         pdf.moveDown(0.25);

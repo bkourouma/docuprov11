@@ -11,6 +11,7 @@ import {
   GedAiMode,
 } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AiEffectiveConfig } from './ai.types';
 import type { AiSettingsView, UpdateAiSettingsDto } from './ai-settings.dto';
@@ -188,24 +189,30 @@ export class AiSettingsService {
     if (dto.embeddingDimension !== undefined) {
       if (dto.embeddingDimension !== GED_EMBEDDING_DIMENSION) {
         throw new BadRequestException(
-          `La dimension des embeddings est fixée à ${GED_EMBEDDING_DIMENSION} : la changer demande une migration, pas une configuration.`,
+          t(
+            'La dimension des embeddings est fixée à {dimension} : la changer demande une migration, pas une configuration.',
+            { dimension: GED_EMBEDDING_DIMENSION },
+          ),
         );
       }
       data.embeddingDimension = dto.embeddingDimension;
     }
 
     if (dto.autoApplyThreshold !== undefined) {
-      const t = dto.autoApplyThreshold;
-      if (t !== null && (!Number.isFinite(t) || t < 0 || t > 1)) {
+      const threshold = dto.autoApplyThreshold;
+      if (threshold !== null && (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)) {
         throw new BadRequestException('Le seuil d\'application automatique doit être entre 0 et 1.');
       }
-      data.autoApplyThreshold = t;
+      data.autoApplyThreshold = threshold;
     }
 
     if (dto.timeoutSeconds !== undefined) {
       if (dto.timeoutSeconds < MIN_TIMEOUT_SECONDS || dto.timeoutSeconds > MAX_TIMEOUT_SECONDS) {
         throw new BadRequestException(
-          `Le délai d'expiration doit être compris entre ${MIN_TIMEOUT_SECONDS} et ${MAX_TIMEOUT_SECONDS} secondes.`,
+          t("Le délai d'expiration doit être compris entre {min} et {max} secondes.", {
+            min: MIN_TIMEOUT_SECONDS,
+            max: MAX_TIMEOUT_SECONDS,
+          }),
         );
       }
       data.timeoutSeconds = dto.timeoutSeconds;

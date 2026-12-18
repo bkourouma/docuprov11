@@ -36,6 +36,8 @@
  * d'une notification ordinaire (`info`), sans quoi le destinataire perd le signal d'urgence.
  */
 
+import { createMailTranslator, normalizeMailLocale, type MailLocale } from './messages';
+
 export type MailSeverity = 'info' | 'success' | 'warn';
 
 /**
@@ -57,6 +59,34 @@ const THEME: Record<MailSeverity, { accent: string; soft: string }> = {
 
 /** Pile typographique de l'e-mail (cf. en-tête de fichier : pas de police distante possible). */
 const FONT_STACK = "'Open Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+
+/**
+ * Pile de l'arabe : Open Sans ne couvre pas l'écriture arabe ; Segoe UI, Tahoma et Arial la
+ * couvrent sur les clients courants. Le français et les autres langues gardent la pile ci-dessus.
+ */
+const FONT_STACK_AR = "'Open Sans','Segoe UI',Tahoma,Roboto,Helvetica,Arial,sans-serif";
+
+/** Réglages de mise en page propres à la langue (sens d'écriture, pile de polices). */
+interface Layout {
+  locale: MailLocale;
+  rtl: boolean;
+  font: string;
+  /** `text-align` explicite, nécessaire en RTL (certains clients ignorent `dir`) ; vide sinon. */
+  align: string;
+  /** Crénage des capitales : à proscrire en arabe (il casse la liaison des lettres). */
+  spacing: (value: string) => string;
+}
+
+function layoutOf(locale: MailLocale): Layout {
+  const rtl = locale === 'ar';
+  return {
+    locale,
+    rtl,
+    font: rtl ? FONT_STACK_AR : FONT_STACK,
+    align: rtl ? 'text-align:right;' : '',
+    spacing: (value) => (rtl ? '' : `letter-spacing:${value};`),
+  };
+}
 
 /** Ligne du tableau de détails du courrier. */
 export interface MailDetailRow {
@@ -81,6 +111,8 @@ export interface EmailContent {
   actionLabel?: string;
   /** Bas de page propre au message (ex. « Enregistré par X »). */
   footerNote?: string | null;
+  /** Langue du destinataire : textes fixes, `lang`, sens d'écriture. `fr` par défaut. */
+  locale?: MailLocale;
 }
 
 /**
@@ -116,14 +148,14 @@ const clean = (v: string | null | undefined): string | null => {
 };
 
 /** Une ligne du tableau de détails. `last` supprime la bordure basse. */
-function detailRow(row: MailDetailRow, accent: string, last: boolean): string {
+function detailRow(row: MailDetailRow, accent: string, last: boolean, l: Layout): string {
   const border = last ? '' : 'border-bottom:1px solid #e4e9f0;';
   const valueStyle = row.strong
     ? `color:${accent};font-weight:700;`
     : 'color:#030303;font-weight:600;';
   return `<tr>
-    <td style="padding:11px 16px;${border}color:#687480;font-size:12px;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;vertical-align:top;font-family:${FONT_STACK}">${escapeHtml(row.label)}</td>
-    <td style="padding:11px 16px;${border}${valueStyle}font-size:14px;line-height:1.5;vertical-align:top;font-family:${FONT_STACK}">${escapeHtml(row.value)}</td>
+    <td style="padding:11px 16px;${border}${l.align}color:#687480;font-size:12px;${l.spacing('.04em')}${l.rtl ? '' : 'text-transform:uppercase;'}white-space:nowrap;vertical-align:top;font-family:${l.font}">${escapeHtml(row.label)}</td>
+    <td style="padding:11px 16px;${border}${l.align}${valueStyle}font-size:14px;line-height:1.5;vertical-align:top;font-family:${l.font}">${escapeHtml(row.value)}</td>
   </tr>`;
 }
 
@@ -131,7 +163,7 @@ function detailRow(row: MailDetailRow, accent: string, last: boolean): string {
  * Bloc coordonnées du pied de page. Rendu à partir des seuls champs renseignés, séparés par des
  * puces : un déploiement qui n'a saisi qu'un e-mail de contact n'obtient pas une ligne vide.
  */
-function contactLine(brand: BrandConfig): string {
+function contactLine(brand: BrandConfig, l: Layout): string {
   const parts = [clean(brand.contactEmail)].filter((v): v is string => v !== null).map(escapeHtml);
   const site = clean(brand.websiteUrl);
   if (site) {
@@ -143,7 +175,7 @@ function contactLine(brand: BrandConfig): string {
     );
   }
   if (parts.length === 0) return '';
-  return `<p style="margin:0 0 8px;color:#687480;font-size:11px;line-height:1.7;font-family:${FONT_STACK}">${parts.join(
+  return `<p style="margin:0 0 8px;color:#687480;font-size:11px;line-height:1.7;font-family:${l.font}">${parts.join(
     ' &middot; ',
   )}</p>`;
 }
@@ -156,6 +188,9 @@ function contactLine(brand: BrandConfig): string {
 export function renderNotificationEmail(content: EmailContent, brand: BrandConfig = {}): string {
   const theme = THEME[content.severity ?? 'info'];
   const accent = theme.accent;
+  const locale = normalizeMailLocale(content.locale);
+  const l = layoutOf(locale);
+  const tr = createMailTranslator(locale);
 
   const org = clean(brand.orgName);
   const product = clean(brand.productName);
@@ -175,13 +210,13 @@ export function renderNotificationEmail(content: EmailContent, brand: BrandConfi
   // + texte blanc, plus contrasté encore que le blanc sur #0033c4 (9,25:1). Les fonds `soft` de
   // sévérité ne conviennent plus ici : ils sont quasi blancs et disparaîtraient dans la plaque.
   const orgPill = org
-    ? `<div style="display:inline-block;padding:5px 12px;border-radius:999px;background:#00279a;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-family:${FONT_STACK}">${escapeHtml(org)}</div>`
+    ? `<div style="display:inline-block;padding:5px 12px;border-radius:999px;background:#00279a;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-family:${l.font}">${escapeHtml(org)}</div>`
     : '';
 
   const details = content.details?.length
     ? `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin-top:22px;border:1px solid #e4e9f0;border-radius:3px;border-collapse:separate;overflow:hidden">
-        <tr><td colspan="2" style="padding:11px 16px;background:#f8f9fb;border-bottom:1px solid #e4e9f0;color:#030303;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;font-family:${FONT_STACK}">Détails du courrier</td></tr>
-        ${content.details.map((r, i) => detailRow(r, accent, i === content.details!.length - 1)).join('')}
+        <tr><td colspan="2" style="padding:11px 16px;background:#f8f9fb;border-bottom:1px solid #e4e9f0;color:#030303;font-size:11px;font-weight:700;${l.spacing('.1em')}${l.rtl ? '' : 'text-transform:uppercase;'}${l.align}font-family:${l.font}">${tr('Détails du courrier')}</td></tr>
+        ${content.details.map((r, i) => detailRow(r, accent, i === content.details!.length - 1, l)).join('')}
       </table>`
     : '';
 
@@ -189,23 +224,25 @@ export function renderNotificationEmail(content: EmailContent, brand: BrandConfi
   // c'est l'action « aller dans l'application », pas un signal d'état.
   const cta = content.actionUrl
     ? `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%"><tr><td align="center" style="padding:28px 0 4px">
-        <a href="${escapeHtml(content.actionUrl)}" style="display:inline-block;background:#0033c4;color:#ffffff;text-decoration:none;padding:13px 30px;border-radius:4px;font-size:14px;font-weight:600;letter-spacing:.02em;font-family:${FONT_STACK}">${escapeHtml(content.actionLabel ?? 'Consulter le courrier')}</a>
+        <a href="${escapeHtml(content.actionUrl)}" style="display:inline-block;background:#0033c4;color:#ffffff;text-decoration:none;padding:13px 30px;border-radius:4px;font-size:14px;font-weight:600;${l.spacing('.02em')}font-family:${l.font}">${escapeHtml(content.actionLabel ?? tr('Consulter le courrier'))}</a>
       </td></tr></table>`
     : '';
 
   const civility = content.recipientName
-    ? `<p style="margin:0 0 10px;font-size:15px;color:#030303;font-family:${FONT_STACK}">À l'attention de <strong>${escapeHtml(content.recipientName)}</strong>,</p>`
+    ? `<p style="margin:0 0 10px;${l.align}font-size:15px;color:#030303;font-family:${l.font}">${tr("À l'attention de {name}", { name: `<strong>${escapeHtml(content.recipientName)}</strong>` })},</p>`
     : '';
 
   // Mention propre au message (ex. « Enregistré par X »), au-dessus des coordonnées.
   const messageNote = content.footerNote
-    ? `<p style="margin:0 0 12px;color:#687480;font-size:12px;font-family:${FONT_STACK}">${escapeHtml(content.footerNote)}</p>`
+    ? `<p style="margin:0 0 12px;color:#687480;font-size:12px;font-family:${l.font}">${escapeHtml(content.footerNote)}</p>`
     : '';
 
   const orgFooter = org ? `<strong style="color:#030303">${escapeHtml(org)}</strong><br>` : '';
   const productFooter = product
-    ? `Notification automatique ${escapeHtml(product)} — merci de ne pas répondre à ce message.`
-    : 'Notification automatique — merci de ne pas répondre à ce message.';
+    ? tr('Notification automatique {product} — merci de ne pas répondre à ce message.', {
+        product: escapeHtml(product),
+      })
+    : tr('Notification automatique — merci de ne pas répondre à ce message.');
 
   // En-tête bleu roi (marqueur d'identité n°1 du produit, comme la top bar). Il ne disparaît plus
   // quand rien n'est paramétré : sans logo ni nom d'organisation, il ne reste que le titre blanc
@@ -214,11 +251,11 @@ export function renderNotificationEmail(content: EmailContent, brand: BrandConfi
   const header = `<tr><td align="center" style="background:#0033c4;padding:${hasBrand ? '28px' : '26px'} 32px ${hasBrand ? '24px' : '26px'}">
       ${logo}
       ${orgPill}
-      <h1 style="margin:${hasBrand ? '16px' : '0'} 0 0;color:#ffffff;font-size:21px;line-height:1.3;font-weight:700;font-family:${FONT_STACK}">${title}</h1>
+      <h1 style="margin:${hasBrand ? '16px' : '0'} 0 0;color:#ffffff;font-size:21px;line-height:1.3;font-weight:700;font-family:${l.font}">${title}</h1>
     </td></tr>`;
 
   return `<!doctype html>
-<html lang="fr" xmlns:v="urn:schemas-microsoft-com:vml">
+<html lang="${locale}" dir="${l.rtl ? 'rtl' : 'ltr'}" xmlns:v="urn:schemas-microsoft-com:vml">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -226,18 +263,18 @@ export function renderNotificationEmail(content: EmailContent, brand: BrandConfi
 <meta name="supported-color-schemes" content="light">
 <title>${title}</title>
 </head>
-<body style="margin:0;padding:0;background:#f8f9fb;-webkit-font-smoothing:antialiased;font-family:${FONT_STACK}">
+<body style="margin:0;padding:0;background:#f8f9fb;-webkit-font-smoothing:antialiased;font-family:${l.font}">
 <div style="display:none;font-size:1px;color:#f8f9fb;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden">${preheader}</div>
 <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background:#f8f9fb">
 <tr><td align="center" style="padding:28px 12px">
 
-  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="600" style="width:600px;max-width:100%;background:#ffffff;border:1px solid #e4e9f0;border-radius:3px;overflow:hidden;font-family:${FONT_STACK}">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="600" style="width:600px;max-width:100%;background:#ffffff;border:1px solid #e4e9f0;border-radius:3px;overflow:hidden;font-family:${l.font}">
     ${header}
 
     <tr><td style="padding:24px 32px 32px">
-      <div style="padding:18px 20px;background:${theme.soft};border-left:3px solid ${accent};border-radius:3px">
+      <div style="padding:18px 20px;background:${theme.soft};border-${l.rtl ? 'right' : 'left'}:3px solid ${accent};border-radius:3px">
         ${civility}
-        <p style="margin:0;font-size:14px;line-height:1.6;color:#030303;font-family:${FONT_STACK}">${escapeHtml(content.body)}</p>
+        <p style="margin:0;${l.align}font-size:14px;line-height:1.6;color:#030303;font-family:${l.font}">${escapeHtml(content.body)}</p>
       </div>
       ${details}
       ${cta}
@@ -245,8 +282,8 @@ export function renderNotificationEmail(content: EmailContent, brand: BrandConfi
 
     <tr><td style="padding:18px 32px 24px;background:#f8f9fb;border-top:1px solid #e4e9f0" align="center">
       ${messageNote}
-      ${contactLine(brand)}
-      <p style="margin:0;color:#687480;font-size:11px;line-height:1.6;font-family:${FONT_STACK}">
+      ${contactLine(brand, l)}
+      <p style="margin:0;color:#687480;font-size:11px;line-height:1.6;font-family:${l.font}">
         ${orgFooter}${productFooter}
       </p>
     </td></tr>

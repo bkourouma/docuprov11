@@ -5,6 +5,7 @@
 // Liste blanche d'expéditeurs : seuls les numéros de `senders` peuvent déposer (cf. whatsapp-senders.ts).
 import { z } from 'zod';
 import { GED_CONNECTOR_LIMITS } from '@archivage/types';
+import { fillTemplate } from './message-template';
 import type { ConnectorFieldDescriptor } from './types';
 import { normalizePhone } from './whatsapp-phone';
 
@@ -233,6 +234,6 @@ export function assertWhatsappConfigSafe(config: unknown): void {
     const problems = result.error.issues.map(
       (i) => `${i.path.length ? i.path.join('.') : '(racine)'} : ${i.message}`,
     );
-    throw new Error(`Configuration WhatsApp invalide : ${problems.join(' ; ')}`);
+    throw new Error(fillTemplate('Configuration WhatsApp invalide : {problemes}', { problemes: problems.join(' ; ') }));
   }
 }

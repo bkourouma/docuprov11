@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Checkbox, Modal } from 'antd';
 import type { GovernanceProposalView } from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
 import { docName } from './labels';
 
 /**
@@ -20,6 +21,7 @@ export function LoweringConfirmModal({
   onCancel: () => void;
   onConfirm: (proposal: GovernanceProposalView) => void;
 }) {
+  const { t } = useT();
   const [checked, setChecked] = useState(false);
 
   // Case décochée à chaque ouverture : aucune confirmation ne se reporte d'une proposition à l'autre.
@@ -30,9 +32,9 @@ export function LoweringConfirmModal({
   return (
     <Modal
       open={proposal !== null}
-      title="Confirmer l’abaissement de la confidentialité"
-      okText="Appliquer l’abaissement"
-      cancelText="Annuler"
+      title={t('Confirmer l’abaissement de la confidentialité')}
+      okText={t('Appliquer l’abaissement')}
+      cancelText={t('Annuler')}
       okButtonProps={{ disabled: !checked, danger: true }}
       confirmLoading={busy}
       onCancel={onCancel}
@@ -45,13 +47,18 @@ export function LoweringConfirmModal({
             type="warning"
             showIcon
             style={{ marginBottom: 16 }}
-            message="Abaissement de la confidentialité"
-            description={`Le document « ${docName(proposal.documentId, proposal.documentLabel)} » passerait de « ${
-              proposal.currentConfidentialiteLabel ?? 'aucun niveau'
-            } » à « ${proposal.proposedConfidentialiteLabel ?? 'niveau proposé'} ». Il serait accessible à davantage de personnes.`}
+            message={t('Abaissement de la confidentialité')}
+            description={t(
+              'Le document « {name} » passerait de « {current} » à « {proposed} ». Il serait accessible à davantage de personnes.',
+              {
+                name: docName(proposal.documentId, proposal.documentLabel, t),
+                current: proposal.currentConfidentialiteLabel ?? t('aucun niveau'),
+                proposed: proposal.proposedConfidentialiteLabel ?? t('niveau proposé'),
+              },
+            )}
           />
           <Checkbox checked={checked} onChange={(e) => setChecked(e.target.checked)}>
-            Je confirme l’abaissement
+            {t('Je confirme l’abaissement')}
           </Checkbox>
         </>
       )}

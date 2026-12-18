@@ -2,15 +2,10 @@
 
 import { Col, Row, Segmented, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
-import { fmtInt } from '../../../theme/charts';
-import { BacklogAire, FluxColonnes } from './charts';
+import { useT } from '../../../i18n/LocaleProvider';
+import { fontSize } from '../../../theme/tokens';
+import { EncoursAire, FluxColonnes } from './charts';
 import type { FluxResponse, Granularity } from '../lib/api';
-
-const PAS: { label: string; value: Granularity }[] = [
-  { label: 'Jour', value: 'day' },
-  { label: 'Semaine', value: 'week' },
-  { label: 'Mois', value: 'month' },
-];
 
 /**
  * Zone 4 — flux et encours.
@@ -22,14 +17,25 @@ const PAS: { label: string; value: Granularity }[] = [
 export function ZoneFlux({
   data,
   loading,
+  failed,
+  onRetry,
   granularity,
   onGranularityChange,
 }: {
   data: FluxResponse | null;
   loading: boolean;
+  /** La lecture de ce widget a échoué : les cartes disent l'échec, jamais « Aucune donnée ». */
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
   granularity: Granularity;
   onGranularityChange: (g: Granularity) => void;
 }) {
+  const { t, format } = useT();
+  const pas: { label: string; value: Granularity }[] = [
+    { label: t('Jour'), value: 'day' },
+    { label: t('Semaine'), value: 'week' },
+    { label: t('Mois'), value: 'month' },
+  ];
   const vide = !loading && (!data || data.points.length === 0);
   const dernier = data?.points.at(-1);
   const evolution = data && dernier ? dernier.backlogNet - data.backlogInitial : null;
@@ -38,15 +44,17 @@ export function ZoneFlux({
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={14}>
         <ChartCard
-          title="Entrées et sorties"
-          subtitle="Courriers enregistrés vs archivés sur la période"
+          title={t('Entrées et sorties')}
+          subtitle={t('Courriers enregistrés et courriers archivés sur la période')}
           height={260}
           loading={loading && !data}
+          failed={failed}
+          onRetry={onRetry}
           empty={vide}
           extra={
             <Segmented<Granularity>
               size="small"
-              options={PAS}
+              options={pas}
               value={granularity}
               onChange={onGranularityChange}
             />
@@ -58,17 +66,19 @@ export function ZoneFlux({
 
       <Col xs={24} lg={10}>
         <ChartCard
-          title="Encours cumulé"
+          title={t('Encours cumulé')}
           subtitle={
             data ? (
               <>
-                Départ de période : <span className="da-mono">{fmtInt(data.backlogInitial)}</span>
+                <span className="da-mono">
+                  {t('Départ de période : {n}', { n: format.number(data.backlogInitial) })}
+                </span>
                 {evolution !== null && (
                   <>
                     {' · '}
                     <Typography.Text
                       style={{
-                        fontSize: 12,
+                        fontSize: fontSize.xs,
                         // Un encours qui grossit est une mauvaise nouvelle, quel que soit le volume traité.
                         color:
                           evolution > 0
@@ -78,8 +88,9 @@ export function ZoneFlux({
                               : undefined,
                       }}
                     >
-                      {evolution > 0 ? '+' : ''}
-                      {fmtInt(evolution)} sur la période
+                      {t('{n} sur la période', {
+                        n: format.number(evolution, { signDisplay: 'exceptZero' }),
+                      })}
                     </Typography.Text>
                   </>
                 )}
@@ -88,9 +99,11 @@ export function ZoneFlux({
           }
           height={200}
           loading={loading && !data}
+          failed={failed}
+          onRetry={onRetry}
           empty={vide}
         >
-          {data && <BacklogAire points={data.points} />}
+          {data && <EncoursAire points={data.points} />}
         </ChartCard>
       </Col>
     </Row>

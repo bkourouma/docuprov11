@@ -180,7 +180,7 @@ test('AutonomyBanner : un bandeau par niveau, icône + mot-clé + texte, région
     assert.ok(html.includes(b.title), level);
   }
   const s = flat(render(createElement(AutonomyBanner, { level: 'suggere' })));
-  assert.match(s, /rien n'est appliqué/);
+  assert.match(s, /rien n’est appliqué/);
   assert.match(s, /Attention/);
   assert.match(s, /agit avec validation/);
 });

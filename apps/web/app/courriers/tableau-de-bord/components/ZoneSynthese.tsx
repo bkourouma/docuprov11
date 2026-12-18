@@ -3,7 +3,8 @@
 import { Col, Row, Table, Typography } from 'antd';
 import { KpiCard } from '../../../components/KpiCard';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
-import { fmtInt } from '../../../theme/charts';
+import { fontSize } from '../../../theme/tokens';
+import { useT } from '../../../i18n/LocaleProvider';
 import { MAIL_TYPE_LABELS, type SyntheseParType, type SyntheseResponse } from '../lib/api';
 
 /**
@@ -19,11 +20,20 @@ import { MAIL_TYPE_LABELS, type SyntheseParType, type SyntheseResponse } from '.
 export function ZoneSynthese({
   data,
   loading,
+  failed,
+  onRetry,
 }: {
   data: SyntheseResponse | null;
   loading: boolean;
+  failed?: boolean;
+  onRetry?: () => void | Promise<void>;
 }) {
-  const enAttente = loading && !data;
+  const { t } = useT();
+  // Un échec ne se lit jamais « Aucun courrier » ni comme des chiffres vides : chaque tuile dit
+  // « Non chargé » et propose « Réessayer ».
+  const echec = Boolean(failed) && !data;
+  const enAttente = loading && !data && !echec;
+  const reprise = { error: echec, onRetry } as const;
 
   return (
     <>
@@ -31,53 +41,64 @@ export function ZoneSynthese({
         <Col xs={12} lg={6}>
           <KpiCard
             icon="add"
-            label="Enregistrés"
+            label={t('Enregistrés')}
             value={data ? data.enregistres.valeur : null}
             variation={data?.enregistres}
-            hint="Sur la période sélectionnée"
+            hint={t('Sur la période sélectionnée')}
             loading={enAttente}
+            {...reprise}
           />
         </Col>
         <Col xs={12} lg={6}>
           <KpiCard
             icon="validated"
-            label="Archivés"
+            label={t('Archivés')}
             value={data ? data.traites.valeur : null}
             variation={data?.traites}
-            hint="Sur la période sélectionnée"
+            hint={t('Sur la période sélectionnée')}
             loading={enAttente}
+            {...reprise}
           />
         </Col>
         <Col xs={12} lg={6}>
           <KpiCard
             icon="pending"
-            label="En cours"
+            label={t('En cours')}
             value={data ? data.enCours : null}
-            hint="Stock total — indépendant de la période"
+            hint={t('Stock total — indépendant de la période')}
             href="/courriers/suivi"
             loading={enAttente}
+            {...reprise}
           />
         </Col>
         <Col xs={12} lg={6}>
           <KpiCard
             icon="analytics"
-            label="Délai de traitement"
+            label={t('Délai de traitement')}
             value={data?.delaiMedianJours ?? null}
-            suffix="j (médiane)"
+            suffix={t('j (médiane)')}
             hint={
               data?.delaiP90Jours != null
-                ? `90 % traités en moins de ${data.delaiP90Jours} j`
-                : 'Aucun courrier archivé sur la période'
+                ? t('9 courriers sur 10 traités en {jours} j ou moins', {
+                    jours: data.delaiP90Jours,
+                  })
+                : t('Aucun courrier archivé sur la période')
             }
             // Un délai qui s'allonge est une mauvaise nouvelle.
             hausseDefavorable
             loading={enAttente}
+            {...reprise}
           />
         </Col>
       </Row>
 
       <div style={{ marginTop: 16 }}>
-        <DetailParType lignes={data?.parType ?? []} loading={enAttente} />
+        <DetailParType
+          lignes={data?.parType ?? []}
+          loading={enAttente}
+          failed={echec}
+          onRetry={onRetry}
+        />
       </div>
     </>
   );
@@ -89,15 +110,31 @@ export function ZoneSynthese({
  * comme « archivé » et comme « en cours ». Additionner les deux flux dans un chiffre unique masque
  * cette ambiguïté ; les séparer la rend lisible.
  */
-function DetailParType({ lignes, loading }: { lignes: SyntheseParType[]; loading: boolean }) {
+function DetailParType({
+  lignes,
+  loading,
+  failed,
+  onRetry,
+}: {
+  lignes: SyntheseParType[];
+  loading: boolean;
+  failed: boolean;
+  onRetry?: () => void | Promise<void>;
+}) {
+  const { t, dir, format } = useT();
+  const alignFin = dir === 'rtl' ? 'left' : 'right';
   return (
     <ChartCard
-      title="Détail par type de courrier"
-      subtitle="Arrivées et Départs suivent des cycles distincts — les totaux agrégés peuvent se recouper."
+      title={t('Détail par type de courrier')}
+      subtitle={t(
+        'Arrivées et Départs suivent des cycles distincts — les totaux agrégés peuvent se recouper.',
+      )}
       height={180}
       loading={loading}
-      empty={!loading && lignes.length === 0}
-      emptyText="Aucun courrier sur la période."
+      failed={failed}
+      onRetry={onRetry}
+      empty={!loading && !failed && lignes.length === 0}
+      emptyText={t('Aucun courrier sur la période.')}
     >
       <Table<SyntheseParType>
         size="small"
@@ -106,32 +143,37 @@ function DetailParType({ lignes, loading }: { lignes: SyntheseParType[]; loading
         dataSource={lignes}
         columns={[
           {
-            title: 'Type',
+            title: t('Type'),
             dataIndex: 'mailType',
-            render: (t: number) => MAIL_TYPE_LABELS[t] ?? `Type ${t}`,
+            render: (type: number) => {
+              const libelle = MAIL_TYPE_LABELS[type];
+              return libelle ? t(libelle) : t('Type {n}', { n: type });
+            },
           },
           {
-            title: 'Enregistrés',
+            title: t('Enregistrés'),
             dataIndex: 'enregistres',
-            align: 'right',
-            render: (n: number) => <span className="da-mono">{fmtInt(n)}</span>,
+            align: alignFin,
+            render: (n: number) => <span className="da-mono">{format.number(n)}</span>,
           },
           {
-            title: 'Archivés',
+            title: t('Archivés'),
             dataIndex: 'traites',
-            align: 'right',
-            render: (n: number) => <span className="da-mono">{fmtInt(n)}</span>,
+            align: alignFin,
+            render: (n: number) => <span className="da-mono">{format.number(n)}</span>,
           },
           {
-            title: 'En cours',
+            title: t('En cours'),
             dataIndex: 'enCours',
-            align: 'right',
-            render: (n: number) => <span className="da-mono">{fmtInt(n)}</span>,
+            align: alignFin,
+            render: (n: number) => <span className="da-mono">{format.number(n)}</span>,
           },
         ]}
         footer={() => (
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            « Enregistrés » et « Archivés » portent sur la période ; « En cours » est un stock.
+          <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
+            {t(
+              '« Enregistrés » et « Archivés » portent sur la période ; « En cours » est un stock.',
+            )}
           </Typography.Text>
         )}
       />

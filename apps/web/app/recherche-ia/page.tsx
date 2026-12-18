@@ -11,8 +11,9 @@ import {
 } from '@archivage/types';
 import { PageHeader } from '../components/PageHeader';
 import { icons, iconDefaults } from '../theme/icons';
-import { space } from '../theme/tokens';
+import { fontSize, space } from '../theme/tokens';
 import { SemanticApiError, errorMessage, semanticApi } from './semantic-api';
+import { useT } from '../i18n/LocaleProvider';
 import {
   AnswerText,
   CitationList,
@@ -29,6 +30,7 @@ const { Text } = Typography;
 /** La question exige au moins 3 caractères côté API, la recherche 2. */
 const ASK_MIN_CHARS = 3;
 
+/** Littéraux français = clés du dictionnaire ; traduits à l'affichage. */
 const EXAMPLES = [
   'Quelles sont les conditions de résiliation du contrat de maintenance ?',
   'Quel est le délai de conservation des factures fournisseurs ?',
@@ -38,7 +40,7 @@ const EXAMPLES = [
 type View =
   | { kind: 'idle' }
   | { kind: 'loading'; action: 'ask' | 'search' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; action: 'ask' | 'search'; value: string }
   | { kind: 'ask'; data: GedAskResponse }
   | { kind: 'search'; data: GedSemanticSearchResponse };
 
@@ -51,9 +53,14 @@ type View =
  * La garde d'authentification est celle de l'AuthShell (redirection vers /login).
  */
 export default function RechercheIaPage() {
+  const { t, format } = useT();
   const [text, setText] = useState('');
   const [view, setView] = useState<View>({ kind: 'idle' });
   const abortRef = useRef<AbortController | null>(null);
+  // Écran d'avant la requête en cours : restitué si l'utilisateur annule.
+  const viewRef = useRef<View>(view);
+  viewRef.current = view;
+  const beforeRef = useRef<View>({ kind: 'idle' });
   const loading = view.kind === 'loading';
   const loadingAction = view.kind === 'loading' ? view.action : null;
 
@@ -68,6 +75,7 @@ export default function RechercheIaPage() {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    if (viewRef.current.kind !== 'loading') beforeRef.current = viewRef.current;
     setView({ kind: 'loading', action });
     try {
       if (action === 'ask') {
@@ -78,11 +86,17 @@ export default function RechercheIaPage() {
         setView({ kind: 'search', data });
       }
     } catch (e) {
-      if (controller.signal.aborted) return; // remplacée par une requête plus récente
+      if (controller.signal.aborted) return; // annulée ou remplacée par une requête plus récente
       const err = e instanceof SemanticApiError ? e : new SemanticApiError('generic');
-      setView({ kind: 'error', message: errorMessage(err) });
+      setView({ kind: 'error', message: errorMessage(err, t), action, value });
     }
-  }, []);
+  }, [t]);
+
+  /** Abandonne la requête en cours : l'écran revient à l'état d'avant, le texte saisi est conservé. */
+  const cancel = () => {
+    abortRef.current?.abort();
+    setView(beforeRef.current);
+  };
 
   const submit = (action: 'ask' | 'search') => {
     if (action === 'ask' ? canAsk : canSearch) void run(action, trimmed);
@@ -114,29 +128,29 @@ export default function RechercheIaPage() {
 
   return (
     <div>
-      <PageHeader title="Recherche IA" icon="sparkle" />
+      <PageHeader title={t('Recherche IA')} />
 
       <Card>
         <label htmlFor="ria-question" style={{ display: 'block', marginBottom: space.sm, fontWeight: 600 }}>
-          Votre question
+          {t('Votre question')}
         </label>
         <Input.TextArea
           id="ria-question"
-          aria-label="Votre question"
+          aria-label={t('Votre question')}
           aria-describedby="ria-hint ria-count"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           maxLength={GED_SEMANTIC_QUERY_MAX_CHARS}
           autoSize={{ minRows: 3, maxRows: 8 }}
-          placeholder="Posez une question sur vos documents, en langage courant"
+          placeholder={t('Posez une question sur vos documents, en langage courant')}
         />
         <div className="ria-actions">
-          <Text id="ria-hint" type="secondary" style={{ fontSize: 12 }}>
-            Entrée pour envoyer, Maj+Entrée pour un saut de ligne.
+          <Text id="ria-hint" type="secondary" style={{ fontSize: fontSize.xs }}>
+            {t('Entrée pour envoyer, Maj+Entrée pour un saut de ligne.')}
           </Text>
-          <span id="ria-count" className="ria-counter">
-            {text.length} / {GED_SEMANTIC_QUERY_MAX_CHARS}
+          <span id="ria-count" className="ria-counter" dir="ltr">
+            {format.number(text.length)} / {format.number(GED_SEMANTIC_QUERY_MAX_CHARS)}
           </span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: space.sm, marginTop: space.md }}>
@@ -147,7 +161,7 @@ export default function RechercheIaPage() {
             loading={loadingAction === 'ask'}
             onClick={() => submit('ask')}
           >
-            Poser la question
+            {t('Poser la question')}
           </Button>
           <Button
             icon={<Find size={iconDefaults.size} />}
@@ -155,8 +169,9 @@ export default function RechercheIaPage() {
             loading={loadingAction === 'search'}
             onClick={() => submit('search')}
           >
-            Rechercher
+            {t('Rechercher')}
           </Button>
+          {loading && <Button onClick={cancel}>{t('Annuler')}</Button>}
         </div>
       </Card>
 
@@ -164,21 +179,42 @@ export default function RechercheIaPage() {
         {view.kind === 'idle' && (
           <Card>
             <Text strong style={{ display: 'block', marginBottom: space.md }}>
-              Exemples de questions
+              {t('Exemples de questions')}
             </Text>
             <div className="ria-examples">
               {EXAMPLES.map((q) => (
-                <button key={q} type="button" className="ria-example" onClick={() => useExample(q)}>
-                  {q}
+                <button key={q} type="button" className="ria-example" onClick={() => useExample(t(q))}>
+                  {t(q)}
                 </button>
               ))}
             </div>
           </Card>
         )}
 
-        {view.kind === 'loading' && <ResultsSkeleton />}
+        {view.kind === 'loading' && (
+          <>
+            <div role="status" className="ria-status" style={{ marginBottom: space.lg }}>
+              <Text strong className="ria-status-text">
+                {t('Recherche en cours…')}
+              </Text>
+              <Text type="secondary" className="ria-status-text">
+                {t('Le modèle peut mettre quelques dizaines de secondes à répondre. Vous pouvez annuler à tout moment.')}
+              </Text>
+            </div>
+            <ResultsSkeleton />
+          </>
+        )}
 
-        {view.kind === 'error' && <Alert type="error" showIcon message={view.message} />}
+        {view.kind === 'error' && (
+          <Alert
+            type="error"
+            showIcon
+            message={view.message}
+            action={
+              <Button onClick={() => void run(view.action, view.value)}>{t('Réessayer')}</Button>
+            }
+          />
+        )}
 
         {view.kind === 'ask' && <AskResult data={view.data} onMarker={goToSource} />}
 
@@ -189,6 +225,7 @@ export default function RechercheIaPage() {
 }
 
 function AskResult({ data, onMarker }: { data: GedAskResponse; onMarker: (n: number) => void }) {
+  const { t } = useT();
   if (data.mode === 'fulltext') {
     return (
       <>
@@ -196,8 +233,8 @@ function AskResult({ data, onMarker }: { data: GedAskResponse; onMarker: (n: num
         {data.hits.length === 0 ? (
           <EmptyResults />
         ) : (
-          <Card title="Documents trouvés">
-            <HitList hits={data.hits} label="Documents trouvés par recherche plein texte" />
+          <Card title={t('Documents trouvés')}>
+            <HitList hits={data.hits} label={t('Documents trouvés par recherche plein texte')} />
           </Card>
         )}
       </>
@@ -206,18 +243,21 @@ function AskResult({ data, onMarker }: { data: GedAskResponse; onMarker: (n: num
   if (!data.answered) {
     return (
       <Card>
-        <UnknownState answer={data.answer || GED_QA_UNKNOWN_ANSWER} />
+        {/* Réponse « je ne sais pas » de l'API (constante française) : traduite ; tout autre texte reste tel quel. */}
+        <UnknownState
+          answer={data.answer && data.answer !== GED_QA_UNKNOWN_ANSWER ? data.answer : t(GED_QA_UNKNOWN_ANSWER)}
+        />
       </Card>
     );
   }
   const markers = new Set(data.citations.map((c) => c.marker));
   return (
     <>
-      <Card title="Réponse">
+      <Card title={t('Réponse')}>
         <AnswerText text={data.answer} markers={markers} onMarker={onMarker} />
       </Card>
       {data.citations.length > 0 && (
-        <Card title="Sources citées" style={{ marginTop: space.lg }}>
+        <Card title={t('Sources citées')} style={{ marginTop: space.lg }}>
           <CitationList citations={data.citations} />
         </Card>
       )}
@@ -226,6 +266,7 @@ function AskResult({ data, onMarker }: { data: GedAskResponse; onMarker: (n: num
 }
 
 function SearchResult({ data }: { data: GedSemanticSearchResponse }) {
+  const { t } = useT();
   const fulltext = data.mode === 'fulltext';
   return (
     <>
@@ -233,10 +274,10 @@ function SearchResult({ data }: { data: GedSemanticSearchResponse }) {
       {data.hits.length === 0 ? (
         <EmptyResults />
       ) : (
-        <Card title={fulltext ? 'Documents trouvés' : 'Passages pertinents'}>
+        <Card title={fulltext ? t('Documents trouvés') : t('Passages pertinents')}>
           <HitList
             hits={data.hits}
-            label={fulltext ? 'Documents trouvés par recherche plein texte' : 'Passages pertinents'}
+            label={fulltext ? t('Documents trouvés par recherche plein texte') : t('Passages pertinents')}
           />
         </Card>
       )}

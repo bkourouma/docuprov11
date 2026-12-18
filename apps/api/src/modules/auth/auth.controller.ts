@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Patch, Post, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService, type LoginResult } from './auth.service';
 import type { AuthUser } from './auth.types';
@@ -6,12 +6,16 @@ import { CurrentUser } from './current-user.decorator';
 import {
   changePasswordSchema,
   loginSchema,
+  updateLocaleSchema,
   type ChangePasswordDto,
   type LoginDto,
+  type UpdateLocaleDto,
 } from './login.dto';
+import { LoginThrottlerGuard } from './login-throttler.guard';
 import { Public } from './public.decorator';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { effectiveMenuKeys } from './menu-access';
+import { normalizeLocale } from '../../i18n/config';
 
 @Controller('auth')
 export class AuthController {
@@ -20,7 +24,9 @@ export class AuthController {
     private readonly prisma: PrismaService,
   ) {}
 
+  /** Débit limité par adresse IP et par identifiant : 429 + `Retry-After` au-delà (voir `login-throttle.ts`). */
   @Public()
+  @UseGuards(LoginThrottlerGuard)
   @Post('login')
   login(@Body(new ZodValidationPipe(loginSchema)) body: LoginDto): Promise<LoginResult> {
     return this.auth.login(body.username, body.password);
@@ -42,6 +48,15 @@ export class AuthController {
     return this.auth.getProfile(user.userId);
   }
 
+  /** Change la langue du compte connecte (jamais celle d'un autre : l'identifiant vient du jeton). */
+  @Patch('profile/locale')
+  updateLocale(
+    @Body(new ZodValidationPipe(updateLocaleSchema)) body: UpdateLocaleDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.auth.updateLocale(user.userId, body.locale);
+  }
+
   @Get('me')
   async me(@CurrentUser() user: AuthUser) {
     const row = await this.prisma.appUser.findUnique({
@@ -54,6 +69,7 @@ export class AuthController {
         fullName: true,
         isAdmin: true,
         mustChangePwd: true,
+        locale: true,
         role: {
           select: {
             roleId: true,
@@ -71,6 +87,7 @@ export class AuthController {
     const { role, ...rest } = row;
     return {
       ...rest,
+      locale: normalizeLocale(rest.locale),
       // Identité effective (§08 acteur) : le front en a besoin pour savoir « est-ce mon
       // imputation ? » (bouton Supprimer) sans dupliquer cette logique côté serveur.
       userGroupId: user.userGroupId,

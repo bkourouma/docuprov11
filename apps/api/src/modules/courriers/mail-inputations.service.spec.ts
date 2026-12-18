@@ -1,6 +1,7 @@
 import { MailInputationTypeId, MailStatus } from '@archivage/types';
 import { MailInputationsService } from './mail-inputations.service';
 import type { AuthUser } from '../auth/auth.types';
+import { resolveNotifyText } from '../notifications/notifications.service';
 
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };
 const now = new Date('2026-07-15T10:00:00.000Z');
@@ -68,7 +69,7 @@ describe('MailInputationsService', () => {
     expect(notifications.create).toHaveBeenCalledWith(
       expect.objectContaining({
         recipientUserGroupId: 7,
-        message: 'Courrier imputé : Demande de subvention',
+        message: { key: 'Courrier imputé : {titre}', vars: { titre: 'Demande de subvention' } },
         targetType: 'mail',
         targetId: 1,
         subject: 'Courrier imputé', // objet de l'e-mail (§03.5)
@@ -81,7 +82,10 @@ describe('MailInputationsService', () => {
     expect(notifications.create).toHaveBeenCalledWith(
       expect.objectContaining({
         recipientUserGroupId: 5,
-        message: 'Soumission à validation Direction : Demande de subvention',
+        message: {
+          key: 'Soumission à validation Direction : {titre}',
+          vars: { titre: 'Demande de subvention' },
+        },
         targetId: 1,
       }),
     );
@@ -174,7 +178,9 @@ describe('MailInputationsService', () => {
       expect(notifications.createMany).toHaveBeenCalledTimes(1);
       const [auteurs, message, target, opts] = notifications.createMany.mock.calls[0];
       expect(auteurs).toEqual([5, 6]);
-      expect(message).toContain('Awa Ouattara');
+      expect(resolveNotifyText('fr', message)).toBe(
+        'Imputation traitée par Awa Ouattara : Demande de subvention',
+      );
       expect(target).toEqual({ type: 'mail', id: 1 });
       expect(opts.severity).toBe('success');
     });

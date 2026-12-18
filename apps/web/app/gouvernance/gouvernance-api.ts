@@ -11,7 +11,13 @@ import type {
   GovernanceProposalPage,
   GovernanceReviewResponse,
 } from '@archivage/types';
-import { API_BASE } from '../lib/api';
+import { API_BASE, authHeaders } from '../lib/api';
+import { handleSessionExpired, readSessionToken } from '../lib/session';
+import { createTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+
+/** Traduction par défaut : le français (appels sans langue, tests). */
+const frenchT: TFunction = createTranslator('fr').t;
 
 export type GovernanceErrorKind =
   | 'forbidden'
@@ -42,15 +48,6 @@ export interface ProposalFilters {
 
 const LOWERING_PREFIX = 'LOWERING_CONFIRMATION_REQUIRED';
 
-function authHeader(): Record<string, string> {
-  try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('token') : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Lit le message d'une réponse d'erreur, uniquement pour reconnaître l'abaissement à confirmer. */
 async function readMessage(res: Response): Promise<string> {
   try {
@@ -69,12 +66,13 @@ async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const sentToken = readSessionToken();
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method,
       signal,
-      headers: { 'Content-Type': 'application/json', ...authHeader() },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(sentToken) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
@@ -82,15 +80,7 @@ async function request<T>(
     throw new GovernanceApiError('generic');
   }
   if (res.ok) return (await res.json()) as T;
-  if (res.status === 401 && typeof window !== 'undefined') {
-    // Session expirée : même comportement que lib/api.ts.
-    try {
-      window.localStorage.removeItem('token');
-    } catch {
-      /* stockage indisponible */
-    }
-    if (window.location.pathname !== '/login') window.location.href = '/login';
-  }
+  if (res.status === 401) handleSessionExpired(sentToken);
   if (res.status === 403) throw new GovernanceApiError('forbidden');
   if (res.status === 404) throw new GovernanceApiError('not_found');
   if (res.status === 409) {
@@ -139,27 +129,31 @@ export const governanceApi = {
 };
 
 /** Message d'erreur affichable, sans détail technique. */
-export function errorMessage(e: GovernanceApiError, context: 'load' | 'review' | 'analyze' = 'load'): string {
+export function errorMessage(
+  e: GovernanceApiError,
+  context: 'load' | 'review' | 'analyze' = 'load',
+  t: TFunction = frenchT,
+): string {
   switch (e.kind) {
     case 'forbidden':
       // Refus de revue (niveau d'accès insuffisant sur le document) ≠ pas d'accès au menu.
-      if (context === 'review') return 'Votre niveau d’accès ne vous permet pas de relire cette proposition.';
-      return 'Vous n’avez pas accès à la gouvernance.';
+      if (context === 'review') return t('Votre niveau d’accès ne vous permet pas de relire cette proposition.');
+      return t('Vous n’avez pas accès à la gouvernance.');
     case 'not_found':
-      return 'Cette proposition n’existe plus ou n’est plus accessible.';
+      return t('Cette proposition n’existe plus ou n’est plus accessible.');
     case 'conflict':
-      return 'Cette proposition a déjà été traitée ou n’est plus à jour. La liste a été actualisée.';
+      return t('Cette proposition a déjà été traitée ou n’est plus à jour. La liste a été actualisée.');
     case 'lowering_required':
-      return 'Cette décision abaisse la confidentialité : une confirmation explicite est nécessaire.';
+      return t('Cette décision abaisse la confidentialité : une confirmation explicite est nécessaire.');
     case 'invalid':
       return context === 'analyze'
-        ? 'Les numéros de documents ne sont pas valides. Vérifiez la saisie et réessayez.'
-        : 'La demande n’a pas pu être traitée. Réessayez.';
+        ? t('Les documents choisis ne sont pas valides. Vérifiez la sélection et réessayez.')
+        : t('La demande n’a pas pu être traitée. Réessayez.');
     case 'unavailable':
-      return 'Le service est momentanément indisponible. Réessayez dans un instant.';
+      return t('Le service est momentanément indisponible. Réessayez dans un instant.');
     default:
       return context === 'review'
-        ? 'La décision n’a pas pu être enregistrée. Réessayez dans un instant.'
-        : 'Une erreur est survenue. Réessayez dans un instant.';
+        ? t('La décision n’a pas pu être enregistrée. Réessayez dans un instant.')
+        : t('Une erreur est survenue. Réessayez dans un instant.');
   }
 }

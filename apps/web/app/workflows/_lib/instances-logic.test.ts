@@ -9,6 +9,8 @@ import {
   KNOWN_EVENT_TYPES,
   actorLabel,
   assigneeLabel,
+  inSentence,
+  userLabel,
   definitionName,
   deriveSteps,
   describeEvent,
@@ -250,4 +252,31 @@ test('instanceActionRights côté écran : lanceur, administrateur, état termin
   assert.deepEqual(instanceActionRights(launcher, { startedBy: 6, status: 1 }), { cancel: false, suspend: false, resume: false });
   assert.deepEqual(instanceActionRights(admin, { startedBy: 5, status: 5 }), { cancel: true, suspend: false, resume: true });
   assert.deepEqual(instanceActionRights(admin, { startedBy: 5, status: 2 }), { cancel: false, suspend: false, resume: false });
+});
+
+test('userLabel, actorLabel, assigneeLabel : « Vous » pour la personne connectée', () => {
+  assert.equal(userLabel(12, 12), 'Vous');
+  assert.equal(userLabel(12, 13), 'Utilisateur n° 12');
+  assert.equal(userLabel(12, null), 'Utilisateur n° 12');
+  assert.equal(userLabel(12), 'Utilisateur n° 12');
+  assert.equal(actorLabel(1, 12, 12), 'Vous');
+  assert.equal(actorLabel(2, 12, 12), 'Agent');
+  assert.equal(assigneeLabel({ assigneeUserGroupId: 3, assigneeGroupId: null, assigneeRoleId: null }, 3), 'Vous');
+  assert.equal(assigneeLabel({ assigneeUserGroupId: null, assigneeGroupId: 3, assigneeRoleId: null }, 3), 'Groupe n° 3');
+});
+
+test('inSentence : « vous » en minuscule dans une phrase, les autres libellés inchangés', () => {
+  assert.equal(inSentence(userLabel(12, 12)), 'vous');
+  assert.equal(inSentence(userLabel(12, 13)), 'Utilisateur n° 12');
+  assert.equal(inSentence('Agent'), 'Agent');
+});
+
+import * as instEn from './instances-logic';
+import { createTranslator as createTranslatorEn } from '../../i18n/translate';
+
+test('en : acteurs et phrases traduits', () => {
+  const en = createTranslatorEn('en').t;
+  assert.equal(instEn.inSentence('You', en), 'you');
+  assert.equal(instEn.userLabel(12, null, en), 'User #12');
+  assert.equal(instEn.subjectText('document', '5', en), 'Document #5');
 });

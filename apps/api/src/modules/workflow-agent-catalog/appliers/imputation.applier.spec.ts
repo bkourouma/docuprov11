@@ -1,3 +1,4 @@
+import { tFor, type Locale } from '../../../i18n';
 import type { AuthUser } from '../../auth/auth.types';
 import { EffectRefusedError, type ApplierContext, type ApplierRights, type ImputableActorsPort } from '../catalog.contracts';
 import { IMPUTATION_MENU_KEYS } from './imputable-actors.service';
@@ -224,5 +225,34 @@ describe('ImputationBaseApplier (outil de base proposer_imputation)', () => {
     );
     expect(writes).toEqual([]);
     expect(() => base.parse({ mailId: 5, target: { kind: 'user', id: 4 }, rationale: 'r', autre: true })).toThrow(EffectRefusedError);
+  });
+});
+
+describe('ImputationCourrierApplier : langue des destinataires (i18n)', () => {
+  const run = async (reader: ApplierContext['recipientLocales']) => {
+    const { courrier, ctx, tx } = setup();
+    (ctx as { recipientLocales?: ApplierContext['recipientLocales'] }).recipientLocales = reader;
+    await courrier.apply(
+      ctx,
+      courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 10 }, { userGroupId: 31, mailInputationTypeId: 10 }])),
+    );
+    return tx.notification.create.mock.calls.map((c) => (c[0] as { data: { message: string } }).data.message);
+  };
+
+  it('chaque destinataire reçoit sa langue, en une seule lecture groupée', async () => {
+    const reader = jest.fn(async () => new Map<number, Locale>([[30, 'en'], [31, 'ar']]));
+    const messages = await run(reader);
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(reader).toHaveBeenCalledWith([30, 31]);
+    expect(messages[0]).toBe(tFor('en', 'Courrier imputé : {title}', { title: 'Demande de congé' }));
+    expect(messages[1]).toBe(tFor('ar', 'Courrier imputé : {title}', { title: 'Demande de congé' }));
+    expect(messages[0]).not.toContain('imputé');
+    expect(messages[1]).toMatch(/[؀-ۿ]/);
+  });
+
+  it('lecture en échec ou absente : repli français, aucune erreur', async () => {
+    const failing = await run(jest.fn(async () => { throw new Error('db'); }));
+    expect(failing).toEqual(['Courrier imputé : Demande de congé', 'Courrier imputé : Demande de congé']);
+    expect(await run(undefined)).toEqual(failing);
   });
 });

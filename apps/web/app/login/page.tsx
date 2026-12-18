@@ -4,11 +4,17 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Alert, Button, ConfigProvider, Form, Grid, Input, Typography } from 'antd';
 import { motion } from 'motion/react';
-import { API_BASE } from '../lib/api';
+import { API_BASE, loginErrorMessage } from '../lib/api';
+import { postLoginPath } from '../lib/session';
+import { SessionNotice } from './SessionNotice';
 import { Logo } from '../components/BrandMark';
 import { CLIENT_BRAND } from '../theme/client-brand';
 import { icons } from '../theme/icons';
 import { fadeUp } from '../theme/motion';
+import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
+import { useT } from '../i18n/LocaleProvider';
+import { acceptLanguageHeader } from '../i18n/locale-header';
+import { usePageTitle } from '../components/usePageTitle';
 
 interface LoginForm {
   username: string;
@@ -20,7 +26,7 @@ interface LoginForm {
  *
  * LOCALE À CETTE PAGE, et non posée sur les tokens `--da-brand-*` : ceux-ci
  * habillent la barre du haut et tout le reste de l'application, qui restent au
- * bleu Plus Admin.
+ * vert bouteille du système Registre.
  *
  * Ce vert est TRÈS clair (luminance 0,82) : du blanc dessus tomberait à 1,2:1.
  * Tout ce qui s'y pose passe donc en encre sombre — mais en encre NEUTRE, celle
@@ -46,6 +52,7 @@ const AGEF = {
 
 /** Panneau de marque (gauche desktop / bandeau mobile) : fond « Encre », motif QR → archive. */
 function BrandPanel({ compact = false }: { compact?: boolean }) {
+  const { t } = useT();
   return (
     <div
       style={{
@@ -69,7 +76,7 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
           width="420"
           height="420"
           viewBox="0 0 420 420"
-          style={{ position: 'absolute', right: -80, bottom: -60, opacity: 0.16 }}
+          style={{ position: 'absolute', insetInlineEnd: -80, bottom: -60, opacity: 0.16 }}
         >
           {/* Motif sombre et non blanc : sur un fond clair, un décor blanc
               disparaîtrait purement et simplement. */}
@@ -106,11 +113,12 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
             className="da-display"
             style={{ color: AGEF.ink, marginBottom: 12 }}
           >
-            Vos archives, retrouvées en un instant.
+            {t('Vos archives, retrouvées en un instant.')}
           </Typography.Title>
           <Typography.Paragraph style={{ color: AGEF.inkMuted, fontSize: 16, margin: 0 }}>
-            Transformez vos piles de documents papier en archives numériques classées et
-            recherchables — des intercalaires QR jusqu'à la recherche plein-texte.
+            {t(
+              "Transformez vos piles de documents papier en archives numériques classées et recherchables — des intercalaires QR jusqu'à la recherche plein-texte.",
+            )}
           </Typography.Paragraph>
         </div>
       )}
@@ -125,8 +133,10 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
           }}
         >
           {CLIENT_BRAND
-            ? `Espace d'archivage de ${CLIENT_BRAND.longNameInSentence} — intercalaires QR, acquisition par lot, recherche & export.`
-            : "Génération d'intercalaires · Acquisition par lot · Recherche & export"}
+            ? t("Espace d'archivage de {name} — intercalaires QR, acquisition par lot, recherche & export.", {
+                name: CLIENT_BRAND.longNameInSentence,
+              })
+            : t("Génération d'intercalaires · Acquisition par lot · Recherche & export")}
         </div>
       )}
     </div>
@@ -134,6 +144,8 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
 }
 
 export default function LoginPage() {
+  const { t, tn } = useT();
+  usePageTitle(t('Connexion'));
   const router = useRouter();
   const screens = Grid.useBreakpoint();
   const isWide = screens.lg;
@@ -148,13 +160,14 @@ export default function LoginPage() {
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...acceptLanguageHeader() },
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
-        setError(
-          'Identifiants invalides — vérifiez votre nom d’utilisateur et votre mot de passe.',
-        );
+        // 401 : identifiants inconnus, mot de passe faux ou compte désactivé (volontairement
+        // indistincts) ; 400 : champ vide ou blanc ; 429 : trop d'essais, avec le délai annoncé
+        // par `Retry-After` ; tout le reste est une panne.
+        setError(loginErrorMessage(res.status, res.headers.get('Retry-After'), Date.now(), t, tn));
         return;
       }
       const data = (await res.json()) as { accessToken: string };
@@ -162,13 +175,15 @@ export default function LoginPage() {
       // En dev, navigation document (et non client) : si /dashboards se compile encore
       // à cet instant, une transition client pourrait être avalée par le rebuild HMR
       // et laisser l'utilisateur sur un spinner. En prod, router.replace (instantané).
+      // Retour à la page d'où la session a expiré (`?next=` validé), sinon /dashboards.
+      const target = postLoginPath(window.location.search);
       if (process.env.NODE_ENV === 'development') {
-        window.location.replace('/dashboards');
+        window.location.replace(target);
       } else {
-        router.replace('/dashboards');
+        router.replace(target);
       }
     } catch {
-      setError('Connexion impossible — réessayez ou vérifiez que le serveur est démarré.');
+      setError(loginErrorMessage(0, null, Date.now(), t, tn));
     } finally {
       setLoading(false);
     }
@@ -196,6 +211,11 @@ export default function LoginPage() {
           background: 'var(--ant-color-bg-container, #fff)',
         }}
       >
+        {/* Sélecteur de langue : en haut de la colonne du formulaire, au coin de fin de ligne. */}
+        <div style={{ position: 'absolute', top: 16, insetInlineEnd: 16, zIndex: 2 }}>
+          <LanguageSwitcher />
+        </div>
+
         {/* Filigrane du logo client. Décoratif : `aria-hidden`, et l'appartenance
             reste énoncée en toutes lettres sous le titre du formulaire. */}
         {CLIENT_BRAND && (
@@ -217,8 +237,8 @@ export default function LoginPage() {
         {/* `ConfigProvider` local plutôt que du CSS : le survol et le focus des champs
             sont peints par Ant Design à partir de `colorPrimary`. Les rattraper en CSS
             demanderait de surenchérir sur sa spécificité, alors qu'un fournisseur
-            imbriqué fusionne proprement avec le thème global — lequel reste au bleu
-            pour tout le reste de l'application. */}
+            imbriqué fusionne proprement avec le thème global — lequel reste au vert
+            bouteille pour tout le reste de l'application. */}
         <ConfigProvider
           theme={{
             token: {
@@ -240,16 +260,19 @@ export default function LoginPage() {
           >
             <motion.div variants={fadeUp} initial="hidden" animate="show">
               <Typography.Title level={3} className="da-display" style={{ marginBottom: 4 }}>
-                Connexion
+                {t('Connexion')}
               </Typography.Title>
               {/* Pas de `type="secondary"` : ce gris est calibré pour un blanc plein,
                   il s'affadit sur une carte translucide posée sur le motif. */}
               <Typography.Paragraph style={{ color: AGEF.inkMuted, marginBottom: 24 }}>
                 {CLIENT_BRAND
-                  ? `Accédez à l'espace d'archivage de ${CLIENT_BRAND.longNameInSentence}.`
-                  : "Accédez à votre espace d'archivage."}
+                  ? t("Accédez à l'espace d'archivage de {name}.", {
+                      name: CLIENT_BRAND.longNameInSentence,
+                    })
+                  : t("Accédez à votre espace d'archivage.")}
               </Typography.Paragraph>
 
+              <SessionNotice />
               {error && (
                 <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />
               )}
@@ -257,13 +280,13 @@ export default function LoginPage() {
               <Form layout="vertical" onFinish={onFinish} requiredMark={false} autoComplete="off">
                 <Form.Item
                   name="username"
-                  label="Nom d'utilisateur"
-                  rules={[{ required: true, message: 'Saisissez votre nom d’utilisateur.' }]}
+                  label={t("Nom d'utilisateur")}
+                  rules={[{ required: true, message: t('Saisissez votre nom d’utilisateur.') }]}
                 >
                   <Input
                     autoFocus
-                    autoComplete="off"
-                    placeholder="ex. agent.archives"
+                    autoComplete="username"
+                    placeholder={t('ex. agent.archives')}
                     prefix={
                       <icons.users
                         size={16}
@@ -275,11 +298,11 @@ export default function LoginPage() {
                 </Form.Item>
                 <Form.Item
                   name="password"
-                  label="Mot de passe"
-                  rules={[{ required: true, message: 'Saisissez votre mot de passe.' }]}
+                  label={t('Mot de passe')}
+                  rules={[{ required: true, message: t('Saisissez votre mot de passe.') }]}
                 >
                   <Input.Password
-                    autoComplete="new-password"
+                    autoComplete="current-password"
                     placeholder="••••••••"
                     prefix={
                       <Lock
@@ -298,7 +321,7 @@ export default function LoginPage() {
                   className="da-login-cta"
                   style={{ marginTop: 4 }}
                 >
-                  Se connecter
+                  {t('Se connecter')}
                 </Button>
               </Form>
 
@@ -318,7 +341,7 @@ export default function LoginPage() {
                 }}
               >
                 <Lock size={13} strokeWidth={1.75} style={{ flex: 'none', marginTop: 2 }} />
-                <span>Connexion sécurisée — vos accès sont journalisés.</span>
+                <span>{t('Connexion sécurisée — vos accès sont journalisés.')}</span>
               </div>
             </motion.div>
           </div>

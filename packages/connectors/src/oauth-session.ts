@@ -166,8 +166,9 @@ export function createOAuthApiClient(opts: CreateOAuthApiClientOptions): OAuthAp
   function quotaError(res: OAuthHttpResponse): ConnectorQuotaError {
     const ms = parseRetryAfterMs(res.headers['retry-after'], now());
     return new ConnectorQuotaError(
-      `Limite de débit de l’API ${label} atteinte (réponse ${res.status}) : reprise dans ${Math.ceil(ms / 1000)} s.`,
+      'Limite de débit de l’API {fournisseur} atteinte (réponse {statut}) : reprise dans {secondes} s.',
       ms,
+      { fournisseur: label, statut: res.status, secondes: Math.ceil(ms / 1000) },
     );
   }
 
@@ -208,16 +209,29 @@ export function createOAuthApiClient(opts: CreateOAuthApiClientOptions): OAuthAp
       if (code && REAUTHORIZE_ERRORS.has(code)) throw new ConnectorAuthError(MSG_EXPIRED, true);
       if (code && CLIENT_ERRORS.has(code)) {
         throw new ConnectorAuthError(
-          `Identifiants de l’application ${label} refusés (${code}) : vérifiez ${provider === 'google' ? 'GED_GOOGLE_CLIENT_ID / GED_GOOGLE_CLIENT_SECRET' : 'GED_MS_CLIENT_ID / GED_MS_CLIENT_SECRET'}.`,
+          'Identifiants de l’application {fournisseur} refusés ({code}) : vérifiez {variables}.',
           false,
+          {
+            fournisseur: label,
+            code,
+            variables:
+              provider === 'google'
+                ? 'GED_GOOGLE_CLIENT_ID / GED_GOOGLE_CLIENT_SECRET'
+                : 'GED_MS_CLIENT_ID / GED_MS_CLIENT_SECRET',
+          },
         );
       }
       if (isQuota(res, body)) throw quotaError(res);
-      throw new OAuthApiError(
-        `Rafraîchissement du jeton ${label} refusé (réponse ${res.status}${code ? `, ${code}` : ''}).`,
-        res.status,
-        code,
-      );
+      throw code
+        ? new OAuthApiError('Rafraîchissement du jeton {fournisseur} refusé (réponse {statut}, {code}).', res.status, code, {
+            fournisseur: label,
+            statut: res.status,
+            code,
+          })
+        : new OAuthApiError('Rafraîchissement du jeton {fournisseur} refusé (réponse {statut}).', res.status, code, {
+            fournisseur: label,
+            statut: res.status,
+          });
     }
     const o = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     const token = o.access_token;
@@ -227,7 +241,9 @@ export function createOAuthApiClient(opts: CreateOAuthApiClientOptions): OAuthAp
       token.length > MAX_ACCESS_TOKEN_LENGTH ||
       /[^\x21-\x7e]/.test(token)
     ) {
-      throw new OAuthApiError(`Réponse de jeton ${label} invalide.`, res.status, 'invalid_token_response');
+      throw new OAuthApiError('Réponse de jeton {fournisseur} invalide.', res.status, 'invalid_token_response', {
+        fournisseur: label,
+      });
     }
     remember(token);
     const rawTtl = o.expires_in;
@@ -316,18 +332,24 @@ export function createOAuthApiClient(opts: CreateOAuthApiClientOptions): OAuthAp
       if (res.status >= 200 && res.status < 300) return res;
       if (res.status === 401) {
         throw new ConnectorAuthError(
-          `Accès refusé par l’API ${label} malgré un jeton neuf : vérifiez l’autorisation du connecteur.`,
+          'Accès refusé par l’API {fournisseur} malgré un jeton neuf : vérifiez l’autorisation du connecteur.',
           false,
+          { fournisseur: label },
         );
       }
       const body = parseJson(res.body);
       if (isQuota(res, body)) throw quotaError(res);
       const reason = apiErrorReasons(body)[0];
-      throw new OAuthApiError(
-        `Erreur ${res.status} de l’API ${label}${reason ? ` (${reason})` : ''}.`,
-        res.status,
-        reason,
-      );
+      throw reason
+        ? new OAuthApiError('Erreur {statut} de l’API {fournisseur} ({motif}).', res.status, reason, {
+            statut: res.status,
+            fournisseur: label,
+            motif: reason,
+          })
+        : new OAuthApiError('Erreur {statut} de l’API {fournisseur}.', res.status, reason, {
+            statut: res.status,
+            fournisseur: label,
+          });
     }
   }
 
@@ -351,7 +373,9 @@ export function createOAuthApiClient(opts: CreateOAuthApiClientOptions): OAuthAp
         if (res.body.length === 0) return undefined as T;
         const parsed = parseJson(res.body);
         if (parsed === undefined) {
-          throw new OAuthApiError(`Réponse JSON invalide de l’API ${label}.`, res.status, 'invalid_json');
+          throw new OAuthApiError('Réponse JSON invalide de l’API {fournisseur}.', res.status, 'invalid_json', {
+            fournisseur: label,
+          });
         }
         return parsed as T;
       } catch (err) {
@@ -378,15 +402,15 @@ export function createOAuthApiClient(opts: CreateOAuthApiClientOptions): OAuthAp
           });
         } catch (err) {
           if (err instanceof OAuthApiError && err.status === 413) {
-            throw new ConnectorItemRejectedError(
-              `Fichier trop volumineux (plafond ${maxBytes} octets).`,
-            );
+            throw new ConnectorItemRejectedError('Fichier trop volumineux (plafond {max} octets).', {
+              max: maxBytes,
+            });
           }
           throw err;
         }
         // Client injecté qui n'appliquerait pas la borne : on ne tronque pas, on refuse.
         if (res.body.length > maxBytes) {
-          throw new ConnectorItemRejectedError(`Fichier trop volumineux (plafond ${maxBytes} octets).`);
+          throw new ConnectorItemRejectedError('Fichier trop volumineux (plafond {max} octets).', { max: maxBytes });
         }
         const contentType = res.headers['content-type'];
         return contentType ? { bytes: res.body, contentType } : { bytes: res.body };

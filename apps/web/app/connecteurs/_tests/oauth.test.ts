@@ -52,7 +52,42 @@ test('libellés du bouton et périmètres', () => {
     oauthButtonLabel({ provider: 'microsoft', scopes: [] }, 'expired'),
     'Autoriser de nouveau avec Microsoft',
   );
-  assert.equal(oauthScopesHelp(oauthInfo.oauth), 'Accès en lecture seule : drive.readonly.');
+});
+
+test('oauthScopesHelp : texte exact selon les périmètres', () => {
+  const readOnly = (what: string, scopes: string) =>
+    `DocuPro demande un accès en lecture seule : il peut lire ${what} du compte relié, jamais les modifier ni les supprimer. Autorisations demandées : ${scopes}.`;
+  const help = (scopes: string[]) => oauthScopesHelp({ provider: 'google', scopes });
+  assert.equal(help(['drive.readonly']), readOnly('les fichiers', 'drive.readonly'));
+  assert.equal(
+    help(['https://www.googleapis.com/auth/drive.readonly']),
+    readOnly('les fichiers', 'https://www.googleapis.com/auth/drive.readonly'),
+  );
+  assert.equal(
+    help(['offline_access', 'Files.Read']),
+    readOnly('les fichiers', 'offline_access, Files.Read'),
+  );
+  assert.equal(
+    help(['offline_access', 'Sites.Read.All']),
+    readOnly('les fichiers', 'offline_access, Sites.Read.All'),
+  );
+  assert.equal(
+    help(['offline_access', 'Mail.Read']),
+    readOnly('les messages', 'offline_access, Mail.Read'),
+  );
+  assert.equal(
+    help(['Mail.Read', 'Files.Read']),
+    readOnly('les éléments (fichiers, messages)', 'Mail.Read, Files.Read'),
+  );
+  // Un périmètre qui écrit : aucune promesse de lecture seule.
+  assert.equal(
+    help(['Mail.Read', 'Mail.ReadWrite']),
+    'DocuPro demande l’accès aux éléments du compte relié. Autorisations demandées : Mail.Read, Mail.ReadWrite.',
+  );
+  assert.equal(
+    help(['https://www.googleapis.com/auth/drive']),
+    'DocuPro demande l’accès aux éléments du compte relié. Autorisations demandées : https://www.googleapis.com/auth/drive.',
+  );
 });
 
 test('consumeOAuthReturn : URL effacée avant l’appel, appel unique, succès', async () => {

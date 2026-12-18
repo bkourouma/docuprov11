@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
@@ -8,10 +8,8 @@ import {
   Button,
   Card,
   Descriptions,
-  Form,
   Input,
   Modal,
-  Popconfirm,
   Radio,
   Select,
   Space,
@@ -21,21 +19,31 @@ import {
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
+import { LinkButton } from '../../components/LinkButton';
 import { EmptyState } from '../../components/EmptyState';
-import { TableSkeleton } from '../../components/skeletons';
-import { useFeedback } from '../../components/feedback';
+import { AccessDenied } from '../../components/AccessDenied';
+import { LoadFailure } from '../../components/LoadFailure';
+import { FormField } from '../../components/FieldLabel';
+import { DetailSkeleton } from '../../components/skeletons';
+import { useConfirm, useNotify } from '../../components/feedback';
+import { DocumentPicker } from '../../components/documents/DocumentPicker';
 import { AccessTag, PublicationTag, SpaceKindTag } from '../../components/espaces/SpaceBadges';
 import { DocumentCount } from '../../components/espaces/SpaceCount';
 import { SpaceFormModal } from '../../components/espaces/SpaceFormModal';
-import { SpaceDocumentsTable } from '../../components/espaces/SpaceDocumentsTable';
+import { ROW_ACTION_STYLE, SpaceDocumentsTable } from '../../components/espaces/SpaceDocumentsTable';
 import { icons, iconDefaults } from '../../theme/icons';
 import { fontSize, space as spacing } from '../../theme/tokens';
+import { ApiError } from '../../lib/api';
+import { getMe } from '../../lib/auth';
+import { goBackOr } from '../../lib/back-navigation';
+import { isModifiedClick, type LinkClickEvent } from '../_lib/modified-click';
+import { SLUG_MAX, slugCollisionMessage, validateSlug } from '../../lib/espaces-logic';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 import {
   GED_SPACE_PERMISSION_LABELS,
   espacesApi,
   publicPath,
-  searchDocumentsByLabel,
-  type DocumentSearchRow,
   type GedSpaceDetail,
   type GedSpaceDocumentRow,
   type GedSpaceMemberCandidates,
@@ -47,22 +55,26 @@ const SHORT_FIELD = spacing.xxxl * 4;
 const MID_FIELD = spacing.xxxl * 5;
 const ACTION_COL = spacing.xxxl * 3;
 
-const PERMISSION_OPTIONS = ([0, 1, 2] as const).map((p) => ({
-  value: p,
-  label: GED_SPACE_PERMISSION_LABELS[p],
-}));
+/** Options de droit : fonction (et non constante) car les libellés dépendent de la langue. */
+const permissionOptions = (t: TFunction) =>
+  ([0, 1, 2] as const).map((p) => ({
+    value: p,
+    label: t(GED_SPACE_PERMISSION_LABELS[p]),
+  }));
 
 /**
  * Docu-GED lot 4a — détail d'un espace.
  *
  * Les boutons suivent `canManage` / `canContribute` / `myAccess` pour ne pas proposer ce qui sera
- * refusé, mais l'API reste l'autorité : chaque échec affiche SON message (`message.error`).
+ * refusé, mais l'API reste l'autorité : chaque échec affiche SON message (`notify.error`).
  */
 export default function EspaceDetailPage() {
+  const { t, tn, format } = useT();
   const { spaceId } = useParams<{ spaceId: string }>();
   const id = Number(spaceId);
   const router = useRouter();
-  const { message, confirm } = useFeedback();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
 
   const [space, setSpace] = useState<GedSpaceDetail | null>(null);
   const [documents, setDocuments] = useState<GedSpaceDocumentRow[]>([]);
@@ -70,8 +82,10 @@ export default function EspaceDetailPage() {
   /** Identifiant d'URL non numérique : on n'appelle pas l'API et on ne montre jamais de squelette. */
   const invalidId = !Number.isInteger(id) || id <= 0;
   const [loading, setLoading] = useState(!invalidId);
-  const [failed, setFailed] = useState(invalidId);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  /** Échec de lecture (404, 403 ou panne) : mémorisé, jamais confondu avec « introuvable ». */
+  const [loadError, setLoadError] = useState<unknown>(null);
+  /** Une actualisation (après rattachement, droit…) a échoué : les données affichées sont peut-être périmées. */
+  const [staleFailed, setStaleFailed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -85,104 +99,110 @@ export default function EspaceDetailPage() {
       setSpace(detail);
       setMembers(detail.members);
       setDocuments(docs);
-      setFailed(false);
-      setErrorMsg(null);
+      setLoadError(null);
+      setStaleFailed(false);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Chargement de l'espace impossible";
-      setFailed(true);
-      setErrorMsg(msg);
-      message.error(msg);
+      setLoadError(e ?? new Error('Chargement impossible'));
     } finally {
       setLoading(false);
     }
-  }, [id, message]);
+  }, [id]);
 
   useEffect(() => {
     if (!invalidId) void load();
   }, [invalidId, load]);
 
+  /** Relit documents et détail (sans squelette) ; un échec est dit en bandeau, avec « Réessayer ». */
   const reloadDocuments = async () => {
     try {
       setDocuments(await espacesApi.listDocuments(id));
       setSpace(await espacesApi.get(id));
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Actualisation impossible');
+      setStaleFailed(false);
+    } catch {
+      setStaleFailed(true);
     }
   };
 
   const detach = async (documentId: number) => {
+    const label = documents.find((d) => d.documentId === documentId)?.label;
     try {
       await espacesApi.detachDocument(id, documentId);
-      message.success('Document détaché');
+      notify.success(
+        label
+          ? t('« {label} » détaché de l’espace. Le document n’est pas supprimé.', { label })
+          : t('Document détaché'),
+      );
       await reloadDocuments();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Détachement impossible');
+      notify.error(e, t('Détachement impossible.'));
     }
   };
 
   const unpublish = async () => {
-    try {
-      await espacesApi.unpublish(id);
-      message.success('Espace dépublié');
-      setPublishWarning(null);
-      await load();
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Dépublication impossible');
-    }
+    // Une erreur remonte à `useConfirm` : la modale reste ouverte et la dit.
+    await espacesApi.unpublish(id);
+    notify.success(t('Espace « {label} » dépublié', { label: space?.label ?? '' }));
+    setPublishWarning(null);
+    await load();
   };
 
   const remove = () =>
     confirm({
-      title: `Supprimer l'espace « ${space?.label} » ?`,
-      content:
+      title: t("Supprimer l'espace « {label} » ?", { label: space?.label ?? '' }),
+      content: t(
         "L'espace disparaît des listes (suppression logique). Les documents rattachés ne sont pas supprimés.",
-      okText: 'Supprimer',
-      danger: true,
+      ),
+      kind: 'delete',
       onOk: async () => {
-        try {
-          await espacesApi.remove(id);
-          message.success('Espace supprimé');
-          router.push('/espaces');
-        } catch (e) {
-          message.error(e instanceof Error ? e.message : 'Suppression impossible');
-        }
+        await espacesApi.remove(id);
+        notify.success(t('Espace « {label} » supprimé', { label: space?.label ?? '' }));
+        router.push('/espaces');
       },
     });
 
-  const crumbRoot = [{ label: 'Espaces', href: '/espaces' }];
+  const crumbRoot = [{ label: t('Espaces'), href: '/espaces' }];
+
+  /** Retour : la page précédente de l'application quand elle existe, sinon la liste des espaces. */
+  const back = (e: LinkClickEvent) => {
+    if (isModifiedClick(e)) return; // Ctrl / Cmd / Maj + clic : le navigateur ouvre le lien à sa façon.
+    e.preventDefault();
+    goBackOr(router, '/espaces');
+  };
 
   if (loading && !space && !invalidId) {
     return (
       <div>
-        <PageHeader title="Espace" icon="dossier" breadcrumb={crumbRoot} />
-        <Card>
-          <TableSkeleton rows={4} columns={4} />
-        </Card>
+        <PageHeader title={t('Espace')} breadcrumb={crumbRoot} />
+        <DetailSkeleton />
       </div>
     );
   }
   if (!space) {
+    const notFound = invalidId || (loadError instanceof ApiError && loadError.status === 404);
+    const forbidden = loadError instanceof ApiError && loadError.status === 403;
     return (
       <div>
-        <PageHeader title="Espace" icon="dossier" breadcrumb={crumbRoot} />
+        <PageHeader title={t('Espace')} breadcrumb={crumbRoot} />
         <Card>
-          {(invalidId || errorMsg) && (
-            <Alert
-              type="error"
-              showIcon
-              style={{ marginBottom: spacing.lg }}
-              message={invalidId ? "L'identifiant d'espace est invalide." : errorMsg}
+          {forbidden ? (
+            <AccessDenied title={t('Vous n’avez pas accès à cet espace.')} />
+          ) : notFound ? (
+            <EmptyState
+              icon="alert"
+              title={
+                invalidId
+                  ? t('L’identifiant d’espace est invalide.')
+                  : t('Cet espace est introuvable ou inaccessible.')
+              }
+              action={
+                <LinkButton href="/espaces" onClick={back}>
+                  {t('Retour aux espaces')}
+                </LinkButton>
+              }
             />
+          ) : (
+            <LoadFailure title={t('L’espace n’a pas pu être chargé')} onRetry={load} />
           )}
-          <EmptyState
-            icon="alert"
-            title={failed ? 'Cet espace est introuvable ou inaccessible.' : 'Espace indisponible.'}
-            action={
-              <Link href="/espaces">
-                <Button>Retour aux espaces</Button>
-              </Link>
-            }
-          />
         </Card>
       </div>
     );
@@ -197,34 +217,46 @@ export default function EspaceDetailPage() {
   const slug = space.publicationSlug;
 
   const newDocumentButton = space.canContribute ? (
-    <Button icon={<Add size={iconDefaults.size} />} onClick={() => router.push(`/editeur/nouveau?spaceId=${id}`)}>
-      Nouveau document
-    </Button>
+    <LinkButton
+      key="new-document"
+      type="primary"
+      icon={<Add size={iconDefaults.size} />}
+      href={`/editeur/nouveau?spaceId=${id}`}
+    >
+      {t('Nouveau document')}
+    </LinkButton>
   ) : null;
 
+  // Clés explicites : `PageHeader` déroule les fragments, et deux fragments imbriqués donnaient la
+  // même clé implicite (« .0 ») à leurs premiers enfants.
   const manageActions = space.canManage ? (
     <>
-      <Button icon={<Edit size={iconDefaults.size} />} onClick={() => setEditing(true)}>
-        Modifier
+      <Button key="edit" icon={<Edit size={iconDefaults.size} />} onClick={() => setEditing(true)}>
+        {t('Modifier')}
       </Button>
       {slug !== null ? (
-        <Popconfirm
-          title="Dépublier cet espace ?"
-          description={`Le lien ${publicPath(slug)} cessera de fonctionner.`}
-          okText="Dépublier"
-          cancelText="Annuler"
-          onConfirm={unpublish}
+        <Button
+          key="unpublish"
+          icon={<Lock size={iconDefaults.size} />}
+          onClick={() =>
+            confirm({
+              title: t('Dépublier cet espace ?'),
+              content: t('Le lien {path} cessera de fonctionner.', { path: publicPath(slug) }),
+              okText: t('Dépublier'),
+              onOk: unpublish,
+            })
+          }
         >
-          <Button icon={<Lock size={iconDefaults.size} />}>Dépublier</Button>
-        </Popconfirm>
+          {t('Dépublier')}
+        </Button>
       ) : (
-        <Button icon={<Send size={iconDefaults.size} />} onClick={() => setPublishing(true)}>
-          Publier
+        <Button key="publish" icon={<Send size={iconDefaults.size} />} onClick={() => setPublishing(true)}>
+          {t('Publier')}
         </Button>
       )}
       {isOwner && (
-        <Button danger icon={<Del size={iconDefaults.size} />} onClick={remove}>
-          Supprimer
+        <Button key="delete" danger icon={<Del size={iconDefaults.size} />} onClick={remove}>
+          {t('Supprimer')}
         </Button>
       )}
     </>
@@ -242,24 +274,17 @@ export default function EspaceDetailPage() {
     <div>
       <PageHeader
         title={space.label}
-        icon="dossier"
         breadcrumb={[...crumbRoot, { label: space.label }]}
         actions={actions}
       />
 
+      {(staleFailed || loadError !== null) && <LoadFailure variant="inline" onRetry={load} />}
       {slug !== null && (
         <Alert
           type="success"
           showIcon
           style={{ marginBottom: spacing.lg }}
-          message={
-            <span>
-              Espace publié sous l&apos;adresse{' '}
-              <Link href={publicPath(slug)}>
-                <code>{publicPath(slug)}</code>
-              </Link>
-            </span>
-          }
+          message={<PublishedAddress slug={slug} />}
         />
       )}
       {publishWarning !== null && publishWarning > 0 && (
@@ -269,7 +294,11 @@ export default function EspaceDetailPage() {
           closable
           onClose={() => setPublishWarning(null)}
           style={{ marginBottom: spacing.lg }}
-          message={`${publishWarning} document(s) à confidentialité ne seront pas visibles du public de la publication.`}
+          message={tn(
+            publishWarning,
+            '1 document à confidentialité ne sera pas visible du public de la publication.',
+            '{count} documents à confidentialité ne seront pas visibles du public de la publication.',
+          )}
         />
       )}
 
@@ -278,21 +307,21 @@ export default function EspaceDetailPage() {
           size="small"
           column={{ xs: 1, sm: 2, lg: 3 }}
           items={[
-            { key: 'kind', label: 'Type', children: <SpaceKindTag kind={space.kind} /> },
-            { key: 'owner', label: 'Propriétaire', children: space.ownerName ?? '—' },
-            { key: 'access', label: 'Mon droit', children: <AccessTag access={space.myAccess} /> },
+            { key: 'kind', label: t('Type'), children: <SpaceKindTag kind={space.kind} /> },
+            { key: 'owner', label: t('Propriétaire'), children: space.ownerName ?? '—' },
+            { key: 'access', label: t('Mon droit'), children: <AccessTag access={space.myAccess} /> },
             {
               key: 'pub',
-              label: 'Publication',
+              label: t('Publication'),
               children: <PublicationTag slug={space.publicationSlug} />,
             },
-            { key: 'docs', label: 'Documents', children: <DocumentCount value={space.documentCount} /> },
-            { key: 'members', label: 'Membres', children: space.memberCount },
+            { key: 'docs', label: t('Documents'), children: <DocumentCount value={space.documentCount} /> },
+            { key: 'members', label: t('Membres'), children: format.number(space.memberCount) },
             ...(space.description
               ? [
                   {
                     key: 'desc',
-                    label: 'Description',
+                    label: t('Description'),
                     span: 'filled' as const,
                     children: space.description,
                   },
@@ -302,22 +331,25 @@ export default function EspaceDetailPage() {
         />
       </Card>
 
-      <Card>
+      <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <Tabs
+          // Les onglets sont bord à bord : la gouttière est portée par la barre et par ce qui
+          // accompagne le tableau (voir `.da-flush-card`).
+          style={{ margin: 0 }}
+          tabBarStyle={{ marginBottom: 0, paddingInline: spacing.xl }}
           items={[
             {
               key: 'documents',
-              label: `Documents (${documents.length})`,
+              label: t('Documents ({count})', { count: format.number(documents.length) }),
               children: (
                 <>
                   {space.canContribute && documents.length > 0 && (
-                    <div style={{ marginBottom: spacing.lg }}>
+                    <div style={{ padding: `${spacing.lg}px ${spacing.xl}px` }}>
                       <Button
-                        type="primary"
                         icon={<Add size={iconDefaults.size} />}
                         onClick={() => setAttaching(true)}
                       >
-                        Rattacher un document
+                        {t('Rattacher un document')}
                       </Button>
                     </div>
                   )}
@@ -325,12 +357,10 @@ export default function EspaceDetailPage() {
                     <EmptyState
                       compact
                       icon="document"
-                      title="Aucun document dans cet espace."
+                      title={t('Aucun document')}
                       action={
                         space.canContribute ? (
-                          <Button type="primary" onClick={() => setAttaching(true)}>
-                            Rattacher un document
-                          </Button>
+                          <Button onClick={() => setAttaching(true)}>{t('Rattacher un document')}</Button>
                         ) : undefined
                       }
                     />
@@ -346,12 +376,12 @@ export default function EspaceDetailPage() {
             },
             {
               key: 'members',
-              label: 'Membres',
+              label: t('Membres'),
               children: space.kind === 0 ? (
                 <EmptyState
                   compact
                   icon="lock"
-                  title="Un espace privé est réservé à son propriétaire."
+                  title={t('Un espace privé est réservé à son propriétaire.')}
                 />
               ) : space.canManage ? (
                 <MembersPanel
@@ -362,8 +392,9 @@ export default function EspaceDetailPage() {
                       const fresh = await espacesApi.get(id);
                       setSpace(fresh);
                       setMembers(fresh.members);
-                    } catch (e) {
-                      message.error(e instanceof Error ? e.message : 'Actualisation impossible');
+                      setStaleFailed(false);
+                    } catch {
+                      setStaleFailed(true);
                     }
                   }}
                 />
@@ -371,7 +402,7 @@ export default function EspaceDetailPage() {
                 <EmptyState
                   compact
                   icon="lock"
-                  title="La liste des membres est réservée au propriétaire et aux membres en gestion."
+                  title={t('La liste des membres est réservée au propriétaire et aux membres en gestion.')}
                 />
               ),
             },
@@ -394,17 +425,18 @@ export default function EspaceDetailPage() {
         onClose={() => setAttaching(false)}
         onAttach={async (documentId) => {
           await espacesApi.attachDocument(id, documentId);
-          message.success('Document rattaché');
+          notify.success(t('Document rattaché'));
           setAttaching(false);
           await reloadDocuments();
         }}
       />
       <PublishModal
         open={publishing}
+        spaceKind={space.kind}
         onClose={() => setPublishing(false)}
         onPublish={async (slugInput) => {
           const res = await espacesApi.publish(id, slugInput);
-          message.success('Espace publié');
+          notify.success(t('Espace « {label} » publié', { label: space.label }));
           setPublishing(false);
           setPublishWarning(res.nonPublishableCount);
           await load();
@@ -414,26 +446,66 @@ export default function EspaceDetailPage() {
   );
 }
 
-/** Publication : le slug est facultatif (l'API en propose un depuis le libellé). */
+/** Bandeau « publié sous l'adresse … » : la phrase est traduite d'un bloc, le lien est inséré à la place de `{url}`. */
+function PublishedAddress({ slug }: { slug: string }) {
+  const { t } = useT();
+  const MARK = '\u0000';
+  const [before, after = ''] = t("Espace publié sous l'adresse {url}", { url: MARK }).split(MARK);
+  return (
+    <span>
+      {before}
+      <Link href={publicPath(slug)}>
+        <code dir="ltr">{publicPath(slug)}</code>
+      </Link>
+      {after}
+    </span>
+  );
+}
+
+/**
+ * Publication : le slug est facultatif (l'API en propose un depuis le libellé). Saisi, il suit la
+ * règle du serveur (minuscules, chiffres, tirets) et se valide sous le champ ; une adresse déjà
+ * prise (409) se dit au même endroit.
+ */
 function PublishModal({
   open,
+  spaceKind,
   onClose,
   onPublish,
 }: {
   open: boolean;
+  spaceKind: number;
   onClose: () => void;
   onPublish: (slug?: string) => Promise<void>;
 }) {
-  const { message } = useFeedback();
+  const { t } = useT();
+  const notify = useNotify();
   const [slug, setSlug] = useState('');
   const [saving, setSaving] = useState(false);
+  /** Erreur de la règle d'adresse, une fois la saisie commencée ou l'envoi tenté. */
+  const [touched, setTouched] = useState(false);
+  /** Adresse refusée par le serveur (409) : dite sous le champ jusqu'à la prochaine frappe. */
+  const [collision, setCollision] = useState(false);
+  const ruleError = touched ? validateSlug(slug, t) : null;
+  const fieldError = ruleError ?? (collision ? slugCollisionMessage(t) : null);
+
   const submit = async () => {
+    if (saving) return;
+    setTouched(true);
+    if (validateSlug(slug, t) !== null) return;
     setSaving(true);
     try {
       await onPublish(slug.trim() || undefined);
       setSlug('');
+      setTouched(false);
+      setCollision(false);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Publication impossible');
+      // Un 409 sur une adresse saisie est une collision, sauf pour un espace privé (non publiable).
+      if (e instanceof ApiError && e.status === 409 && slug.trim() && spaceKind !== 0) {
+        setCollision(true);
+      } else {
+        notify.error(e, t('Publication impossible.'));
+      }
     } finally {
       setSaving(false);
     }
@@ -441,32 +513,50 @@ function PublishModal({
   return (
     <Modal
       open={open}
-      title="Publier l'espace"
-      okText="Publier"
-      cancelText="Annuler"
+      title={t("Publier l'espace")}
+      okText={t('Publier')}
+      cancelText={t('Annuler')}
       confirmLoading={saving}
       onCancel={onClose}
-      onOk={submit}
-      destroyOnClose
+      onOk={() => void submit()}
+      destroyOnHidden
+      afterClose={() => {
+        setSlug('');
+        setTouched(false);
+        setCollision(false);
+      }}
     >
       <Typography.Paragraph>
-        Les documents de l&apos;espace deviennent consultables en lecture seule par le public de la
-        publication. Ceux dont la confidentialité est posée restent invisibles.
+        {t(
+          "Les documents de l'espace deviennent consultables en lecture seule par le public de la publication. Ceux dont la confidentialité est posée restent invisibles.",
+        )}
       </Typography.Paragraph>
-      <Form layout="vertical" onFinish={submit}>
-        <Form.Item
-          label="Adresse (facultative)"
-          extra="Laissez vide pour la générer à partir du libellé."
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <FormField
+          label={t('Adresse (facultative)')}
+          help={t('Laissez vide pour la générer à partir du libellé.')}
+          error={fieldError}
         >
           <Input
+            autoFocus
             value={slug}
-            onChange={(e) => setSlug(e.target.value)}
-            maxLength={80}
-            placeholder="mon-espace"
-            addonBefore="/espaces/publie/"
+            onChange={(e) => {
+              setSlug(e.target.value);
+              setCollision(false);
+            }}
+            onBlur={() => setTouched(true)}
+            maxLength={SLUG_MAX}
+            placeholder={t('mon-espace')}
+            addonBefore={<span dir="ltr">/espaces/publie/</span>}
+            status={fieldError ? 'error' : undefined}
           />
-        </Form.Item>
-      </Form>
+        </FormField>
+      </form>
     </Modal>
   );
 }
@@ -483,47 +573,22 @@ function AttachModal({
   onClose: () => void;
   onAttach: (documentId: number) => Promise<void>;
 }) {
-  const { message } = useFeedback();
-  const [options, setOptions] = useState<DocumentSearchRow[]>([]);
+  const { t } = useT();
+  const notify = useNotify();
   const [selected, setSelected] = useState<number | undefined>();
-  const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
-    if (!open) {
-      setOptions([]);
-      setSelected(undefined);
-    }
-    return () => clearTimeout(timer.current);
+    if (!open) setSelected(undefined);
   }, [open]);
 
-  /** Anti-rebond : une requête par pause de frappe, pas une par touche. */
-  const onSearch = (text: string) => {
-    clearTimeout(timer.current);
-    if (text.trim().length < 2) {
-      setOptions([]);
-      return;
-    }
-    timer.current = setTimeout(async () => {
-      setSearching(true);
-      try {
-        setOptions(await searchDocumentsByLabel(text.trim()));
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : 'Recherche impossible');
-      } finally {
-        setSearching(false);
-      }
-    }, 300);
-  };
-
   const submit = async () => {
-    if (selected === undefined) return;
+    if (selected === undefined || saving) return;
     setSaving(true);
     try {
       await onAttach(selected);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Rattachement impossible');
+      notify.error(e, t('Rattachement impossible.'));
     } finally {
       setSaving(false);
     }
@@ -532,36 +597,24 @@ function AttachModal({
   return (
     <Modal
       open={open}
-      title="Rattacher un document"
-      okText="Rattacher"
-      cancelText="Annuler"
+      title={t('Rattacher un document')}
+      okText={t('Rattacher')}
+      cancelText={t('Annuler')}
       okButtonProps={{ disabled: selected === undefined }}
       confirmLoading={saving}
       onCancel={onClose}
-      onOk={submit}
-      destroyOnClose
+      onOk={() => void submit()}
+      destroyOnHidden
     >
       <label htmlFor="espace-doc-search" style={{ display: 'block', marginBottom: spacing.sm }}>
-        Rechercher un document par son libellé
+        {t('Rechercher un document par son libellé')}
       </label>
-      <Select
+      <DocumentPicker
         id="espace-doc-search"
-        showSearch
-        filterOption={false}
+        autoFocus
         value={selected}
         onChange={setSelected}
-        onSearch={onSearch}
-        loading={searching}
-        style={{ width: '100%' }}
-        placeholder="Saisissez au moins 2 caractères"
-        notFoundContent={searching ? 'Recherche…' : 'Aucun résultat'}
-        options={options.map((d) => ({
-          value: d.documentId,
-          disabled: attachedIds.includes(d.documentId),
-          label: `${d.label}${d.documentType ? ` — ${d.documentType}` : ''}${
-            attachedIds.includes(d.documentId) ? ' (déjà rattaché)' : ''
-          }`,
-        }))}
+        disabledIds={attachedIds}
       />
     </Modal>
   );
@@ -577,21 +630,40 @@ function MembersPanel({
   members: GedSpaceMemberRow[];
   onChanged: () => Promise<void>;
 }) {
-  const { message } = useFeedback();
+  const { t } = useT();
+  const notify = useNotify();
+  const { confirm } = useConfirm();
+  /** Identité de la session : retirer SA propre ligne demande confirmation. */
+  const [myUserGroupId, setMyUserGroupId] = useState<number | null>(null);
   const [candidates, setCandidates] = useState<GedSpaceMemberCandidates | null>(null);
+  const [candidatesFailed, setCandidatesFailed] = useState(false);
+  /** Droit en cours d'enregistrement par membre : affiché à la place de celui du serveur, puis annulé en cas d'échec. */
+  const [pendingPermission, setPendingPermission] = useState<Record<number, GedSpacePermission>>({});
+  /** Membres dont un retrait est en cours (un seul appel par ligne). */
+  const [removingIds, setRemovingIds] = useState<number[]>([]);
   const [granteeType, setGranteeType] = useState<'user' | 'role'>('user');
   const [granteeId, setGranteeId] = useState<number | undefined>();
   const [permission, setPermission] = useState<GedSpacePermission>(0);
   const [adding, setAdding] = useState(false);
 
+  const loadCandidates = useCallback(async () => {
+    setCandidatesFailed(false);
+    try {
+      setCandidates(await espacesApi.candidates());
+    } catch {
+      setCandidatesFailed(true);
+    }
+  }, []);
+
   useEffect(() => {
-    void espacesApi
-      .candidates()
-      .then(setCandidates)
-      .catch((e) =>
-        message.error(e instanceof Error ? e.message : 'Chargement des candidats impossible'),
-      );
-  }, [message]);
+    void loadCandidates();
+  }, [loadCandidates]);
+
+  useEffect(() => {
+    getMe()
+      .then((me) => setMyUserGroupId(me.userGroupId ?? null))
+      .catch(() => setMyUserGroupId(null));
+  }, []);
 
   const Remove = icons.delete;
   const Add = icons.add;
@@ -606,84 +678,120 @@ function MembersPanel({
           ? { userGroupId: granteeId, permission }
           : { roleId: granteeId, permission },
       );
-      message.success('Membre ajouté');
+      const added = granteeOptions.find((o) => o.value === granteeId)?.label;
+      notify.success(added ? t('« {label} » ajouté à l’espace', { label: added }) : t('Membre ajouté'));
       setGranteeId(undefined);
       await onChanged();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Ajout impossible');
+      notify.error(e, t('Ajout impossible.'));
     } finally {
       setAdding(false);
     }
   };
 
   const changePermission = async (m: GedSpaceMemberRow, p: GedSpacePermission) => {
+    const key = m.gedSpaceMemberId;
+    if (key in pendingPermission) return;
+    setPendingPermission((cur) => ({ ...cur, [key]: p }));
     try {
-      await espacesApi.updateMember(spaceId, m.gedSpaceMemberId, p);
-      message.success('Droit modifié');
+      await espacesApi.updateMember(spaceId, key, p);
+      notify.success(
+        t('Droit de « {label} » : {permission}', {
+          label: m.granteeLabel,
+          permission: t(GED_SPACE_PERMISSION_LABELS[p]),
+        }),
+      );
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      notify.error(e, t('Modification impossible.'));
     }
-    // Recharge dans tous les cas : en cas de refus, le Select reprend la valeur du serveur.
+    // Recharge dans tous les cas, puis lève l'attente : la valeur affichée revient à celle du
+    // serveur (l'ancienne en cas d'échec).
     await onChanged();
+    setPendingPermission((cur) => {
+      const { [key]: _done, ...rest } = cur;
+      return rest;
+    });
   };
 
-  const removeMember = async (m: GedSpaceMemberRow) => {
+  const doRemove = async (m: GedSpaceMemberRow) => {
+    const key = m.gedSpaceMemberId;
+    if (removingIds.includes(key)) return;
+    setRemovingIds((cur) => [...cur, key]);
     try {
-      await espacesApi.removeMember(spaceId, m.gedSpaceMemberId);
-      message.success('Membre retiré');
+      await espacesApi.removeMember(spaceId, key);
+      notify.success(t('« {label} » retiré de l’espace', { label: m.granteeLabel }));
       await onChanged();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Retrait impossible');
+      notify.error(e, t('Retrait impossible.'));
+    } finally {
+      setRemovingIds((cur) => cur.filter((x) => x !== key));
     }
+  };
+
+  /**
+   * Retirer un membre se défait en l'ajoutant de nouveau : un clic. Sauf pour sa propre ligne :
+   * on perdrait la gestion de l'espace et on ne pourrait pas se rajouter soi-même.
+   */
+  const removeMember = (m: GedSpaceMemberRow) => {
+    if (m.granteeType === 'user' && myUserGroupId !== null && m.userGroupId === myUserGroupId) {
+      confirm({
+        title: t('Quitter cet espace ?'),
+        content: t(
+          'Vous retirez votre propre accès : vous perdrez la gestion de l’espace et ne pourrez pas vous y réinscrire vous-même.',
+        ),
+        okText: t('Quitter l’espace'),
+        onOk: () => doRemove(m),
+      });
+      return;
+    }
+    void doRemove(m);
   };
 
   const columns: TableColumnsType<GedSpaceMemberRow> = [
     {
-      title: 'Bénéficiaire',
+      title: t('Bénéficiaire'),
       dataIndex: 'granteeLabel',
       render: (v: string, m) => (
         <Space direction="vertical" size={0}>
           <span>{v}</span>
           <Typography.Text type="secondary">
-            {m.granteeType === 'user' ? 'Utilisateur' : 'Rôle'}
+            {m.granteeType === 'user' ? t('Utilisateur') : t('Rôle')}
           </Typography.Text>
         </Space>
       ),
     },
     {
-      title: 'Droit',
+      title: t('Droit'),
       dataIndex: 'permission',
       width: MID_FIELD,
       render: (p: GedSpacePermission, m) => (
         <Select<GedSpacePermission>
-          value={p}
-          options={PERMISSION_OPTIONS}
+          value={pendingPermission[m.gedSpaceMemberId] ?? p}
+          options={permissionOptions(t)}
           style={{ width: '100%' }}
-          aria-label={`Droit de ${m.granteeLabel}`}
+          aria-label={t('Droit de {label}', { label: m.granteeLabel })}
+          loading={m.gedSpaceMemberId in pendingPermission}
+          disabled={m.gedSpaceMemberId in pendingPermission}
           onChange={(v) => void changePermission(m, v)}
         />
       ),
     },
     {
-      title: 'Actions',
+      title: t('Actions'),
       key: 'actions',
       width: ACTION_COL,
       render: (_, m) => (
-        <Popconfirm
-          title="Retirer ce membre ?"
-          okText="Retirer"
-          cancelText="Annuler"
-          onConfirm={() => removeMember(m)}
+        <Button
+          style={ROW_ACTION_STYLE}
+          danger
+          icon={<Remove size={fontSize.base} />}
+          aria-label={t('Retirer {label}', { label: m.granteeLabel })}
+          loading={removingIds.includes(m.gedSpaceMemberId)}
+          disabled={removingIds.includes(m.gedSpaceMemberId)}
+          onClick={() => removeMember(m)}
         >
-          <Button
-            size="small"
-            danger
-            icon={<Remove size={fontSize.base} />}
-            aria-label={`Retirer ${m.granteeLabel}`}
-          >
-            Retirer
-          </Button>
-        </Popconfirm>
+          {t('Retirer')}
+        </Button>
       ),
     },
   ];
@@ -698,59 +806,67 @@ function MembersPanel({
 
   return (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          gap: spacing.md,
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          marginBottom: spacing.lg,
-        }}
-      >
-        <div>
-          <div id="espace-grantee-type" style={{ marginBottom: spacing.sm }}>
-            Ajouter
-          </div>
-          <Radio.Group
-            aria-labelledby="espace-grantee-type"
-            value={granteeType}
-            onChange={(e) => {
-              setGranteeType(e.target.value);
-              setGranteeId(undefined);
-            }}
-            options={[
-              { value: 'user', label: 'Un utilisateur' },
-              { value: 'role', label: 'Un rôle' },
-            ]}
+      <div style={{ padding: `${spacing.lg}px ${spacing.xl}px 0` }}>
+        {candidatesFailed && (
+          <LoadFailure
+            variant="inline"
+            title={t('La liste des utilisateurs et des rôles n’a pas pu être chargée.')}
+            onRetry={loadCandidates}
           />
-        </div>
-        <Select
-          showSearch
-          optionFilterProp="label"
-          aria-label={granteeType === 'user' ? 'Utilisateur à ajouter' : 'Rôle à ajouter'}
-          placeholder={granteeType === 'user' ? 'Choisir un utilisateur' : 'Choisir un rôle'}
-          style={{ flex: `1 1 ${MID_FIELD}px`, minWidth: SHORT_FIELD }}
-          loading={candidates === null}
-          value={granteeId}
-          onChange={setGranteeId}
-          options={granteeOptions}
-        />
-        <Select<GedSpacePermission>
-          aria-label="Droit accordé"
-          style={{ width: SHORT_FIELD }}
-          value={permission}
-          onChange={setPermission}
-          options={PERMISSION_OPTIONS}
-        />
-        <Button
-          type="primary"
-          icon={<Add size={iconDefaults.size} />}
-          loading={adding}
-          disabled={granteeId === undefined}
-          onClick={add}
+        )}
+        <div
+          style={{
+            display: 'flex',
+            gap: spacing.md,
+            flexWrap: 'wrap',
+            alignItems: 'flex-end',
+            marginBottom: spacing.lg,
+          }}
         >
-          Ajouter
-        </Button>
+          <div>
+            <div id="espace-grantee-type" style={{ marginBottom: spacing.sm }}>
+              {t('Ajouter')}
+            </div>
+            <Radio.Group
+              aria-labelledby="espace-grantee-type"
+              value={granteeType}
+              onChange={(e) => {
+                setGranteeType(e.target.value);
+                setGranteeId(undefined);
+              }}
+              options={[
+                { value: 'user', label: t('Un utilisateur') },
+                { value: 'role', label: t('Un rôle') },
+              ]}
+            />
+          </div>
+          <Select
+            showSearch
+            optionFilterProp="label"
+            aria-label={granteeType === 'user' ? t('Utilisateur à ajouter') : t('Rôle à ajouter')}
+            placeholder={granteeType === 'user' ? t('Choisir un utilisateur') : t('Choisir un rôle')}
+            style={{ flex: `1 1 ${MID_FIELD}px`, minWidth: SHORT_FIELD }}
+            loading={candidates === null && !candidatesFailed}
+            value={granteeId}
+            onChange={setGranteeId}
+            options={granteeOptions}
+          />
+          <Select<GedSpacePermission>
+            aria-label={t('Droit accordé')}
+            style={{ width: SHORT_FIELD }}
+            value={permission}
+            onChange={setPermission}
+            options={permissionOptions(t)}
+          />
+          <Button
+            icon={<Add size={iconDefaults.size} />}
+            loading={adding}
+            disabled={granteeId === undefined}
+            onClick={add}
+          >
+            {t('Ajouter')}
+          </Button>
+        </div>
       </div>
       <Table<GedSpaceMemberRow>
         rowKey="gedSpaceMemberId"
@@ -764,7 +880,12 @@ function MembersPanel({
             <EmptyState
               compact
               icon="users"
-              title="Aucun membre : seul le propriétaire accède à l'espace."
+              title={t('Aucun membre')}
+              action={
+                <Typography.Text type="secondary">
+                  {t('Seul le propriétaire accède à l’espace.')}
+                </Typography.Text>
+              }
             />
           ),
         }}

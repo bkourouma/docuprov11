@@ -1,15 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Badge, Button, Card, Checkbox, Col, Input, Row, Space, Typography } from 'antd';
+import { Alert, Badge, Button, Card, Checkbox, Col, Input, Row, Space, Typography } from 'antd';
 import { motion } from 'motion/react';
-import { API_BASE, apiJson } from '../lib/api';
+import { apiDownload, apiJson } from '../lib/api';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
+import { LoadFailure } from '../components/LoadFailure';
 import { TableSkeleton } from '../components/skeletons';
+import { useNotify } from '../components/feedback';
+import { useT } from '../i18n/LocaleProvider';
 import { icons, type IconName } from '../theme/icons';
 import { fade } from '../theme/motion';
-import { colors, radii } from '../theme/tokens';
+import { fontSize, radii } from '../theme/tokens';
+import { toggleResultsLabel } from './selection-labels';
 
 const { Text, Paragraph } = Typography;
 
@@ -74,6 +78,7 @@ function QrMock({ size = 96 }: { size?: number }) {
 
 /** Aperçu d'une feuille d'intercalaire A4 (vignette). */
 function SheetPreview({ label, isBlank }: { label: string; isBlank: boolean }) {
+  const { t } = useT();
   return (
     <div
       style={{
@@ -98,10 +103,10 @@ function SheetPreview({ label, isBlank }: { label: string; isBlank: boolean }) {
           className="da-mono"
           style={{ fontSize: 11, color: 'var(--ant-color-text-tertiary)', letterSpacing: '0.08em' }}
         >
-          INTERCALAIRE
+          {t('INTERCALAIRE')}
         </div>
         <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4, color: SHEET_INK }}>
-          {isBlank ? 'Séparateur vierge' : label || 'Libellé de l’élément'}
+          {isBlank ? t('Séparateur vierge') : label || t('Libellé de l’élément')}
         </div>
       </div>
     </div>
@@ -109,8 +114,10 @@ function SheetPreview({ label, isBlank }: { label: string; isBlank: boolean }) {
 }
 
 export default function IntercalairesPage() {
-  const { message } = App.useApp();
+  const { t, tn } = useT();
+  const notify = useNotify();
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoriesFailed, setCategoriesFailed] = useState(false);
   const [category, setCategory] = useState('TYPE_DOCUMENT');
   const [items, setItems] = useState<Item[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -118,21 +125,31 @@ export default function IntercalairesPage() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    apiJson<Category[]>('/intercalaires/categories')
-      .then((cats) => {
-        setCategories(cats);
-        if (cats.length && !cats.some((c) => c.code === category)) setCategory(cats[0]!.code);
-      })
-      .catch(() => undefined);
+  const loadCategories = useCallback(async () => {
+    try {
+      const cats = await apiJson<Category[]>('/intercalaires/categories');
+      setCategories(cats);
+      setCategoriesFailed(false);
+      if (cats.length && !cats.some((c) => c.code === category)) setCategory(cats[0]!.code);
+    } catch {
+      setCategoriesFailed(true);
+    }
   }, []);
 
+  useEffect(() => {
+    void loadCategories();
+  }, [loadCategories]);
+
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadItems = useCallback(async (cat: string) => {
     setLoading(true);
     setSelected([]);
     setQuery('');
     try {
       setItems(await apiJson<Item[]>(`/intercalaires/items?category=${cat}`));
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -171,76 +188,80 @@ export default function IntercalairesPage() {
   }, [items, selected]);
 
   const generate = useCallback(async () => {
+    if (busy) return;
     setBusy(true);
     try {
-      const token = window.localStorage.getItem('token');
-      const res = await fetch(`${API_BASE}/intercalaires/generate`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      const name = await apiDownload(
+        '/intercalaires/generate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category, itemIds: selected }),
         },
-        body: JSON.stringify({ category, itemIds: selected }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      window.open(URL.createObjectURL(blob), '_blank');
+        'intercalaires.pdf',
+      );
+      notify.success(t('Intercalaires générés : {name}', { name }));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Erreur de génération');
+      notify.error(e, t('Génération impossible.'));
     } finally {
       setBusy(false);
     }
-  }, [category, selected, message]);
+  }, [busy, category, selected, notify, t]);
 
   return (
-    <div style={{ paddingBottom: 80 }}>
-      <PageHeader icon="intercalaires" title="Génération d’intercalaires" />
+    <div>
+      <PageHeader title={t('Génération d’intercalaires')} />
 
       <Row gutter={[16, 16]} align="top">
         {/* Sélecteur de catégorie */}
         <Col xs={24} md={8} lg={6}>
-          <Card title="Catégorie" styles={{ body: { padding: 8 } }}>
-            <Space direction="vertical" size={4} style={{ width: '100%' }}>
-              {categories.map((c) => {
-                const Glyph = icons[categoryIcon(c)];
-                const active = c.code === category;
-                return (
-                  <button
-                    key={c.code}
-                    onClick={() => setCategory(c.code)}
-                    aria-pressed={active}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      width: '100%',
-                      padding: '10px 12px',
-                      border: 'none',
-                      borderRadius: radii.base,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      fontWeight: active ? 600 : 400,
-                      // Catégorie active : remplissage plein, miroir exact de l'item de
-                      // menu actif de la barre latérale (signature Plus Admin n°3). Le
-                      // token vaut la même teinte dans les deux thèmes, d'où l'usage
-                      // direct plutôt qu'une variable de thème.
-                      background: active ? colors.menuActiveBg : 'transparent',
-                      color: active ? '#ffffff' : 'var(--ant-color-text)',
-                    }}
-                  >
-                    <Glyph size={18} strokeWidth={1.75} />
-                    <span>{c.label}</span>
-                  </button>
-                );
-              })}
-            </Space>
+          <Card title={t('Catégorie')} styles={{ body: { padding: 8 } }}>
+            {categoriesFailed && categories.length === 0 ? (
+              <LoadFailure
+                compact
+                title={t('Les catégories n’ont pas pu être chargées')}
+                onRetry={loadCategories}
+              />
+            ) : (
+              <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                {categories.map((c) => {
+                  const Glyph = icons[categoryIcon(c)];
+                  const active = c.code === category;
+                  return (
+                    <Button
+                      key={c.code}
+                      type={active ? 'default' : 'text'}
+                      block
+                      aria-pressed={active}
+                      icon={<Glyph size={18} strokeWidth={1.75} />}
+                      onClick={() => setCategory(c.code)}
+                      style={{
+                        height: 40,
+                        justifyContent: 'flex-start',
+                        fontWeight: active ? 600 : 400,
+                        // Catégorie active : teinte de la marque, bordure comprise.
+                        ...(active
+                          ? {
+                              background: 'var(--ant-color-primary-bg)',
+                              borderColor: 'var(--ant-color-primary)',
+                              color: 'var(--ant-color-primary)',
+                            }
+                          : {}),
+                      }}
+                    >
+                      {c.label}
+                    </Button>
+                  );
+                })}
+              </Space>
+            )}
           </Card>
         </Col>
 
         {/* Liste des éléments */}
         <Col xs={24} md={16} lg={12}>
           <Card
-            title={current?.label ?? 'Éléments'}
+            title={current?.label ?? t('Éléments')}
             extra={
               !isBlank &&
               filtered.length > 0 && (
@@ -250,40 +271,35 @@ export default function IntercalairesPage() {
                     color="var(--ant-color-primary)"
                     showZero={false}
                   />
-                  <Button size="small" onClick={toggleAll}>
-                    {allFilteredSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+                  <Button onClick={toggleAll}>
+                    {toggleResultsLabel(query.trim() !== '', allFilteredSelected, t)}
                   </Button>
                 </Space>
               )
             }
           >
             {isBlank ? (
-              <Card
-                type="inner"
-                style={{
-                  background: 'var(--ant-color-info-bg)',
-                  borderColor: 'var(--ant-color-info-border)',
-                }}
-              >
-                <Space align="start">
-                  <icons.qr size={20} style={{ color: 'var(--ant-color-info)' }} />
-                  <div>
-                    <Text strong>Séparateur vierge</Text>
-                    <Paragraph type="secondary" style={{ margin: 0 }}>
-                      Une feuille unique à QR code sera générée. Aucune sélection nécessaire.
-                    </Paragraph>
-                  </div>
-                </Space>
-              </Card>
+              <Alert
+                type="info"
+                showIcon
+                icon={<icons.qr size={20} />}
+                message={t('Séparateur vierge')}
+                description={t('Une feuille unique à QR code sera générée. Aucune sélection nécessaire.')}
+              />
             ) : loading ? (
               <TableSkeleton rows={6} columns={1} />
+            ) : loadFailed && items.length === 0 ? (
+              <LoadFailure
+                title={t('Les éléments n’ont pas pu être chargés')}
+                onRetry={() => loadItems(category)}
+              />
             ) : items.length === 0 ? (
-              <EmptyState icon="folderTree" title="Aucun élément" />
+              <EmptyState icon="folderTree" title={t('Aucun élément')} />
             ) : (
               <>
                 <Input
                   allowClear
-                  placeholder="Filtrer les éléments…"
+                  placeholder={t('Filtrer les éléments…')}
                   prefix={
                     <icons.search
                       size={16}
@@ -309,7 +325,7 @@ export default function IntercalairesPage() {
                   }}
                 >
                   {filtered.length === 0 ? (
-                    <EmptyState compact icon="search" title="Aucun résultat" />
+                    <EmptyState compact icon="search" title={t('Aucun résultat')} />
                   ) : (
                     filtered.map((it) => (
                       <label
@@ -319,7 +335,7 @@ export default function IntercalairesPage() {
                           alignItems: 'center',
                           gap: 8,
                           padding: '6px 8px',
-                          paddingLeft: 8 + it.depth * 20,
+                          paddingInlineStart: 8 + it.depth * 20,
                           borderRadius: radii.base,
                           cursor: 'pointer',
                         }}
@@ -339,50 +355,66 @@ export default function IntercalairesPage() {
                 </motion.div>
               </>
             )}
+            {/* Barre d'action : au bas de la carte de la liste, et collée au bas de la fenêtre
+                quand la carte dépasse (jamais au milieu du contenu). */}
+            <div
+              style={{
+                position: 'sticky',
+                bottom: 0,
+                zIndex: 5,
+                marginTop: 16,
+                paddingTop: 12,
+                background: 'var(--ant-color-bg-container)',
+                borderTop: '1px solid var(--ant-color-border-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <Text type="secondary">
+                {isBlank
+                  ? t('Séparateur vierge — 1 feuille')
+                  : tn(selected.length, '{count} élément sélectionné', '{count} éléments sélectionnés')}
+              </Text>
+              <Space wrap>
+                {/* Vide TOUTE la sélection, y compris les éléments que le filtre masque (le bouton
+                    de la carte, lui, ne touche qu'aux éléments filtrés). */}
+                {!isBlank && selected.length > 0 && (
+                  <Button onClick={() => setSelected([])}>{t('Tout désélectionner')}</Button>
+                )}
+                <Button
+                  type="primary"
+                  icon={<icons.qr size={18} />}
+                  disabled={!canGenerate}
+                  loading={busy}
+                  onClick={generate}
+                >
+                  {t('Générer le PDF')}
+                </Button>
+              </Space>
+            </div>
           </Card>
         </Col>
 
         {/* Aperçu */}
         <Col xs={24} lg={6}>
-          <Card title="Aperçu de la feuille">
+          <Card title={t('Aperçu de la feuille')}>
             <SheetPreview label={previewLabel} isBlank={isBlank} />
             <Paragraph
               type="secondary"
-              style={{ fontSize: 12, textAlign: 'center', marginTop: 12, marginBottom: 0 }}
+              style={{ fontSize: fontSize.xs, textAlign: 'center', marginTop: 12, marginBottom: 0 }}
             >
               {isBlank
-                ? 'Une feuille unique sera générée.'
+                ? t('Une feuille unique sera générée.')
                 : selected.length > 0
-                  ? `${selected.length} feuille(s) seront générées.`
-                  : 'Sélectionnez des éléments pour générer leurs feuilles.'}
+                  ? tn(selected.length, '{count} feuille sera générée.', '{count} feuilles seront générées.')
+                  : t('Sélectionnez des éléments pour générer leurs feuilles.')}
             </Paragraph>
           </Card>
         </Col>
       </Row>
-
-      {/* Barre d'action collante — le débord latéral suit la gouttière de .da-page
-          (variable --da-page-pad-x), sinon il se désynchronise du padding de page. */}
-      <div className="da-sticky-actions">
-        <Text type="secondary">
-          {isBlank
-            ? 'Séparateur vierge — 1 feuille'
-            : `${selected.length} élément(s) sélectionné(s)`}
-        </Text>
-        <Space>
-          {!isBlank && selected.length > 0 && (
-            <Button onClick={() => setSelected([])}>Tout désélectionner</Button>
-          )}
-          <Button
-            type="primary"
-            icon={<icons.qr size={18} />}
-            disabled={!canGenerate}
-            loading={busy}
-            onClick={generate}
-          >
-            Générer le PDF
-          </Button>
-        </Space>
-      </div>
     </div>
   );
 }

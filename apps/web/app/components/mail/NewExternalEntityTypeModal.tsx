@@ -1,8 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { App, Form, Input, Modal, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Input, Modal, Typography } from 'antd';
+import type { InputRef } from 'antd';
+import { FormField } from '../FieldLabel';
+import { useNotify } from '../feedback';
 import { externalEntityTypesApi, type ExternalEntityTypeRow } from '../../lib/courriers';
+import { useT } from '../../i18n/LocaleProvider';
 
 /**
  * Création d'un type d'entité externe (§16) depuis l'écran des entités externes — le type se crée
@@ -20,7 +24,9 @@ export function NewExternalEntityTypeModal({
   onClose: () => void;
   onCreated: (created: ExternalEntityTypeRow) => void;
 }) {
-  const { message } = App.useApp();
+  const notify = useNotify();
+  const { t } = useT();
+  const labelRef = useRef<InputRef>(null);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -31,16 +37,17 @@ export function NewExternalEntityTypeModal({
 
   const submit = async () => {
     const value = label.trim();
-    if (!value) return;
+    // `busy` : Entrée répétée ou double clic ne créent pas deux types.
+    if (!value || busy) return;
     setBusy(true);
     try {
       const created = await externalEntityTypesApi.create({ label: value });
-      message.success('Type d’entité externe créé');
+      notify.success(t('Type d’entité externe créé'));
       onCreated(created);
       onClose();
     } catch (e) {
       // Le back normalise et dédoublonne les libellés (§16) : son message porte le motif exact.
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -51,39 +58,33 @@ export function NewExternalEntityTypeModal({
       open={open}
       onCancel={onClose}
       onOk={() => void submit()}
-      okText="Créer"
-      cancelText="Annuler"
+      okText={t('Créer')}
+      cancelText={t('Annuler')}
       okButtonProps={{ loading: busy, disabled: !label.trim() }}
-      title="Nouveau type d'entité externe"
+      title={t("Nouveau type d'entité externe")}
       destroyOnHidden
+      afterOpenChange={(opened) => opened && labelRef.current?.focus()}
     >
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-        Catégorie de correspondant (ex. Ministère, Entreprise). Les libellés sont normalisés et
-        dédoublonnés à l&apos;enregistrement.
+        {t(
+          "Catégorie de correspondant (ex. Ministère, Entreprise). Les libellés sont normalisés et dédoublonnés à l'enregistrement.",
+        )}
       </Typography.Paragraph>
-      {/*
-        Label posé AU-DESSUS du champ : le libellé vivait auparavant dans un `Text secondary` qui
-        n'était relié à aucun champ (ni <label>, ni astérisque d'AntD). `component={false}` : on
-        veut la mise en page et le libellé d'AntD, pas un <form> qui capturerait la touche Entrée
-        (elle est déjà câblée sur la création).
-      */}
-      <Form component={false} layout="vertical">
-        <Form.Item
-          label="Libellé"
-          htmlFor="new-entity-type-label"
-          required
-          style={{ marginBottom: 0 }}
-        >
-          <Input
-            id="new-entity-type-label"
-            autoFocus
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            onPressEnter={() => void submit()}
-            placeholder="Ex. Ministère"
-          />
-        </Form.Item>
-      </Form>
+      <FormField
+        label={t('Libellé')}
+        required
+        help={label.trim() ? undefined : t('Le libellé est obligatoire pour créer le type.')}
+      >
+        <Input
+          id="new-entity-type-label"
+          ref={labelRef}
+          autoFocus
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          onPressEnter={() => void submit()}
+          placeholder={t('Ex. Ministère')}
+        />
+      </FormField>
     </Modal>
   );
 }

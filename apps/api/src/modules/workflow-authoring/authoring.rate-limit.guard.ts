@@ -5,6 +5,7 @@ import {
   HttpStatus,
   Injectable,
 } from '@nestjs/common';
+import { t } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 
 /** Générations autorisées par utilisateur et par fenêtre. */
@@ -39,7 +40,7 @@ export class AuthoringRateLimitGuard implements CanActivate {
     this.purge(now);
 
     const limit = AUTHORING_RATE_LIMIT_PER_MINUTE;
-    const recent = (this.hits.get(user.userId) ?? []).filter((t) => t > now - AUTHORING_RATE_WINDOW_MS);
+    const recent = (this.hits.get(user.userId) ?? []).filter((hit) => hit > now - AUTHORING_RATE_WINDOW_MS);
 
     if (recent.length >= limit) {
       this.hits.set(user.userId, recent);
@@ -47,7 +48,10 @@ export class AuthoringRateLimitGuard implements CanActivate {
       const res = http.getResponse<{ setHeader?: (name: string, value: string) => void }>();
       res.setHeader?.('Retry-After', String(retryAfter));
       throw new HttpException(
-        `Trop de requêtes : limite de ${limit} générations par minute atteinte. Réessayez dans ${retryAfter} s.`,
+        t('Trop de requêtes : limite de {limit} générations par minute atteinte. Réessayez dans {retryAfter} s.', {
+          limit,
+          retryAfter,
+        }),
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }

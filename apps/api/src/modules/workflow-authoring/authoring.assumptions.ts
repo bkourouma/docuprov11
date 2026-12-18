@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { sanitizeText, replaceAngles, truncateSafe } from '../workflow-agents/injection/untrusted';
 
 // Docu-Flow W5 — chiffres lus dans la description (montants, seuils, délais, pourcentages) pour la relecture.
@@ -7,7 +8,6 @@ import { sanitizeText, replaceAngles, truncateSafe } from '../workflow-agents/in
 export const FIGURES_MAX_LINES = 15;
 export const FIGURES_QUOTE_MAX = 60;
 const DESCRIPTION_SCAN_MAX = 8000;
-const SUFFIX = '— à vérifier avant publication.';
 
 /** Montant lu : valeur numérique, unité normalisée et texte cité. */
 export interface WfFigureAmount {
@@ -39,10 +39,10 @@ const DURATION = new RegExp(
 
 /** Convertit « 5 000 000 », « 5.000.000 », « 2,5 » en nombre ; `null` si illisible. */
 export function parseFrenchNumber(text: string): number | null {
-  const t = text.trim();
+  const trimmed = text.trim();
   let normalized: string;
-  if (/^\d{1,3}(?:[ .]\d{3})+(?:,\d+)?$/.test(t)) normalized = t.replace(/[ .]/g, '').replace(',', '.');
-  else if (/^\d+(?:[.,]\d+)?$/.test(t)) normalized = t.replace(',', '.');
+  if (/^\d{1,3}(?:[ .]\d{3})+(?:,\d+)?$/.test(trimmed)) normalized = trimmed.replace(/[ .]/g, '').replace(',', '.');
+  else if (/^\d+(?:[.,]\d+)?$/.test(trimmed)) normalized = trimmed.replace(',', '.');
   else return null;
   const n = Number(normalized);
   return Number.isFinite(n) ? n : null;
@@ -108,8 +108,13 @@ export function findMoneyAmounts(description: string): WfFigureAmount[] {
 function moneyLine(a: WfFigureAmount): string {
   const formatted = a.unit ? `${formatFrenchInteger(a.value)} ${a.unit}` : formatFrenchInteger(a.value);
   const same = a.quote.replace(/\s+/g, ' ').toLowerCase() === formatted.toLowerCase();
-  const soit = same ? '' : ` soit ${formatted}`;
-  return `Seuil lu dans la description : « ${a.quote} »${soit} ${SUFFIX}`.replace(/ {2,}/g, ' ');
+  const line = same
+    ? t('Seuil lu dans la description : « {quote} » — à vérifier avant publication.', { quote: a.quote })
+    : t('Seuil lu dans la description : « {quote} » soit {amount} — à vérifier avant publication.', {
+        quote: a.quote,
+        amount: formatted,
+      });
+  return line.replace(/ {2,}/g, ' ');
 }
 
 /**
@@ -129,14 +134,14 @@ export function extractFigures(description: string): string[] {
   for (const m of text.matchAll(PERCENT)) {
     const index = m.index ?? 0;
     if (covered(index, index + m[0].length)) continue;
-    items.push({ index, line: `Pourcentage lu dans la description : « ${cleanQuote(m[0])} » ${SUFFIX}` });
+    items.push({ index, line: t('Pourcentage lu dans la description : « {quote} » — à vérifier avant publication.', { quote: cleanQuote(m[0]) }) });
   }
   for (const m of text.matchAll(DURATION)) {
     const index = m.index ?? 0;
     if (covered(index, index + m[0].length)) continue;
     // « à 10 heures » : heure de la journée, pas un délai.
     if (/^heures?$/i.test(m[2] ?? '') && /(?:^|[^\p{L}])à\s*$/iu.test(text.slice(Math.max(0, index - 4), index))) continue;
-    items.push({ index, line: `Délai lu dans la description : « ${cleanQuote(m[0])} » ${SUFFIX}` });
+    items.push({ index, line: t('Délai lu dans la description : « {quote} » — à vérifier avant publication.', { quote: cleanQuote(m[0]) }) });
   }
 
   items.sort((a, b) => a.index - b.index);

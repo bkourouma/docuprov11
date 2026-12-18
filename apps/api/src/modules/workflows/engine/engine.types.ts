@@ -91,6 +91,9 @@ export interface WfEngineEvent {
   title?: string;
   /** Texte court en français, prêt à afficher. */
   message?: string;
+  /** Clé de traduction de `message` (texte français avec `{x}`) et ses variables : traduit par destinataire. */
+  messageKey?: string;
+  messageVars?: Record<string, string>;
 }
 
 export interface WfTransitionResult {

@@ -82,7 +82,7 @@ test('liste alternative : étapes, transitions, actions', () => {
   const html = renderToStaticMarkup(createElement(StepOutline, outlineProps));
   assert.match(html, /<ol/);
   assert.equal((html.match(/wfc-outline-step"/g) ?? []).length, 3);
-  assert.match(html, /Départ/);
+  assert.match(html, /Début/);
   assert.match(html, /Fin</);
   assert.match(html, /Supprimer la transition vers Clôture/);
   assert.match(html, /Si last\.approved = true/);
@@ -172,4 +172,12 @@ test('logique : annonce de la sélection', () => {
     describeSelection({ kind: 'edge', from: 'a', to: 'z' }, nameOf),
     'Transition de « Alpha » vers « z » sélectionnée.',
   );
+});
+
+test('sélection décrite (traduction en)', async () => {
+  const { createTranslator } = await import('../../../../i18n/translate');
+  const en = createTranslator('en').t;
+  const nameOf = (k: string) => (k === 'a' ? 'Alpha' : k);
+  assert.equal(describeSelection(null, nameOf, en), 'No selection.');
+  assert.equal(describeSelection({ kind: 'step', key: 'a' }, nameOf, en), 'Step “Alpha” selected.');
 });
