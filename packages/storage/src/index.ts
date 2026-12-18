@@ -63,3 +63,4 @@ export class DiskFileStore implements FileStore {
     }
   }
 }
+export * from './tenant-store';
