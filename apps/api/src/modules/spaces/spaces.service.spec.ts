@@ -244,10 +244,13 @@ class FakeDb {
             return s ? this.spaceRow(s, select) : null;
           },
         ),
-        findFirst: jest.fn(async ({ where }: { where: Where }) => {
-          const s = this.spaces.find((x) => this.matchSpace(x, where));
-          return s ? { gedSpaceId: s.gedSpaceId } : null;
-        }),
+        findFirst: jest.fn(
+          async ({ where, select }: { where: Where; select?: { members?: { where?: Where } } }) => {
+            const s = this.spaces.find((x) => this.matchSpace(x, where));
+            if (!s) return null;
+            return select && 'members' in select ? this.spaceRow(s, select) : { gedSpaceId: s.gedSpaceId };
+          },
+        ),
         findMany: jest.fn(
           async ({
             where,
@@ -1010,6 +1013,19 @@ describe('SpacesService', () => {
       await service.removeMember(2, row.gedSpaceMemberId, A);
       await expect(service.getDetail(2, D)).rejects.toBeInstanceOf(NotFoundException);
     });
+  });
+
+  it('un libellé déjà porté par un espace actif du tenant donne 409 (création et renommage)', async () => {
+    const unique = Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+    (prisma.gedSpace.create as jest.Mock).mockRejectedValueOnce(unique);
+    await expect(service.create({ label: 'Doublon', kind: 1 }, A)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    (prisma.gedSpace.update as jest.Mock).mockRejectedValueOnce(unique);
+    await expect(service.update(2, { label: 'Doublon' }, A)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(audit.dataChange).not.toHaveBeenCalled();
   });
 
   // ---- Audit de chaque mutation ------------------------------------------------------------

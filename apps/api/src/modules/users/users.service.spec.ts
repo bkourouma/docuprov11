@@ -188,6 +188,23 @@ describe('UsersService — liste (FR-039)', () => {
     const [row] = await service.listUsers();
     expect(row).toMatchObject({ username: 'jean', identifierKind: 'identifier', state: 'active' });
   });
+
+  it('renvoie les groupes de l’appartenance (groupIds), vide sans groupe', async () => {
+    const { service, prisma } = build();
+    const base = {
+      ...member(),
+      isDisabled: false,
+      account: { login: 'jean', email: null, firstName: 'J', lastName: 'D', fullName: 'J D', mustChangePwd: false },
+    };
+    prisma.appUser.findMany.mockResolvedValue([
+      { ...base, userGroups: [{ groupId: 2 }, { groupId: 9 }] },
+      { ...base, userId: 8, userGroups: [] },
+    ]);
+    const rows = await service.listUsers();
+    expect(rows[0].groupIds).toEqual([2, 9]);
+    expect(rows[1].groupIds).toEqual([]);
+    expect(rows[0]).not.toHaveProperty('userGroups');
+  });
 });
 
 describe('UsersService — création directe (FR-033, FR-054, FR-056)', () => {

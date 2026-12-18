@@ -1,6 +1,5 @@
 // Lot 2c — consommateur WhatsApp : base en mémoire, transport Graph simulé, aucune socket.
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import {
   buildAckMessage,

@@ -70,6 +70,19 @@ export class TenantViolationError extends Error {
   }
 }
 
+/**
+ * Clé étrangère scalaire qui ne désigne aucune ligne du tenant courant (ligne absente ou d'un autre
+ * tenant : les deux cas sont indiscernables). Le message est générique et ne nomme ni modèle ni
+ * identifiant ; la couche HTTP la traduit en réponse « introuvable ».
+ */
+export class TenantForeignKeyError extends TenantViolationError {
+  readonly reason = 'FOREIGN_KEY_NOT_FOUND';
+  constructor(message = 'Élément introuvable.') {
+    super(message);
+    this.name = 'TenantForeignKeyError';
+  }
+}
+
 // Un seul stockage par processus, même si le module est chargé deux fois (sources et build,
 // deux copies résolues par des chemins différents) : sinon un contexte posé par une copie serait
 // invisible pour l'autre, et toutes les requêtes seraient refusées.

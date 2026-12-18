@@ -3,7 +3,12 @@ import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { PlatformRoute } from '../auth/platform-route.decorator';
-import { createOperatorSchema, type CreateOperatorDto } from './operators.dto';
+import {
+  changeOperatorPasswordSchema,
+  createOperatorSchema,
+  type ChangeOperatorPasswordDto,
+  type CreateOperatorDto,
+} from './operators.dto';
 import { OperatorsService } from './operators.service';
 import { operatorActorOf } from './platform-actor';
 
@@ -21,6 +26,16 @@ export class OperatorsController {
   @Post()
   create(@Body(new ZodValidationPipe(createOperatorSchema)) body: CreateOperatorDto, @CurrentUser() user: AuthUser) {
     return this.operators.create(body, operatorActorOf(user));
+  }
+
+  /** Mot de passe de l'exploitant connecté (jamais celui d'un autre : l'identité vient du jeton). */
+  @Post('me/change-password')
+  @HttpCode(200)
+  changeOwnPassword(
+    @Body(new ZodValidationPipe(changeOperatorPasswordSchema)) body: ChangeOperatorPasswordDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.operators.changeOwnPassword(body, operatorActorOf(user));
   }
 
   @Post(':accountId/deactivate')

@@ -197,6 +197,7 @@ export class AcquisitionService {
   async getStatus(batchId: number) {
     const batch = await this.prisma.acquisitionBatch.findUnique({ where: { batchId } });
     if (!batch) throw new NotFoundException('Lot introuvable');
+    const qrReport = readQrReport(batch.qrReport);
     return {
       batchId: batch.batchId,
       status: batch.status,
@@ -204,6 +205,8 @@ export class AcquisitionService {
       documentCount: batch.documentCount,
       processedFiles: batch.processedFiles,
       useIntercalaires: batch.useIntercalaires,
+      qrIncidentCount: qrReport.rejectedQr.length,
+      qrReport,
       nextScreenUrl: null,
     };
   }
@@ -215,4 +218,43 @@ export class AcquisitionService {
     await this.queue.add('process', { batchId, tenantId: currentTenantId(), reprocess: true });
     return { batchId, requeued: true };
   }
+}
+
+/** Incident de QR rejeté, tel qu'exposé : page, type de cible, raison générique (jamais d'identifiant de cible). */
+export interface QrIncidentView {
+  file: number;
+  page: number;
+  targetKind: string;
+  reason: string;
+  recordedAt: string;
+}
+
+export interface QrReportView {
+  version: 1;
+  rejectedQr: QrIncidentView[];
+}
+
+/**
+ * Lit `acquisition_batch.qr_report` de façon défensive : seuls les champs prévus sont recopiés,
+ * une valeur absente ou de forme inattendue donne un rapport vide.
+ */
+export function readQrReport(raw: unknown): QrReportView {
+  const empty: QrReportView = { version: 1, rejectedQr: [] };
+  if (!raw || typeof raw !== 'object') return empty;
+  const list = (raw as { rejectedQr?: unknown }).rejectedQr;
+  if (!Array.isArray(list)) return empty;
+  const rejectedQr: QrIncidentView[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const i = item as Record<string, unknown>;
+    if (typeof i.file !== 'number' || typeof i.page !== 'number') continue;
+    rejectedQr.push({
+      file: i.file,
+      page: i.page,
+      targetKind: String(i.targetKind ?? ''),
+      reason: String(i.reason ?? ''),
+      recordedAt: String(i.recordedAt ?? ''),
+    });
+  }
+  return { version: 1, rejectedQr };
 }

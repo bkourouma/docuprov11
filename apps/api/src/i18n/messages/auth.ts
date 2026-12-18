@@ -45,16 +45,6 @@ export default {
     es: 'Este identificador ya está en uso',
     ar: 'اسم المستخدم هذا مستخدم بالفعل',
   },
-  'Le compte administrateur par défaut ne peut pas être modifié.': {
-    en: 'The default administrator account cannot be modified.',
-    es: 'La cuenta de administrador predeterminada no se puede modificar.',
-    ar: 'لا يمكن تعديل حساب المسؤول الافتراضي.',
-  },
-  'Le compte administrateur par défaut ne peut pas être supprimé.': {
-    en: 'The default administrator account cannot be deleted.',
-    es: 'La cuenta de administrador predeterminada no se puede eliminar.',
-    ar: 'لا يمكن حذف حساب المسؤول الافتراضي.',
-  },
   'Suppression impossible : des données (documents, lots…) sont liées à cet utilisateur.': {
     en: 'Deletion impossible: data (documents, batches…) is linked to this user.',
     es: 'No se puede eliminar: hay datos (documentos, lotes…) vinculados a este usuario.',

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import bcrypt from 'bcrypt';
 import { Prisma, runAsPlatform } from '@archivage/db';
 import { t } from '../../i18n';
@@ -6,7 +6,7 @@ import { invalidateAuthCache } from '../auth/auth-cache';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OperatorActor } from './platform-actor';
 import { PlatformAuditService } from './platform-audit.service';
-import type { CreateOperatorDto } from './operators.dto';
+import type { ChangeOperatorPasswordDto, CreateOperatorDto } from './operators.dto';
 
 /** Coût bcrypt des mots de passe écrits par l'application (identique à celui de la connexion). */
 const BCRYPT_ROUNDS = 12;
@@ -155,6 +155,51 @@ export class OperatorsService {
       if (isUniqueViolation(error)) throw loginTaken();
       throw error;
     }
+  }
+
+  /**
+   * Changement de mot de passe de l'exploitant connecté : il faut connaître le mot de passe actuel ;
+   * l'obligation de changer disparaît. `sessionEpoch` ne bouge pas : la session courante et les
+   * autres sessions du compte restent ouvertes (décision : un changement de mot de passe ne ferme
+   * pas les sessions). Ni le mot de passe ni son empreinte ne sont renvoyés ou journalisés.
+   */
+  async changeOwnPassword(dto: ChangeOperatorPasswordDto, actor: OperatorActor): Promise<{ changed: true }> {
+    const account = await runAsPlatform(() =>
+      this.prisma.account.findUnique({
+        where: { accountId: actor.accountId },
+        select: { passwordHash: true, isOperator: true, isDisabled: true },
+      }),
+    );
+    if (!account || !account.isOperator || account.isDisabled || !account.passwordHash) {
+      throw new UnauthorizedException({
+        code: 'SESSION_REVOKED',
+        message: t('Session expirée, veuillez vous reconnecter.'),
+      });
+    }
+    if (!(await bcrypt.compare(dto.currentPassword, account.passwordHash))) {
+      throw new BadRequestException(t('Mot de passe actuel incorrect'));
+    }
+    const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+    await runAsPlatform(() =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.account.update({
+          where: { accountId: actor.accountId },
+          data: { passwordHash, mustChangePwd: false },
+          select: { accountId: true },
+        });
+        await this.audit.record(
+          {
+            actorAccountId: actor.accountId,
+            action: 'operator.password_change',
+            objectType: 'account',
+            objectId: actor.accountId,
+          },
+          tx,
+        );
+      }),
+    );
+    invalidateAuthCache();
+    return { changed: true };
   }
 
   /**

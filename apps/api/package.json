@@ -8,7 +8,9 @@
     "start": "node dist/main.js",
     "lint": "eslint \"src/**/*.ts\"",
     "test": "jest",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "create-operator": "ts-node --transpile-only --project tsconfig.json src/cli/reprise/create-operator.ts",
+    "reprise": "ts-node --transpile-only --project tsconfig.json src/cli/reprise/main.ts"
   },
   "dependencies": {
     "@archivage/connectors": "workspace:*",

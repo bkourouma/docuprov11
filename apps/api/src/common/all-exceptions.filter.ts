@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { TenantForeignKeyError } from '@archivage/db';
 import { currentLocale, translateKey } from '../i18n';
 
 interface MinimalResponse {
@@ -58,6 +59,12 @@ function additiveFields(body: unknown): { errorCode?: string; issues?: unknown[]
 
 const GENERIC_SERVER_MESSAGE = 'Internal server error';
 
+/**
+ * Réponse à une clé étrangère qui ne désigne aucune ligne du tenant (ligne absente OU d'un autre
+ * tenant, FR-012) : 404 au message générique, identique dans les deux cas, sans modèle ni identifiant.
+ */
+const FOREIGN_KEY_NOT_FOUND_MESSAGE = 'Élément introuvable';
+
 /** Traduction EXACTE de la clé française (repli : le texte d'origine) ; les non-chaînes restent telles quelles. */
 function translateMessage(message: unknown): unknown {
   if (typeof message === 'string') return translateKey(currentLocale(), message) ?? message;
@@ -75,10 +82,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<MinimalResponse>();
-    const status =
-      exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
+    const foreignKeyNotFound = exception instanceof TenantForeignKeyError;
+    const status = foreignKeyNotFound
+      ? HttpStatus.NOT_FOUND
+      : exception instanceof HttpException
+        ? exception.getStatus()
+        : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    let message: unknown = 'Internal server error';
+    let message: unknown = foreignKeyNotFound ? FOREIGN_KEY_NOT_FOUND_MESSAGE : 'Internal server error';
     let extra: { errorCode?: string; issues?: unknown[] } = {};
     if (exception instanceof HttpException) {
       const body = exception.getResponse();

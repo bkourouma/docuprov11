@@ -31,7 +31,11 @@ export interface RejectedQr {
   fileIndex: number;
   pageIndex: number;
   category: OpeningCategory;
-  targetId: number;
+  /**
+   * Raison générique : l'identifiant de la cible n'est volontairement ni conservé ni journalisé
+   * (il pourrait désigner un objet d'un autre tenant).
+   */
+  reason: 'target_not_found';
 }
 
 export interface PageStreamOptions {
@@ -98,7 +102,7 @@ export async function buildPageStream(
             fileIndex,
             pageIndex,
             category: intercalaire.category as OpeningCategory,
-            targetId: intercalaire.id,
+            reason: 'target_not_found',
           });
           logger.warn(
             { fileIndex, pageIndex, category: intercalaire.category },

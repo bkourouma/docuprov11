@@ -255,6 +255,7 @@ model WfTimer {
   tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
 
   @@index([status, fireAt])
+  @@index([tenantId, status, fireAt])
   @@index([instanceId, status])
   @@index([taskId])
   @@index([tenantId])

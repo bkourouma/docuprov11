@@ -132,9 +132,15 @@ jest.mock('./ingestion', () => ({
   }),
 }));
 
+import { Prisma } from '@prisma/client';
 import { buildPageStream } from './page-source';
 import { processAcquisitionJob, processBatch, incomingDir } from './acquisition.processor';
 import { runAsTenant } from '@archivage/db';
+
+// Prisma.DbNull (écriture de NULL) ou absence de valeur.
+function isNullReport(v: unknown): boolean {
+  return v === undefined || v === null || v === Prisma.DbNull;
+}
 
 const ENV = (archivesPath: string) => ({ archivesPath, tesseractLang: 'eng' });
 let root: string;
@@ -189,7 +195,7 @@ describe('QR dont la cible est absente du tenant', () => {
       'content',
     ]);
     expect(out.rejectedQr).toEqual([
-      { fileIndex: 0, pageIndex: 1, category: 'DOSSIER', targetId: 9 },
+      { fileIndex: 0, pageIndex: 1, category: 'DOSSIER', reason: 'target_not_found' },
     ]);
     expect(out.pageText.get('0:1')).toBe('texte 1-2');
     // Les séparateurs vierges ne sont pas vérifiés.
@@ -222,8 +228,8 @@ describe('QR dont la cible est absente du tenant', () => {
     const report = await processBatch(10, ENV(root), 1);
 
     expect(report.rejectedQr).toEqual([
-      { fileIndex: 0, pageIndex: 2, category: 'DOSSIER', targetId: 9 },
-      { fileIndex: 0, pageIndex: 3, category: 'TYPE_DOCUMENT', targetId: 777 },
+      { fileIndex: 0, pageIndex: 2, category: 'DOSSIER', reason: 'target_not_found' },
+      { fileIndex: 0, pageIndex: 3, category: 'TYPE_DOCUMENT', reason: 'target_not_found' },
     ]);
     expect(calls.persist).toHaveLength(1);
     const { plan, pageText } = calls.persist[0]!;
@@ -233,6 +239,58 @@ describe('QR dont la cible est absente du tenant', () => {
     expect(plan.pages.map((p: { pageIndex: number }) => p.pageIndex)).toEqual([1, 2, 3, 4]);
     expect(pageText.get('0:2')).toBe('texte 1-3');
     expect(pageText.get('0:3')).toBe('texte 1-4');
+
+    // Rapport persisté : pages (1-based), type de cible, raison générique, aucun identifiant de cible.
+    const stored = db.batches[0]!.qrReport as any;
+    expect(stored.version).toBe(1);
+    expect(stored.rejectedQr.map((i: any) => [i.file, i.page, i.targetKind, i.reason])).toEqual([
+      [1, 3, 'DOSSIER', 'target_not_found'],
+      [1, 4, 'TYPE_DOCUMENT', 'target_not_found'],
+    ]);
+    expect(typeof stored.rejectedQr[0].recordedAt).toBe('string');
+    expect(JSON.stringify(stored)).not.toMatch(/777|targetId/);
+
+    // Rejeu : le rapport est remplacé, sans doublon.
+    db.docs = [];
+    await processBatch(10, ENV(root), 1);
+    expect((db.batches[0]!.qrReport as any).rejectedQr).toHaveLength(2);
+  });
+
+  it('rejeu sans incident : le rapport précédent est effacé (null)', async () => {
+    PAGES[1] = 2;
+    QR['1:1'] = formatPayload('DOSSIER', 9); // dossier du tenant 2 : rejeté pour le tenant 1
+    db.batches.push({
+      tenantId: 1,
+      batchId: 13,
+      useIntercalaires: true,
+      dossierId: null,
+      scannedBy: null,
+      status: 0,
+    });
+    deposit(incomingDir(root, 13, 1), 1);
+    await processBatch(13, ENV(root), 1);
+    expect((db.batches[0]!.qrReport as any).rejectedQr).toHaveLength(1);
+
+    delete QR['1:1'];
+    db.docs = [];
+    await processBatch(13, ENV(root), 1);
+    expect(isNullReport(db.batches[0]!.qrReport)).toBe(true);
+  });
+
+  it('lot sans incident : qr_report reste vide', async () => {
+    PAGES[1] = 2;
+    QR['1:1'] = formatPayload('DOSSIER', 5);
+    db.batches.push({
+      tenantId: 1,
+      batchId: 14,
+      useIntercalaires: true,
+      dossierId: null,
+      scannedBy: null,
+      status: 0,
+    });
+    deposit(incomingDir(root, 14, 1), 1);
+    await processBatch(14, ENV(root), 1);
+    expect(isNullReport(db.batches[0]!.qrReport)).toBe(true);
   });
 
   it('le même identifiant est valide dans son tenant', async () => {
