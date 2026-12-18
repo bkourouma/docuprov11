@@ -3,6 +3,9 @@
  * Sans React ni Ant Design, pour être testée seule (`command-search.test.ts`).
  */
 
+import { getTranslator } from '../i18n/translate';
+import type { TFunction, TnFunction } from '../i18n/types';
+
 /** Ce que la recherche lit d'une commande. */
 export interface SearchableCommand {
   /** Route de l'écran, ou identifiant d'une action sans route. */
@@ -76,8 +79,39 @@ export function filterCommands<T extends SearchableCommand>(
   return [...starts, ...others];
 }
 
-/** Décompte annoncé aux lecteurs d'écran : « Aucune commande », « 1 résultat », « 5 résultats ». */
-export function resultCountLabel(count: number): string {
-  if (count <= 0) return 'Aucune commande';
-  return count === 1 ? '1 résultat' : `${count} résultats`;
+/**
+ * Mots-clés de recherche d'une commande : les mots français (toujours cherchables, quelle que soit
+ * la langue de l'interface) suivis de leur traduction dans la langue de `t`. `frLabel` (libellé
+ * français de la commande) s'ajoute en minuscules quand l'interface n'est pas en français.
+ * Un mot sans traduction (« OCR », « P2 »…) reste tel quel, sans doublon.
+ */
+export function localizeKeywords(
+  t: TFunction,
+  keywords: readonly string[],
+  frLabel?: string,
+): string[] {
+  const out: string[] = [];
+  const add = (k: string) => {
+    if (k && !out.includes(k)) out.push(k);
+  };
+  for (const k of keywords) {
+    add(k);
+    add(t(k));
+  }
+  if (frLabel && t(frLabel) !== frLabel) add(frLabel.toLowerCase());
+  return out;
+}
+
+const FR = getTranslator('fr');
+
+/**
+ * Décompte annoncé aux lecteurs d'écran : « Aucune commande », « 1 résultat », « 5 résultats ».
+ * `tr` : `t` et `tn` de la langue courante (`useT()`), français par défaut.
+ */
+export function resultCountLabel(
+  count: number,
+  tr: { t: TFunction; tn: TnFunction } = FR,
+): string {
+  if (count <= 0) return tr.t('Aucune commande');
+  return tr.tn(count, '1 résultat', '{count} résultats');
 }

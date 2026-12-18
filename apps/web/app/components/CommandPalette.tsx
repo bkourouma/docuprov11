@@ -3,8 +3,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Modal, Input, Typography } from 'antd';
-import { NAV } from './nav';
-import { filterCommands, resultCountLabel, type SearchableCommand } from './command-search';
+import { getNav } from './nav';
+import {
+  filterCommands,
+  localizeKeywords,
+  resultCountLabel,
+  type SearchableCommand,
+} from './command-search';
+import { useT } from '../i18n/LocaleProvider';
+import type { TFunction } from '../i18n/types';
 import { icons } from '../theme/icons';
 import { colors, radii } from '../theme/tokens';
 
@@ -20,53 +27,79 @@ interface Command extends SearchableCommand {
   run?: () => void;
 }
 
-const COMMANDS: Command[] = NAV.flatMap((s) =>
-  s.items.map((i) => ({
-    key: i.key,
-    label: i.label,
-    section: s.label,
-    icon: i.icon,
-    keywords: [i.label.toLowerCase(), ...(i.keywords ?? [])],
-    altKeys: i.altKeys,
-  })),
-);
+/** Commande d'action : libellé et mots-clés dans la langue de `t`, libellé français cherchable aussi. */
+function action(
+  t: TFunction,
+  a: {
+    key: string;
+    label: string;
+    section: string;
+    icon: keyof typeof icons;
+    keywords: string[];
+    always?: boolean;
+    run?: () => void;
+  },
+): Command {
+  return {
+    ...a,
+    label: t(a.label),
+    section: t(a.section),
+    keywords: localizeKeywords(t, a.keywords, a.label),
+  };
+}
 
-// Actions clés (mêmes routes, mais formulées en verbe d'action pour la palette).
-const ACTIONS: Command[] = [
-  {
-    key: '/acquisition',
-    label: 'Démarrer un nouveau lot',
-    section: 'Actions',
-    icon: 'add',
-    keywords: ['nouveau', 'lot', 'acquisition'],
-  },
-  {
-    key: '/intercalaires',
-    label: 'Générer des intercalaires',
-    section: 'Actions',
-    icon: 'qr',
-    keywords: ['générer', 'qr', 'imprimer'],
-  },
-  {
-    key: '/search',
-    label: 'Rechercher des documents',
-    section: 'Actions',
-    icon: 'search',
-    keywords: ['chercher', 'recherche'],
-  },
-];
+/** Commandes de navigation : un écran du menu = une commande (libellé, mots-clés, droits du menu). */
+function navCommands(t: TFunction): Command[] {
+  return getNav(t).flatMap((s) =>
+    s.items.map((i) => ({
+      key: i.key,
+      label: i.label,
+      section: s.label,
+      icon: i.icon,
+      keywords: [i.label.toLowerCase(), ...(i.keywords ?? [])],
+      altKeys: i.altKeys,
+    })),
+  );
+}
 
-const ALL = [...ACTIONS, ...COMMANDS];
+/** Actions clés (mêmes routes, mais formulées en verbe d'action pour la palette). */
+function actionCommands(t: TFunction): Command[] {
+  return [
+    action(t, {
+      key: '/acquisition',
+      label: 'Démarrer un nouveau lot',
+      section: 'Actions',
+      icon: 'add',
+      keywords: ['nouveau', 'lot', 'acquisition'],
+    }),
+    action(t, {
+      key: '/intercalaires',
+      label: 'Générer des intercalaires',
+      section: 'Actions',
+      icon: 'qr',
+      keywords: ['générer', 'qr', 'imprimer'],
+    }),
+    action(t, {
+      key: '/search',
+      label: 'Rechercher des documents',
+      section: 'Actions',
+      icon: 'search',
+      keywords: ['chercher', 'recherche'],
+    }),
+  ];
+}
 
 /** « Mon profil » : même route et même libellé que le menu utilisateur, ouvert à tous. */
-const PROFILE: Command = {
-  key: '/profil',
-  label: 'Mon profil',
-  section: 'Compte',
-  icon: 'users',
-  keywords: ['profil', 'compte', 'mot de passe', 'utilisateur'],
-  always: true,
-};
+function profileCommand(t: TFunction): Command {
+  return action(t, {
+    key: '/profil',
+    label: 'Mon profil',
+    section: 'Compte',
+    icon: 'users',
+    keywords: ['profil', 'compte', 'mot de passe', 'utilisateur'],
+    always: true,
+  });
+}
 
 /** Couleurs de la palette : variables AntD, repli sur les jetons du thème clair. */
 const C = {
@@ -101,6 +134,8 @@ export function CommandPalette({
   onOpenAssistant?: () => void;
 }) {
   const router = useRouter();
+  const tr = useT();
+  const { t } = tr;
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const inputRef = useRef<React.ComponentRef<typeof Input>>(null);
@@ -108,31 +143,35 @@ export function CommandPalette({
   const optionId = (i: number) => `${listId}-option-${i}`;
 
   const catalog = useMemo<Command[]>(() => {
-    const account: Command[] = [PROFILE];
+    const account: Command[] = [profileCommand(t)];
     if (onOpenAssistant) {
-      account.push({
-        key: 'action:assistant',
-        label: 'Ouvrir l’assistant',
-        section: 'Compte',
-        icon: 'sparkle',
-        keywords: ['assistant', 'ia', 'aide', 'question'],
-        always: true,
-        run: onOpenAssistant,
-      });
+      account.push(
+        action(t, {
+          key: 'action:assistant',
+          label: 'Ouvrir l’assistant',
+          section: 'Compte',
+          icon: 'sparkle',
+          keywords: ['assistant', 'ia', 'aide', 'question'],
+          always: true,
+          run: onOpenAssistant,
+        }),
+      );
     }
     if (onLogout) {
-      account.push({
-        key: 'action:logout',
-        label: 'Déconnexion',
-        section: 'Compte',
-        icon: 'logout',
-        keywords: ['déconnecter', 'quitter', 'sortir', 'session'],
-        always: true,
-        run: onLogout,
-      });
+      account.push(
+        action(t, {
+          key: 'action:logout',
+          label: 'Déconnexion',
+          section: 'Compte',
+          icon: 'logout',
+          keywords: ['déconnecter', 'quitter', 'sortir', 'session'],
+          always: true,
+          run: onLogout,
+        }),
+      );
     }
-    return [...ALL, ...account];
-  }, [onLogout, onOpenAssistant]);
+    return [...actionCommands(t), ...navCommands(t), ...account];
+  }, [t, onLogout, onOpenAssistant]);
 
   const results = useMemo(
     () => filterCommands(catalog, q, allowedKeys),
@@ -214,9 +253,9 @@ export function CommandPalette({
         <Input
           ref={inputRef}
           variant="borderless"
-          placeholder="Rechercher une page ou une action…"
+          placeholder={t('Rechercher une page ou une action…')}
           role="combobox"
-          aria-label="Rechercher un écran ou une action"
+          aria-label={t('Rechercher un écran ou une action')}
           aria-autocomplete="list"
           aria-expanded={hasResults}
           aria-controls={listId}
@@ -244,7 +283,7 @@ export function CommandPalette({
         id={listId}
         style={{ maxHeight: 360, overflow: 'auto', padding: hasResults ? 6 : 0 }}
         role="listbox"
-        aria-label="Commandes"
+        aria-label={t('Commandes')}
       >
         {results.map((cmd, i) => {
           const Glyph = icons[cmd.icon];
@@ -269,7 +308,7 @@ export function CommandPalette({
                 padding: '10px 12px',
                 borderRadius: radii.field,
                 cursor: 'pointer',
-                textAlign: 'left',
+                textAlign: 'start',
                 background: isActive ? C.activeBg : 'transparent',
                 color: isActive ? C.activeText : C.text,
               }}
@@ -291,10 +330,10 @@ export function CommandPalette({
         style={hasResults ? undefined : { padding: '28px 16px', textAlign: 'center' }}
       >
         {hasResults ? (
-          resultCountLabel(results.length)
+          resultCountLabel(results.length, tr)
         ) : (
           <Typography.Text type="secondary">
-            {q.trim() ? `${resultCountLabel(0)} pour « ${q} »` : resultCountLabel(0)}
+            {q.trim() ? t('Aucune commande pour « {q} »', { q }) : resultCountLabel(0, tr)}
           </Typography.Text>
         )}
       </div>
@@ -308,9 +347,9 @@ export function CommandPalette({
           color: 'var(--ant-color-text-tertiary)',
         }}
       >
-        <span>↑↓ naviguer</span>
-        <span>↵ ouvrir</span>
-        <span>Échap fermer</span>
+        <span>↑↓ {t('naviguer')}</span>
+        <span>↵ {t('ouvrir')}</span>
+        <span>{t('Échap fermer')}</span>
       </div>
     </Modal>
   );

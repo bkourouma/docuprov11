@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Input, InputNumber, Switch } from 'antd';
 import { wfEscalationConfigSchema, type WfEscalationConfig, type WfStep } from '@archivage/types';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { PanelField } from './PanelField';
 import { AssigneeFields } from './AssigneeFields';
 import { HoursInput } from './HoursInput';
@@ -48,6 +49,7 @@ const TARGET_KINDS = ['user', 'group', 'role'] as const;
  * conformes au schéma partagé sont émises (une valeur devenue incomplète émet `undefined`).
  */
 export function EscalationFields({ value, readOnly, onChange }: EscalationFieldsProps) {
+  const { t } = useT();
   const [enabled, setEnabled] = useState(value !== undefined);
   const [draft, setDraft] = useState<Draft>(value ? fromValue(value) : EMPTY);
 
@@ -71,7 +73,7 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
 
   return (
     <fieldset className="wfp-section" aria-disabled={readOnly || undefined} disabled={readOnly}>
-      <legend className="wfp-legend">Escalade</legend>
+      <legend className="wfp-legend">{t('Escalade')}</legend>
       <div className="wfp-switch-row">
         <Switch
           id="wfp-escalation-switch"
@@ -86,10 +88,10 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
             }
           }}
         />
-        <label htmlFor="wfp-escalation-switch">Escalader si l’échéance est dépassée</label>
+        <label htmlFor="wfp-escalation-switch">{t('Escalader si l’échéance est dépassée')}</label>
       </div>
       <div id="wfp-escalation-help" className="wfp-hint">
-        Sans escalade, la tâche expire et le workflow est suspendu.
+        {t('Sans escalade, la tâche expire et le workflow est suspendu.')}
       </div>
 
       {enabled ? (
@@ -102,14 +104,14 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
             onChange={(assignee) => update({ assignee })}
           />
           <HoursInput
-            label="Délai avant nouvelle échéance (obligatoire)"
+            label={t('Délai avant nouvelle échéance (obligatoire)')}
             value={draft.dueInHours}
             disabled={readOnly}
-            hint="Heures accordées à la personne qui reçoit la tâche escaladée."
-            invalidMessage="Le délai est obligatoire : un entier d’heures entre 1 et 8760."
+            hint={t('Heures accordées à la personne qui reçoit la tâche escaladée.')}
+            invalidMessage={t('Le délai est obligatoire : un entier d’heures entre 1 et 8760.')}
             onCommit={(dueInHours) => update({ dueInHours })}
           />
-          <PanelField label="Nombre maximal d’escalades" hint="Entre 1 et 5 ; ensuite la tâche expire.">
+          <PanelField label={t('Nombre maximal d’escalades')} hint={t('Entre 1 et 5 ; ensuite la tâche expire.')}>
             {({ controlId, describedBy }) => (
               <InputNumber
                 id={controlId}
@@ -126,7 +128,7 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
               />
             )}
           </PanelField>
-          <PanelField label="Message ajouté à la notification">
+          <PanelField label={t('Message ajouté à la notification')}>
             {({ controlId, describedBy }) => (
               <Input.TextArea
                 id={controlId}
@@ -144,7 +146,7 @@ export function EscalationFields({ value, readOnly, onChange }: EscalationFields
             <Alert
               type="warning"
               showIcon
-              message="Escalade incomplète : elle ne sera enregistrée qu’une fois la cible et le délai renseignés"
+              message={t('Escalade incomplète : elle ne sera enregistrée qu’une fois la cible et le délai renseignés')}
             />
           ) : null}
         </div>

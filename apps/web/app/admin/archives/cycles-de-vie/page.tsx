@@ -41,6 +41,8 @@ import {
 } from '../../../lib/archives';
 import { InfoTooltip } from '../../../components/InfoTooltip';
 import { isForbidden } from '../../../components/archives/forbidden';
+import { useT } from '../../../i18n/LocaleProvider';
+import type { TFunction, TnFunction } from '../../../i18n/types';
 
 /**
  * Le serveur stocke et calcule les échéances en MOIS (`domain/dua.ts`, SQL `make_interval`,
@@ -52,9 +54,9 @@ const monthsToYears = (months: number): number => Math.round(months / 12);
 const yearsToMonths = (years: number): number => years * 12;
 
 /** « 0 » → immédiat, sinon accord singulier/pluriel — plus de mélange mois/ans à formatter. */
-function humanYears(years: number): string {
-  if (years === 0) return 'immédiat';
-  return `${years} an${years > 1 ? 's' : ''}`;
+function humanYears(years: number, t: TFunction, tn: TnFunction): string {
+  if (years === 0) return t('immédiat');
+  return tn(years, '{count} an', '{count} ans');
 }
 
 interface FormState {
@@ -93,6 +95,7 @@ const EMPTY: FormState = {
  */
 export default function LifeCyclesPage() {
   const notify = useNotify();
+  const { t, tn, locale } = useT();
   const [rows, setRows] = useState<DocumentTypeLifeCycleRow[]>([]);
   const [documentTypes, setDocumentTypes] = useState<DocumentTypeOption[]>([]);
   const [finalFates, setFinalFates] = useState<FinalFateRow[]>([]);
@@ -140,7 +143,7 @@ export default function LifeCyclesPage() {
   }, [load]);
 
   const typeOptions = useMemo(
-    () => documentTypes.map((t) => ({ value: t.documentTypeId, label: t.label })),
+    () => documentTypes.map((dt) => ({ value: dt.documentTypeId, label: dt.label })),
     [documentTypes],
   );
   const fateOptions = useMemo(
@@ -177,7 +180,7 @@ export default function LifeCyclesPage() {
     setFocusSignal((n) => n + 1);
   };
 
-  const errors = validateLifeCycle(form);
+  const errors = validateLifeCycle(form, t);
   const blockReason = saveBlockReason(errors);
   const dirty = isDirty(form, baseline);
 
@@ -188,7 +191,7 @@ export default function LifeCyclesPage() {
       form.usefulnessLifespanYears == null
     )
       return;
-    const typeLabel = documentTypes.find((t) => t.documentTypeId === form.documentTypeId)?.label;
+    const typeLabel = documentTypes.find((dt) => dt.documentTypeId === form.documentTypeId)?.label;
     setBusy(true);
     try {
       await lifeCyclesApi.save({
@@ -200,13 +203,15 @@ export default function LifeCyclesPage() {
       });
       await load();
       notify.success(
-        typeLabel ? `Cycle de vie enregistré pour « ${typeLabel} »` : 'Cycle de vie enregistré',
+        typeLabel
+          ? t('Cycle de vie enregistré pour « {type} »', { type: typeLabel })
+          : t('Cycle de vie enregistré'),
       );
       setForm(EMPTY);
       setBaseline(EMPTY);
       setFormOpen(false);
     } catch (e) {
-      notify.error(e, 'Enregistrement impossible.');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setBusy(false);
     }
@@ -217,9 +222,9 @@ export default function LifeCyclesPage() {
       await lifeCyclesApi.remove(ids);
       setSelected((s) => s.filter((id) => !ids.includes(id)));
       await load();
-      notify.success(ids.length > 1 ? `${ids.length} règles supprimées` : 'Règle supprimée');
+      notify.success(tn(ids.length, 'Règle supprimée', '{count} règles supprimées'));
     } catch (e) {
-      notify.error(e, 'Suppression impossible.');
+      notify.error(e, t('Suppression impossible.'));
     }
   };
 
@@ -239,17 +244,17 @@ export default function LifeCyclesPage() {
 
   const columns: TableColumnsType<DocumentTypeLifeCycleRow> = [
     {
-      title: 'Type de document',
+      title: t('Type de document'),
       key: 'documentType',
       render: (_, r) => <Typography.Text strong>{r.documentType.label}</Typography.Text>,
-      sorter: (a, b) => a.documentType.label.localeCompare(b.documentType.label, 'fr'),
+      sorter: (a, b) => a.documentType.label.localeCompare(b.documentType.label, locale),
     },
     {
-      title: 'Conformité',
+      title: t('Conformité'),
       key: 'complianceLifespan',
       width: 130,
       sorter: (a, b) => a.complianceLifespan - b.complianceLifespan,
-      render: (_, r) => humanYears(monthsToYears(r.complianceLifespan)),
+      render: (_, r) => humanYears(monthsToYears(r.complianceLifespan), t, tn),
     },
     {
       title: 'DUA',
@@ -257,14 +262,18 @@ export default function LifeCyclesPage() {
       width: 130,
       sorter: (a, b) => a.usefulnessLifespan - b.usefulnessLifespan,
       render: (_, r) => (
-        <InfoTooltip title="Durée d'utilité administrative — au-delà, le document apparaît dans « DUA expirés ».">
-          <span>{humanYears(monthsToYears(r.usefulnessLifespan))}</span>
+        <InfoTooltip
+          title={t(
+            "Durée d'utilité administrative — au-delà, le document apparaît dans « DUA expirés ».",
+          )}
+        >
+          <span>{humanYears(monthsToYears(r.usefulnessLifespan), t, tn)}</span>
         </InfoTooltip>
       ),
     },
-    { title: 'Sort final', key: 'finalFate', render: (_, r) => r.finalFate?.label ?? dash },
+    { title: t('Sort final'), key: 'finalFate', render: (_, r) => r.finalFate?.label ?? dash },
     {
-      title: 'Mode de destruction',
+      title: t('Mode de destruction'),
       key: 'destructionMode',
       render: (_, r) => r.destructionMode?.label ?? dash,
     },
@@ -275,24 +284,24 @@ export default function LifeCyclesPage() {
       align: 'center',
       render: (_, r) => (
         <Space size={0}>
-          <Tooltip title="Charger dans le formulaire pour modifier">
+          <Tooltip title={t('Charger dans le formulaire pour modifier')}>
             <Button
               type="text"
-              aria-label="Charger cette règle dans le formulaire"
+              aria-label={t('Charger cette règle dans le formulaire')}
               icon={<icons.edit size={16} />}
               onClick={() => editRow(r.documentTypeId)}
             />
           </Tooltip>
           <Popconfirm
-            title="Supprimer cette règle ?"
-            description={EFFET_UNE}
-            okText="Supprimer"
+            title={t('Supprimer cette règle ?')}
+            description={t(EFFET_UNE)}
+            okText={t('Supprimer')}
             okButtonProps={{ danger: true }}
-            cancelText="Annuler"
+            cancelText={t('Annuler')}
             onConfirm={() => void remove([r.documentTypeLifeCycleId])}
           >
             <RestDangerButton
-              aria-label="Supprimer cette règle"
+              aria-label={t('Supprimer cette règle')}
               icon={<icons.delete size={16} />}
             />
           </Popconfirm>
@@ -304,18 +313,18 @@ export default function LifeCyclesPage() {
   return (
     <div>
       <PageHeader
-        title="Cycles de vie des documents"
-        actions={<FormAboveTrigger open={formOpen} label="Nouvelle règle" onClick={toggleForm} />}
+        title={t('Cycles de vie des documents')}
+        actions={<FormAboveTrigger open={formOpen} label={t('Nouvelle règle')} onClick={toggleForm} />}
       />
 
       <FormAbovePanel
         open={formOpen}
-        title="Définir un cycle de vie"
+        title={t('Définir un cycle de vie')}
         focusSignal={focusSignal}
       >
         <Row gutter={[16, 16]}>
           <Col xs={24} md={12}>
-            <NewItemField label="Type de document" required>
+            <NewItemField label={t('Type de document')} required>
               <Select
                 style={{ width: '100%' }}
                 value={form.documentTypeId ?? undefined}
@@ -323,7 +332,7 @@ export default function LifeCyclesPage() {
                 options={typeOptions}
                 showSearch
                 optionFilterProp="label"
-                placeholder="Sélectionner un type"
+                placeholder={t('Sélectionner un type')}
               />
             </NewItemField>
             {form.documentTypeId != null &&
@@ -334,12 +343,12 @@ export default function LifeCyclesPage() {
                   type="warning"
                   style={{ display: 'block', marginTop: space.xs, fontSize: fontSize.xs }}
                 >
-                  Ce type a déjà une règle : l&apos;enregistrement la remplacera.
+                  {t("Ce type a déjà une règle : l'enregistrement la remplacera.")}
                 </Typography.Text>
               )}
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Durée de conformité (années)" required error={errors.compliance}>
+            <NewItemField label={t('Durée de conformité (années)')} required error={errors.compliance}>
               <InputNumber
                 style={{ width: '100%' }}
                 min={0}
@@ -350,7 +359,7 @@ export default function LifeCyclesPage() {
           </Col>
           <Col xs={24} md={12}>
             <NewItemField
-              label="Durée d’utilité administrative (années)"
+              label={t('Durée d’utilité administrative (années)')}
               required
               error={errors.usefulness}
             >
@@ -363,7 +372,7 @@ export default function LifeCyclesPage() {
             </NewItemField>
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Sort final">
+            <NewItemField label={t('Sort final')}>
               <Select
                 style={{ width: '100%' }}
                 value={form.finalFateId ?? undefined}
@@ -372,12 +381,12 @@ export default function LifeCyclesPage() {
                 allowClear
                 showSearch
                 optionFilterProp="label"
-                placeholder="Sélectionner un sort final"
+                placeholder={t('Sélectionner un sort final')}
               />
             </NewItemField>
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Mode de destruction">
+            <NewItemField label={t('Mode de destruction')}>
               <Select
                 style={{ width: '100%' }}
                 value={form.destructionModeId ?? undefined}
@@ -388,7 +397,7 @@ export default function LifeCyclesPage() {
                 allowClear
                 showSearch
                 optionFilterProp="label"
-                placeholder="Sélectionner un mode de destruction"
+                placeholder={t('Sélectionner un mode de destruction')}
               />
             </NewItemField>
           </Col>
@@ -403,7 +412,7 @@ export default function LifeCyclesPage() {
             aria-describedby={blockReason ? 'cycle-save-reason' : undefined}
             onClick={() => void save()}
           >
-            Enregistrer
+            {t('Enregistrer')}
           </Button>
           {blockReason && (
             <Typography.Text
@@ -418,7 +427,7 @@ export default function LifeCyclesPage() {
       </FormAbovePanel>
 
       <Card
-        title="Règles de cycle de vie"
+        title={t('Règles de cycle de vie')}
         className="da-flush-card"
         styles={{ body: { padding: 0 } }}
       >
@@ -429,7 +438,7 @@ export default function LifeCyclesPage() {
           accessDenied={denied}
           onRetry={load}
           columns={6}
-          failureTitle="Les règles n’ont pas pu être chargées"
+          failureTitle={t('Les règles n’ont pas pu être chargées')}
         >
           {/* Emplacement RÉSERVÉ (même parti pris que BulkRefPage) : la barre de lot poussait la
               table vers le bas à chaque coche. Le conteneur garde la hauteur d'un bouton par
@@ -438,20 +447,20 @@ export default function LifeCyclesPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 36 }}>
             {selected.length > 0 ? (
               <Popconfirm
-                title={`Supprimer ces ${selected.length} règles ?`}
-                description={EFFET_PLUSIEURS}
-                okText="Supprimer"
+                title={t('Supprimer ces {count} règles ?', { count: selected.length })}
+                description={t(EFFET_PLUSIEURS)}
+                okText={t('Supprimer')}
                 okButtonProps={{ danger: true }}
-                cancelText="Annuler"
+                cancelText={t('Annuler')}
                 onConfirm={() => void remove(selected)}
               >
                 <Button danger icon={<icons.delete size={14} />}>
-                  Supprimer la sélection ({selected.length})
+                  {t('Supprimer la sélection ({count})', { count: selected.length })}
                 </Button>
               </Popconfirm>
             ) : (
               <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Cochez des lignes pour supprimer plusieurs règles.
+                {t('Cochez des lignes pour supprimer plusieurs règles.')}
               </Typography.Text>
             )}
           </div>
@@ -475,11 +484,11 @@ export default function LifeCyclesPage() {
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys as number[]),
               }}
-              locale={{ emptyText: 'Aucune règle pour le moment' }}
+              locale={{ emptyText: t('Aucune règle pour le moment') }}
               pagination={{
                 pageSize: 10,
                 showSizeChanger: true,
-                showTotal: (t) => `${t} règle${t > 1 ? 's' : ''}`,
+                showTotal: (total) => tn(total, '{count} règle', '{count} règles'),
               }}
             />
           </div>

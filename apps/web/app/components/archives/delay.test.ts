@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createTranslator } from '../../i18n/translate';
 import { daysUntil, formatDelay, formatDuaDelay, lateLabel } from './delay';
 
 const NOW = new Date(2026, 11, 6, 15, 30); // 6 décembre 2026, 15 h 30 (heure locale)
@@ -81,4 +82,16 @@ test('formatDuaDelay : les autres cas suivent formatDelay', () => {
   assert.deepEqual(formatDuaDelay('2026-12-03', NOW), formatDelay('2026-12-03', NOW));
   assert.deepEqual(formatDuaDelay('2026-12-08', NOW), formatDelay('2026-12-08', NOW));
   assert.equal(formatDuaDelay(null, NOW), null);
+});
+
+test('formatDelay : dans la langue du traducteur (en, es, ar)', () => {
+  const en = createTranslator('en').t;
+  assert.equal(formatDelay('2026-12-03', NOW, en)?.text, 'overdue by 3 d');
+  assert.equal(formatDelay('2026-12-06', NOW, en)?.text, 'today');
+  assert.equal(formatDelay('2026-12-08', NOW, en)?.text, 'in 2 d');
+  assert.equal(formatDuaDelay('2026-12-06', NOW, en)?.text, 'overdue today');
+  assert.equal(lateLabel('2026-12-03', NOW, en), 'late by 3 d');
+  assert.equal(lateLabel(null, NOW, en), 'late');
+  assert.equal(formatDelay('2026-12-08', NOW, createTranslator('es').t)?.text, 'en 2 d');
+  assert.equal(formatDelay('2026-12-08', NOW, createTranslator('ar').t)?.text, 'خلال 2 يوم');
 });

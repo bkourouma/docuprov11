@@ -91,7 +91,7 @@
   flex: none;
   overflow: auto;
   padding: 8px;
-  border-right: 1px solid var(--ant-color-border-secondary, #d9e2ea);
+  border-inline-end: 1px solid var(--ant-color-border-secondary, #d9e2ea);
   /* Rail en retrait : le fond de layout le distingue de la surface de la barre. */
   background: var(--ant-color-bg-layout, #eff4f0);
 }

@@ -2,6 +2,7 @@
 
 import { Col, Row, Skeleton } from 'antd';
 import { StatTile } from '../../components/StatTile';
+import { useT } from '../../i18n/LocaleProvider';
 import { ChartCard } from './ChartCard';
 import { CumulativeArea, DistributionBars, TypeDonut } from './charts';
 import type { AnalyticsOverview } from '../lib/api';
@@ -33,6 +34,7 @@ export interface PropsZone {
 const SANS_CADRE = { padding: 0 } as const;
 
 export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
+  const { t } = useT();
   if (loading && !data) return <Skeleton active paragraph={{ rows: 2 }} />;
   // Un chiffre non lu ne s'affiche pas « 0 » ni « — » : chaque tuile dit « Non chargé » et se relance.
   const error = !!failed && !data;
@@ -43,7 +45,7 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
       <Col xs={12} lg={6}>
         <StatTile
           tone="sky"
-          label="Documents archivés"
+          label={t('Documents archivés')}
           value={k?.documentsArchived ?? null}
           icon="validated"
           href="/search"
@@ -54,7 +56,7 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
       <Col xs={12} lg={6}>
         <StatTile
           tone="violet"
-          label="Types de document"
+          label={t('Types de document')}
           value={k?.documentTypes ?? null}
           icon="documentType"
           href="/admin/document-types"
@@ -65,7 +67,7 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
       <Col xs={12} lg={6}>
         <StatTile
           tone="coral"
-          label="Dossiers"
+          label={t('Dossiers')}
           value={k?.dossiers ?? null}
           icon="dossier"
           href="/admin/dossiers"
@@ -76,7 +78,7 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
       <Col xs={12} lg={6}>
         <StatTile
           tone="ink"
-          label="Taux d'indexation"
+          label={t("Taux d'indexation")}
           value={k ? Math.round(k.indexationRate * 100) : null}
           suffix="%"
           icon="analytics"
@@ -89,9 +91,10 @@ export function ZoneKpis({ data, loading, failed, onRetry }: PropsZone) {
 }
 
 export function ZoneType({ data, loading, failed, onRetry }: PropsZone) {
+  const { t } = useT();
   return (
     <ChartCard
-      title="Par type de document"
+      title={t('Par type de document')}
       failed={failed && !data}
       onRetry={onRetry}
       fit
@@ -99,32 +102,34 @@ export function ZoneType({ data, loading, failed, onRetry }: PropsZone) {
       loading={loading}
       empty={!data?.byType.length}
     >
-      {data && <TypeDonut data={data.byType} height={230} titre="Par type de document" />}
+      {data && <TypeDonut data={data.byType} height={230} titre={t('Par type de document')} />}
     </ChartCard>
   );
 }
 
 export function ZoneDossier({ data, loading, failed, onRetry }: PropsZone) {
+  const { t } = useT();
   return (
     <ChartCard
-      title="Par dossier"
+      title={t('Par dossier')}
       failed={failed && !data}
       onRetry={onRetry}
-      subtitle="Documents rangés dans chaque dossier"
+      subtitle={t('Documents rangés dans chaque dossier')}
       fit
       height={240}
       loading={loading}
       empty={!data?.byDossier.length}
     >
-      {data && <DistributionBars data={data.byDossier} height={230} titre="Par dossier" />}
+      {data && <DistributionBars data={data.byDossier} height={230} titre={t('Par dossier')} />}
     </ChartCard>
   );
 }
 
 export function ZonePlan({ data, loading, failed, onRetry }: PropsZone) {
+  const { t } = useT();
   return (
     <ChartCard
-      title="Par plan de classement"
+      title={t('Par plan de classement')}
       failed={failed && !data}
       onRetry={onRetry}
       fit
@@ -132,7 +137,7 @@ export function ZonePlan({ data, loading, failed, onRetry }: PropsZone) {
       loading={loading}
       empty={!data?.byPlan.length}
     >
-      {data && <DistributionBars data={data.byPlan} height={230} titre="Par plan de classement" />}
+      {data && <DistributionBars data={data.byPlan} height={230} titre={t('Par plan de classement')} />}
     </ChartCard>
   );
 }
@@ -142,18 +147,19 @@ export function ZonePlan({ data, loading, failed, onRetry }: PropsZone) {
  * qu'aucun écran ne l'affiche : la rendre disponible en widget ne coûte donc pas une requête de plus.
  */
 export function ZoneEvolution({ data, loading, failed, onRetry }: PropsZone) {
+  const { t } = useT();
   return (
     <ChartCard
-      title="Croissance du fonds"
+      title={t('Croissance du fonds')}
       failed={failed && !data}
       onRetry={onRetry}
-      subtitle="Fonds cumulé sur la période"
+      subtitle={t('Fonds cumulé sur la période')}
       fit
       height={240}
       loading={loading}
       empty={!data?.timeline.length}
     >
-      {data && <CumulativeArea data={data.timeline} height={230} titre="Croissance du fonds" />}
+      {data && <CumulativeArea data={data.timeline} height={230} titre={t('Croissance du fonds')} />}
     </ChartCard>
   );
 }

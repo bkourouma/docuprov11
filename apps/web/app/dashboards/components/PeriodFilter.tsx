@@ -2,6 +2,8 @@
 
 import { DatePicker, Segmented } from 'antd';
 import dayjs from 'dayjs';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 
 const { RangePicker } = DatePicker;
 const ISO = 'YYYY-MM-DD';
@@ -16,15 +18,18 @@ export interface PeriodState {
   period: Period;
 }
 
-const OPTIONS: { label: string; value: PeriodPreset; title: string }[] = [
-  { label: 'Aujourd’hui', value: 'today', title: 'Aujourd’hui' },
-  { label: '7 j', value: '7d', title: 'Les 7 derniers jours' },
-  { label: '30 j', value: '30d', title: 'Les 30 derniers jours' },
-  { label: 'Mois', value: 'month', title: 'Depuis le début du mois' },
-  { label: 'Trimestre', value: 'quarter', title: 'Depuis le début du trimestre' },
-  { label: 'Année', value: 'year', title: 'Depuis le début de l’année' },
-  { label: 'Personnalisée', value: 'custom', title: 'Choisir les dates de début et de fin' },
-];
+/** Choix du sélecteur de période (les valeurs ne changent pas, seuls les libellés sont traduits). */
+function periodOptions(t: TFunction): { label: string; value: PeriodPreset; title: string }[] {
+  return [
+    { label: t('Aujourd’hui'), value: 'today', title: t('Aujourd’hui') },
+    { label: t('7 j'), value: '7d', title: t('Les 7 derniers jours') },
+    { label: t('30 j'), value: '30d', title: t('Les 30 derniers jours') },
+    { label: t('Mois'), value: 'month', title: t('Depuis le début du mois') },
+    { label: t('Trimestre'), value: 'quarter', title: t('Depuis le début du trimestre') },
+    { label: t('Année'), value: 'year', title: t('Depuis le début de l’année') },
+    { label: t('Personnalisée'), value: 'custom', title: t('Choisir les dates de début et de fin') },
+  ];
+}
 
 /** Calcule les bornes (incluses) d'un préset, sans plugin dayjs externe. */
 export function presetToPeriod(p: PeriodPreset): Period {
@@ -50,7 +55,7 @@ export function presetToPeriod(p: PeriodPreset): Period {
   }
 }
 
-/** Filtre de période global : présets + plage personnalisée (fr-FR, JJ/MM/AAAA). */
+/** Filtre de période global : présets + plage personnalisée (JJ/MM/AAAA). */
 export function PeriodFilter({
   value,
   onChange,
@@ -58,14 +63,15 @@ export function PeriodFilter({
   value: PeriodState;
   onChange: (v: PeriodState) => void;
 }) {
+  const { t } = useT();
   return (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', maxWidth: '100%' }}>
       {/* Étroit (390 px), les sept choix ne tiennent pas côte à côte : le sélecteur défile
           horizontalement dans son propre cadre au lieu d'être rogné par la page. */}
       <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
         <Segmented<PeriodPreset>
-          aria-label="Période affichée"
-          options={OPTIONS}
+          aria-label={t('Période affichée')}
+          options={periodOptions(t)}
           value={value.preset}
           onChange={(p) =>
             onChange(

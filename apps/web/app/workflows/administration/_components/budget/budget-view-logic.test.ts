@@ -105,3 +105,13 @@ test('aide « jeton » : sans chemin de fichier ni nom de variable', () => {
   assert.match(TOKEN_HELP, /unité de texte/);
   assert.doesNotMatch(TOKEN_HELP, /docs\/|variable/i);
 });
+
+import * as viewEn from './budget-view-logic';
+import { createTranslator as createTranslatorEn } from '../../../../i18n/translate';
+
+test('en : libellés de la vue plafonds traduits', () => {
+  const en = createTranslatorEn('en').t;
+  assert.equal(viewEn.progressText(0.5, en, 'en'), '50% of the cap');
+  assert.equal(viewEn.stopAuthorText(null, en), 'unknown author');
+  assert.equal(viewEn.stopAuthorText(7, en), 'user #7');
+});

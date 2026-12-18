@@ -1,5 +1,6 @@
 import { GED_AI_MODE_LABELS, type GedAiMode, type WfBudgetDto } from '@archivage/types';
 import { icons, iconDefaults } from '../../../../theme/icons';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { statusSummary } from '../../../_lib/budget-logic';
 import { formatDateTime } from '../../../_lib/format';
 import { stopAuthorText } from './budget-view-logic';
@@ -16,7 +17,8 @@ interface OverviewLike {
 
 /** Bandeau d'état : IA, arrêt d'urgence global, workflows à l'arrêt. Alerte visible si l'arrêt global est actif. */
 export function StatusBanner({ status, overview }: { status: StatusLike | null; overview: OverviewLike | null }) {
-  const summary = statusSummary(status, overview);
+  const { t, tn, locale } = useT();
+  const summary = statusSummary(status, overview, t, tn);
   const globalStop = status?.emergencyStopGlobal === true || overview?.global.emergencyStop === true;
   const stopped = overview ? overview.workflows.filter((w) => w.emergencyStop).length : 0;
   const AlertGlyph = icons.alert;
@@ -26,16 +28,19 @@ export function StatusBanner({ status, overview }: { status: StatusLike | null; 
   return (
     <section className="wfq-status" aria-labelledby="wfq-status-title">
       <h2 id="wfq-status-title" className="wfq-h2">
-        État des agents
+        {t('État des agents')}
       </h2>
       {globalStop && (
         <div className="wfq-alert-stop" role="alert">
           <AlertGlyph size={22} strokeWidth={iconDefaults.strokeWidth} aria-hidden="true" />
           <div>
-            <p className="wfq-alert-title">Arrêt d’urgence global actif : aucun agent ne fonctionne.</p>
+            <p className="wfq-alert-title">{t('Arrêt d’urgence global actif : aucun agent ne fonctionne.')}</p>
             <p>
-              Activé par {stopAuthorText(g?.emergencyStopBy)}, le {formatDateTime(g?.emergencyStopAt)}.{' '}
-              {g?.emergencyStopReason ? `Motif : ${g.emergencyStopReason}` : 'Aucun motif indiqué.'}
+              {t('Activé par {author}, le {date}.', {
+                author: stopAuthorText(g?.emergencyStopBy, t),
+                date: formatDateTime(g?.emergencyStopAt, locale),
+              })}{' '}
+              {g?.emergencyStopReason ? t('Motif : {reason}', { reason: g.emergencyStopReason }) : t('Aucun motif indiqué.')}
             </p>
           </div>
         </div>
@@ -46,10 +51,13 @@ export function StatusBanner({ status, overview }: { status: StatusLike | null; 
       {status && (
         <ul className="wfq-chips">
           <li>
-            {status.aiEnabled ? 'IA active' : 'IA désactivée'} (mode : {GED_AI_MODE_LABELS[status.aiMode as GedAiMode] ?? 'inconnu'})
+            {t('{state} (mode : {mode})', {
+              state: status.aiEnabled ? t('IA active') : t('IA désactivée'),
+              mode: GED_AI_MODE_LABELS[status.aiMode as GedAiMode] ? t(GED_AI_MODE_LABELS[status.aiMode as GedAiMode]) : t('inconnu'),
+            })}
           </li>
-          <li>{globalStop ? 'Arrêt global : actif' : 'Arrêt global : inactif'}</li>
-          <li>{overview ? `Workflows à l’arrêt : ${stopped}` : 'Workflows à l’arrêt : inconnu'}</li>
+          <li>{globalStop ? t('Arrêt global : actif') : t('Arrêt global : inactif')}</li>
+          <li>{overview ? t('Workflows à l’arrêt : {count}', { count: stopped }) : t('Workflows à l’arrêt : inconnu')}</li>
         </ul>
       )}
     </section>

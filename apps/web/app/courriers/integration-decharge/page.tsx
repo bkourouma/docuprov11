@@ -19,13 +19,13 @@ import { LoadFailure } from '../../components/LoadFailure';
 import { useNotify } from '../../components/feedback';
 import { FormSection } from '../../components/FormSection';
 import { icons } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 import {
   integrateDecharge,
   listDechargesEnAttente,
   uploadScannedDocument,
   type DechargeEnAttente,
 } from '../../lib/courriers';
-import { fmt } from '../../components/mail/mailFormat';
 
 /**
  * Largeur maximale de la colonne de saisie : au-delà, la ligne devient trop longue à parcourir
@@ -61,6 +61,7 @@ interface DechargeOption {
  * une, et n'y revient jamais.
  */
 export default function IntegrationDechargePage() {
+  const { t, format } = useT();
   const { message } = App.useApp();
   const notify = useNotify();
   const [form] = Form.useForm<DechargeForm>();
@@ -97,8 +98,10 @@ export default function IntegrationDechargePage() {
   const options = useMemo<DechargeOption[]>(
     () =>
       mails.map((m) => {
-        const nReference = m.nReference ? `n° ${m.nReference}` : null;
-        const rest = [m.title, m.externalEntity?.label, fmt(m.date)].filter(Boolean).join(' — ');
+        const nReference = m.nReference ? t('n° {numero}', { numero: m.nReference }) : null;
+        const rest = [m.title, m.externalEntity?.label, m.date ? format.date(m.date) : '—']
+          .filter(Boolean)
+          .join(' — ');
         return {
           value: m.mailId,
           label: [nReference, rest].filter(Boolean).join(' — '),
@@ -106,7 +109,7 @@ export default function IntegrationDechargePage() {
           rest,
         };
       }),
-    [mails],
+    [mails, t, format],
   );
 
   const submit = async (v: DechargeForm) => {
@@ -119,12 +122,12 @@ export default function IntegrationDechargePage() {
       // le back le promeut ensuite en document GED et le marque traité.
       const { mailScannedDocumentId } = await uploadScannedDocument(file);
       await integrateDecharge(v.mailId, { scannedDocumentId: mailScannedDocumentId });
-      message.success('Décharge intégrée : courrier déchargé et archivé.');
+      message.success(t('Décharge intégrée : courrier déchargé et archivé.'));
       form.resetFields();
       setFile(null);
       await load(); // le courrier vient de quitter la liste
     } catch (e) {
-      notify.error(e, 'Intégration impossible');
+      notify.error(e, t('Intégration impossible'));
     } finally {
       setSaving(false);
       setPending(null);
@@ -133,15 +136,15 @@ export default function IntegrationDechargePage() {
 
   return (
     <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-      <PageHeader title="Intégration décharge" />
+      <PageHeader title={t('Intégration décharge')} />
 
       <Card>
         <Form<DechargeForm> form={form} layout="vertical" onFinish={(v) => setPending(v)}>
-          <FormSection first title="Courrier concerné">
+          <FormSection first title={t('Courrier concerné')}>
             {loadFailed && (
               <LoadFailure
                 variant="inline"
-                title="La liste des courriers de départ n’a pas pu être chargée."
+                title={t('La liste des courriers de départ n’a pas pu être chargée.')}
                 onRetry={load}
               />
             )}
@@ -149,22 +152,24 @@ export default function IntegrationDechargePage() {
               <Col xs={24}>
                 <Form.Item
                   name="mailId"
-                  label="Courrier"
-                  rules={[{ required: true, message: 'Le courrier est obligatoire' }]}
-                  extra="Courriers de départ dont la décharge signée n'a pas encore été intégrée."
+                  label={t('Courrier')}
+                  rules={[{ required: true, message: t('Le courrier est obligatoire') }]}
+                  extra={t(
+                    "Courriers de départ dont la décharge signée n'a pas encore été intégrée.",
+                  )}
                 >
                   <Select
                     autoFocus
                     showSearch
                     optionFilterProp="label"
                     loading={loading}
-                    placeholder="Sélectionnez le courrier de départ…"
+                    placeholder={t('Sélectionnez le courrier de départ…')}
                     notFoundContent={
                       loading
-                        ? 'Chargement…'
+                        ? t('Chargement…')
                         : loadFailed
-                          ? 'La liste n’a pas pu être chargée'
-                          : 'Aucun courrier de départ en attente de décharge'
+                          ? t('La liste n’a pas pu être chargée')
+                          : t('Aucun courrier de départ en attente de décharge')
                     }
                     options={options}
                     optionRender={(o) => {
@@ -187,14 +192,17 @@ export default function IntegrationDechargePage() {
             </Row>
           </FormSection>
 
-          <FormSection title="Décharge signée">
+          <FormSection title={t('Décharge signée')}>
             <Row gutter={16}>
               <Col xs={24}>
                 <Form.Item
                   name="fileName"
-                  label="Décharge signée (PDF)"
+                  label={t('Décharge signée (PDF)')}
                   rules={[
-                    { required: true, message: 'Le scan de la décharge signée est obligatoire' },
+                    {
+                      required: true,
+                      message: t('Le scan de la décharge signée est obligatoire'),
+                    },
                   ]}
                   // La zone de dépôt n'est pas un contrôle piloté par le Form : rien ne doit lui
                   // être injecté depuis la valeur du champ miroir.
@@ -213,7 +221,7 @@ export default function IntegrationDechargePage() {
                             form.setFields([{ name: 'fileName', value: undefined }]);
                           }}
                         >
-                          Retirer
+                          {t('Retirer')}
                         </Button>
                       </Space>
                     ) : undefined
@@ -231,13 +239,13 @@ export default function IntegrationDechargePage() {
                         // tableaux d'erreurs frais et déclenche le faux positif antd
                         // « There may be circular references » (rc-util).
                         form.setFields([{ name: 'fileName', value: f.name, errors: [] }]);
-                      } else message.error('Seuls les fichiers PDF sont acceptés.');
+                      } else message.error(t('Seuls les fichiers PDF sont acceptés.'));
                       return Upload.LIST_IGNORE;
                     }}
                   >
                     <Space>
-                      <Button icon={<icons.upload size={16} />}>Parcourir</Button>
-                      <span>ou déposez le fichier ici</span>
+                      <Button icon={<icons.upload size={16} />}>{t('Parcourir')}</Button>
+                      <span>{t('ou déposez le fichier ici')}</span>
                     </Space>
                   </Upload.Dragger>
                 </Form.Item>
@@ -253,10 +261,10 @@ export default function IntegrationDechargePage() {
               onOpenChange={(open) => {
                 if (!open) setPending(null);
               }}
-              title="Intégrer cette décharge ?"
-              description="Le courrier passera en « Déchargé » et sera archivé définitivement."
-              okText="Intégrer"
-              cancelText="Annuler"
+              title={t('Intégrer cette décharge ?')}
+              description={t('Le courrier passera en « Déchargé » et sera archivé définitivement.')}
+              okText={t('Intégrer')}
+              cancelText={t('Annuler')}
               okButtonProps={{ loading: saving }}
               onConfirm={() => {
                 if (pending) void submit(pending);
@@ -269,7 +277,7 @@ export default function IntegrationDechargePage() {
                 loading={saving}
                 icon={<icons.archive size={16} />}
               >
-                Intégrer la décharge
+                {t('Intégrer la décharge')}
               </Button>
             </Popconfirm>
             <Button
@@ -278,7 +286,7 @@ export default function IntegrationDechargePage() {
                 setFile(null);
               }}
             >
-              Réinitialiser
+              {t('Réinitialiser')}
             </Button>
           </Space>
         </Form>

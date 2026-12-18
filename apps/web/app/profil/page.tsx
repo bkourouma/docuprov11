@@ -14,13 +14,14 @@ import {
   Spin,
   Typography,
 } from 'antd';
-import dayjs from 'dayjs';
 import { PageHeader } from '../components/PageHeader';
 import { InfoCard, InfoRow } from '../components/InfoCard';
 import { StateTag } from '../components/documents/shared';
 import { icons } from '../theme/icons';
 import { fontSize, space } from '../theme/tokens';
 import { changeMyPassword, getMyProfile, type MyProfile } from '../lib/auth';
+import { errorMessage } from '../lib/api';
+import { useT } from '../i18n/LocaleProvider';
 import { LoadFailure } from '../components/LoadFailure';
 import { useNotify } from '../components/feedback';
 import { shouldShowRoleTag } from '../components/profile-tags';
@@ -50,6 +51,7 @@ function initials(p: MyProfile): string {
 const orDash = (v: string | null | undefined) => (v?.trim() ? v : '—');
 
 export default function ProfilPage() {
+  const { t, tn, format } = useT();
   const notify = useNotify();
   const [form] = Form.useForm<PasswordForm>();
   const [profile, setProfile] = useState<MyProfile | null>(null);
@@ -79,12 +81,12 @@ export default function ProfilPage() {
     setSaving(true);
     try {
       await changeMyPassword(v.currentPassword, v.newPassword);
-      notify.success('Mot de passe modifié.');
+      notify.success(t('Mot de passe modifié.'));
       form.resetFields();
       // `mustChangePwd` est effacé côté serveur : l'alerte d'obligation doit disparaître aussi.
       setProfile((p) => (p ? { ...p, mustChangePwd: false } : p));
     } catch (e) {
-      notify.error(e, 'Modification impossible.');
+      notify.error(errorMessage(e, t('Modification impossible.'), t));
     } finally {
       setSaving(false);
     }
@@ -93,7 +95,7 @@ export default function ProfilPage() {
   if (loading) {
     return (
       <div role="status" style={{ display: 'grid', placeItems: 'center', minHeight: 240 }}>
-        <Spin tip="Chargement…">
+        <Spin tip={t('Chargement…')}>
           <div style={{ padding: 40 }} />
         </Spin>
       </div>
@@ -103,10 +105,10 @@ export default function ProfilPage() {
   if (!profile) {
     return (
       <div style={{ maxWidth: 1100 }}>
-        <PageHeader title="Mon profil" />
+        <PageHeader title={t('Mon profil')} />
         <Card>
           <LoadFailure
-            title="Le profil n’a pas pu être chargé"
+            title={t('Le profil n’a pas pu être chargé')}
             onRetry={() => {
               setLoading(true);
               setAttempt((n) => n + 1);
@@ -119,15 +121,17 @@ export default function ProfilPage() {
 
   return (
     <div style={{ maxWidth: 1100 }}>
-      <PageHeader title="Mon profil" />
+      <PageHeader title={t('Mon profil')} />
 
       {profile.mustChangePwd && (
         <Alert
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          message="Vous devez changer votre mot de passe"
-          description="Le compte a été créé ou réinitialisé par un administrateur : choisissez un mot de passe personnel ci-dessous."
+          message={t('Vous devez changer votre mot de passe')}
+          description={t(
+            'Le compte a été créé ou réinitialisé par un administrateur : choisissez un mot de passe personnel ci-dessous.',
+          )}
         />
       )}
 
@@ -155,16 +159,18 @@ export default function ProfilPage() {
               {profile.username}
             </Text>
             <div style={{ marginTop: space.sm, display: 'flex', gap: space.sm, flexWrap: 'wrap' }}>
-              {profile.isAdmin && <StateTag tone="brand">Administrateur</StateTag>}
+              {profile.isAdmin && <StateTag tone="brand">{t('Administrateur')}</StateTag>}
               {profile.role && shouldShowRoleTag(profile.isAdmin, profile.role.name) && (
                 <StateTag tone="info">{profile.role.name}</StateTag>
               )}
               {profile.confidentialite ? (
-                <StateTag tone="warning">Habilitation : {profile.confidentialite.label}</StateTag>
+                <StateTag tone="warning">
+                  {t('Habilitation : {label}', { label: profile.confidentialite.label })}
+                </StateTag>
               ) : (
-                <StateTag tone="neutral">Aucune habilitation</StateTag>
+                <StateTag tone="neutral">{t('Aucune habilitation')}</StateTag>
               )}
-              {profile.isDisabled && <StateTag tone="danger">Compte désactivé</StateTag>}
+              {profile.isDisabled && <StateTag tone="danger">{t('Compte désactivé')}</StateTag>}
             </div>
           </div>
         </div>
@@ -173,27 +179,27 @@ export default function ProfilPage() {
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            <InfoCard icon="users" title="Identité">
-              <InfoRow label="Nom" value={orDash(profile.lastName)} />
-              <InfoRow label="Prénom" value={orDash(profile.firstName)} />
-              <InfoRow label="Identifiant de connexion" value={profile.username} />
-              <InfoRow label="Matricule" value={orDash(profile.matricule)} />
+            <InfoCard icon="users" title={t('Identité')}>
+              <InfoRow label={t('Nom de famille')} value={orDash(profile.lastName)} />
+              <InfoRow label={t('Prénom')} value={orDash(profile.firstName)} />
+              <InfoRow label={t('Identifiant de connexion')} value={profile.username} />
+              <InfoRow label={t('Matricule')} value={orDash(profile.matricule)} />
             </InfoCard>
 
-            <InfoCard icon="mail" title="Contact">
-              <InfoRow label="Adresse e-mail" value={orDash(profile.email)} />
-              <InfoRow label="Téléphone" value={orDash(profile.phone)} />
+            <InfoCard icon="mail" title={t('Contact')}>
+              <InfoRow label={t('Adresse e-mail')} value={orDash(profile.email)} />
+              <InfoRow label={t('Téléphone')} value={orDash(profile.phone)} />
             </InfoCard>
 
-            <InfoCard icon="lock" title="Compte">
+            <InfoCard icon="lock" title={t('Compte')}>
               <InfoRow
-                label="Créé le"
-                value={dayjs(profile.createdAt).format('DD/MM/YYYY à HH:mm')}
+                label={t('Créé le')}
+                value={format.dateTime(profile.createdAt)}
               />
-              <InfoRow label="Statut" value={profile.isDisabled ? 'Désactivé' : 'Actif'} />
+              <InfoRow label={t('Statut')} value={profile.isDisabled ? t('Désactivé') : t('Actif')} />
               <InfoRow
-                label="Changement de mot de passe"
-                value={profile.mustChangePwd ? 'Exigé à la prochaine connexion' : 'Non requis'}
+                label={t('Changement de mot de passe')}
+                value={profile.mustChangePwd ? t('Exigé à la prochaine connexion') : t('Non requis')}
               />
             </InfoCard>
           </Space>
@@ -201,51 +207,58 @@ export default function ProfilPage() {
 
         <Col xs={24} lg={12}>
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            <InfoCard icon="roles" title="Droits">
+            <InfoCard icon="roles" title={t('Droits')}>
               <InfoRow
-                label="Rôle"
-                value={profile.role ? profile.role.name : 'Aucun rôle attribué'}
+                label={t('Rôle')}
+                value={profile.role ? profile.role.name : t('Aucun rôle attribué')}
               />
               {profile.role?.description && (
-                <InfoRow label="Description du rôle" value={profile.role.description} />
+                <InfoRow label={t('Description du rôle')} value={profile.role.description} />
               )}
               <InfoRow
-                label="Rattachement organisationnel"
+                label={t('Rattachement organisationnel')}
                 value={orDash(profile.role?.organigramme?.label)}
               />
               <InfoRow
-                label="Menus accessibles"
-                value={profile.isAdmin ? 'Tous (administrateur)' : `${profile.menuCount} menu${profile.menuCount > 1 ? 's' : ''}`}
+                label={t('Menus accessibles')}
+                value={
+                  profile.isAdmin
+                    ? t('Tous (administrateur)')
+                    : tn(profile.menuCount, '{count} menu', '{count} menus')
+                }
               />
               <InfoRow
-                label="Profils"
+                label={t('Profils')}
                 value={
                   profile.groups.length === 0
                     ? '—'
                     : profile.groups
-                        .map((g) => (g.isDefault ? `${g.name} (par défaut)` : g.name))
+                        .map((g) => (g.isDefault ? t('{name} (par défaut)', { name: g.name }) : g.name))
                         .join(', ')
                 }
               />
             </InfoCard>
 
-            <InfoCard icon="lock" title="Habilitation de confidentialité">
+            <InfoCard icon="lock" title={t('Habilitation de confidentialité')}>
               {/* Le rang explique CE QUE l'habilitation ouvre : sans lui, « Interne » ne dit pas
                   qu'un document « Confidentiel » restera invisible en recherche. */}
               <InfoRow
-                label="Niveau"
-                value={profile.confidentialite ? profile.confidentialite.label : 'Aucun'}
+                label={t('Niveau')}
+                value={profile.confidentialite ? profile.confidentialite.label : t('Aucun')}
               />
               <Text type="secondary" style={{ fontSize: fontSize.xs }}>
                 {profile.isAdmin
-                  ? 'Administrateur : tous les documents restent accessibles, quel que soit leur niveau.'
+                  ? t('Administrateur : tous les documents restent accessibles, quel que soit leur niveau.')
                   : profile.confidentialite
-                    ? `Vous accédez aux documents dont le niveau est inférieur ou égal à « ${profile.confidentialite.label} ». Les documents d'un niveau supérieur n'apparaissent pas en recherche.`
-                    : 'Sans habilitation, seuls les documents sans niveau de confidentialité vous sont accessibles.'}
+                    ? t(
+                        "Vous accédez aux documents dont le niveau est inférieur ou égal à « {label} ». Les documents d'un niveau supérieur n'apparaissent pas en recherche.",
+                        { label: profile.confidentialite.label },
+                      )
+                    : t('Sans habilitation, seuls les documents sans niveau de confidentialité vous sont accessibles.')}
               </Text>
             </InfoCard>
 
-            <InfoCard icon="lock" title="Changer mon mot de passe">
+            <InfoCard icon="lock" title={t('Changer mon mot de passe')}>
               <Form<PasswordForm>
                 form={form}
                 layout="vertical"
@@ -255,19 +268,19 @@ export default function ProfilPage() {
               >
                 <Form.Item
                   name="currentPassword"
-                  label="Mot de passe actuel"
-                  rules={[{ required: true, message: 'Le mot de passe actuel est obligatoire' }]}
+                  label={t('Mot de passe actuel')}
+                  rules={[{ required: true, message: t('Le mot de passe actuel est obligatoire') }]}
                 >
                   <Input.Password autoComplete="current-password" />
                 </Form.Item>
                 <Form.Item
                   name="newPassword"
-                  label="Nouveau mot de passe"
+                  label={t('Nouveau mot de passe')}
                   rules={[
-                    { required: true, message: 'Le nouveau mot de passe est obligatoire' },
+                    { required: true, message: t('Le nouveau mot de passe est obligatoire') },
                     {
                       min: MIN_PASSWORD,
-                      message: `Le mot de passe doit faire au moins ${MIN_PASSWORD} caractères`,
+                      message: t('Le mot de passe doit faire au moins {min} caractères', { min: MIN_PASSWORD }),
                     },
                   ]}
                 >
@@ -275,17 +288,17 @@ export default function ProfilPage() {
                 </Form.Item>
                 <Form.Item
                   name="confirmPassword"
-                  label="Confirmer le nouveau mot de passe"
+                  label={t('Confirmer le nouveau mot de passe')}
                   dependencies={['newPassword']}
                   rules={[
-                    { required: true, message: 'La confirmation est obligatoire' },
+                    { required: true, message: t('La confirmation est obligatoire') },
                     // Confirmation vérifiée ICI : le serveur ne reçoit qu'un mot de passe, une
                     // faute de frappe passerait sinon inaperçue jusqu'à la prochaine connexion.
                     ({ getFieldValue }) => ({
                       validator: (_, value) =>
                         !value || getFieldValue('newPassword') === value
                           ? Promise.resolve()
-                          : Promise.reject(new Error('Les deux saisies diffèrent')),
+                          : Promise.reject(new Error(t('Les deux saisies diffèrent'))),
                     }),
                   ]}
                 >
@@ -297,7 +310,7 @@ export default function ProfilPage() {
                   loading={saving}
                   icon={<icons.check size={16} />}
                 >
-                  Modifier le mot de passe
+                  {t('Modifier le mot de passe')}
                 </Button>
               </Form>
             </InfoCard>

@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Card, Skeleton, Typography } from 'antd';
 import { EmptyState } from '../../components/EmptyState';
+import { useT } from '../../i18n/LocaleProvider';
 import { fontSize, space } from '../../theme/tokens';
 import { useHauteurImposee } from '../../components/dashboard/HauteurImposee';
 import { fitApplicable } from '../../components/dashboard/styleWidget';
@@ -41,11 +42,11 @@ export function ChartCard({
   extra,
   loading,
   empty,
-  emptyText = 'Aucune donnée pour cette période.',
+  emptyText,
   height = 300,
   failed = false,
   onRetry,
-  failedText = 'Les données n’ont pas pu être chargées',
+  failedText,
   ariaLabel,
   flush = false,
   fit: fitDemande = false,
@@ -56,13 +57,14 @@ export function ChartCard({
   extra?: ReactNode;
   loading?: boolean;
   empty?: boolean;
+  /** Texte de l'état vide (par défaut : « Aucune donnée pour cette période. », traduit). */
   emptyText?: string;
   height?: number;
   /** La lecture a échoué : affiche l'échec (jamais « Aucune donnée ») après le squelette. */
   failed?: boolean;
   /** Relance la lecture ; la promesse rendue pilote l'attente du bouton « Réessayer ». */
   onRetry?: () => void | Promise<void>;
-  /** Texte de l'état d'échec. */
+  /** Texte de l'état d'échec (par défaut : « Les données n’ont pas pu être chargées », traduit). */
   failedText?: string;
   /** Nom accessible du groupe (la carte) ; le titre par défaut. */
   ariaLabel?: string;
@@ -79,6 +81,7 @@ export function ChartCard({
   fit?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useT();
   const [retrying, setRetrying] = useState(false);
   const retry = async () => {
     if (!onRetry) return;
@@ -172,17 +175,17 @@ export function ChartCard({
           <EmptyState
             dense
             icon="alert"
-            title={failedText}
+            title={failedText ?? t('Les données n’ont pas pu être chargées')}
             action={
               onRetry ? (
                 <Button loading={retrying} onClick={() => void retry()}>
-                  Réessayer
+                  {t('Réessayer')}
                 </Button>
               ) : undefined
             }
           />
         ) : empty ? (
-          <EmptyState compact icon="analytics" title={emptyText} />
+          <EmptyState compact icon="analytics" title={emptyText ?? t('Aucune donnée pour cette période.')} />
         ) : fitContent ? (
           <div style={{ position: 'absolute', inset: 0, overflowX: 'hidden', overflowY: 'auto' }}>
             <HauteurDisponible.Provider value={fitHeight}>{children}</HauteurDisponible.Provider>

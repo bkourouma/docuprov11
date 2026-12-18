@@ -13,6 +13,11 @@ import type {
 } from '@archivage/types';
 import { API_BASE, authHeaders } from '../lib/api';
 import { handleSessionExpired, readSessionToken } from '../lib/session';
+import { createTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+
+/** Traduction par défaut : le français (appels sans langue, tests). */
+const frenchT: TFunction = createTranslator('fr').t;
 
 export type GovernanceErrorKind =
   | 'forbidden'
@@ -124,27 +129,31 @@ export const governanceApi = {
 };
 
 /** Message d'erreur affichable, sans détail technique. */
-export function errorMessage(e: GovernanceApiError, context: 'load' | 'review' | 'analyze' = 'load'): string {
+export function errorMessage(
+  e: GovernanceApiError,
+  context: 'load' | 'review' | 'analyze' = 'load',
+  t: TFunction = frenchT,
+): string {
   switch (e.kind) {
     case 'forbidden':
       // Refus de revue (niveau d'accès insuffisant sur le document) ≠ pas d'accès au menu.
-      if (context === 'review') return 'Votre niveau d’accès ne vous permet pas de relire cette proposition.';
-      return 'Vous n’avez pas accès à la gouvernance.';
+      if (context === 'review') return t('Votre niveau d’accès ne vous permet pas de relire cette proposition.');
+      return t('Vous n’avez pas accès à la gouvernance.');
     case 'not_found':
-      return 'Cette proposition n’existe plus ou n’est plus accessible.';
+      return t('Cette proposition n’existe plus ou n’est plus accessible.');
     case 'conflict':
-      return 'Cette proposition a déjà été traitée ou n’est plus à jour. La liste a été actualisée.';
+      return t('Cette proposition a déjà été traitée ou n’est plus à jour. La liste a été actualisée.');
     case 'lowering_required':
-      return 'Cette décision abaisse la confidentialité : une confirmation explicite est nécessaire.';
+      return t('Cette décision abaisse la confidentialité : une confirmation explicite est nécessaire.');
     case 'invalid':
       return context === 'analyze'
-        ? 'Les documents choisis ne sont pas valides. Vérifiez la sélection et réessayez.'
-        : 'La demande n’a pas pu être traitée. Réessayez.';
+        ? t('Les documents choisis ne sont pas valides. Vérifiez la sélection et réessayez.')
+        : t('La demande n’a pas pu être traitée. Réessayez.');
     case 'unavailable':
-      return 'Le service est momentanément indisponible. Réessayez dans un instant.';
+      return t('Le service est momentanément indisponible. Réessayez dans un instant.');
     default:
       return context === 'review'
-        ? 'La décision n’a pas pu être enregistrée. Réessayez dans un instant.'
-        : 'Une erreur est survenue. Réessayez dans un instant.';
+        ? t('La décision n’a pas pu être enregistrée. Réessayez dans un instant.')
+        : t('Une erreur est survenue. Réessayez dans un instant.');
   }
 }

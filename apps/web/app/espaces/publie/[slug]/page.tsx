@@ -15,6 +15,7 @@ import { ApiError } from '../../../lib/api';
 import { isValidSlug } from '../../../lib/espaces-logic';
 import { goBackOr } from '../../../lib/back-navigation';
 import { isModifiedClick, type LinkClickEvent } from '../../_lib/modified-click';
+import { useT } from '../../../i18n/LocaleProvider';
 import { space as spacing } from '../../../theme/tokens';
 import { espacesApi, type GedSpaceDocumentRow, type GedSpaceSummary } from '../../../lib/espaces';
 
@@ -26,6 +27,7 @@ import { espacesApi, type GedSpaceDocumentRow, type GedSpaceSummary } from '../.
  * du public sont filtrés par l'API, jamais côté client.
  */
 export default function EspacePubliePage() {
+  const { t, format } = useT();
   const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
   const [space, setSpace] = useState<GedSpaceSummary | null>(null);
@@ -65,7 +67,7 @@ export default function EspacePubliePage() {
     if (!invalidSlug) void load();
   }, [invalidSlug, load]);
 
-  const crumb = [{ label: 'Espaces', href: '/espaces' }];
+  const crumb = [{ label: t('Espaces'), href: '/espaces' }];
 
   /** Retour : la page précédente de l'application quand elle existe, sinon la liste des espaces. */
   const back = (e: LinkClickEvent) => {
@@ -77,7 +79,7 @@ export default function EspacePubliePage() {
   if (loading) {
     return (
       <div>
-        <PageHeader title="Espace publié" breadcrumb={crumb} />
+        <PageHeader title={t('Espace publié')} breadcrumb={crumb} />
         <DetailSkeleton />
       </div>
     );
@@ -87,28 +89,28 @@ export default function EspacePubliePage() {
     const forbidden = loadError instanceof ApiError && loadError.status === 403;
     return (
       <div>
-        <PageHeader title="Espace publié" breadcrumb={crumb} />
+        <PageHeader title={t('Espace publié')} breadcrumb={crumb} />
         <Card>
           {notFound || forbidden ? (
             forbidden ? (
-              <AccessDenied title="Vous n’avez pas accès à cet espace publié." />
+              <AccessDenied title={t('Vous n’avez pas accès à cet espace publié.')} />
             ) : (
               <EmptyState
                 icon="alert"
                 title={
                   invalidSlug
-                    ? 'L’adresse de l’espace publié est invalide.'
-                    : 'Cet espace n’existe pas ou n’est plus publié.'
+                    ? t('L’adresse de l’espace publié est invalide.')
+                    : t('Cet espace n’existe pas ou n’est plus publié.')
                 }
                 action={
                   <LinkButton href="/espaces" onClick={back}>
-                    Retour aux espaces
+                    {t('Retour aux espaces')}
                   </LinkButton>
                 }
               />
             )
           ) : (
-            <LoadFailure title="L’espace publié n’a pas pu être chargé" onRetry={load} />
+            <LoadFailure title={t('L’espace publié n’a pas pu être chargé')} onRetry={load} />
           )}
         </Card>
       </div>
@@ -126,20 +128,18 @@ export default function EspacePubliePage() {
           size="small"
           column={{ xs: 1, sm: 2, lg: 3 }}
           items={[
-            { key: 'kind', label: 'Type', children: <SpaceKindTag kind={space.kind} /> },
-            { key: 'owner', label: 'Propriétaire', children: space.ownerName ?? '—' },
+            { key: 'kind', label: t('Type'), children: <SpaceKindTag kind={space.kind} /> },
+            { key: 'owner', label: t('Propriétaire'), children: space.ownerName ?? '—' },
             {
               key: 'at',
-              label: 'Publié le',
-              children: space.publishedAt
-                ? new Date(space.publishedAt).toLocaleDateString('fr-FR')
-                : '—',
+              label: t('Publié le'),
+              children: space.publishedAt ? format.date(space.publishedAt) : '—',
             },
             ...(space.description
               ? [
                   {
                     key: 'desc',
-                    label: 'Description',
+                    label: t('Description'),
                     span: 'filled' as const,
                     children: space.description,
                   },
@@ -148,14 +148,14 @@ export default function EspacePubliePage() {
           ]}
         />
       </Card>
-      <Card title="Documents" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+      <Card title={t('Documents')} className="da-flush-card" styles={{ body: { padding: 0 } }}>
         {docsFailed ? (
           <LoadFailure
-            title="Les documents n’ont pas pu être chargés"
+            title={t('Les documents n’ont pas pu être chargés')}
             onRetry={() => loadDocuments(space.gedSpaceId)}
           />
         ) : documents.length === 0 ? (
-          <EmptyState compact icon="document" title="Aucun document visible" />
+          <EmptyState compact icon="document" title={t('Aucun document visible')} />
         ) : (
           <SpaceDocumentsTable rows={documents} />
         )}

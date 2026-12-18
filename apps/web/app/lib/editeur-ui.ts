@@ -1,5 +1,7 @@
 // Logique pure de l'écran de l'éditeur : état d'enregistrement.
 // Sans dépendance (testable seule) ; l'affichage reste dans EditorShell.
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 
 export type ConnStatus = 'connecting' | 'connected' | 'disconnected';
 /** Enregistrement des modifications : `null` quand l'état n'a pas de sens (lecture seule, hors ligne sans rien en attente). */
@@ -30,9 +32,9 @@ export function shouldStampSaved(prev: SaveKind, next: SaveKind, dirty: boolean)
 }
 
 /** « Enregistré à 14:32 » (heure locale) ; « Enregistré » tant qu'aucun enregistrement n'a eu lieu depuis l'ouverture. */
-export function savedLabel(at: Date | null): string {
-  if (!at || Number.isNaN(at.getTime())) return 'Enregistré';
+export function savedLabel(at: Date | null, t: TFunction = getTranslator('fr').t): string {
+  if (!at || Number.isNaN(at.getTime())) return t('Enregistré');
   const hh = String(at.getHours()).padStart(2, '0');
   const mm = String(at.getMinutes()).padStart(2, '0');
-  return `Enregistré à ${hh}:${mm}`;
+  return t('Enregistré à {heure}', { heure: `${hh}:${mm}` });
 }

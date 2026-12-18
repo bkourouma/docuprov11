@@ -4,6 +4,7 @@ import { Col, DatePicker, InputNumber, Input, Row, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
 import { MetaDataType, type MetaDataField, type MetaDataValue } from '../lib/archives';
 import { filterByLabel } from '../lib/filters';
+import { useT } from '../i18n/LocaleProvider';
 import { FormField } from './FieldLabel';
 
 /** Valeurs du formulaire, indexées par métadonnée (l'ordre d'affichage vient de `fields`). */
@@ -40,6 +41,7 @@ export function MetaDataFields({
   /** Métadonnées obligatoires (astérisque et `aria-required`) ; le modèle de champ ne porte pas encore l'information. */
   requiredIds?: readonly number[];
 }) {
+  const { t } = useT();
   if (fields.length === 0) return null;
 
   return (
@@ -67,14 +69,14 @@ export function MetaDataFields({
                   allowClear
                   showSearch
                   filterOption={filterByLabel}
-                  placeholder="Sélectionner"
+                  placeholder={t('Sélectionner')}
                 />
               ) : f.dataType === MetaDataType.Date ? (
                 <DatePicker
                   size={size}
                   style={{ width: '100%' }}
                   format="DD/MM/YYYY"
-                  placeholder="JJ/MM/AAAA"
+                  placeholder={t('JJ/MM/AAAA')}
                   value={textOf(values, f.metaDataId) ? dayjs(textOf(values, f.metaDataId)) : null}
                   onChange={(d) => set({ value: d ? d.format('YYYY-MM-DD') : null })}
                 />
@@ -89,7 +91,7 @@ export function MetaDataFields({
                       : Number(textOf(values, f.metaDataId))
                   }
                   onChange={(v) => set({ value: v == null ? null : String(v) })}
-                  placeholder="Nombre entier"
+                  placeholder={t('Nombre entier')}
                 />
               ) : f.dataType === MetaDataType.Booleen ? (
                 // Centré sur la hauteur d'un champ de saisie par des marges (et non par un conteneur,
@@ -100,8 +102,8 @@ export function MetaDataFields({
                   style={{ display: 'block', marginBlock: size === 'small' ? 4 : 8 }}
                   checked={textOf(values, f.metaDataId) === 'true'}
                   onChange={(checked) => set({ value: checked ? 'true' : 'false' })}
-                  checkedChildren="Oui"
-                  unCheckedChildren="Non"
+                  checkedChildren={t('Oui')}
+                  unCheckedChildren={t('Non')}
                 />
               ) : f.dataType === MetaDataType.TexteLong ? (
                 <Input.TextArea

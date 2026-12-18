@@ -2,8 +2,10 @@
 // Lancer : cd apps/web && npx tsx --test app/components/command-search.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createTranslator } from '../i18n/translate';
 import {
   filterCommands,
+  localizeKeywords,
   isCommandAllowed,
   matchesQuery,
   normalizeSearch,
@@ -150,4 +152,34 @@ test('filterCommands : l’apostrophe et le tiret séparent les mots du libellé
     filterCommands(all, 'ent', null).map((c) => c.key),
     ['/y', '/x'],
   );
+});
+
+// --- Langue ---
+
+test('resultCountLabel : pluriels et libellé dans la langue courante', () => {
+  assert.equal(resultCountLabel(0, createTranslator('en')), 'No commands');
+  assert.equal(resultCountLabel(1, createTranslator('en')), '1 result');
+  assert.equal(resultCountLabel(5, createTranslator('en')), '5 results');
+  assert.equal(resultCountLabel(2, createTranslator('ar')), 'نتيجتان');
+  assert.equal(resultCountLabel(5, createTranslator('es')), '5 resultados');
+});
+
+test('localizeKeywords : mots français d’abord, traduction ensuite, sans doublon', () => {
+  const { t } = createTranslator('es');
+  assert.deepEqual(localizeKeywords(t, ['courrier', 'OCR', 'courrier']), ['courrier', 'correspondencia', 'OCR']);
+  assert.deepEqual(localizeKeywords(t, ['suivi'], 'Suivi des courriers'), [
+    'suivi',
+    'seguimiento',
+    'suivi des courriers',
+  ]);
+  // Français : rien n'est ajouté.
+  assert.deepEqual(localizeKeywords(createTranslator('fr').t, ['courrier'], 'Courrier'), ['courrier']);
+});
+
+test('la recherche trouve un écran par un mot de la langue courante comme par le mot français', () => {
+  const { t } = createTranslator('en');
+  const cmd = { label: t('Suivi des courriers'), keywords: localizeKeywords(t, ['suivi', 'relance'], 'Suivi des courriers') };
+  assert.equal(matchesQuery(cmd, 'reminder'), true);
+  assert.equal(matchesQuery(cmd, 'relance'), true);
+  assert.equal(matchesQuery(cmd, 'MAIL track'), true);
 });

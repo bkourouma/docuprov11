@@ -1,23 +1,27 @@
 'use client';
 
 import { Typography } from 'antd';
-import { GOVERNANCE_PII_ENTITY_LABELS, type GovernancePiiFinding } from '@archivage/types';
-import { count } from '../gouvernance-text';
-import { percent } from './labels';
+import type { GovernancePiiFinding } from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
+import { percent, piiEntityLabel } from './labels';
 
 /**
  * Familles de données personnelles trouvées. L'API ne fournit JAMAIS les valeurs : seulement un
  * compte, une confiance et des contextes déjà masqués, rendus ici comme texte brut.
  */
 export function PiiFindings({ findings }: { findings: GovernancePiiFinding[] }) {
+  const { t, tn, locale } = useT();
   return (
-    <ul className="gov-pii" aria-label="Familles de données personnelles trouvées">
+    <ul className="gov-pii" aria-label={t('Familles de données personnelles trouvées')}>
       {findings.map((f) => (
         <li key={f.entity}>
-          <Typography.Text strong>{GOVERNANCE_PII_ENTITY_LABELS[f.entity]}</Typography.Text>
+          <Typography.Text strong>{piiEntityLabel(f.entity, t)}</Typography.Text>
           <Typography.Text type="secondary">
             {' '}
-            · {count(f.count, 'occurrence')} · confiance {percent(f.confidence)}
+            {t('· {occurrences} · confiance {confidence}', {
+              occurrences: tn(f.count, '{count} occurrence', '{count} occurrences'),
+              confidence: percent(f.confidence, locale),
+            })}
           </Typography.Text>
           {f.contexts.length > 0 && (
             <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>

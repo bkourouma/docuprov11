@@ -1,6 +1,10 @@
 // Contexte de page de l'assistant : déduit du chemin courant (logique pure, sans React ni DOM).
 // Le contexte est une DONNÉE envoyée au serveur, qui revérifie les droits ; on n'y met jamais de query string.
 import type { AsstPageContext } from '@archivage/types';
+import { createTranslator, type Translator } from '../../../i18n/translate';
+
+/** Traducteur par défaut : le français (clés = texte français). */
+const FR = createTranslator('fr');
 
 const ROUTE_MAX = 200;
 const ID_RE = /^\d{1,18}$/;
@@ -41,15 +45,16 @@ export function pageContextFromPath(pathname: string): AsstPageContext | null {
 }
 
 /** Libellé court affiché (« courrier n° 4321 ») ; null sans sujet. */
-export function describePageContext(ctx: AsstPageContext | null): string | null {
+export function describePageContext(ctx: AsstPageContext | null, tr: Translator = FR): string | null {
+  const { t } = tr;
   if (!ctx || !ctx.subjectId) return null;
   switch (ctx.subjectType) {
     case 'mail':
-      return `courrier n° ${ctx.subjectId}`;
+      return t('courrier n° {id}', { id: ctx.subjectId });
     case 'document':
-      return `document n° ${ctx.subjectId}`;
+      return t('document n° {id}', { id: ctx.subjectId });
     case 'space':
-      return `espace n° ${ctx.subjectId}`;
+      return t('espace n° {id}', { id: ctx.subjectId });
     default:
       return null;
   }

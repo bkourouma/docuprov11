@@ -3,12 +3,15 @@
 import dynamic from 'next/dynamic';
 import { useId, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { Button, Grid, Skeleton } from 'antd';
-import { fmtDateFr, fmtInt, useChartTheme } from '../../theme/charts';
+import { useT } from '../../i18n/LocaleProvider';
+import { useChartTheme } from '../../theme/charts';
 import { fontSize, radii, space } from '../../theme/tokens';
 import { useHauteurDisponible } from './ChartCard';
 import {
+  dateFr,
   decrireCroissance,
   decrireRepartition,
+  entier,
   hauteurGraphique,
   libelleLegende,
   tableauCroissance,
@@ -63,11 +66,13 @@ function GraphiqueLisible({
   titre: string;
   children: ReactNode;
 }) {
+  const { t } = useT();
   const [ouvert, setOuvert] = useState(false);
   const idTableau = useId();
   return (
     <div>
-      <div role="img" aria-label={description}>
+      {/* RTL: exception — le canevas G2 (axes, légende, étiquettes) n'est pas miroité : il reste en ltr, comme les nombres. */}
+      <div role="img" aria-label={description} dir="ltr">
         {children}
       </div>
       <Button
@@ -77,7 +82,7 @@ function GraphiqueLisible({
         onClick={() => setOuvert((o) => !o)}
         style={{ paddingInline: 0 }}
       >
-        {ouvert ? 'Masquer les chiffres' : 'Voir les chiffres'}
+        {ouvert ? t('Masquer les chiffres') : t('Voir les chiffres')}
       </Button>
       <div id={idTableau} hidden={!ouvert}>
         {ouvert && <TableauDesChiffres titre={titre} tableau={tableau} />}
@@ -103,6 +108,7 @@ const CELLULE = {
 } as const;
 
 function TableauDesChiffres({ titre, tableau }: { titre: string; tableau: TableauChiffres }) {
+  const { t } = useT();
   return (
     <div style={{ maxHeight: 220, overflow: 'auto' }}>
       <table
@@ -113,7 +119,7 @@ function TableauDesChiffres({ titre, tableau }: { titre: string; tableau: Tablea
           fontVariantNumeric: 'tabular-nums',
         }}
       >
-        <caption className="da-sr-only">{`Chiffres : ${titre}`}</caption>
+        <caption className="da-sr-only">{t('Chiffres : {title}', { title: titre })}</caption>
         <thead>
           <tr>
             {tableau.entetes.map((e, i) => (
@@ -122,7 +128,7 @@ function TableauDesChiffres({ titre, tableau }: { titre: string; tableau: Tablea
                 scope="col"
                 style={{
                   ...CELLULE,
-                  textAlign: i === 0 ? 'left' : 'right',
+                  textAlign: i === 0 ? 'start' : 'end',
                   fontWeight: 600,
                   color: 'var(--ant-color-text-secondary)',
                   borderBottom: '1px solid var(--ant-color-text)',
@@ -138,11 +144,11 @@ function TableauDesChiffres({ titre, tableau }: { titre: string; tableau: Tablea
             <tr key={l.cle}>
               {l.cellules.map((c, i) =>
                 i === 0 ? (
-                  <th key={i} scope="row" style={{ ...CELLULE, textAlign: 'left', fontWeight: 400 }}>
+                  <th key={i} scope="row" style={{ ...CELLULE, textAlign: 'start', fontWeight: 400 }}>
                     {c}
                   </th>
                 ) : (
-                  <td key={i} style={{ ...CELLULE, textAlign: 'right' }}>
+                  <td key={i} style={{ ...CELLULE, textAlign: 'end' }}>
                     {c}
                   </td>
                 ),
@@ -159,19 +165,22 @@ function TableauDesChiffres({ titre, tableau }: { titre: string; tableau: Tablea
 export function CumulativeArea({
   data,
   height = 280,
-  titre = 'Croissance du fonds',
+  titre: titreDemande,
 }: {
   data: TimelinePoint[];
   height?: number;
   titre?: string;
 }) {
-  const t = useChartTheme();
+  const lang = useT();
+  const { t, locale } = lang;
+  const theme = useChartTheme();
   const hauteur = useHauteurGraphique(height);
+  const titre = titreDemande ?? t('Croissance du fonds');
   return (
     <GraphiqueLisible
       titre={titre}
-      description={decrireCroissance(titre, data)}
-      tableau={tableauCroissance(data)}
+      description={decrireCroissance(titre, data, lang)}
+      tableau={tableauCroissance(data, lang)}
     >
     <Area
       data={data}
@@ -180,15 +189,19 @@ export function CumulativeArea({
       height={hauteur}
       autoFit
       animate={false}
-      style={{ fill: t.primary, fillOpacity: 0.5 }}
+      style={{ fill: theme.primary, fillOpacity: 0.5 }}
       axis={{
-        x: { labelFormatter: (v: string) => fmtDateFr(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+        x: { labelFormatter: (v: string) => dateFr(v, locale), labelFill: theme.label, labelFontFamily: theme.fontFamily },
         y: {
-          labelFormatter: (v: number) => fmtInt(v),
-          title: 'Fonds cumulé',
-          labelFill: t.label, labelFontFamily: t.fontFamily,
-          titleFill: t.label, titleFontFamily: t.fontFamily,
+          labelFormatter: (v: number) => entier(v, locale),
+          title: t('Fonds cumulé'),
+          labelFill: theme.label, labelFontFamily: theme.fontFamily,
+          titleFill: theme.label, titleFontFamily: theme.fontFamily,
         },
+      }}
+      tooltip={{
+        title: (d: TimelinePoint) => dateFr(d.bucket, locale),
+        items: [{ channel: 'y', name: t('Fonds cumulé'), valueFormatter: (v: number) => entier(v, locale) }],
       }}
       legend={false}
     />
@@ -200,14 +213,17 @@ export function CumulativeArea({
 export function TypeDonut({
   data,
   height = 280,
-  titre = 'Par type de document',
+  titre: titreDemande,
 }: {
   data: DistributionSlice[];
   height?: number;
   titre?: string;
 }) {
-  const t = useChartTheme();
+  const lang = useT();
+  const { t, locale } = lang;
+  const theme = useChartTheme();
   const hauteur = useHauteurGraphique(height);
+  const titre = titreDemande ?? t('Par type de document');
   // Sous 768 px (seuil du mode empilé du tableau de bord), la légende du graphique (à droite, sur une ligne par entrée) est coupée par le
   // bord : on la remplace par une légende HTML sous l'anneau. `=== false` : avant la première
   // mesure, `md` est indéfini et on garde la mise en page large.
@@ -215,14 +231,14 @@ export function TypeDonut({
   // La valeur est écrite dans la légende (« Contrat — 128 ») : la part ne se lit plus à la seule
   // couleur ni à l'infobulle. L'ordre, donc la couleur de chaque entité, ne change pas.
   const avecValeurs = useMemo(
-    () => data.map((d) => ({ ...d, name: libelleLegende(d.name, d.value) })),
-    [data],
+    () => data.map((d) => ({ ...d, name: libelleLegende(d.name, d.value, locale) })),
+    [data, locale],
   );
   return (
     <GraphiqueLisible
       titre={titre}
-      description={decrireRepartition(titre, data)}
-      tableau={tableauRepartition(data, { categorie: 'Type', valeur: 'Documents' })}
+      description={decrireRepartition(titre, data, lang)}
+      tableau={tableauRepartition(data, { categorie: t('Type'), valeur: t('Documents') }, lang)}
     >
     <Pie
       data={avecValeurs}
@@ -232,11 +248,13 @@ export function TypeDonut({
       height={hauteur}
       autoFit
       animate={false}
-      scale={{ color: { range: t.palette } }}
+      scale={{ color: { range: theme.palette } }}
+      tooltip={{ items: [{ channel: 'y', valueFormatter: (v: number) => entier(v, locale) }] }}
       legend={
         etroit
           ? false
-          : { color: { position: 'right', maxRows: 6, itemLabelFontFamily: t.fontFamily, itemLabelFill: t.label } }
+          // Position physique : ChartFigure force dir="ltr", la légende reste donc à droite aussi en RTL.
+          : { color: { position: 'right', maxRows: 6, itemLabelFontFamily: theme.fontFamily, itemLabelFill: theme.label } }
       }
       label={false}
     />
@@ -256,13 +274,13 @@ export function TypeDonut({
                 width: 10,
                 height: 10,
                 borderRadius: radii.sm,
-                background: t.palette[i % t.palette.length],
+                background: theme.palette[i % theme.palette.length],
               }}
             />
             <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
               {d.name}
               <span style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                {` — ${fmtInt(d.value)}`}
+                {` — ${entier(d.value, locale)}`}
               </span>
             </span>
           </li>
@@ -277,21 +295,24 @@ export function TypeDonut({
 export function DistributionBars({
   data,
   height = 280,
-  titre = 'Répartition',
+  titre: titreDemande,
 }: {
   data: DistributionSlice[];
   height?: number;
   titre?: string;
 }) {
-  const t = useChartTheme();
+  const lang = useT();
+  const { t, locale } = lang;
+  const theme = useChartTheme();
   const hauteur = useHauteurGraphique(height);
+  const titre = titreDemande ?? t('Répartition');
   // Sous 576 px, un libellé long est coupé par le bord gauche : on le tronque par une ellipse.
   const etroit = Grid.useBreakpoint().sm === false;
   return (
     <GraphiqueLisible
       titre={titre}
-      description={decrireRepartition(titre, data)}
-      tableau={tableauRepartition(data, { categorie: 'Libellé', valeur: 'Documents' })}
+      description={decrireRepartition(titre, data, lang)}
+      tableau={tableauRepartition(data, { categorie: t('Libellé'), valeur: t('Documents') }, lang)}
     >
     <Bar
       data={data}
@@ -300,15 +321,16 @@ export function DistributionBars({
       height={hauteur}
       autoFit
       animate={false}
-      style={{ fill: t.primary, radiusTopRight: radii.sm, radiusBottomRight: radii.sm }}
+      style={{ fill: theme.primary, radiusTopRight: radii.sm, radiusBottomRight: radii.sm }}
       axis={{
         x: {
           labelAutoRotate: false,
           labelFormatter: (v: string) => (etroit ? tronquerLibelle(v, LIBELLE_BARRE_ETROIT) : v),
-          labelFill: t.label, labelFontFamily: t.fontFamily,
+          labelFill: theme.label, labelFontFamily: theme.fontFamily,
         },
-        y: { labelFormatter: (v: number) => fmtInt(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+        y: { labelFormatter: (v: number) => entier(v, locale), labelFill: theme.label, labelFontFamily: theme.fontFamily },
       }}
+      tooltip={{ items: [{ channel: 'y', name: t('Documents'), valueFormatter: (v: number) => entier(v, locale) }] }}
       legend={false}
     />
     </GraphiqueLisible>

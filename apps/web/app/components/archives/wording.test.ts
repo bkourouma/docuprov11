@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createTranslator } from '../../i18n/translate';
 import { count, documentName, namesSummary, restLabel, splitNames } from './wording';
 
 test('count : singulier à 0 et à 1, pluriel au-delà', () => {
@@ -35,4 +36,19 @@ test('documentName : intitulé, puis n° de pièce quand il existe', () => {
   assert.equal(documentName('Facture 12', 'C-004'), 'Facture 12 (N° pièce C-004)');
   assert.equal(documentName('Facture 12', null), 'Facture 12');
   assert.equal(documentName('  Facture 12 ', '  '), 'Facture 12');
+});
+
+test('wording : traduit nombres, listes et noms de pièces (en, es, ar)', () => {
+  const en = createTranslator('en');
+  assert.equal(count(2, 'document', 'documents', en.t), '2 documents');
+  assert.equal(restLabel(1, en.tn), 'and 1 other');
+  assert.equal(restLabel(3, en.tn), 'and 3 others');
+  assert.equal(namesSummary(['A', 'B'], 5, en.t, en.tn), 'A and B');
+  assert.equal(namesSummary(['A', 'B', 'C'], 2, en.t, en.tn), 'A, B and 1 other');
+  assert.equal(documentName('Facture 12', 'C-004', en.t), 'Facture 12 (item no. C-004)');
+  const es = createTranslator('es');
+  assert.equal(namesSummary(['A', 'B', 'C'], 2, es.t, es.tn), 'A, B y 1 más');
+  const ar = createTranslator('ar');
+  assert.equal(restLabel(2, ar.tn), 'وآخران');
+  assert.equal(namesSummary(['A', 'B', 'C'], 2, ar.t, ar.tn), 'A، B وآخر');
 });

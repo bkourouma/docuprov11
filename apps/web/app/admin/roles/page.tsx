@@ -10,6 +10,7 @@ import { StateMark } from '../../components/StateMark';
 import { FormField } from '../../components/FieldLabel';
 import { TableSkeleton } from '../../components/skeletons';
 import { useConfirm, useNotify } from '../../components/feedback';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
 import { EmptyState } from '../../components/EmptyState';
@@ -41,6 +42,7 @@ interface MenuPermission {
 }
 
 export default function RolesAdminPage() {
+  const { t, tn, dir } = useT();
   const notify = useNotify();
   const { confirm } = useConfirm();
 
@@ -127,7 +129,7 @@ export default function RolesAdminPage() {
     setDescription(role.description ?? '');
     setSelected(role.menuKeys);
     setBaseline({ name: role.name, description: role.description ?? '', selected: role.menuKeys });
-    setFocusTick((t) => t + 1);
+    setFocusTick((n) => n + 1);
   };
 
   const isDirty =
@@ -145,11 +147,11 @@ export default function RolesAdminPage() {
       return;
     }
     confirm({
-      title: 'Abandonner les modifications non enregistrées ?',
+      title: t('Abandonner les modifications non enregistrées ?'),
       content: editingId
-        ? 'Les menus cochés pour le rôle en cours d’édition ne seront pas enregistrés.'
-        : 'Le rôle en cours de création ne sera pas enregistré.',
-      okText: 'Abandonner',
+        ? t('Les menus cochés pour le rôle en cours d’édition ne seront pas enregistrés.')
+        : t('Le rôle en cours de création ne sera pas enregistré.'),
+      okText: t('Abandonner'),
       danger: true,
       onOk: () => editRole(role),
     });
@@ -162,9 +164,9 @@ export default function RolesAdminPage() {
       return;
     }
     confirm({
-      title: 'Abandonner les modifications non enregistrées ?',
-      content: 'Les menus cochés ne seront pas enregistrés.',
-      okText: 'Abandonner',
+      title: t('Abandonner les modifications non enregistrées ?'),
+      content: t('Les menus cochés ne seront pas enregistrés.'),
+      okText: t('Abandonner'),
       danger: true,
       onOk: resetForm,
     });
@@ -194,7 +196,7 @@ export default function RolesAdminPage() {
             body: JSON.stringify(body),
           })
         : await apiJson<RoleDto>('/roles', { method: 'POST', body: JSON.stringify(body) });
-      notify.success(editingId ? 'Rôle mis à jour' : 'Rôle créé');
+      notify.success(editingId ? t('Rôle mis à jour') : t('Rôle créé'));
       resetForm();
       await load();
       if (saved?.roleId) {
@@ -202,7 +204,7 @@ export default function RolesAdminPage() {
         setTimeout(() => setHighlightId(null), 1400);
       }
     } catch (e) {
-      notify.error(e, 'Enregistrement impossible.');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setBusy(false);
     }
@@ -210,18 +212,20 @@ export default function RolesAdminPage() {
 
   const removeRole = (role: RoleDto) =>
     confirm({
-      title: `Supprimer le rôle « ${role.name} » ?`,
+      title: t('Supprimer le rôle « {name} » ?', { name: role.name }),
       content:
         role.userCount > 0
-          ? role.userCount === 1
-            ? '1 utilisateur perdra ce rôle (il ne verra plus que l’accueil).'
-            : `${role.userCount} utilisateurs perdront ce rôle (ils ne verront plus que l’accueil).`
-          : 'Cette action est définitive.',
+          ? tn(
+              role.userCount,
+              '{count} utilisateur perdra ce rôle (il ne verra plus que l’accueil).',
+              '{count} utilisateurs perdront ce rôle (ils ne verront plus que l’accueil).',
+            )
+          : t('Cette action est définitive.'),
       kind: 'delete',
       // Un échec reste dit dans la modale, qui reste ouverte pour réessayer.
       onOk: async () => {
         await apiJson(`/roles/${role.roleId}`, { method: 'DELETE' });
-        notify.success('Rôle supprimé');
+        notify.success(t('Rôle supprimé'));
         if (editingId === role.roleId) resetForm();
         await load();
       },
@@ -229,41 +233,42 @@ export default function RolesAdminPage() {
 
   const columns: TableColumnsType<RoleDto> = [
     {
-      title: 'Rôle',
+      title: t('Rôle'),
       dataIndex: 'name',
       key: 'name',
       render: (v: string, r) => (
         <Space size={8}>
           <strong>{v}</strong>
           {/* « Système » qualifie le rôle : marque neutre, ni alerte ni avancement. */}
-          {r.isSystem && <StateMark tone="neutral">Système</StateMark>}
+          {r.isSystem && <StateMark tone="neutral">{t('Système')}</StateMark>}
         </Space>
       ),
     },
     {
       title: '',
       key: 'actions',
-      align: 'right',
+      // `align` est un `text-align` physique : « fin » de ligne = gauche en RTL.
+      align: dir === 'rtl' ? 'left' : 'right',
       render: (_, r) =>
         r.isSystem ? (
           // Rôle système : non modifiable → consultation seule.
           <Button
             icon={<icons.view size={16} />}
             style={{ height: 40 }}
-            aria-label={`Voir les permissions du rôle ${r.name}`}
+            aria-label={t('Voir les permissions du rôle {name}', { name: r.name })}
             onClick={() => askRole(r)}
           >
-            Voir
+            {t('Voir')}
           </Button>
         ) : (
           <Space size={8}>
             <Button
               icon={<icons.edit size={16} />}
               style={{ height: 40 }}
-              aria-label={`Permissions du rôle ${r.name}`}
+              aria-label={t('Permissions du rôle {name}', { name: r.name })}
               onClick={() => askRole(r)}
             >
-              Permissions
+              {t('Permissions')}
             </Button>
             <Button
               type="text"
@@ -271,7 +276,7 @@ export default function RolesAdminPage() {
               icon={<icons.delete size={16} />}
               style={{ height: 40, minWidth: 40 }}
               onClick={() => removeRole(r)}
-              aria-label={`Supprimer le rôle ${r.name}`}
+              aria-label={t('Supprimer le rôle {name}', { name: r.name })}
             />
           </Space>
         ),
@@ -283,16 +288,16 @@ export default function RolesAdminPage() {
 
   return (
     <div>
-      <PageHeader title="Rôles" />
+      <PageHeader title={t('Rôles')} />
 
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={12} md={8}>
-          <StatTile tone="ink" label="Rôles" value={failed ? null : roles.length} icon="roles" />
+          <StatTile tone="ink" label={t('Rôles')} value={failed ? null : roles.length} icon="roles" />
         </Col>
         <Col xs={12} md={8}>
           <StatTile
             tone="sky"
-            label="Personnalisés"
+            label={t('Personnalisés')}
             value={failed ? null : roles.filter((r) => !r.isSystem).length}
             icon="edit"
           />
@@ -300,7 +305,7 @@ export default function RolesAdminPage() {
         <Col xs={24} md={8}>
           <StatTile
             tone="violet"
-            label="Système"
+            label={t('Système')}
             value={failed ? null : roles.filter((r) => r.isSystem).length}
             icon="lock"
           />
@@ -309,9 +314,9 @@ export default function RolesAdminPage() {
 
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={14}>
-          <Card title="Rôles" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+          <Card title={t('Rôles')} className="da-flush-card" styles={{ body: { padding: 0 } }}>
             {loading && roles.length === 0 ? (
-              <TableSkeleton columns={2} label="Chargement des rôles…" />
+              <TableSkeleton columns={2} label={t('Chargement des rôles…')} />
             ) : (
               <>
                 {/* Relecture manquée alors que des rôles sont déjà affichés : ils peuvent être périmés. */}
@@ -331,15 +336,15 @@ export default function RolesAdminPage() {
                   }
                   locale={{
                     emptyText: failed ? (
-                      <LoadFailure title="Les rôles n’ont pas pu être chargés" onRetry={load} compact />
+                      <LoadFailure title={t('Les rôles n’ont pas pu être chargés')} onRetry={load} compact />
                     ) : (
-                      <EmptyState icon="roles" compact title="Aucun rôle" />
+                      <EmptyState icon="roles" compact title={t('Aucun rôle')} />
                     ),
                   }}
                   pagination={{
                     pageSize: 10,
                     showSizeChanger: false,
-                    showTotal: (t) => `${t} ${t > 1 ? 'rôles' : 'rôle'}`,
+                    showTotal: (total) => tn(total, '{count} rôle', '{count} rôles'),
                   }}
                 />
               </>
@@ -354,15 +359,15 @@ export default function RolesAdminPage() {
                 <span>
                   {editingId
                     ? lockMenus
-                      ? 'Permissions du rôle (lecture seule)'
-                      : 'Modifier le rôle'
-                    : 'Nouveau rôle'}
+                      ? t('Permissions du rôle (lecture seule)')
+                      : t('Modifier le rôle')
+                    : t('Nouveau rôle')}
                   {menus.length > 0 && (
                     <Typography.Text
                       type="secondary"
-                      style={{ marginLeft: 8, fontSize: fontSize.base, fontWeight: 400 }}
+                      style={{ marginInlineStart: 8, fontSize: fontSize.base, fontWeight: 400 }}
                     >
-                      {grantedSummary(granted.granted, granted.total)}
+                      {grantedSummary(granted.granted, granted.total, tn, t)}
                     </Typography.Text>
                   )}
                 </span>
@@ -370,29 +375,29 @@ export default function RolesAdminPage() {
               extra={
                 editingId ? (
                   <Button type="text" onClick={askReset}>
-                    {lockMenus ? 'Fermer' : 'Annuler'}
+                    {lockMenus ? t('Fermer') : t('Annuler')}
                   </Button>
                 ) : null
               }
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <FormField
-                  label="Nom du rôle"
+                  label={t('Nom du rôle')}
                   required
-                  error={nameError && !name.trim() ? 'Saisissez un nom pour le rôle.' : undefined}
+                  error={nameError && !name.trim() ? t('Saisissez un nom pour le rôle.') : undefined}
                 >
                   <Input
                     id="role-name"
                     ref={nameRef}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="ex. Agent de saisie"
+                    placeholder={t('ex. Agent de saisie')}
                     disabled={lockMenus}
                   />
                 </FormField>
 
                 <div>
-                  <Typography.Text type="secondary">Menus accessibles</Typography.Text>
+                  <Typography.Text type="secondary">{t('Menus accessibles')}</Typography.Text>
                   <PermissionMatrix
                     sections={sections}
                     selected={selected}
@@ -404,15 +409,16 @@ export default function RolesAdminPage() {
                       type="warning"
                       style={{ fontSize: fontSize.xs, display: 'block', marginTop: 8 }}
                     >
-                      Rôle système : accès complet, non modifiable et non supprimable.
+                      {t('Rôle système : accès complet, non modifiable et non supprimable.')}
                     </Typography.Text>
                   )}
                   <Typography.Text
                     type="secondary"
                     style={{ fontSize: fontSize.xs, display: 'block', marginTop: 10 }}
                   >
-                    Le tableau de bord (accueil) reste toujours visible. Les administrateurs voient
-                    tous les menus.
+                    {t(
+                      'Le tableau de bord (accueil) reste toujours visible. Les administrateurs voient tous les menus.',
+                    )}
                   </Typography.Text>
                 </div>
 
@@ -424,7 +430,7 @@ export default function RolesAdminPage() {
                     loading={busy}
                     onClick={() => void submit()}
                   >
-                    {editingId ? 'Enregistrer' : 'Créer le rôle'}
+                    {editingId ? t('Enregistrer') : t('Créer le rôle')}
                   </Button>
                 )}
               </div>

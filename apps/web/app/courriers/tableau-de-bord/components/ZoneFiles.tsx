@@ -5,6 +5,7 @@ import { Col, Row, Typography } from 'antd';
 import { StatTile } from '../../../components/StatTile';
 import { StateMark } from '../../../components/StateMark';
 import { fontSize } from '../../../theme/tokens';
+import { useT } from '../../../i18n/LocaleProvider';
 import type { FileCompteur, FilesResponse, MailScope } from '../lib/api';
 import type { IconName } from '../../../theme/icons';
 import { InfoTooltip } from '../../../components/InfoTooltip';
@@ -61,11 +62,12 @@ export function ZoneFiles({
   failed?: boolean;
   onRetry?: () => void | Promise<void>;
 }) {
+  const { t, format } = useT();
   const global = scope === 'all';
 
   const noteDe = (cle: Tuile['cle']): string | undefined => {
-    if (!global) return 'Mon périmètre';
-    if (cle === 'aControler' || cle === 'parapheur') return 'Tous services';
+    if (!global) return t('Mon périmètre');
+    if (cle === 'aControler' || cle === 'parapheur') return t('Tous services');
     return undefined;
   };
 
@@ -73,7 +75,9 @@ export function ZoneFiles({
     // Une file courte mais ancienne est plus alarmante qu'une longue et fraîche : c'est
     // l'information que les badges de menu ne donnent pas.
     const ancien =
-      c && c.count > 0 && c.oldestDays !== null ? `plus ancien : ${c.oldestDays} j` : null;
+      c && c.count > 0 && c.oldestDays !== null
+        ? t('plus ancien : {n} j', { n: format.number(c.oldestDays) })
+        : null;
     if (!note && !ancien) return undefined;
     const alerte = c !== undefined && (c.oldestDays ?? 0) > SEUIL_FILE_ANCIENNE_JOURS;
     return (
@@ -91,22 +95,22 @@ export function ZoneFiles({
 
   return (
     <Row gutter={[16, 16]}>
-      {TUILES.map((t) => {
-        const c = data?.[t.cle];
-        const note = noteDe(t.cle);
+      {TUILES.map((tuile) => {
+        const c = data?.[tuile.cle];
+        const note = noteDe(tuile.cle);
         return (
           // `flex` plutôt que des breakpoints `span` fixes : les tuiles se répartissent sur toute
           // la largeur quel que soit leur nombre, sans orphelin de fin de ligne ni recalcul manuel
           // si la liste change à nouveau (c'est ce qui a cassé le rendu au retrait des 2 tuiles).
-          <Col key={t.cle} xs={12} sm={8} flex="1 1 180px">
+          <Col key={tuile.cle} xs={12} sm={8} flex="1 1 180px">
             <StatTile
-              icon={t.icon}
-              label={t.label}
+              icon={tuile.icon}
+              label={t(tuile.label)}
               value={c ? c.count : null}
               hint={hint(c, note)}
               // Un simple compte : pas de teinte d'état (l'ancienneté se lit dans la précision).
               tone="ink"
-              href={t.href}
+              href={tuile.href}
               loading={loading && !data && !echec}
               error={echec}
               onRetry={onRetry}
@@ -120,14 +124,17 @@ export function ZoneFiles({
 
 /** Rappel de périmètre affiché en tête de zone. */
 export function MentionPerimetre({ scope }: { scope: MailScope }) {
+  const { t } = useT();
   const texte =
     scope === 'all'
-      ? 'Périmètre : tous les courriers'
+      ? t('Périmètre : tous les courriers')
       : scope === 'imputed'
-        ? 'Périmètre : les courriers où vous êtes imputé'
-        : 'Aucun périmètre de suivi accordé';
+        ? t('Périmètre : les courriers où vous êtes imputé')
+        : t('Aucun périmètre de suivi accordé');
   return (
-    <InfoTooltip title="Le périmètre découle de vos permissions de suivi ; il n'est pas modifiable ici.">
+    <InfoTooltip
+      title={t("Le périmètre découle de vos permissions de suivi ; il n'est pas modifiable ici.")}
+    >
       <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
         {texte}
       </Typography.Text>

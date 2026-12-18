@@ -8,79 +8,117 @@ import {
   GOVERNANCE_STATUS_LABELS,
   GovernanceKind,
   type GovernanceDuplicateOutput,
+  type GovernancePiiEntity,
   type GovernanceProposalView,
   type GovernanceSensitivityReason,
   type GovernanceStatus,
 } from '@archivage/types';
 import { StateMark } from '../../components/StateMark';
+import { DEFAULT_LOCALE, type Locale } from '../../i18n/config';
+import { formatDate as formatDateIn, formatDateTime as formatDateTimeIn, formatFileSize, formatPercent } from '../../i18n/format';
+import { useT } from '../../i18n/LocaleProvider';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
 import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
 
 const { Text } = Typography;
 
-/** Libellés lisibles des raisons d'une proposition de sensibilité. */
-export const SENSITIVITY_REASON_LABELS: Record<GovernanceSensitivityReason, string> = {
-  pii_email: 'Adresses e-mail détectées',
-  pii_phone: 'Numéros de téléphone détectés',
-  pii_iban: 'IBAN détectés',
-  pii_card: 'Numéros de carte bancaire détectés',
-  pii_nir: 'Numéros de sécurité sociale détectés',
-  pii_identity: 'Pièces d’identité détectées',
-  pii_name: 'Noms de personnes détectés par le modèle',
-  keyword_health: 'Vocabulaire lié à la santé',
-  keyword_hr: 'Vocabulaire lié aux ressources humaines',
-  keyword_legal: 'Vocabulaire juridique ou contentieux',
-  keyword_finance: 'Vocabulaire financier sensible',
-  keyword_secret: 'Mentions de confidentialité ou de secret',
-  ai_moderate: 'Avis du modèle : sensibilité modérée',
-  ai_high: 'Avis du modèle : sensibilité élevée',
-};
+/** Traduction par défaut : le français (appels sans langue). */
+const frenchT: TFunction = createTranslator('fr').t;
 
-/** Méthode de détection d'un doublon. */
-export const DUPLICATE_METHOD_LABELS: Record<GovernanceDuplicateOutput['method'], string> = {
-  file_hash: 'empreinte du fichier identique',
-  source_hash: 'empreinte de la source identique',
-  embedding: 'similarité sémantique',
-  title_metadata: 'titre et métadonnées proches',
-};
+/** Libellé lisible d'une raison d'une proposition de sensibilité. */
+export function sensitivityReasonLabel(reason: GovernanceSensitivityReason, t: TFunction = frenchT): string {
+  switch (reason) {
+    case 'pii_email':
+      return t('Adresses e-mail détectées');
+    case 'pii_phone':
+      return t('Numéros de téléphone détectés');
+    case 'pii_iban':
+      return t('IBAN détectés');
+    case 'pii_card':
+      return t('Numéros de carte bancaire détectés');
+    case 'pii_nir':
+      return t('Numéros de sécurité sociale détectés');
+    case 'pii_identity':
+      return t('Pièces d’identité détectées');
+    case 'pii_name':
+      return t('Noms de personnes détectés par le modèle');
+    case 'keyword_health':
+      return t('Vocabulaire lié à la santé');
+    case 'keyword_hr':
+      return t('Vocabulaire lié aux ressources humaines');
+    case 'keyword_legal':
+      return t('Vocabulaire juridique ou contentieux');
+    case 'keyword_finance':
+      return t('Vocabulaire financier sensible');
+    case 'keyword_secret':
+      return t('Mentions de confidentialité ou de secret');
+    case 'ai_moderate':
+      return t('Avis du modèle : sensibilité modérée');
+    case 'ai_high':
+      return t('Avis du modèle : sensibilité élevée');
+  }
+}
 
-/** Pourcentage entier (0..1 -> « 87 % ») ; tiret si inconnu. */
-export function percent(value: number | null | undefined): string {
+/** Méthode de détection d'un doublon, en toutes lettres. */
+export function duplicateMethodLabel(method: GovernanceDuplicateOutput['method'], t: TFunction = frenchT): string {
+  switch (method) {
+    case 'file_hash':
+      return t('empreinte du fichier identique');
+    case 'source_hash':
+      return t('empreinte de la source identique');
+    case 'embedding':
+      return t('similarité sémantique');
+    case 'title_metadata':
+      return t('titre et métadonnées proches');
+  }
+}
+
+/** Nature d'une proposition (libellé du contrat, traduit). */
+export function kindLabel(kind: GovernanceKind, t: TFunction = frenchT): string {
+  return t(GOVERNANCE_KIND_LABELS[kind]);
+}
+
+/** Statut d'une proposition (libellé du contrat, traduit ; le code numérique, lui, ne change pas). */
+export function statusLabel(status: GovernanceStatus, t: TFunction = frenchT): string {
+  return t(GOVERNANCE_STATUS_LABELS[status]);
+}
+
+/** Famille de données personnelles (libellé du contrat, traduit). */
+export function piiEntityLabel(entity: GovernancePiiEntity, t: TFunction = frenchT): string {
+  return t(GOVERNANCE_PII_ENTITY_LABELS[entity]);
+}
+
+/** Pourcentage entier (0..1 -> « 87 % ») dans la langue ; tiret si inconnu. */
+export function percent(value: number | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
   if (value == null || Number.isNaN(value)) return '—';
-  return `${Math.round(value * 100)} %`;
+  return formatPercent(locale, value);
 }
 
-const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-const dateOnly = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short' });
-
-export function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '—' : dateTime.format(d);
+export function formatDateTime(iso: string | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
+  return formatDateTimeIn(locale, iso) || '—';
 }
 
-export function formatDate(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '—' : dateOnly.format(d);
+export function formatDate(iso: string | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
+  return formatDateIn(locale, iso) || '—';
 }
 
-export function formatBytes(n: number | null | undefined): string {
+export function formatBytes(n: number | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
   if (n == null) return '—';
-  if (n < 1024) return `${n} o`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace('.', ',')} Ko`;
-  return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
+  return formatFileSize(locale, n) || '—';
 }
 
 /** Libellé de document : le libellé reçu, sinon le numéro. */
-export function docName(id: number | null, label: string | null): string {
+export function docName(id: number | null, label: string | null, t: TFunction = frenchT): string {
   if (label) return label;
-  return id != null ? `Document n° ${id}` : 'Document inconnu';
+  return id != null ? t('Document n° {id}', { id }) : t('Document inconnu');
 }
 
 /** Nature d'une proposition : une catégorie sans valeur d'état, donc du texte simple. */
 export function KindTag({ kind }: { kind: GovernanceKind }) {
-  return <Text>{GOVERNANCE_KIND_LABELS[kind]}</Text>;
+  const { t } = useT();
+  return <Text>{kindLabel(kind, t)}</Text>;
 }
 
 /**
@@ -88,7 +126,8 @@ export function KindTag({ kind }: { kind: GovernanceKind }) {
  * est réservé au problème : une proposition rejetée est une décision, pas une erreur.
  */
 export function StatusTag({ status }: { status: GovernanceStatus }) {
-  const label = GOVERNANCE_STATUS_LABELS[status];
+  const { t } = useT();
+  const label = statusLabel(status, t);
   if (status === 1) {
     const Ok = icons.check;
     return (
@@ -101,7 +140,10 @@ export function StatusTag({ status }: { status: GovernanceStatus }) {
 }
 
 /** Libellés d'action selon la nature de la proposition. */
-export function validateWording(kind: GovernanceKind): {
+export function validateWording(
+  kind: GovernanceKind,
+  t: TFunction = frenchT,
+): {
   button: string;
   title: string;
   note: string | null;
@@ -110,47 +152,51 @@ export function validateWording(kind: GovernanceKind): {
     case GovernanceKind.DoublonExact:
     case GovernanceKind.QuasiDoublon:
       return {
-        button: 'Archiver le doublon',
-        title: 'Archiver ce doublon ?',
-        note: 'Archivage logique : le document n’est pas supprimé.',
+        button: t('Archiver le doublon'),
+        title: t('Archiver ce doublon ?'),
+        note: t('Archivage logique : le document n’est pas supprimé.'),
       };
     case GovernanceKind.Sensibilite:
       return {
-        button: 'Appliquer le niveau',
-        title: 'Appliquer le niveau de confidentialité proposé ?',
+        button: t('Appliquer le niveau'),
+        title: t('Appliquer le niveau de confidentialité proposé ?'),
         note: null,
       };
     default:
       return {
-        button: 'Prendre acte',
-        title: 'Prendre acte de cette détection ?',
-        note: 'Aucune modification n’est faite sur le document.',
+        button: t('Prendre acte'),
+        title: t('Prendre acte de cette détection ?'),
+        note: t('Aucune modification n’est faite sur le document.'),
       };
   }
 }
 
 /** Avertissement affiché pour qu'une action ne soit jamais un effet de bord caché. */
-export function directionTag(view: GovernanceProposalView): ReactNode {
+export function directionTag(view: GovernanceProposalView, t: TFunction = frenchT): ReactNode {
   if (view.output.kind !== GovernanceKind.Sensibilite) return null;
   const raise = view.output.direction === 'raise';
   const Glyph = raise ? icons.chevronUp : icons.chevronDown;
   // Un abaissement de confidentialité demande de l'attention (warning) ; une élévation est neutre.
   return (
     <StateMark tone={raise ? 'neutral' : 'warning'} icon={<Glyph size={fontSize.base} aria-hidden style={{ flex: 'none' }} />}>
-      {raise ? 'Élévation' : 'Abaissement'}
+      {raise ? t('Élévation') : t('Abaissement')}
     </StateMark>
   );
 }
 
 /** Détail court d'une proposition, pour la liste. Texte uniquement. */
 export function ProposalSummary({ view }: { view: GovernanceProposalView }) {
+  const { t, locale, format } = useT();
   const out = view.output;
   if (out.kind === GovernanceKind.DoublonExact || out.kind === GovernanceKind.QuasiDoublon) {
     return (
       <div className="gov-short">
-        <Text>Copie de « {docName(view.originalDocumentId, view.originalDocumentLabel)} »</Text>
+        <Text>{t('Copie de « {name} »', { name: docName(view.originalDocumentId, view.originalDocumentLabel, t) })}</Text>
         <Text type="secondary" style={{ fontSize: fontSize.sm }}>
-          {DUPLICATE_METHOD_LABELS[out.method]} · similarité {percent(out.similarity)}
+          {t('{method} · similarité {similarity}', {
+            method: duplicateMethodLabel(out.method, t),
+            similarity: percent(out.similarity, locale),
+          })}
         </Text>
       </div>
     );
@@ -160,7 +206,7 @@ export function ProposalSummary({ view }: { view: GovernanceProposalView }) {
       <div className="gov-short">
         {out.findings.map((f) => (
           <Text key={f.entity}>
-            {GOVERNANCE_PII_ENTITY_LABELS[f.entity]} ({f.count})
+            {piiEntityLabel(f.entity, t)} ({format.number(f.count)})
           </Text>
         ))}
       </div>
@@ -169,9 +215,12 @@ export function ProposalSummary({ view }: { view: GovernanceProposalView }) {
   return (
     <div className="gov-short">
       <Text>
-        {view.currentConfidentialiteLabel ?? 'Aucun niveau'} → {view.proposedConfidentialiteLabel ?? 'Niveau proposé'}
+        {t('{current} → {proposed}', {
+          current: view.currentConfidentialiteLabel ?? t('Aucun niveau'),
+          proposed: view.proposedConfidentialiteLabel ?? t('Niveau proposé'),
+        })}
       </Text>
-      <span>{directionTag(view)}</span>
+      <span>{directionTag(view, t)}</span>
     </div>
   );
 }

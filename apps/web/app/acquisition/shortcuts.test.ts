@@ -102,3 +102,16 @@ test('les autres touches ne font rien', () => {
   assert.equal(shortcutAction({ key: 'a', target: el('div', ['.ant-modal-wrap']) }), null);
   assert.equal(shortcutAction({ key: ' ', target: el('div', ['.ant-modal-wrap']) }), null);
 });
+
+test('en écriture de droite à gauche, les flèches horizontales s’inversent', () => {
+  const bg = el('div', ['.ant-modal-wrap']);
+  assert.equal(shortcutAction({ key: 'ArrowLeft', target: bg }, { dir: 'rtl' }), 'next');
+  assert.equal(shortcutAction({ key: 'ArrowRight', target: bg }, { dir: 'rtl' }), 'previous');
+  // Les flèches verticales et Entrée ne changent pas de sens.
+  assert.equal(shortcutAction({ key: 'ArrowDown', target: bg }, { dir: 'rtl' }), 'next');
+  assert.equal(shortcutAction({ key: 'ArrowUp', target: bg }, { dir: 'rtl' }), 'previous');
+  assert.equal(shortcutAction({ key: 'Enter', target: bg }, { dir: 'rtl' }), 'save');
+  // Sans direction (ou en ltr) : comportement d'origine.
+  assert.equal(shortcutAction({ key: 'ArrowRight', target: bg }, { dir: 'ltr' }), 'next');
+  assert.equal(shortcutAction({ key: 'ArrowLeft', target: bg }), 'previous');
+});

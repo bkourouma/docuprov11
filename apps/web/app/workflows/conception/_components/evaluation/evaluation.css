@@ -35,19 +35,19 @@
 .wfev-dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
 .wfev-dl dt { color: var(--ant-color-text-secondary); font-size: 13px; }
 .wfev-dl dd { margin: 0; }
-.wfev-verdict-detail { margin-left: 6px; }
+.wfev-verdict-detail { margin-inline-start: 6px; }
 
 /* Tableaux */
 .wfev-table-wrap { overflow-x: auto; }
 .wfev-table { width: 100%; border-collapse: collapse; }
-.wfev-table th, .wfev-table td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--ant-color-border-secondary); }
+.wfev-table th, .wfev-table td { padding: 8px 10px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--ant-color-border-secondary); }
 .wfev-table thead th { font-size: 13px; color: var(--ant-color-text-secondary); font-weight: 600; }
 .wfev-rowhead { font-weight: 500; }
 
 /* Détail par cas */
 .wfev-details summary { cursor: pointer; }
 .wfev-details summary:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 2px; }
-.wfev-case-results { margin: 6px 0 0; padding-left: 18px; }
+.wfev-case-results { margin: 6px 0 0; padding-inline-start: 18px; }
 
 /* Formulaires (modales) */
 .wfev-form { display: flex; flex-direction: column; gap: 12px; }

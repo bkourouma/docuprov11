@@ -8,7 +8,9 @@
 // innerHTML, aucun lien. Il ne confirme jamais seul : `onConfirm` n'est appelé que par le clic sur « Confirmer ».
 import { useEffect, useId, useRef } from 'react';
 import { Button } from 'antd';
-import { ASST_PROPOSAL_STATUS_LABELS, type AsstProposalDto, type AsstProposalStatus } from '@archivage/types';
+import { AsstProposalStatus, type AsstProposalDto } from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 import {
   canConfirm,
   canRefuse,
@@ -38,29 +40,57 @@ export interface ConfirmationCardProps {
   headingLevel?: 3 | 4;
 }
 
-const LIVE_TEXT: Record<CardPhase, string> = {
-  proposed: '',
-  confirming: 'Application en cours.',
-  applied: 'Proposition appliquée.',
-  refused: 'Proposition refusée.',
-  expired: 'Proposition expirée.',
-  failed: 'Échec de l’application.',
-};
+/** Texte annoncé aux lecteurs d'écran selon la phase. */
+function liveText(phase: CardPhase, t: TFunction): string {
+  switch (phase) {
+    case 'confirming':
+      return t('Application en cours.');
+    case 'applied':
+      return t('Proposition appliquée.');
+    case 'refused':
+      return t('Proposition refusée.');
+    case 'expired':
+      return t('Proposition expirée.');
+    case 'failed':
+      return t('Échec de l’application.');
+    default:
+      return '';
+  }
+}
 
 /** Badge d'état dérivé de la PHASE (et non du statut brut) : pendant un envoi, jamais « Expirée ». */
 const PHASE_STATUS: Record<CardPhase, AsstProposalStatus> = {
-  proposed: 0,
-  confirming: 1,
-  applied: 2,
-  refused: 3,
-  expired: 4,
-  failed: 5,
+  proposed: AsstProposalStatus.Proposed,
+  confirming: AsstProposalStatus.Confirmed,
+  applied: AsstProposalStatus.Applied,
+  refused: AsstProposalStatus.Refused,
+  expired: AsstProposalStatus.Expired,
+  failed: AsstProposalStatus.Failed,
 };
 
-function failureMessage(p: AsstProposalDto): string {
+/** Libellé (traduit) du statut d'une proposition. */
+function statusLabel(status: AsstProposalStatus, t: TFunction): string {
+  switch (status) {
+    case AsstProposalStatus.Proposed:
+      return t('Proposée');
+    case AsstProposalStatus.Confirmed:
+      return t('Confirmée');
+    case AsstProposalStatus.Applied:
+      return t('Appliquée');
+    case AsstProposalStatus.Refused:
+      return t('Refusée');
+    case AsstProposalStatus.Expired:
+      return t('Expirée');
+    default:
+      return t('Échec');
+  }
+}
+
+/** Message d'échec : celui du serveur (donnée, jamais traduite) s'il existe, sinon un texte traduit. */
+function failureMessage(p: AsstProposalDto, t: TFunction): string {
   if (typeof p.errorMessage === 'string' && p.errorMessage.trim() !== '') return p.errorMessage;
-  if (p.errorCode === 'effect_forbidden') return 'Vous n’avez pas les droits nécessaires pour appliquer cette action.';
-  return 'L’application n’a pas pu appliquer cette action. Aucune nouvelle tentative automatique ne sera faite.';
+  if (p.errorCode === 'effect_forbidden') return t('Vous n’avez pas les droits nécessaires pour appliquer cette action.');
+  return t('L’application n’a pas pu appliquer cette action. Aucune nouvelle tentative automatique ne sera faite.');
 }
 
 function Rows({ rows }: { rows: Row[] }) {
@@ -107,6 +137,8 @@ export function ConfirmationCard({
   onReload,
   headingLevel = 4,
 }: ConfirmationCardProps) {
+  const tr = useT();
+  const { t } = tr;
   const titleId = `asst-card-title-${useId()}`;
   const phase = cardPhase(proposal, nowMs, busy);
   const remaining = remainingSeconds(proposal.expiresAt, nowMs);
@@ -115,7 +147,7 @@ export function ConfirmationCard({
   const pending = phase === 'proposed' || phase === 'confirming';
   // Carte expirée (ou terminée) : aucun bouton (contrat §3.2 et §3.3).
   const showButtons = pending;
-  const warnings = pending ? cardWarnings(actions, { remainingSec: remaining }) : [];
+  const warnings = pending ? cardWarnings(actions, { remainingSec: remaining }, tr) : [];
   const effects = proposal.result && Array.isArray(proposal.result.effects) ? proposal.result.effects : [];
   // Après un échec de relecture, le contenu affiché est peut-être périmé : pas de confirmation avant rechargement.
   const stale = notice?.kind === 'reload-needed';
@@ -144,19 +176,19 @@ export function ConfirmationCard({
     >
       <header className="asst-card-head">
         <Heading id={titleId} className="asst-card-title">
-          Action proposée
+          {t('Action proposée')}
         </Heading>
         <span className={`asst-card-pill asst-card-pill--${phase}`}>
-          {ASST_PROPOSAL_STATUS_LABELS[PHASE_STATUS[phase]]}
+          {statusLabel(PHASE_STATUS[phase], t)}
         </span>
       </header>
 
       <div className="asst-card-live" aria-live="polite" aria-atomic="true">
-        {LIVE_TEXT[phase]}
+        {liveText(phase, t)}
       </div>
 
       {pending && (
-        <p className="asst-card-info">Cette proposition n’a aucun effet tant que vous ne l’avez pas confirmée.</p>
+        <p className="asst-card-info">{t('Cette proposition n’a aucun effet tant que vous ne l’avez pas confirmée.')}</p>
       )}
 
       {typeof proposal.summary === 'string' && proposal.summary.trim() !== '' && (
@@ -166,7 +198,7 @@ export function ConfirmationCard({
       {actions.length > 0 && (
         <ol className="asst-card-actions">
           {actions.map((a, i) => (
-            <ActionItem key={i} view={describeAction(a)} />
+            <ActionItem key={i} view={describeAction(a, tr)} />
           ))}
         </ol>
       )}
@@ -183,23 +215,23 @@ export function ConfirmationCard({
 
       {phase === 'proposed' && (
         <p className="asst-card-deadline">
-          Valable jusqu’à {formatExpiryClock(proposal.expiresAt)}
+          {t('Valable jusqu’à {heure}', { heure: formatExpiryClock(proposal.expiresAt, tr) })}
           {' · '}
           <span role="timer" className="asst-card-countdown">
-            {formatCountdown(remaining)}
+            {formatCountdown(remaining, tr)}
           </span>
         </p>
       )}
 
-      {phase === 'confirming' && <p className="asst-card-state">Application en cours…</p>}
+      {phase === 'confirming' && <p className="asst-card-state">{t('Application en cours…')}</p>}
 
       {phase === 'applied' && (
         <div className="asst-card-state">
-          <p className="asst-card-state-title">Appliquée</p>
+          <p className="asst-card-state-title">{t('Appliquée')}</p>
           {effects.length > 0 && (
             <ul className="asst-card-effects">
               {effects.map((e, i) => {
-                const d = describeEffect(e);
+                const d = describeEffect(e, tr);
                 return (
                   <li key={i} className="asst-card-effect">
                     <p className="asst-card-effect-title">{d.title}</p>
@@ -213,20 +245,20 @@ export function ConfirmationCard({
       )}
 
       {phase === 'refused' && (
-        <p className="asst-card-state">Refusée — aucune action n’a été appliquée.</p>
+        <p className="asst-card-state">{t('Refusée — aucune action n’a été appliquée.')}</p>
       )}
 
       {phase === 'expired' && (
         <div className="asst-card-state">
-          <p className="asst-card-state-title">Expirée — reformulez votre demande.</p>
-          <p>Reformulez votre demande pour obtenir une nouvelle proposition.</p>
+          <p className="asst-card-state-title">{t('Expirée — reformulez votre demande.')}</p>
+          <p>{t('Reformulez votre demande pour obtenir une nouvelle proposition.')}</p>
         </div>
       )}
 
       {phase === 'failed' && (
         <div className="asst-card-state">
-          <p className="asst-card-state-title">Échec</p>
-          <p className="asst-card-error-text">{failureMessage(proposal)}</p>
+          <p className="asst-card-state-title">{t('Échec')}</p>
+          <p className="asst-card-error-text">{failureMessage(proposal, t)}</p>
         </div>
       )}
 
@@ -235,7 +267,7 @@ export function ConfirmationCard({
           <p>{notice.message}</p>
           {onReload && notice.kind === 'reload-needed' && (
             <Button className="asst-card-btn" onClick={() => onReload()}>
-              Recharger la proposition
+              {t('Recharger la proposition')}
             </Button>
           )}
         </div>
@@ -254,7 +286,7 @@ export function ConfirmationCard({
               if (canConfirm(proposal, nowMs, busy)) onConfirm();
             }}
           >
-            Confirmer
+            {t('Confirmer')}
           </Button>
           <Button
             className="asst-card-btn"
@@ -266,7 +298,7 @@ export function ConfirmationCard({
               if (canRefuse(proposal, nowMs, busy)) onRefuse();
             }}
           >
-            Refuser
+            {t('Refuser')}
           </Button>
         </div>
       )}

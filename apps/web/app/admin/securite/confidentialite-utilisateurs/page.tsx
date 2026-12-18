@@ -12,7 +12,7 @@ import { LoadFailure } from '../../../components/LoadFailure';
 import { PageHeader } from '../../../components/PageHeader';
 import { TableSkeleton } from '../../../components/skeletons';
 import { icons } from '../../../theme/icons';
-import { pluralFr } from '../../../lib/security';
+import { useT } from '../../../i18n/LocaleProvider';
 import {
   clearSelection,
   libelleConfirmation,
@@ -54,6 +54,8 @@ interface ConfidentialiteOption {
  */
 export default function ConfidentialiteUtilisateursPage() {
   const notify = useNotify();
+  const { t, tn } = useT();
+  const i18n = { t, tn };
   const [users, setUsers] = useState<UserRow[]>([]);
   const [niveaux, setNiveaux] = useState<ConfidentialiteOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,7 +97,7 @@ export default function ConfidentialiteUtilisateursPage() {
 
   const apply = async () => {
     if (selectedIds.length === 0) {
-      notify.warning('Sélectionnez au moins un utilisateur.');
+      notify.warning(t('Sélectionnez au moins un utilisateur.'));
       return;
     }
     setBusy(true);
@@ -104,11 +106,11 @@ export default function ConfidentialiteUtilisateursPage() {
         method: 'PATCH',
         body: JSON.stringify({ userIds: selectedIds, confidentialiteId: choix }),
       });
-      notify.success(`Niveau appliqué à ${utilisateurs(updated)}.`);
+      notify.success(t('Niveau appliqué à {users}.', { users: utilisateurs(updated, i18n) }));
       setSelectedIds([]);
       await load();
     } catch (e) {
-      notify.error(e, 'Mise à jour impossible.');
+      notify.error(e, t('Mise à jour impossible.'));
     } finally {
       setBusy(false);
     }
@@ -133,35 +135,35 @@ export default function ConfidentialiteUtilisateursPage() {
   const choixLabel = niveaux.find((n) => n.confidentialiteId === choix)?.label ?? null;
 
   const columns: TableColumnsType<UserRow> = [
-    { title: 'Utilisateur', key: 'label', render: (_, r) => r.fullName || r.username },
+    { title: t('Utilisateur'), key: 'label', render: (_, r) => r.fullName || r.username },
     {
       // Deux homonymes ne se distinguent que par leur identifiant de connexion : il devient
       // une colonne à part entière, en chasse fixe comme partout où l'on compare des codes.
-      title: 'Identifiant',
+      title: t('Identifiant'),
       dataIndex: 'username',
       key: 'username',
       width: 220,
       render: (v: string) => <span className="da-mono">{v}</span>,
     },
     {
-      title: 'Confidentialité actuelle',
+      title: t('Confidentialité actuelle'),
       key: 'confidentialite',
       width: 240,
       // Le niveau est une donnée de classement, pas un état : texte simple.
       render: (_, r) =>
-        r.confidentialite ? r.confidentialite.label : <Text type="secondary">Aucune</Text>,
+        r.confidentialite ? r.confidentialite.label : <Text type="secondary">{t('Aucune')}</Text>,
     },
   ];
 
   return (
     <div>
-      <PageHeader title="Confidentialité des utilisateurs" />
+      <PageHeader title={t('Confidentialité des utilisateurs')} />
 
       <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
         {/* Enfants directs de la carte : `.da-flush-card` leur donne la gouttière de 16 × 24 px. */}
         <div>
           <Space wrap align="end" size="middle">
-          <FormField label="Niveau à appliquer">
+          <FormField label={t('Niveau à appliquer')}>
             <Select
               id="conf-niveau"
               style={{ minWidth: 260 }}
@@ -171,10 +173,10 @@ export default function ConfidentialiteUtilisateursPage() {
               allowClear
               showSearch
               filterOption={filterByLabel}
-              placeholder="Aucun — retirer l’habilitation"
+              placeholder={t('Aucun — retirer l’habilitation')}
             />
           </FormField>
-          <FormField label="Rechercher">
+          <FormField label={t('Rechercher')}>
             <Input
               id="conf-recherche"
               allowClear
@@ -182,7 +184,7 @@ export default function ConfidentialiteUtilisateursPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               prefix={<icons.search size={14} />}
-              placeholder="Nom ou identifiant"
+              placeholder={t('Nom ou identifiant')}
             />
           </FormField>
           <Button
@@ -197,22 +199,22 @@ export default function ConfidentialiteUtilisateursPage() {
               )
             }
           >
-            {selectVisibleLabel(visibleUsers.length)}
+            {selectVisibleLabel(visibleUsers.length, i18n)}
           </Button>
           <Button disabled={selectedIds.length === 0} onClick={() => setSelectedIds(clearSelection())}>
-            Tout désélectionner
+            {t('Tout désélectionner')}
           </Button>
           {/* L'opération écrase une habilitation existante sans retour possible : elle passe
               par une confirmation qui chiffre la portée et énonce la conséquence. */}
           <Popconfirm
-            title={libelleConfirmation(selectedIds.length, masques)}
+            title={libelleConfirmation(selectedIds.length, masques, i18n)}
             description={
               choixLabel
-                ? `Leur habilitation actuelle sera remplacée par « ${choixLabel} ».`
-                : 'Leur habilitation sera retirée : ils n’atteindront plus aucun document porteur d’un niveau.'
+                ? t('Leur habilitation actuelle sera remplacée par « {niveau} ».', { niveau: choixLabel })
+                : t('Leur habilitation sera retirée : ils n’atteindront plus aucun document porteur d’un niveau.')
             }
-            okText={choixLabel ? 'Appliquer' : 'Retirer'}
-            cancelText="Annuler"
+            okText={choixLabel ? t('Appliquer') : t('Retirer')}
+            cancelText={t('Annuler')}
             okButtonProps={{ danger: !choixLabel }}
             disabled={selectedIds.length === 0}
             onConfirm={() => void apply()}
@@ -223,7 +225,7 @@ export default function ConfidentialiteUtilisateursPage() {
               loading={busy}
               disabled={selectedIds.length === 0}
             >
-              Appliquer ({selectedIds.length})
+              {t('Appliquer ({n})', { n: selectedIds.length })}
             </Button>
           </Popconfirm>
           </Space>
@@ -235,8 +237,11 @@ export default function ConfidentialiteUtilisateursPage() {
           <Alert
             type="warning"
             showIcon
-            message="Aucun niveau sélectionné"
-            description={`Appliquer maintenant RETIRERA l’habilitation de ${utilisateurs(selectedIds.length)}, qui perdront l’accès à tout document porteur d’un niveau de confidentialité.`}
+            message={t('Aucun niveau sélectionné')}
+            description={t(
+              'Appliquer maintenant RETIRERA l’habilitation de {users}, qui perdront l’accès à tout document porteur d’un niveau de confidentialité.',
+              { users: utilisateurs(selectedIds.length, i18n) },
+            )}
           />
         )}
 
@@ -258,7 +263,7 @@ export default function ConfidentialiteUtilisateursPage() {
                   <EmptyState
                     icon="users"
                     compact
-                    title={query ? 'Aucun utilisateur trouvé' : 'Aucun compte à habiliter'}
+                    title={query ? t('Aucun utilisateur trouvé') : t('Aucun compte à habiliter')}
                   />
                 ),
               }}
@@ -272,7 +277,7 @@ export default function ConfidentialiteUtilisateursPage() {
               pagination={{
                 pageSize: 20,
                 showSizeChanger: true,
-                showTotal: (t) => pluralFr(t, 'utilisateur'),
+                showTotal: (total) => tn(total, '{count} utilisateur', '{count} utilisateurs'),
               }}
             />
           </>

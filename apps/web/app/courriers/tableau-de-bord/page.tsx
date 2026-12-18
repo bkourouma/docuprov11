@@ -10,6 +10,7 @@ import { DashboardSkeleton } from '../../components/skeletons';
 import { LoadFailure } from '../../components/LoadFailure';
 import { useConfirm, useNotify } from '../../components/feedback';
 import { ApiError } from '../../lib/api';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons, iconDefaults } from '../../theme/icons';
 import {
   PeriodFilter,
@@ -79,6 +80,7 @@ const DONNEES_VIDES: DonneesWidgets = {
  *     accidentel ne modifie pas une mise en page qu'on croit stable.
  */
 export default function TableauDeBordCourriersPage() {
+  const { t } = useT();
   const notify = useNotify();
   const { confirm } = useConfirm();
 
@@ -238,9 +240,9 @@ export default function TableauDeBordCourriersPage() {
       setAgencement(a);
       setBrouillon(null);
       setEdition(false);
-      notify.success('Tableau de bord enregistré');
+      notify.success(t('Tableau de bord enregistré'));
     } catch (e) {
-      notify.error(e, 'Enregistrement impossible.');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setEnregistrement(false);
     }
@@ -254,7 +256,7 @@ export default function TableauDeBordCourriersPage() {
       setAgencement(a);
       setBrouillon(null);
       setEdition(false);
-      notify.success('Agencement par défaut rétabli');
+      notify.success(t('Agencement par défaut rétabli'));
     } finally {
       setEnregistrement(false);
     }
@@ -262,11 +264,12 @@ export default function TableauDeBordCourriersPage() {
 
   const demanderReinitialisation = () =>
     confirm({
-      title: 'Rétablir l’agencement par défaut ?',
-      content:
+      title: t('Rétablir l’agencement par défaut ?'),
+      content: t(
         'Les changements non enregistrés et l’agencement enregistré seront remplacés par l’agencement par défaut.',
+      ),
       kind: 'confirm',
-      okText: 'Réinitialiser',
+      okText: t('Réinitialiser'),
       onOk: reinitialiser,
     });
 
@@ -290,31 +293,29 @@ export default function TableauDeBordCourriersPage() {
   return (
     <div className="dash-readable" style={{ width: '100%' }}>
       <PageHeader
-        title="Tableau de bord courrier"
+        title={t('Tableau de bord courrier')}
         actions={
           <Space wrap>
             {!edition && <PeriodFilter value={period} onChange={setPeriod} />}
             {scope !== 'none' &&
               (edition ? (
                 <>
-                  <Button onClick={() => setModaleAjout(true)}>
-                    Ajouter un widget
-                  </Button>
-                  <Tooltip title="Rétablir l'agencement livré et suivre ses évolutions futures">
+                  <Button onClick={() => setModaleAjout(true)}>{t('Ajouter un widget')}</Button>
+                  <Tooltip
+                    title={t("Rétablir l'agencement livré et suivre ses évolutions futures")}
+                  >
                     <Button onClick={demanderReinitialisation} loading={enregistrement}>
-                      Réinitialiser
+                      {t('Réinitialiser')}
                     </Button>
                   </Tooltip>
-                  <Button onClick={annulerEdition}>
-                    Annuler
-                  </Button>
+                  <Button onClick={annulerEdition}>{t('Annuler')}</Button>
                   <Button type="primary" onClick={enregistrer} loading={enregistrement}>
-                    Enregistrer
+                    {t('Enregistrer')}
                   </Button>
                 </>
               ) : (
                 <Button onClick={entrerEdition} disabled={!agencement}>
-                  Personnaliser
+                  {t('Personnaliser')}
                 </Button>
               ))}
           </Space>
@@ -325,14 +326,16 @@ export default function TableauDeBordCourriersPage() {
         <Alert
           type="info"
           showIcon
-          message="Aucun périmètre de suivi ne vous est accordé"
-          description="Le tableau de bord reste vide tant qu'une permission de suivi (permanent ou sur vos imputations) n'a pas été attribuée à votre rôle."
+          message={t('Aucun périmètre de suivi ne vous est accordé')}
+          description={t(
+            "Le tableau de bord reste vide tant qu'une permission de suivi (permanent ou sur vos imputations) n'a pas été attribuée à votre rôle.",
+          )}
         />
       ) : (
         <>
           {!edition && (
             <HeroBanner
-              title="Bienvenue sur Docu-Courriers"
+              title={t('Bienvenue sur Docu-Courriers')}
               actions={
                 <>
                   <LinkButton
@@ -340,19 +343,19 @@ export default function TableauDeBordCourriersPage() {
                     href="/courriers/enregistrement"
                     icon={<icons.add {...iconDefaults} size={16} />}
                   >
-                    Enregistrer un courrier
+                    {t('Enregistrer un courrier')}
                   </LinkButton>
                   <LinkButton
                     href="/courriers/controle"
                     icon={<icons.mail {...iconDefaults} size={16} />}
                   >
-                    Courriers arrivés
+                    {t('Courriers arrivés')}
                   </LinkButton>
                   <LinkButton
                     href="/courriers/recherche"
                     icon={<icons.search {...iconDefaults} size={16} />}
                   >
-                    Rechercher un courrier
+                    {t('Rechercher un courrier')}
                   </LinkButton>
                 </>
               }
@@ -375,7 +378,9 @@ export default function TableauDeBordCourriersPage() {
                 showIcon
                 banner
                 style={{ padding: '2px 8px' }}
-                message="Glissez l'en-tête d'un widget pour le déplacer, son coin inférieur droit pour le redimensionner."
+                message={t(
+                  "Glissez l'en-tête d'un widget pour le déplacer, son coin inférieur droit pour le redimensionner.",
+                )}
               />
             )}
           </div>
@@ -383,7 +388,7 @@ export default function TableauDeBordCourriersPage() {
           {premierChargement.current && !agencement ? (
             agencementEchec ? (
               <LoadFailure
-                title="Le tableau de bord n’a pas pu être chargé"
+                title={t('Le tableau de bord n’a pas pu être chargé')}
                 onRetry={chargerAgencement}
               />
             ) : (

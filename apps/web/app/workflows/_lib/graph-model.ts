@@ -8,7 +8,13 @@ import {
   type WfStep,
   type WfTaskTypeKey,
 } from '@archivage/types';
+import { DEFAULT_LOCALE } from '../../i18n/config';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction, TnFunction } from '../../i18n/types';
 import { stepTypeLabel } from './labels';
+
+const FR_T: TFunction = createTranslator(DEFAULT_LOCALE).t;
+const FR_TN: TnFunction = createTranslator(DEFAULT_LOCALE).tn;
 
 export interface Position {
   x: number;
@@ -98,16 +104,17 @@ export function newStepKey(graph: WfGraph, base: string): string {
 // Construction
 // ---------------------------------------------------------------------------
 
-export function emptyGraph(): WfGraph {
+/** Graphe de départ ; le nom de l'étape (donnée enregistrée) suit la langue de l'interface si `t` est fourni. */
+export function emptyGraph(t: TFunction = FR_T): WfGraph {
   return {
     schemaVersion: 1,
     start: 'saisie',
-    steps: [{ key: 'saisie', name: 'Saisie', type: 'formulaire', next: [] }],
+    steps: [{ key: 'saisie', name: t('Saisie'), type: 'formulaire', next: [] }],
   };
 }
 
-export function createStep(type: WfTaskTypeKey, key: string, name?: string): WfStep {
-  const step: WfStep = { key, name: name ?? stepTypeLabel(type), type, next: [] };
+export function createStep(type: WfTaskTypeKey, key: string, name?: string, t: TFunction = FR_T): WfStep {
+  const step: WfStep = { key, name: name ?? stepTypeLabel(type, t), type, next: [] };
   if (type === 'agent') {
     step.agent = { objective: '', tools: [], confidenceThreshold: 0.8, autonomy: 'suggere' };
   }
@@ -117,12 +124,14 @@ export function createStep(type: WfTaskTypeKey, key: string, name?: string): WfS
 export function addStep(
   graph: WfGraph,
   type: WfTaskTypeKey,
-  opts: { name?: string; afterKey?: string } = {},
+  opts: { name?: string; afterKey?: string; t?: TFunction } = {},
 ): { graph: WfGraph; key: string } {
-  const name = opts.name ?? stepTypeLabel(type);
-  const key = newStepKey(graph, name);
+  const t = opts.t ?? FR_T;
+  // Le nom affiché suit la langue ; la clé technique reste dérivée du libellé français (ASCII, stable).
+  const name = opts.name ?? stepTypeLabel(type, t);
+  const key = newStepKey(graph, opts.name ?? stepTypeLabel(type));
   let next = cloneGraph(graph);
-  next.steps.push(createStep(type, key, name));
+  next.steps.push(createStep(type, key, name, t));
   if (opts.afterKey !== undefined && hasStep(next, opts.afterKey)) {
     // Si l'étape source a déjà un repli, addEdge pose la condition par défaut (pas d'ambiguïté).
     next = addEdge(next, opts.afterKey, key).graph;
@@ -172,19 +181,21 @@ export function renameStepKey(
   graph: WfGraph,
   oldKey: string,
   newKey: string,
+  t: TFunction = FR_T,
 ): { graph: WfGraph; error?: string } {
-  if (!hasStep(graph, oldKey)) return { graph, error: "Cette étape n'existe pas." };
+  if (!hasStep(graph, oldKey)) return { graph, error: t("Cette étape n'existe pas.") };
   if (newKey === oldKey) return { graph };
-  if (newKey.trim() === '') return { graph, error: "L'identifiant de l'étape est obligatoire." };
+  if (newKey.trim() === '') return { graph, error: t("L'identifiant de l'étape est obligatoire.") };
   if (newKey.length > MAX_KEY_LENGTH || !STEP_KEY_RE.test(newKey)) {
     return {
       graph,
-      error:
-        "Identifiant invalide : utilisez des minuscules sans accent, des chiffres et « _ », en commençant par une lettre (100 caractères au plus).",
+      error: t(
+        'Identifiant invalide : utilisez des minuscules sans accent, des chiffres et « _ », en commençant par une lettre (100 caractères au plus).',
+      ),
     };
   }
   if (hasStep(graph, newKey)) {
-    return { graph, error: `L'identifiant « ${newKey} » est déjà utilisé par une autre étape.` };
+    return { graph, error: t("L'identifiant « {key} » est déjà utilisé par une autre étape.", { key: newKey }) };
   }
   const next = cloneGraph(graph);
   for (const step of next.steps) {
@@ -211,14 +222,15 @@ export function addEdge(
   from: string,
   to: string,
   init: Partial<WfEdge> = {},
+  t: TFunction = FR_T,
 ): { graph: WfGraph; error?: string } {
   const source = findStep(graph, from);
-  if (!source || !hasStep(graph, to)) return { graph, error: "Étape inconnue : la transition n'a pas été créée." };
+  if (!source || !hasStep(graph, to)) return { graph, error: t("Étape inconnue : la transition n'a pas été créée.") };
   if (from === to) {
-    return { graph, error: "Une étape ne peut pas pointer vers elle-même : choisissez une autre étape." };
+    return { graph, error: t('Une étape ne peut pas pointer vers elle-même : choisissez une autre étape.') };
   }
   if (source.next.some((e) => e.to === to)) {
-    return { graph, error: 'Ces deux étapes sont déjà reliées dans ce sens.' };
+    return { graph, error: t('Ces deux étapes sont déjà reliées dans ce sens.') };
   }
   const edge: WfEdge = withoutUndefined({ ...structuredClone(init), to });
   // Un second repli rendrait le branchement ambigu : la nouvelle arête reçoit une condition par défaut.
@@ -235,19 +247,20 @@ export function updateEdge(
   from: string,
   to: string,
   patch: EdgePatch,
+  t: TFunction = FR_T,
 ): { graph: WfGraph; error?: string } {
   const source = findStep(graph, from);
   const index = source ? source.next.findIndex((e) => e.to === to) : -1;
-  if (!source || index < 0) return { graph, error: "Cette transition n'existe pas." };
+  if (!source || index < 0) return { graph, error: t("Cette transition n'existe pas.") };
 
   const newTarget = patch.to;
   if (newTarget !== undefined && newTarget !== to) {
-    if (!hasStep(graph, newTarget)) return { graph, error: "Étape inconnue : la transition n'a pas été modifiée." };
+    if (!hasStep(graph, newTarget)) return { graph, error: t("Étape inconnue : la transition n'a pas été modifiée.") };
     if (newTarget === from) {
-      return { graph, error: "Une étape ne peut pas pointer vers elle-même : choisissez une autre étape." };
+      return { graph, error: t('Une étape ne peut pas pointer vers elle-même : choisissez une autre étape.') };
     }
     if (source.next.some((e) => e.to === newTarget)) {
-      return { graph, error: 'Ces deux étapes sont déjà reliées dans ce sens.' };
+      return { graph, error: t('Ces deux étapes sont déjà reliées dans ce sens.') };
     }
   }
 
@@ -405,8 +418,10 @@ const OP_SYMBOLS: Record<string, string> = {
 };
 
 /** « last.approved = true ». Valeur en JSON compact ; l'opérateur « existe » n'en porte pas. */
-export function describeCondition(c: NonNullable<WfEdge['condition']>): string {
-  const op = OP_SYMBOLS[c.op] ?? c.op;
+export function describeCondition(c: NonNullable<WfEdge['condition']>, t: TFunction = FR_T): string {
+  const symbol = OP_SYMBOLS[c.op];
+  // Seuls les opérateurs en mots (« parmi », « existe ») sont traduits ; les symboles restent tels quels.
+  const op = symbol === undefined ? c.op : c.op === 'in' || c.op === 'exists' ? t(symbol) : symbol;
   if (c.op === 'exists' || c.value === undefined) return `${c.field} ${op}`;
   return `${c.field} ${op} ${JSON.stringify(c.value) ?? ''}`.trimEnd();
 }
@@ -416,17 +431,17 @@ export function describeCondition(c: NonNullable<WfEdge['condition']>): string {
  * Avec libellé ET condition : « libellé (si <condition>) » ; une arête `isDefault` avec condition est un
  * repli explicite : « libellé (repli) ».
  */
-export function edgeLabel(edge: WfEdge, isFallback: boolean): string {
+export function edgeLabel(edge: WfEdge, isFallback: boolean, t: TFunction = FR_T): string {
   const label = edge.label?.trim() ?? '';
   const explicitDefault = edge.isDefault === true && edge.condition !== undefined;
   if (label !== '') {
-    if (explicitDefault) return `${label} (repli)`;
-    if (edge.condition) return `${label} (si ${describeCondition(edge.condition)})`;
+    if (explicitDefault) return t('{label} (repli)', { label });
+    if (edge.condition) return t('{label} (si {condition})', { label, condition: describeCondition(edge.condition, t) });
     return label;
   }
-  if (explicitDefault) return 'Repli';
-  if (edge.condition) return `Si ${describeCondition(edge.condition)}`;
-  return isFallback ? 'Repli' : '';
+  if (explicitDefault) return t('Repli');
+  if (edge.condition) return t('Si {condition}', { condition: describeCondition(edge.condition, t) });
+  return isFallback ? t('Repli') : '';
 }
 
 /** Une arête est affichée « repli » seulement s'il y a un choix : seule sortie = simple enchaînement. */
@@ -435,30 +450,31 @@ function showsAsFallback(step: WfStep, edge: WfEdge): boolean {
 }
 
 /** Texte court d'une arête sortante pour le libellé accessible (« si last.approved = true », « repli »). */
-function edgeHint(step: WfStep, edge: WfEdge): string {
+function edgeHint(step: WfStep, edge: WfEdge, t: TFunction): string {
   const label = edge.label?.trim() ?? '';
   if (label !== '') return label;
-  if (edge.isDefault === true && edge.condition) return 'repli';
-  if (edge.condition) return `si ${describeCondition(edge.condition)}`;
-  return showsAsFallback(step, edge) ? 'repli' : '';
+  if (edge.isDefault === true && edge.condition) return t('repli');
+  if (edge.condition) return t('si {condition}', { condition: describeCondition(edge.condition, t) });
+  return showsAsFallback(step, edge) ? t('repli') : '';
 }
 
 /** « Étape « Valider », type Validation, étape de départ, suivantes : Archiver (si last.approved = true), Corriger (repli). » */
-export function stepAriaLabel(graph: WfGraph, step: WfStep): string {
-  const parts = [`Étape « ${step.name} »`, `type ${stepTypeLabel(step.type)}`];
-  if (graph.start === step.key) parts.push('étape de départ');
+export function stepAriaLabel(graph: WfGraph, step: WfStep, t: TFunction = FR_T): string {
+  const sep = t(', ');
+  const parts = [t('Étape « {name} »', { name: step.name }), t('type {type}', { type: stepTypeLabel(step.type, t) })];
+  if (graph.start === step.key) parts.push(t('étape de départ'));
   if (step.next.length === 0) {
-    parts.push('étape finale');
+    parts.push(t('étape finale'));
   } else {
     const names = new Map(graph.steps.map((s) => [s.key, s.name]));
     const next = step.next.map((edge) => {
       const name = names.get(edge.to) ?? edge.to;
-      const hint = edgeHint(step, edge);
-      return hint === '' ? name : `${name} (${hint})`;
+      const hint = edgeHint(step, edge, t);
+      return hint === '' ? name : t('{name} ({hint})', { name, hint });
     });
-    parts.push(`suivantes : ${next.join(', ')}`);
+    parts.push(t('suivantes : {list}', { list: next.join(sep) }));
   }
-  return `${parts.join(', ')}.`;
+  return `${parts.join(sep)}.`;
 }
 
 export interface OutlineEntry {
@@ -472,13 +488,13 @@ export interface OutlineEntry {
 }
 
 /** Liste alternative accessible (lecteurs d'écran, petit écran), dans l'ordre de déclaration. */
-export function listStepOutline(graph: WfGraph): OutlineEntry[] {
+export function listStepOutline(graph: WfGraph, t: TFunction = FR_T): OutlineEntry[] {
   const names = new Map(graph.steps.map((s) => [s.key, s.name]));
   return graph.steps.map((step) => ({
     key: step.key,
     name: step.name,
     type: step.type,
-    typeLabel: stepTypeLabel(step.type),
+    typeLabel: stepTypeLabel(step.type, t),
     isStart: graph.start === step.key,
     isTerminal: step.next.length === 0,
     next: step.next.map((edge) => {
@@ -486,7 +502,7 @@ export function listStepOutline(graph: WfGraph): OutlineEntry[] {
       return {
         to: edge.to,
         toName: names.get(edge.to) ?? edge.to,
-        label: edgeLabel(edge, isFallback),
+        label: edgeLabel(edge, isFallback, t),
         isFallback,
       };
     }),
@@ -519,6 +535,8 @@ export function graphToFlow(
   graph: WfGraph,
   positions: PositionMap,
   issues: Array<{ stepKey?: string }> = [],
+  t: TFunction = FR_T,
+  tn: TnFunction = FR_TN,
 ): { nodes: Node<StepNodeData, 'step'>[]; edges: Edge<StepEdgeData>[] } {
   const issueCounts = new Map<string, number>();
   for (const issue of issues) {
@@ -529,7 +547,7 @@ export function graphToFlow(
 
   const nodes: Node<StepNodeData, 'step'>[] = graph.steps.map((step) => {
     const issueCount = issueCounts.get(step.key) ?? 0;
-    const label = stepAriaLabel(graph, step);
+    const label = stepAriaLabel(graph, step, t);
     const saved = Object.hasOwn(positions, step.key) ? positions[step.key] : undefined;
     const position = isFinitePosition(saved) ? saved : (auto[step.key] ?? { x: 0, y: 0 });
     return {
@@ -537,7 +555,7 @@ export function graphToFlow(
       type: 'step',
       position,
       draggable: true,
-      ariaLabel: issueCount > 0 ? `${label} ${issueCount === 1 ? '1 problème' : `${issueCount} problèmes`}.` : label,
+      ariaLabel: issueCount > 0 ? `${label} ${tn(issueCount, '{count} problème', '{count} problèmes')}.` : label,
       data: {
         step,
         isStart: graph.start === step.key,
@@ -552,7 +570,7 @@ export function graphToFlow(
   for (const step of graph.steps) {
     step.next.forEach((edge, i) => {
       const isFallback = showsAsFallback(step, edge);
-      const label = edgeLabel(edge, isFallback);
+      const label = edgeLabel(edge, isFallback, t);
       const sourceName = step.name;
       const targetName = names.get(edge.to) ?? edge.to;
       edges.push({
@@ -562,7 +580,9 @@ export function graphToFlow(
         label,
         markerEnd: { type: 'arrowclosed' },
         animated: false,
-        ariaLabel: `Transition de « ${sourceName} » vers « ${targetName} »${label ? ` : ${label}` : ''}`,
+        ariaLabel: label
+          ? t('Transition de « {from} » vers « {to} » : {label}', { from: sourceName, to: targetName, label })
+          : t('Transition de « {from} » vers « {to} »', { from: sourceName, to: targetName }),
         data: { from: step.key, to: edge.to, edge, isFallback, order: i + 1 },
       });
     });

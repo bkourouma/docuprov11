@@ -7,6 +7,8 @@ import {
   METADATA_TYPE_LABELS,
   METADATA_TYPE_OPTIONS,
 } from '@archivage/types';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 import { apiJson } from './api';
 
 export {
@@ -25,13 +27,37 @@ export interface BulkCreateResult {
   skipped: string[];
 }
 
-/** Message d'issue d'une création en masse, prêt à afficher. */
-export function bulkMessage(result: BulkCreateResult, singular: string, plural: string): string {
+/**
+ * Message d'issue d'une création en masse, prêt à afficher. `singular` / `plural` sont les noms
+ * déjà traduits par l'appelant ; `t` : traducteur facultatif (défaut : français).
+ */
+export function bulkMessage(
+  result: BulkCreateResult,
+  singular: string,
+  plural: string,
+  t: TFunction = getTranslator('fr').t,
+): string {
   const parts: string[] = [];
-  if (result.created > 0) parts.push(`${result.created} ${result.created > 1 ? plural : singular}`);
-  if (result.skipped.length > 0) parts.push(`${result.skipped.length} ignoré(s) (doublon)`);
-  return parts.length ? parts.join(' — ') : 'Rien à créer';
+  if (result.created > 0) {
+    parts.push(t('{count} {noun}', { count: result.created, noun: result.created > 1 ? plural : singular }));
+  }
+  if (result.skipped.length > 0) parts.push(t('{count} ignoré(s) (doublon)', { count: result.skipped.length }));
+  return parts.length ? parts.join(' — ') : t('Rien à créer');
 }
+
+/** Libellé d'un état de document (`DOCUMENT_STATE_LABELS`) traduit ; `t` facultatif (défaut : français). */
+export const documentStateLabel = (state: DocumentState, t: TFunction = getTranslator('fr').t): string =>
+  t(DOCUMENT_STATE_LABELS[state] ?? String(state));
+
+/** Libellé d'un type de métadonnée (`METADATA_TYPE_LABELS`) traduit ; `t` facultatif (défaut : français). */
+export const metadataTypeLabel = (type: MetaDataType, t: TFunction = getTranslator('fr').t): string =>
+  t(METADATA_TYPE_LABELS[type] ?? String(type));
+
+/** Options de `<Select>` des types de métadonnée, libellés traduits ; `t` facultatif (défaut : français). */
+export const metadataTypeOptions = (
+  t: TFunction = getTranslator('fr').t,
+): Array<{ value: MetaDataType; label: string }> =>
+  METADATA_TYPE_OPTIONS.map((o) => ({ value: o.value, label: t(o.label) }));
 
 // ---------------------------------------------------------------------------
 // Référentiels plats (modes de destruction, sorts finaux, motifs de prêt)

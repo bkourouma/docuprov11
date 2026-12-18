@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import { useConfirm, useNotify } from '../../components/feedback';
+import { useT } from '../../i18n/LocaleProvider';
 import {
   connecteursApi,
   type ConnectorTestResult,
@@ -15,6 +16,7 @@ import type { SyncWatch } from './useSyncWatch';
  * `watch` (facultatif) : suivi de la passe lancée par « Synchroniser ».
  */
 export function useConnectorActions(onChanged: () => void | Promise<void>, watch?: SyncWatch) {
+  const { t } = useT();
   const notify = useNotify();
   const { confirm } = useConfirm();
   const [busy, setBusy] = useState<string | null>(null);
@@ -46,15 +48,15 @@ export function useConnectorActions(onChanged: () => void | Promise<void>, watch
       const result = await run(
         `test:${c.gedSourceConnectorId}`,
         () => connecteursApi.test(c.gedSourceConnectorId),
-        'Test de connexion impossible',
+        t('Test de connexion impossible'),
       );
       if (result && opts.toast !== false) {
-        if (result.ok) notify.success(result.message || 'Connexion réussie');
-        else notify.error(null, result.message || 'Connexion refusée');
+        if (result.ok) notify.success(result.message || t('Connexion réussie'));
+        else notify.error(null, result.message || t('Connexion refusée'));
       }
       return result;
     },
-    [run, notify],
+    [run, notify, t],
   );
 
   const sync = useCallback(
@@ -67,15 +69,15 @@ export function useConnectorActions(onChanged: () => void | Promise<void>, watch
           const queued = await connecteursApi.sync(id);
           return { queued, baseline };
         },
-        'Synchronisation impossible',
+        t('Synchronisation impossible'),
       );
       if (r) {
-        notify.success('Synchronisation demandée : elle démarre en arrière-plan.');
+        notify.success(t('Synchronisation demandée : elle démarre en arrière-plan.'));
         watch?.requested(id, r.baseline);
         await onChanged();
       }
     },
-    [run, notify, onChanged, watch],
+    [run, notify, onChanged, watch, t],
   );
 
   const toggle = useCallback(
@@ -85,24 +87,25 @@ export function useConnectorActions(onChanged: () => void | Promise<void>, watch
         const r = await run(
           `toggle:${id}`,
           () => (c.isActive ? connecteursApi.deactivate(id) : connecteursApi.activate(id)),
-          c.isActive ? 'Désactivation impossible' : 'Activation impossible',
+          c.isActive ? t('Désactivation impossible') : t('Activation impossible'),
         );
         if (r) {
-          notify.success(c.isActive ? 'Connecteur désactivé' : 'Connecteur activé');
+          notify.success(c.isActive ? t('Connecteur désactivé') : t('Connecteur activé'));
           await onChanged();
         }
       };
       if (!c.isActive) return apply();
       confirm({
-        title: `Désactiver « ${c.label} » ?`,
-        content:
+        title: t('Désactiver « {label} » ?', { label: c.label }),
+        content: t(
           'Plus aucune synchronisation ne sera lancée tant que le connecteur n’est pas réactivé.',
+        ),
         kind: 'deactivate',
         danger: true,
         onOk: apply,
       });
     },
-    [run, notify, confirm, onChanged],
+    [run, notify, confirm, onChanged, t],
   );
 
   return { busy, test, sync, toggle };

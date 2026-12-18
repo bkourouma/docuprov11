@@ -1,17 +1,16 @@
 import type { ReactNode } from 'react';
 import type { WfBudgetDto } from '@archivage/types';
 import { icons, iconDefaults } from '../../../../theme/icons';
+import { useT } from '../../../../i18n/LocaleProvider';
 import {
   consumptionLevel,
   formatAmount,
   formatTokens,
   periodKindLabel,
-  type ConsumptionLevelKey,
 } from '../../../_lib/budget-logic';
+import { formatNumber } from '../../../../i18n/format';
 import { formatDateTime } from '../../../_lib/format';
 import { progressPercent, progressText, stopAuthorText, thresholdToPercentText, TOKEN_HELP } from './budget-view-logic';
-
-const LEVEL_WORD: Record<ConsumptionLevelKey, string> = { ok: 'ok', attention: 'attention', depasse: 'dépassé' };
 
 /**
  * Carte de consommation d'une ligne de budget (globale ou d'un workflow).
@@ -32,12 +31,24 @@ export function ConsumptionCard({
   /** Ajoute l’aide « jeton » sous la ligne des jetons (à la première carte de l’écran seulement). */
   explainTokens?: boolean;
 }) {
-  const lvl = consumptionLevel(budget);
+  const { t, locale } = useT();
+  const lvl = consumptionLevel(budget, t);
   const hasCap = budget.capAmount !== null;
   const bar = progressPercent(lvl.ratio);
-  const text = progressText(lvl.ratio);
+  const text = progressText(lvl.ratio, t, locale);
   const Glyph = lvl.level === 'ok' ? icons.check : icons.alert;
   const thresholdPct = thresholdToPercentText(budget.alertThreshold);
+  const thresholdText =
+    thresholdPct === ''
+      ? '—'
+      : t('{n} %', { n: formatNumber(locale, Number(budget.alertThreshold) * 100, { maximumFractionDigits: 2 }) });
+  const levelText = !hasCap
+    ? lvl.label
+    : lvl.level === 'ok'
+      ? t('Niveau ok : {label}', { label: lvl.label })
+      : lvl.level === 'attention'
+        ? t('Niveau attention : {label}', { label: lvl.label })
+        : t('Niveau dépassé : {label}', { label: lvl.label });
 
   return (
     <article className={`wfq-card wfq-level-${lvl.level}`} aria-labelledby={headingId} data-level={lvl.level}>
@@ -47,18 +58,20 @@ export function ConsumptionCard({
         </h3>
         <span className={`wfq-badge wfq-badge-${lvl.level}`}>
           <Glyph size={14} strokeWidth={iconDefaults.strokeWidth} aria-hidden="true" />
-          <span>
-            {hasCap ? `Niveau ${LEVEL_WORD[lvl.level]} : ` : ''}
-            {lvl.label}
-          </span>
+          <span>{levelText}</span>
         </span>
       </header>
 
       {budget.emergencyStop && (
         <p className="wfq-stop-flag" role="status">
-          <strong>Arrêt d’urgence actif.</strong> Par {stopAuthorText(budget.emergencyStopBy)}, le{' '}
-          {formatDateTime(budget.emergencyStopAt)}.
-          {budget.emergencyStopReason ? <> Motif : {budget.emergencyStopReason}</> : <> Aucun motif indiqué.</>}
+          <strong>{t('Arrêt d’urgence actif.')}</strong>{' '}
+          {t('Par {author}, le {date}.', {
+            author: stopAuthorText(budget.emergencyStopBy, t),
+            date: formatDateTime(budget.emergencyStopAt, locale),
+          })}{' '}
+          {budget.emergencyStopReason
+            ? t('Motif : {reason}', { reason: budget.emergencyStopReason })
+            : t('Aucun motif indiqué.')}
         </p>
       )}
 
@@ -67,7 +80,7 @@ export function ConsumptionCard({
           <div
             className="wfq-progress"
             role="progressbar"
-            aria-label={`Consommation du plafond : ${title}`}
+            aria-label={t('Consommation du plafond : {title}', { title })}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={bar}
@@ -78,33 +91,33 @@ export function ConsumptionCard({
           <p className="wfq-progress-text">{text}</p>
         </div>
       ) : (
-        <p className="wfq-progress-text">Aucun plafond défini : la consommation n’est pas limitée.</p>
+        <p className="wfq-progress-text">{t('Aucun plafond défini : la consommation n’est pas limitée.')}</p>
       )}
 
       <dl className="wfq-facts">
         <div>
-          <dt>Plafond</dt>
-          <dd>{hasCap ? formatAmount(budget.capAmount, budget.currency) : 'Aucun plafond'}</dd>
+          <dt>{t('Plafond')}</dt>
+          <dd>{hasCap ? formatAmount(budget.capAmount, budget.currency, locale) : t('Aucun plafond')}</dd>
         </div>
         <div>
-          <dt>Consommé</dt>
-          <dd>{formatAmount(budget.consumedAmount, budget.currency)}</dd>
+          <dt>{t('Consommé')}</dt>
+          <dd>{formatAmount(budget.consumedAmount, budget.currency, locale)}</dd>
         </div>
         <div>
-          <dt>Jetons consommés</dt>
-          <dd>{formatTokens(budget.consumedTokens)}</dd>
-          {explainTokens && <dd className="wfq-help">{TOKEN_HELP}</dd>}
+          <dt>{t('Jetons consommés')}</dt>
+          <dd>{formatTokens(budget.consumedTokens, locale)}</dd>
+          {explainTokens && <dd className="wfq-help">{t(TOKEN_HELP)}</dd>}
         </div>
         <div>
-          <dt>Période</dt>
-          <dd>{periodKindLabel(budget.periodKind)}</dd>
+          <dt>{t('Période')}</dt>
+          <dd>{periodKindLabel(budget.periodKind, t)}</dd>
         </div>
         <div>
-          <dt>Seuil d’alerte (indicatif)</dt>
-          <dd>{thresholdPct === '' ? '—' : `${thresholdPct} %`}</dd>
+          <dt>{t('Seuil d’alerte (indicatif)')}</dt>
+          <dd>{thresholdText}</dd>
         </div>
         <div>
-          <dt>Devise</dt>
+          <dt>{t('Devise')}</dt>
           <dd>{budget.currency}</dd>
         </div>
       </dl>

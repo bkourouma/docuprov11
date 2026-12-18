@@ -1,6 +1,7 @@
 'use client';
 
 import { useParams } from 'next/navigation';
+import { useT } from '../../../i18n/LocaleProvider';
 import { MailDetailPage } from '../../../components/mail/MailDetailPage';
 
 /**
@@ -11,6 +12,7 @@ import { MailDetailPage } from '../../../components/mail/MailDetailPage';
  * ligne de la file Suivi.
  */
 export default function SuiviMailPage() {
+  const { t } = useT();
   const params = useParams<{ mailId: string }>();
   const id = Number(params.mailId);
   const mailId = Number.isFinite(id) ? id : null;
@@ -19,7 +21,7 @@ export default function SuiviMailPage() {
     <MailDetailPage
       mailId={mailId}
       listHref="/courriers/suivi"
-      listLabel="Suivi des courriers"
+      listLabel={t('Suivi des courriers')}
       showWorkflowActions
       canAddImputations={false}
       allowArchive={false}

@@ -32,6 +32,7 @@ import { BatchPipeline } from '../components/BatchPipeline';
 import { useNotify } from '../components/feedback';
 import { icons } from '../theme/icons';
 import { fontSize } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 import { IndexationModal, type BatchDoc, type DocFile } from './IndexationModal';
 import { indexOfDocument } from './indexation-logic';
 import {
@@ -40,20 +41,12 @@ import {
   SEND_FAILED,
   createBatchToken,
   failureCause,
+  failureText,
   pipelinePhase,
   pollBatch,
 } from './batch-flow';
 
 const { Text } = Typography;
-
-/** Les 4 étapes du wizard : 2 de préparation (pilotées par `wizardStep`) + 2 automatiques
- * (Traitement/Indexation, pilotées par le statut du lot une fois créé). */
-const STEP_ITEMS = [
-  { title: 'Destination' },
-  { title: 'Fichiers' },
-  { title: 'Traitement' },
-  { title: 'Indexation' },
-];
 
 interface Batch {
   batchId: number;
@@ -103,15 +96,22 @@ function buildTree<T extends { parentId: number | null }>(
   return roots;
 }
 
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} o`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko`;
-  return `${(n / 1024 / 1024).toFixed(1)} Mo`;
-}
-
 export default function AcquisitionPage() {
   const { message } = App.useApp();
   const notify = useNotify();
+  const { t, tn, format } = useT();
+
+  /** Les 4 étapes du wizard : 2 de préparation (pilotées par `wizardStep`) + 2 automatiques
+   * (Traitement/Indexation, pilotées par le statut du lot une fois créé). */
+  const stepItems = useMemo(
+    () => [
+      { title: t('Destination') },
+      { title: t('Fichiers') },
+      { title: t('Traitement') },
+      { title: t('Indexation') },
+    ],
+    [t],
+  );
 
   // --- referentials (loaded once) ---
   const [docTypes, setDocTypes] = useState<DocTypeRow[]>([]);
@@ -201,11 +201,11 @@ export default function AcquisitionPage() {
   }, [loadRefs]);
 
   const typeOptions = useMemo(
-    () => docTypes.map((t) => ({ value: t.documentTypeId, label: t.label })),
+    () => docTypes.map((d) => ({ value: d.documentTypeId, label: d.label })),
     [docTypes],
   );
   const typeLabel = useMemo(
-    () => new Map(docTypes.map((t) => [t.documentTypeId, t.label])),
+    () => new Map(docTypes.map((d) => [d.documentTypeId, d.label])),
     [docTypes],
   );
   const planLabel = useMemo(() => new Map(plans.map((p) => [p.planId, p.label])), [plans]);
@@ -359,8 +359,8 @@ export default function AcquisitionPage() {
       setUploading(false);
       notify.success(
         useIntercalaires
-          ? 'Lot téléversé, découpage QR + OCR en cours…'
-          : 'Lot téléversé, chargement des documents en cours…',
+          ? t('Lot téléversé, découpage QR + OCR en cours…')
+          : t('Lot téléversé, chargement des documents en cours…'),
       );
       // Un traitement en échec (statut 2) s'affiche dans la carte du lot, avec sa relance.
       await followBatch(created.batchId, token);
@@ -373,7 +373,8 @@ export default function AcquisitionPage() {
       setError(
         errorMessage(
           e,
-          created ? SEND_FAILED : CREATE_FAILED,
+          created ? t(SEND_FAILED) : t(CREATE_FAILED),
+          t,
         ),
       );
       setErrorKind(created ? 'send' : 'create');
@@ -392,6 +393,7 @@ export default function AcquisitionPage() {
     useIntercalaires,
     followBatch,
     notify,
+    t,
   ]);
 
   /**
@@ -415,11 +417,11 @@ export default function AcquisitionPage() {
       }));
       await followBatch(batch.batchId, token, { relaunched: true });
     } catch (e) {
-      if (current()) notify.error(e, 'La relance du traitement a échoué.');
+      if (current()) notify.error(e, t('La relance du traitement a échoué.'));
     } finally {
       if (current()) setBusy(false);
     }
-  }, [batch, files.length, followBatch, notify]);
+  }, [batch, files.length, followBatch, notify, t]);
 
   /** Reprend le suivi d'un lot dont l'attente s'est arrêtée (délai dépassé ou serveur injoignable). */
   const onRecheck = useCallback(async () => {
@@ -465,14 +467,14 @@ export default function AcquisitionPage() {
   const canSubmit = filesOk && destinationOk;
   const destinationHint =
     batchTypeId == null
-      ? 'Choisissez le type de document.'
+      ? t('Choisissez le type de document.')
       : dossierId == null
-        ? 'Choisissez le dossier de destination.'
-        : 'Choisissez le plan de classement.';
+        ? t('Choisissez le dossier de destination.')
+        : t('Choisissez le plan de classement.');
   const submitHint = canSubmit
     ? ''
     : files.length === 0
-      ? 'Ajoutez au moins un fichier PDF.'
+      ? t('Ajoutez au moins un fichier PDF.')
       : destinationHint;
 
   const openModal = (startIndex = 0) => {
@@ -488,7 +490,7 @@ export default function AcquisitionPage() {
   // L'envoi des fichiers a échoué APRÈS la création du lot : le lot existe mais reste incomplet.
   const sendFailed = batch != null && error != null;
   // Message du suivi de progression : un échec d'envoi ne se dit pas « échec du traitement ».
-  const pipelineFailure = sendFailed ? SEND_FAILED : undefined;
+  const pipelineFailure = sendFailed ? t(SEND_FAILED) : undefined;
   // La cause à ajouter sous le titre de l'alerte (sans répéter la phrase du suivi).
   const sendCause = failureCause(error);
   const stalled = pollIssue != null;
@@ -508,7 +510,7 @@ export default function AcquisitionPage() {
   // and return to the upload form so the next batch can be started.
   useEffect(() => {
     if (ready && batch && documents.length > 0 && validatedCount === documents.length) {
-      message.success('Acquisition finalisée — prêt pour un nouveau lot.');
+      message.success(t('Acquisition finalisée — prêt pour un nouveau lot.'));
       closeModal();
       reset();
     }
@@ -516,7 +518,7 @@ export default function AcquisitionPage() {
 
   const columns: TableColumnsType<BatchDoc> = [
     {
-      title: 'Document',
+      title: t('Document'),
       dataIndex: 'label',
       key: 'label',
       // Le rang est cherché dans tout le lot : l'index de la ligne n'est que celui de la page affichée.
@@ -524,29 +526,29 @@ export default function AcquisitionPage() {
         <Button
           type="link"
           onClick={() => openModal(Math.max(0, indexOfDocument(documents, r.documentId)))}
-          style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left' }}
+          style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'start' }}
         >
           {r.label}
         </Button>
       ),
     },
     {
-      title: 'Type',
+      title: t('Type'),
       dataIndex: 'documentTypeId',
       key: 'type',
       width: 200,
       render: (v: number | null) => (v != null ? (typeLabel.get(v) ?? '—') : '—'),
     },
     {
-      title: 'Pages',
+      title: t('Pages'),
       dataIndex: 'file',
       key: 'pages',
       width: 90,
       align: 'center',
-      render: (f: DocFile | null) => f?.pageCount ?? '—',
+      render: (f: DocFile | null) => (f?.pageCount != null ? format.number(f.pageCount) : '—'),
     },
     {
-      title: 'Statut',
+      title: t('Statut'),
       dataIndex: 'isArchived',
       key: 'status',
       width: 150,
@@ -558,14 +560,14 @@ export default function AcquisitionPage() {
 
   return (
     <div className="acq-readable" style={{ maxWidth: 820, margin: '0 auto' }}>
-      <PageHeader title="Acquisition par lot" />
+      <PageHeader title={t('Acquisition par lot')} />
 
       <Steps
         size="small"
         style={{ marginBottom: 24 }}
         current={batch ? (ready ? 3 : 2) : wizardStep}
         status={failed || sendFailed ? 'error' : undefined}
-        items={STEP_ITEMS}
+        items={stepItems}
       />
 
       {!batch && (
@@ -579,23 +581,24 @@ export default function AcquisitionPage() {
             <Space direction="vertical" size="large" style={{ width: '100%' }}>
               <div>
                 <Typography.Title level={5} style={{ marginTop: 0 }}>
-                  Quels documents allez-vous numériser ?
+                  {t('Quels documents allez-vous numériser ?')}
                 </Typography.Title>
                 {useIntercalaires && (
                   <Text type="secondary">
-                    Type de repli, utilisé pour les documents dont l’intercalaire QR n’indique pas
-                    le type.
+                    {t(
+                      'Type de repli, utilisé pour les documents dont l’intercalaire QR n’indique pas le type.',
+                    )}
                   </Text>
                 )}
                 <div style={{ marginTop: 8 }}>
                   {refsFailed ? (
                     <LoadFailure
                       compact
-                      title="Les listes de choix n’ont pas pu être chargées."
+                      title={t('Les listes de choix n’ont pas pu être chargées.')}
                       onRetry={loadRefs}
                     />
                   ) : (
-                    <FormField label="Type de document" required={!useIntercalaires}>
+                    <FormField label={t('Type de document')} required={!useIntercalaires}>
                       <Select
                         style={{ width: '100%' }}
                         value={batchTypeId ?? undefined}
@@ -605,7 +608,7 @@ export default function AcquisitionPage() {
                         allowClear
                         showSearch
                         filterOption={filterByLabel}
-                        placeholder="Sélectionnez le type de document du lot"
+                        placeholder={t('Sélectionnez le type de document du lot')}
                       />
                     </FormField>
                   )}
@@ -616,15 +619,17 @@ export default function AcquisitionPage() {
                 <Alert
                   type="info"
                   showIcon
-                  message="Destination déterminée par les intercalaires"
-                  description="En mode « avec intercalaires », le dossier de destination et le plan de classement de chaque document sont déterminés automatiquement par la lecture de ses intercalaires QR."
+                  message={t('Destination déterminée par les intercalaires')}
+                  description={t(
+                    'En mode « avec intercalaires », le dossier de destination et le plan de classement de chaque document sont déterminés automatiquement par la lecture de ses intercalaires QR.',
+                  )}
                 />
               ) : batchTypeId == null ? null : (
                 <>
                   {defaultsFailed && (
                     <LoadFailure
                       compact
-                      title="Le paramétrage de ce type n’a pas pu être chargé."
+                      title={t('Le paramétrage de ce type n’a pas pu être chargé.')}
                       onRetry={() => onPickBatchType(batchTypeId)}
                     />
                   )}
@@ -635,23 +640,23 @@ export default function AcquisitionPage() {
                       type="info"
                       showIcon
                       style={{ marginBottom: 12 }}
-                      message="Ce type de document n’est pas paramétré"
+                      message={t('Ce type de document n’est pas paramétré')}
                       description={
                         <>
-                          Aucun dossier ni plan par défaut n’est associé au type «&nbsp;
-                          {typeLabel.get(batchTypeId) ?? ''}&nbsp;». Choisissez-les ci-dessous, ou
-                          paramétrez le type dans{' '}
+                          {t(
+                            'Aucun dossier ni plan par défaut n’est associé au type « {type} ». Choisissez-les ci-dessous, ou paramétrez le type pour la prochaine fois :',
+                            { type: typeLabel.get(batchTypeId) ?? '' },
+                          )}{' '}
                           <Link href="/admin/archives/parametrage-types">
-                            Paramétrage des types de documents
-                          </Link>{' '}
-                          pour la prochaine fois.
+                            {t('Paramétrage des types de documents')}
+                          </Link>
                         </>
                       }
                     />
                   )}
                   <Row gutter={[12, 12]}>
                     <Col xs={24} md={8}>
-                      <FormField label="Dossier de destination" required>
+                      <FormField label={t('Dossier de destination')} required>
                         <TreeSelect
                           style={{ width: '100%' }}
                           value={dossierId ?? undefined}
@@ -661,12 +666,12 @@ export default function AcquisitionPage() {
                           allowClear
                           showSearch
                           filterTreeNode={filterByTitle}
-                          placeholder="Sélectionnez le dossier de destination"
+                          placeholder={t('Sélectionnez le dossier de destination')}
                         />
                       </FormField>
                     </Col>
                     <Col xs={24} md={8}>
-                      <FormField label="Plan de classement" required>
+                      <FormField label={t('Plan de classement')} required>
                         <TreeSelect
                           style={{ width: '100%' }}
                           value={defaultPlanId ?? undefined}
@@ -676,14 +681,14 @@ export default function AcquisitionPage() {
                           allowClear
                           showSearch
                           filterTreeNode={filterByTitle}
-                          placeholder="Sélectionnez le plan de classement"
+                          placeholder={t('Sélectionnez le plan de classement')}
                         />
                       </FormField>
                     </Col>
                     <Col xs={24} md={8}>
                       {/* Préremplie depuis le paramétrage du type, mais modifiable ici — comme
                           le dossier et le plan ci-dessus (écrase le défaut du type au worker). */}
-                      <FormField label="Confidentialité">
+                      <FormField label={t('Confidentialité')}>
                         <Select
                           style={{ width: '100%' }}
                           value={confidentialiteId ?? undefined}
@@ -695,7 +700,7 @@ export default function AcquisitionPage() {
                           allowClear
                           showSearch
                           filterOption={filterByLabel}
-                          placeholder="Aucune — non paramétrée pour ce type"
+                          placeholder={t('Aucune — non paramétrée pour ce type')}
                         />
                       </FormField>
                     </Col>
@@ -703,17 +708,17 @@ export default function AcquisitionPage() {
                 </>
               )}
 
-              <div style={{ textAlign: 'right' }}>
+              <div style={{ textAlign: 'end' }}>
                 <Tooltip title={destinationOk ? '' : destinationHint}>
                   <span>
                     <Button
                       type="primary"
                       disabled={!destinationOk}
                       onClick={() => setWizardStep(1)}
-                      icon={<icons.arrowRight size={16} />}
+                      icon={<icons.arrowRight size={16} className="rtl:-scale-x-100" />}
                       iconPosition="end"
                     >
-                      Continuer
+                      {t('Continuer')}
                     </Button>
                   </span>
                 </Tooltip>
@@ -725,7 +730,7 @@ export default function AcquisitionPage() {
           {wizardStep === 1 && (
             <Space direction="vertical" size="large" style={{ width: '100%' }}>
               <Typography.Title level={5} style={{ marginTop: 0 }}>
-                Ajoutez les fichiers scannés
+                {t('Ajoutez les fichiers scannés')}
               </Typography.Title>
 
               <Upload.Dragger
@@ -738,7 +743,7 @@ export default function AcquisitionPage() {
                     f.type ? f.type === 'application/pdf' : f.name.toLowerCase().endsWith('.pdf'),
                   );
                   if (pdfs.length !== fileList.length) {
-                    message.error('Seuls les fichiers PDF sont acceptés.');
+                    message.error(t('Seuls les fichiers PDF sont acceptés.'));
                   }
                   setFiles(pdfs);
                 }}
@@ -746,22 +751,27 @@ export default function AcquisitionPage() {
                 <p className="ant-upload-drag-icon" style={{ color: 'var(--ant-color-primary)' }}>
                   <icons.upload size={40} strokeWidth={1.5} />
                 </p>
-                <p style={{ fontWeight: 600 }}>Glissez-déposez vos PDF ici</p>
+                <p style={{ fontWeight: 600 }}>{t('Glissez-déposez vos PDF ici')}</p>
                 <p style={{ color: 'var(--ant-color-text-tertiary)', fontSize: fontSize.sm }}>
-                  ou cliquez pour les sélectionner — format PDF uniquement
+                  {t('ou cliquez pour les sélectionner — format PDF uniquement')}
                 </p>
               </Upload.Dragger>
               {files.length > 0 && (
                 <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                  {files.length} fichier(s) sélectionné(s) · {formatBytes(totalBytes)}
+                  {tn(files.length, 'Un fichier sélectionné · {size}', '{count} fichiers sélectionnés · {size}', {
+                    size: format.fileSize(totalBytes),
+                  })}
                 </Text>
               )}
 
-              {error && <Alert type="error" showIcon message={error} />}
+              {error && <Alert type="error" showIcon message={failureText(error, t)} />}
 
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <Button onClick={() => setWizardStep(0)} icon={<icons.arrowLeft size={16} />}>
-                  Précédent
+                <Button
+                  onClick={() => setWizardStep(0)}
+                  icon={<icons.arrowLeft size={16} className="rtl:-scale-x-100" />}
+                >
+                  {t('Précédent')}
                 </Button>
                 <Tooltip title={submitHint}>
                   <span style={{ display: 'inline-block' }}>
@@ -772,7 +782,7 @@ export default function AcquisitionPage() {
                       onClick={onSubmit}
                       icon={<icons.scan size={18} />}
                     >
-                      Lancer le traitement
+                      {t('Lancer le traitement')}
                     </Button>
                   </span>
                 </Tooltip>
@@ -784,16 +794,16 @@ export default function AcquisitionPage() {
 
       {batch && (
         <Card
-          title={`Lot #${batch.batchId}`}
+          title={t('Lot #{id}', { id: batch.batchId })}
           extra={
             <Space>
               {ready && documents.length > 0 && (
                 <Button type="primary" icon={<icons.edit size={16} />} onClick={() => openModal(0)}>
-                  Indexer / Valider
+                  {t('Indexer / Valider')}
                 </Button>
               )}
               <Button icon={<icons.add size={16} />} onClick={reset}>
-                Nouveau lot
+                {t('Nouveau lot')}
               </Button>
             </Space>
           }
@@ -816,13 +826,13 @@ export default function AcquisitionPage() {
                 role="alert"
                 message={
                   errorKind === 'create'
-                    ? 'La création du nouveau lot a échoué'
-                    : `Le lot #${batch.batchId} reste incomplet`
+                    ? t('La création du nouveau lot a échoué')
+                    : t('Le lot #{id} reste incomplet', { id: batch.batchId })
                 }
                 description={
                   errorKind === 'create'
-                    ? `${sendCause}Le lot #${batch.batchId} reste incomplet : renvoyez les fichiers pour réessayer.`
-                    : `${sendCause}Renvoyer les fichiers crée un nouveau lot.`
+                    ? `${sendCause}${t('Le lot #{id} reste incomplet : renvoyez les fichiers pour réessayer.', { id: batch.batchId })}`
+                    : `${sendCause}${t('Renvoyer les fichiers crée un nouveau lot.')}`
                 }
                 style={{ margin: '16px 0' }}
               />
@@ -832,7 +842,7 @@ export default function AcquisitionPage() {
                 icon={<icons.refresh size={16} />}
                 onClick={onSubmit}
               >
-                Renvoyer dans un nouveau lot
+                {t('Renvoyer dans un nouveau lot')}
               </Button>
             </>
           )}
@@ -846,18 +856,22 @@ export default function AcquisitionPage() {
                 role="alert"
                 message={
                   pollIssue === 'timeout'
-                    ? 'Le traitement dépasse le délai prévu'
-                    : 'Le suivi du traitement est interrompu'
+                    ? t('Le traitement dépasse le délai prévu')
+                    : t('Le suivi du traitement est interrompu')
                 }
                 description={
                   pollIssue === 'timeout'
-                    ? 'Le lot est toujours en cours de traitement ou bloqué dans la file d’attente. Vérifiez son état, ou revenez plus tard.'
-                    : 'Le serveur ne répond pas. Le traitement du lot se poursuit peut-être : vérifiez son état.'
+                    ? t(
+                        'Le lot est toujours en cours de traitement ou bloqué dans la file d’attente. Vérifiez son état, ou revenez plus tard.',
+                      )
+                    : t(
+                        'Le serveur ne répond pas. Le traitement du lot se poursuit peut-être : vérifiez son état.',
+                      )
                 }
                 style={{ marginBottom: 16 }}
               />
               <Button type="primary" loading={busy} onClick={onRecheck}>
-                Vérifier l’état
+                {t('Vérifier l’état')}
               </Button>
             </>
           )}
@@ -880,11 +894,12 @@ export default function AcquisitionPage() {
                 documentCount={status?.documentCount ?? 0}
                 fileCount={status?.fileCount || files.length}
                 showQrStages={status?.useIntercalaires ?? useIntercalaires}
-                failureMessage="Le traitement du lot a échoué."
+                failureMessage={t('Le traitement du lot a échoué.')}
               />
               <Text type="secondary" style={{ display: 'block', margin: '16px 0' }}>
-                Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le
-                traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot.
+                {t(
+                  'Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot.',
+                )}
               </Text>
               <Space>
                 <Button
@@ -894,7 +909,7 @@ export default function AcquisitionPage() {
                   icon={<icons.refresh size={16} />}
                   onClick={onRelaunch}
                 >
-                  Relancer le traitement
+                  {t('Relancer le traitement')}
                 </Button>
               </Space>
             </>
@@ -906,7 +921,7 @@ export default function AcquisitionPage() {
                 <Col xs={12} sm={8} md={6}>
                   <StatusTile
                     tone="info"
-                    label="Documents produits"
+                    label={t('Documents produits')}
                     value={documents.length}
                     icon="document"
                   />
@@ -914,7 +929,7 @@ export default function AcquisitionPage() {
                 <Col xs={12} sm={8} md={6}>
                   <StatusTile
                     tone={validatedCount === documents.length ? 'success' : 'warning'}
-                    label="Validés"
+                    label={t('Validés')}
                     value={validatedCount}
                     suffix={`/ ${documents.length}`}
                     icon="validated"
@@ -924,10 +939,10 @@ export default function AcquisitionPage() {
               {documents.length === 0 ? (
                 <EmptyState
                   icon="acquisition"
-                  title="Aucun document produit"
+                  title={t('Aucun document produit')}
                   action={
                     <Button icon={<icons.add size={16} />} onClick={reset}>
-                      Nouveau lot
+                      {t('Nouveau lot')}
                     </Button>
                   }
                 />
@@ -941,7 +956,7 @@ export default function AcquisitionPage() {
                   pagination={{
                     pageSize: 10,
                     showSizeChanger: true,
-                    showTotal: (t) => `${t} document(s)`,
+                    showTotal: (total) => tn(total, 'Un document', '{count} documents'),
                   }}
                 />
               )}

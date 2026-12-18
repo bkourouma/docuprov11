@@ -4,6 +4,7 @@ import { Button, Col, DatePicker, Input, Row, Select, Space } from 'antd';
 import { FormField } from '../FieldLabel';
 import { LoadFailure } from '../LoadFailure';
 import { space } from '../../theme/tokens';
+import { useT } from '../../i18n/LocaleProvider';
 import { personName } from './mailFormat';
 import type { useMailWorkflow } from './useMailWorkflow';
 
@@ -31,6 +32,7 @@ export function ImputationForm({
   /** Saisie de l’heure de l’échéance (popup) ; faux : jour seul, calé en fin de journée. */
   showTime?: boolean;
 }) {
+  const { t } = useT();
   const {
     roles,
     types,
@@ -64,11 +66,11 @@ export function ImputationForm({
       <div style={{ marginBottom: space.lg }}>
         <LoadFailure
           compact
-          title="Les listes de choix n’ont pas pu être chargées"
+          title={t('Les listes de choix n’ont pas pu être chargées')}
           onRetry={reloadLookups}
         />
         <div style={{ display: 'flex', justifyContent: 'center' }}>
-          <Button onClick={cancel}>Annuler</Button>
+          <Button onClick={cancel}>{t('Annuler')}</Button>
         </div>
       </div>
     );
@@ -78,14 +80,14 @@ export function ImputationForm({
   const helpId = `${idPrefix}-submit-help`;
 
   const role = (
-    <FormField label="Rôle" required>
+    <FormField label={t('Rôle')} required>
       <Select
         id={`${idPrefix}-role`}
         autoFocus
         style={{ width: '100%' }}
         showSearch
         optionFilterProp="label"
-        placeholder="Sélectionner un rôle"
+        placeholder={t('Sélectionner un rôle')}
         value={impRole ?? undefined}
         onChange={(v) => {
           setImpRole(v as number);
@@ -97,7 +99,7 @@ export function ImputationForm({
   );
 
   const actors = (
-    <FormField label="Imputer à" required>
+    <FormField label={t('Imputer à')} required>
       <Select
         id={`${idPrefix}-actors`}
         style={{ width: '100%' }}
@@ -105,7 +107,7 @@ export function ImputationForm({
         showSearch
         optionFilterProp="label"
         placeholder={
-          impRole == null ? 'Choisissez d’abord un rôle' : 'Un ou plusieurs destinataires'
+          impRole == null ? t('Choisissez d’abord un rôle') : t('Un ou plusieurs destinataires')
         }
         disabled={impRole == null}
         value={impActors}
@@ -116,7 +118,7 @@ export function ImputationForm({
         }))}
         notFoundContent={
           impRole != null && roleActors.length === 0
-            ? 'Aucun utilisateur actif ne porte ce rôle'
+            ? t('Aucun utilisateur actif ne porte ce rôle')
             : undefined
         }
       />
@@ -124,18 +126,18 @@ export function ImputationForm({
   );
 
   const type = (
-    <FormField label="Type d’imputation" required>
+    <FormField label={t('Type d’imputation')} required>
       <Select
         id={`${idPrefix}-type`}
         style={{ width: '100%' }}
         showSearch
         optionFilterProp="label"
-        placeholder="Sélectionner un type"
+        placeholder={t('Sélectionner un type')}
         value={impType ?? undefined}
         onChange={(v) => setImpType(v as number)}
-        options={types.map((t) => ({
-          value: t.mailInputationTypeId,
-          label: t.label,
+        options={types.map((it) => ({
+          value: it.mailInputationTypeId,
+          label: it.label,
         }))}
       />
     </FormField>
@@ -144,13 +146,13 @@ export function ImputationForm({
   // Échéance à la journée : l'heure n'apportait rien. La valeur est calée sur la fin du jour
   // choisi, faute de quoi une échéance au 25/07 (stockée 00:00) serait « dépassée » dès le matin.
   const deadline = (
-    <FormField label="Échéance" optional>
+    <FormField label={t('Échéance')} optional>
       <DatePicker
         id={`${idPrefix}-deadline`}
         style={{ width: '100%' }}
         showTime={showTime}
         format={showTime ? 'DD/MM/YYYY HH:mm' : 'DD/MM/YYYY'}
-        placeholder={showTime ? 'JJ/MM/AAAA HH:mm' : 'JJ/MM/AAAA'}
+        placeholder={showTime ? t('JJ/MM/AAAA HH:mm') : t('JJ/MM/AAAA')}
         value={impDeadline}
         onChange={(d) => setImpDeadline(d ? (showTime ? d : d.endOf('day')) : null)}
       />
@@ -158,11 +160,11 @@ export function ImputationForm({
   );
 
   const instructions = (
-    <FormField label="Instructions" optional>
+    <FormField label={t('Instructions')} optional>
       <Input.TextArea
         id={`${idPrefix}-instructions`}
         rows={2}
-        placeholder="Consignes de traitement à l’attention du destinataire"
+        placeholder={t('Consignes de traitement à l’attention du destinataire')}
         value={impInstr}
         onChange={(e) => setImpInstr(e.target.value)}
       />
@@ -215,12 +217,12 @@ export function ImputationForm({
           aria-describedby={canSubmit ? undefined : helpId}
           onClick={() => void submitInputation()}
         >
-          Imputer
+          {t('Imputer')}
         </Button>
-        <Button onClick={cancel}>Annuler</Button>
+        <Button onClick={cancel}>{t('Annuler')}</Button>
         {!canSubmit && (
           <span id={helpId} style={{ color: 'var(--ant-color-text-secondary)' }}>
-            Choisissez un rôle, au moins un destinataire et un type.
+            {t('Choisissez un rôle, au moins un destinataire et un type.')}
           </span>
         )}
       </Space>

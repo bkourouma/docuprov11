@@ -3,6 +3,9 @@
  * drawer mobile et la palette de commandes. Source unique pour rester cohérent.
  */
 import type { IconName } from '../theme/icons';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
+import { localizeKeywords } from './command-search';
 
 export interface NavItem {
   key: string; // route
@@ -27,7 +30,12 @@ export interface NavSection {
   items: NavItem[];
 }
 
-export const NAV: NavSection[] = [
+/**
+ * Navigation SOURCE : libellés et mots-clés français (les clés du dictionnaire « shell »). Les
+ * écrans passent par `getNav(t)` / `getModules(t)` pour la version dans la langue courante ;
+ * `NAV`, `NAV_FLAT` et `MODULES` restent la version française (tests, fichiers non traduits).
+ */
+const NAV_SOURCE: NavSection[] = [
   {
     label: 'Docu-Archives',
     icon: 'archive',
@@ -416,9 +424,6 @@ export const NAV: NavSection[] = [
   },
 ];
 
-/** Tous les items à plat (palette de commandes, résolution de titre/fil d'Ariane). */
-export const NAV_FLAT: NavItem[] = NAV.flatMap((s) => s.items);
-
 /**
  * Modules du rail de navigation (design « Registre »).
  *
@@ -443,50 +448,43 @@ export interface NavModule {
   groups: NavGroup[];
 }
 
-const ITEM_BY_KEY = new Map(NAV_FLAT.map((i) => [i.key, i]));
+/** Définition d'un groupe de module : des écrans désignés par leur route, ou une section de `NAV` reprise telle quelle. */
+type GroupSource = { label: string; keys: string[] } | { section: string };
 
-/** Écrans de `NAV` désignés par leur route, dans l'ordre voulu pour le groupe. */
-function pick(keys: string[]): NavItem[] {
-  return keys.map((k) => {
-    const item = ITEM_BY_KEY.get(k);
-    if (!item) throw new Error(`nav : écran inconnu « ${k} »`);
-    return item;
-  });
+interface ModuleSource {
+  id: string;
+  short: string;
+  label: string;
+  icon: IconName;
+  groups: GroupSource[];
 }
 
-/** Groupe reprenant TELLE QUELLE une section de `NAV` (réglages : le titre de section suffit). */
-function sectionGroup(label: string): NavGroup {
-  const section = NAV.find((s) => s.label === label);
-  if (!section) throw new Error(`nav : section inconnue « ${label} »`);
-  return { label, items: section.items };
-}
-
-export const MODULES: NavModule[] = [
+const MODULE_SOURCE: ModuleSource[] = [
   {
     id: 'archives',
     short: 'Archives',
     label: 'Docu-Archives',
     icon: 'archive',
     groups: [
-      { label: 'Consulter', items: pick(['/dashboards', '/search', '/recherche-ia', '/espaces']) },
-      { label: 'Verser', items: pick(['/acquisition']) },
+      { label: 'Consulter', keys: ['/dashboards', '/search', '/recherche-ia', '/espaces'] },
+      { label: 'Verser', keys: ['/acquisition'] },
       {
         label: 'Contrôler',
-        items: pick([
+        keys: [
           '/gouvernance',
           '/archives/integrite',
           '/archives/dua-expirees',
           '/archives/documents-epures',
-        ]),
+        ],
       },
       {
         label: 'Communiquer',
-        items: pick([
+        keys: [
           '/archives/communiquer',
           '/archives/documents-communiques',
           '/archives/mes-documents-communiques',
           '/archives/historique-communications',
-        ]),
+        ],
       },
     ],
   },
@@ -496,12 +494,12 @@ export const MODULES: NavModule[] = [
     label: 'Docu-Flow',
     icon: 'organigramme',
     groups: [
-      { label: 'Traiter', items: pick(['/workflows/boite', '/workflows/lancer']) },
-      { label: 'Suivre', items: pick(['/workflows/instances']) },
-      { label: 'Concevoir', items: pick(['/workflows/conception']) },
+      { label: 'Traiter', keys: ['/workflows/boite', '/workflows/lancer'] },
+      { label: 'Suivre', keys: ['/workflows/instances'] },
+      { label: 'Concevoir', keys: ['/workflows/conception'] },
       {
         label: 'Administrer',
-        items: pick(['/workflows/administration', '/workflows/administration/plafonds']),
+        keys: ['/workflows/administration', '/workflows/administration/plafonds'],
       },
     ],
   },
@@ -513,19 +511,19 @@ export const MODULES: NavModule[] = [
     groups: [
       {
         label: 'Traiter',
-        items: pick([
+        keys: [
           '/courriers/enregistrement',
           '/courriers/controle',
           '/courriers/documents-scannes',
           '/courriers/parapheur',
           '/courriers/validation',
-        ]),
+        ],
       },
       {
         label: 'Suivre',
-        items: pick(['/courriers/suivi', '/courriers/tableau-de-bord', '/courriers/recherche']),
+        keys: ['/courriers/suivi', '/courriers/tableau-de-bord', '/courriers/recherche'],
       },
-      { label: 'Expédier', items: pick(['/courriers/depart', '/courriers/integration-decharge']) },
+      { label: 'Expédier', keys: ['/courriers/depart', '/courriers/integration-decharge'] },
     ],
   },
   {
@@ -534,13 +532,103 @@ export const MODULES: NavModule[] = [
     label: 'Réglages',
     icon: 'settings',
     groups: [
-      sectionGroup('Paramétrage Archives'),
-      sectionGroup('Paramétrage Courrier'),
-      sectionGroup('Sécurité Documentaire'),
-      sectionGroup('Administration'),
+      { section: 'Paramétrage Archives' },
+      { section: 'Paramétrage Courrier' },
+      { section: 'Sécurité Documentaire' },
+      { section: 'Administration' },
     ],
   },
 ];
+
+/** Navigation d'une langue : sections, écrans à plat et modules, tous bâtis sur les MÊMES objets d'écran. */
+export interface NavModel {
+  nav: NavSection[];
+  navFlat: NavItem[];
+  modules: NavModule[];
+}
+
+/** Traducteur français : `useT()` hors fournisseur et les tests le rendent identique. */
+const FR_T: TFunction = getTranslator('fr').t;
+
+/** Écran traduit : libellé, mots-clés français ET de la langue courante, libellé français en mot-clé. */
+function localizeItem(item: NavItem, t: TFunction): NavItem {
+  const keywords = localizeKeywords(t, item.keywords ?? [], item.label);
+  return {
+    ...item,
+    label: t(item.label),
+    keywords: item.keywords || keywords.length > 0 ? keywords : undefined,
+  };
+}
+
+function buildNavModel(t: TFunction): NavModel {
+  const sectionByFr = new Map<string, NavSection>();
+  const nav = NAV_SOURCE.map((s) => {
+    const section: NavSection = { ...s, label: t(s.label), items: s.items.map((i) => localizeItem(i, t)) };
+    sectionByFr.set(s.label, section);
+    return section;
+  });
+  const navFlat = nav.flatMap((s) => s.items);
+  const byKey = new Map(navFlat.map((i) => [i.key, i]));
+
+  const modules = MODULE_SOURCE.map<NavModule>((m) => ({
+    id: m.id,
+    short: t(m.short),
+    label: t(m.label),
+    icon: m.icon,
+    groups: m.groups.map<NavGroup>((g) => {
+      if ('section' in g) {
+        const section = sectionByFr.get(g.section);
+        if (!section) throw new Error(`nav : section inconnue « ${g.section} »`);
+        return { label: section.label, items: section.items };
+      }
+      return {
+        label: t(g.label),
+        items: g.keys.map((k) => {
+          const item = byKey.get(k);
+          if (!item) throw new Error(`nav : écran inconnu « ${k} »`);
+          return item;
+        }),
+      };
+    }),
+  }));
+  return { nav, navFlat, modules };
+}
+
+const models = new WeakMap<TFunction, NavModel>();
+
+/** Navigation dans la langue de `t` (français par défaut). Mémorisée par traducteur. */
+export function getNavModel(t: TFunction = FR_T): NavModel {
+  let model = models.get(t);
+  if (!model) {
+    model = buildNavModel(t);
+    models.set(t, model);
+  }
+  return model;
+}
+
+/** Sections du menu dans la langue de `t` : `getNav(useT().t)`. */
+export function getNav(t: TFunction = FR_T): NavSection[] {
+  return getNavModel(t).nav;
+}
+
+/** Tous les écrans à plat dans la langue de `t`. */
+export function getNavFlat(t: TFunction = FR_T): NavItem[] {
+  return getNavModel(t).navFlat;
+}
+
+/** Modules du rail (et leurs gestes) dans la langue de `t`. */
+export function getModules(t: TFunction = FR_T): NavModule[] {
+  return getNavModel(t).modules;
+}
+
+/** Version française de la navigation (compatibilité : fichiers et tests qui lisent les libellés français). */
+export const NAV: NavSection[] = getNav(FR_T);
+
+/** Tous les items à plat (palette de commandes, résolution de titre/fil d'Ariane), en français. */
+export const NAV_FLAT: NavItem[] = getNavFlat(FR_T);
+
+/** Modules du rail, en français. */
+export const MODULES: NavModule[] = getModules(FR_T);
 
 export interface NavPlace {
   module: NavModule;
@@ -549,8 +637,8 @@ export interface NavPlace {
 }
 
 /** Emplacement (module, geste) d'un écran de `NAV`, désigné par sa route. */
-export function placeOf(key: string): NavPlace | undefined {
-  for (const module of MODULES) {
+export function placeOf(key: string, t: TFunction = FR_T): NavPlace | undefined {
+  for (const module of getModules(t)) {
     for (const group of module.groups) {
       const item = group.items.find((i) => i.key === key);
       if (item) return { module, group, item };
@@ -567,6 +655,7 @@ export function isActive(pathname: string, key: string): boolean {
 /**
  * Titre de barre supérieure des écrans qui n'ont PAS d'entrée de menu et pas de module
  * naturel (« Mon profil », ouvert depuis le menu utilisateur), désignés par leur route exacte.
+ * Titres français = clés du dictionnaire ; `resolveBreadcrumb(path, t)` les traduit.
  */
 export const OFF_MENU_TITLES: Record<string, string> = {
   '/profil': 'Mon profil',
@@ -609,35 +698,37 @@ function underPrefix(pathname: string, prefix: string): boolean {
  * pour un écran du menu (y compris ses routes filles, ex. `/courriers/suivi/42`) ou rattaché
  * par `OFF_MENU_ROUTES` (le préfixe le plus long l'emporte) ; `[titre]` pour un écran de
  * `OFF_MENU_TITLES` ; `[]` si la route est inconnue (l'appelant retombe alors sur le titre
- * de la page).
+ * de la page). Les termes sont dans la langue de `t` (français par défaut).
  */
-export function resolveBreadcrumb(pathname: string): string[] {
+export function resolveBreadcrumb(pathname: string, t: TFunction = FR_T): string[] {
   const labels = (p: NavPlace) => [p.module.label, p.group.label, p.item.label];
-  const place = placeOfPath(pathname);
+  const place = placeOfPath(pathname, t);
   if (place) return labels(place);
 
-  const exact = OFF_MENU_TITLES[pathname];
-  if (exact) return [exact];
+  const exact = Object.prototype.hasOwnProperty.call(OFF_MENU_TITLES, pathname)
+    ? OFF_MENU_TITLES[pathname]
+    : undefined;
+  if (exact) return [t(exact)];
 
   const rule = [...OFF_MENU_ROUTES]
     .sort((a, b) => b.prefix.length - a.prefix.length)
     .find((r) => underPrefix(pathname, r.prefix));
-  const ruled = rule ? placeOf(rule.key) : undefined;
+  const ruled = rule ? placeOf(rule.key, t) : undefined;
   return ruled ? labels(ruled) : [];
 }
 
 /** Item de navigation correspondant le mieux au chemin courant. */
-export function activeItem(pathname: string): NavItem | undefined {
+export function activeItem(pathname: string, t: TFunction = FR_T): NavItem | undefined {
   // Le plus spécifique d'abord (clé la plus longue) pour éviter que '/' gagne.
-  return [...NAV_FLAT]
+  return [...getNavFlat(t)]
     .sort((a, b) => b.key.length - a.key.length)
     .find((i) => isActive(pathname, i.key));
 }
 
 /** Emplacement (module, geste, écran) du chemin courant ; `undefined` hors menu (« Mon profil »). */
-export function placeOfPath(pathname: string): NavPlace | undefined {
-  const item = activeItem(pathname);
-  return item ? placeOf(item.key) : undefined;
+export function placeOfPath(pathname: string, t: TFunction = FR_T): NavPlace | undefined {
+  const item = activeItem(pathname, t);
+  return item ? placeOf(item.key, t) : undefined;
 }
 
 /**
@@ -645,16 +736,16 @@ export function placeOfPath(pathname: string): NavPlace | undefined {
  * (`placeOfPath`), sinon celui que `OFF_MENU_MODULES` lui donne ; `undefined` si aucun.
  * Aucun menu n'est ajouté : seul le surlignage du rail et le panneau suivent.
  */
-export function moduleOfPath(pathname: string): NavModule | undefined {
-  const place = placeOfPath(pathname);
+export function moduleOfPath(pathname: string, t: TFunction = FR_T): NavModule | undefined {
+  const place = placeOfPath(pathname, t);
   if (place) return place.module;
   // Écran hors menu rattaché à un écran de menu (fiche d'un document, éditeur, workflows) : le
   // module du fil d'Ariane, comme `resolveBreadcrumb`.
   const attached = [...OFF_MENU_ROUTES]
     .sort((a, b) => b.prefix.length - a.prefix.length)
     .find((r) => underPrefix(pathname, r.prefix));
-  const attachedPlace = attached ? placeOf(attached.key) : undefined;
+  const attachedPlace = attached ? placeOf(attached.key, t) : undefined;
   if (attachedPlace) return attachedPlace.module;
   const rule = OFF_MENU_MODULES.find((r) => underPrefix(pathname, r.prefix));
-  return rule ? MODULES.find((m) => m.id === rule.moduleId) : undefined;
+  return rule ? getModules(t).find((m) => m.id === rule.moduleId) : undefined;
 }

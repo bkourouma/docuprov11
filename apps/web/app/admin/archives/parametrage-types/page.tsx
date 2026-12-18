@@ -41,6 +41,8 @@ import {
   type PlanOption,
 } from '../../../lib/archives';
 import { isForbidden } from '../../../components/archives/forbidden';
+import type { Locale } from '../../../i18n/config';
+import { useT } from '../../../i18n/LocaleProvider';
 
 interface TreeNode {
   id: number;
@@ -69,15 +71,15 @@ function buildTree(rows: TreeNode[]): TreeNode[] {
  * par `path`, une chaîne où « /10/ » précède « /2/ ». Sans cela, les rubriques cotées
  * apparaîtraient dans le désordre dans le sélecteur — la cote pilote l'ordre mais ne s'affiche pas.
  */
-function sortTree(nodes: TreeNode[]): TreeNode[] {
+function sortTree(nodes: TreeNode[], locale: Locale): TreeNode[] {
   const cmp = (a: TreeNode, b: TreeNode): number => {
-    if (a.code && b.code) return a.code.localeCompare(b.code, 'fr', { numeric: true });
+    if (a.code && b.code) return a.code.localeCompare(b.code, locale, { numeric: true });
     if (a.code) return -1;
     if (b.code) return 1;
-    return a.label.localeCompare(b.label, 'fr');
+    return a.label.localeCompare(b.label, locale);
   };
   nodes.sort(cmp);
-  nodes.forEach((n) => n.children && sortTree(n.children));
+  nodes.forEach((n) => n.children && sortTree(n.children, locale));
   return nodes;
 }
 
@@ -146,6 +148,7 @@ const EMPTY: FormState = {
  */
 export default function DocumentTypeSettingsPage() {
   const notify = useNotify();
+  const { t, tn, locale } = useT();
   const [rows, setRows] = useState<DocumentTypeSettingRow[]>([]);
   const [documentTypes, setDocumentTypes] = useState<DocumentTypeOption[]>([]);
   const [dossiers, setDossiers] = useState<DossierOption[]>([]);
@@ -196,7 +199,7 @@ export default function DocumentTypeSettingsPage() {
   }, [load]);
 
   const typeOptions = useMemo(
-    () => documentTypes.map((t) => ({ value: t.documentTypeId, label: t.label })),
+    () => documentTypes.map((dt) => ({ value: dt.documentTypeId, label: dt.label })),
     [documentTypes],
   );
   const dossierOptions = useMemo(
@@ -211,9 +214,10 @@ export default function DocumentTypeSettingsPage() {
               code: d.code,
             })),
           ),
+          locale,
         ),
       ),
-    [dossiers],
+    [dossiers, locale],
   );
   const planOptions = useMemo(
     () =>
@@ -227,9 +231,10 @@ export default function DocumentTypeSettingsPage() {
               code: p.code,
             })),
           ),
+          locale,
         ),
       ),
-    [plans],
+    [plans, locale],
   );
 
   /** Charge le paramétrage existant d'un type, ou repart à vide s'il n'en a pas encore. */
@@ -265,7 +270,7 @@ export default function DocumentTypeSettingsPage() {
 
   const save = async () => {
     if (form.documentTypeId == null) return;
-    const typeLabel = documentTypes.find((t) => t.documentTypeId === form.documentTypeId)?.label;
+    const typeLabel = documentTypes.find((dt) => dt.documentTypeId === form.documentTypeId)?.label;
     setBusy(true);
     try {
       await documentTypeSettingsApi.save({
@@ -282,13 +287,15 @@ export default function DocumentTypeSettingsPage() {
       });
       await load();
       notify.success(
-        typeLabel ? `Paramétrage enregistré pour « ${typeLabel} »` : 'Paramétrage enregistré',
+        typeLabel
+          ? t('Paramétrage enregistré pour « {type} »', { type: typeLabel })
+          : t('Paramétrage enregistré'),
       );
       setForm(EMPTY);
       setBaseline(EMPTY);
       setFormOpen(false);
     } catch (e) {
-      notify.error(e, 'Enregistrement impossible.');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       setBusy(false);
     }
@@ -299,11 +306,9 @@ export default function DocumentTypeSettingsPage() {
       await documentTypeSettingsApi.remove(ids);
       setSelected((s) => s.filter((id) => !ids.includes(id)));
       await load();
-      notify.success(
-        ids.length > 1 ? `${ids.length} paramétrages supprimés` : 'Paramétrage supprimé',
-      );
+      notify.success(tn(ids.length, 'Paramétrage supprimé', '{count} paramétrages supprimés'));
     } catch (e) {
-      notify.error(e, 'Suppression impossible.');
+      notify.error(e, t('Suppression impossible.'));
     }
   };
 
@@ -325,15 +330,15 @@ export default function DocumentTypeSettingsPage() {
 
   const columns: TableColumnsType<DocumentTypeSettingRow> = [
     {
-      title: 'Type de document',
+      title: t('Type de document'),
       key: 'documentType',
       render: (_, r) => <Typography.Text strong>{r.documentType.label}</Typography.Text>,
-      sorter: (a, b) => a.documentType.label.localeCompare(b.documentType.label, 'fr'),
+      sorter: (a, b) => a.documentType.label.localeCompare(b.documentType.label, locale),
     },
-    { title: 'Dossier', key: 'dossier', render: (_, r) => cellLabel(r.dossier) },
-    { title: 'Plan de classement', key: 'plan', render: (_, r) => cellLabel(r.plan) },
+    { title: t('Dossier'), key: 'dossier', render: (_, r) => cellLabel(r.dossier) },
+    { title: t('Plan de classement'), key: 'plan', render: (_, r) => cellLabel(r.plan) },
     {
-      title: 'Confidentialité',
+      title: t('Confidentialité'),
       key: 'confidentialite',
       render: (_, r) => cellLabel(r.confidentialite),
     },
@@ -344,24 +349,24 @@ export default function DocumentTypeSettingsPage() {
       align: 'center',
       render: (_, r) => (
         <Space size={0}>
-          <Tooltip title="Charger dans le formulaire pour modifier">
+          <Tooltip title={t('Charger dans le formulaire pour modifier')}>
             <Button
               type="text"
-              aria-label="Charger ce paramétrage dans le formulaire"
+              aria-label={t('Charger ce paramétrage dans le formulaire')}
               icon={<icons.edit size={16} />}
               onClick={() => editRow(r.documentTypeId)}
             />
           </Tooltip>
           <Popconfirm
-            title="Supprimer ce paramétrage ?"
-            description={EFFET_UN}
-            okText="Supprimer"
+            title={t('Supprimer ce paramétrage ?')}
+            description={t(EFFET_UN)}
+            okText={t('Supprimer')}
             okButtonProps={{ danger: true }}
-            cancelText="Annuler"
+            cancelText={t('Annuler')}
             onConfirm={() => void remove([r.documentTypeSettingId])}
           >
             <RestDangerButton
-              aria-label="Supprimer ce paramétrage"
+              aria-label={t('Supprimer ce paramétrage')}
               icon={<icons.delete size={16} />}
             />
           </Popconfirm>
@@ -373,20 +378,24 @@ export default function DocumentTypeSettingsPage() {
   return (
     <div>
       <PageHeader
-        title="Paramétrage des types de documents"
+        title={t('Paramétrage des types de documents')}
         actions={
-          <FormAboveTrigger open={formOpen} label="Nouveau paramétrage" onClick={toggleForm} />
+          <FormAboveTrigger
+            open={formOpen}
+            label={t('Nouveau paramétrage')}
+            onClick={toggleForm}
+          />
         }
       />
 
       <FormAbovePanel
         open={formOpen}
-        title="Paramétrer un type"
+        title={t('Paramétrer un type')}
         focusSignal={focusSignal}
       >
         <Row gutter={[16, 16]}>
           <Col xs={24} md={12}>
-            <NewItemField label="Type de document" required>
+            <NewItemField label={t('Type de document')} required>
               <Select
                 style={{ width: '100%' }}
                 value={form.documentTypeId ?? undefined}
@@ -394,7 +403,7 @@ export default function DocumentTypeSettingsPage() {
                 options={typeOptions}
                 showSearch
                 optionFilterProp="label"
-                placeholder="Sélectionner un type"
+                placeholder={t('Sélectionner un type')}
               />
             </NewItemField>
             {form.documentTypeId != null &&
@@ -405,12 +414,12 @@ export default function DocumentTypeSettingsPage() {
                   type="warning"
                   style={{ display: 'block', marginTop: space.xs, fontSize: fontSize.xs }}
                 >
-                  Ce type est déjà paramétré : l&apos;enregistrement remplacera ses valeurs.
+                  {t("Ce type est déjà paramétré : l'enregistrement remplacera ses valeurs.")}
                 </Typography.Text>
               )}
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Dossier">
+            <NewItemField label={t('Dossier')}>
               <TreeSelect
                 style={{ width: '100%' }}
                 value={form.dossierId ?? undefined}
@@ -420,12 +429,12 @@ export default function DocumentTypeSettingsPage() {
                 allowClear
                 showSearch
                 treeNodeFilterProp="title"
-                placeholder="Aucun"
+                placeholder={t('Aucun')}
               />
             </NewItemField>
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Plan de classement">
+            <NewItemField label={t('Plan de classement')}>
               <TreeSelect
                 style={{ width: '100%' }}
                 value={form.planId ?? undefined}
@@ -435,12 +444,12 @@ export default function DocumentTypeSettingsPage() {
                 allowClear
                 showSearch
                 treeNodeFilterProp="title"
-                placeholder="Aucun"
+                placeholder={t('Aucun')}
               />
             </NewItemField>
           </Col>
           <Col xs={24} md={12}>
-            <NewItemField label="Confidentialité">
+            <NewItemField label={t('Confidentialité')}>
               <Select
                 style={{ width: '100%' }}
                 value={form.confidentialiteId ?? undefined}
@@ -454,7 +463,7 @@ export default function DocumentTypeSettingsPage() {
                 allowClear
                 showSearch
                 filterOption={filterByLabel}
-                placeholder="Aucune"
+                placeholder={t('Aucune')}
               />
             </NewItemField>
           </Col>
@@ -470,7 +479,7 @@ export default function DocumentTypeSettingsPage() {
             aria-describedby={form.documentTypeId == null ? 'param-save-reason' : undefined}
             onClick={() => void save()}
           >
-            Enregistrer
+            {t('Enregistrer')}
           </Button>
           {form.documentTypeId == null && (
             <Typography.Text
@@ -478,13 +487,13 @@ export default function DocumentTypeSettingsPage() {
               type="secondary"
               style={{ fontSize: fontSize.xs }}
             >
-              Choisissez un type de document.
+              {t('Choisissez un type de document.')}
             </Typography.Text>
           )}
         </div>
       </FormAbovePanel>
 
-      <Card title="Paramétrages" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+      <Card title={t('Paramétrages')} className="da-flush-card" styles={{ body: { padding: 0 } }}>
         <ListBody
           loading={loading}
           loaded={loaded}
@@ -492,7 +501,7 @@ export default function DocumentTypeSettingsPage() {
           accessDenied={denied}
           onRetry={load}
           columns={5}
-          failureTitle="Les paramétrages n’ont pas pu être chargés"
+          failureTitle={t('Les paramétrages n’ont pas pu être chargés')}
         >
           {/* Emplacement RÉSERVÉ (même parti pris que BulkRefPage) : la barre de lot poussait la
               table vers le bas à chaque coche. Le conteneur garde la hauteur d'un bouton par
@@ -501,20 +510,20 @@ export default function DocumentTypeSettingsPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 36 }}>
             {selected.length > 0 ? (
               <Popconfirm
-                title={`Supprimer ces ${selected.length} paramétrages ?`}
-                description={EFFET_PLUSIEURS}
-                okText="Supprimer"
+                title={t('Supprimer ces {count} paramétrages ?', { count: selected.length })}
+                description={t(EFFET_PLUSIEURS)}
+                okText={t('Supprimer')}
                 okButtonProps={{ danger: true }}
-                cancelText="Annuler"
+                cancelText={t('Annuler')}
                 onConfirm={() => void remove(selected)}
               >
                 <Button danger icon={<icons.delete size={14} />}>
-                  Supprimer la sélection ({selected.length})
+                  {t('Supprimer la sélection ({count})', { count: selected.length })}
                 </Button>
               </Popconfirm>
             ) : (
               <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                Cochez des lignes pour supprimer plusieurs paramétrages.
+                {t('Cochez des lignes pour supprimer plusieurs paramétrages.')}
               </Typography.Text>
             )}
           </div>
@@ -539,12 +548,12 @@ export default function DocumentTypeSettingsPage() {
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys as number[]),
               }}
-              locale={{ emptyText: 'Aucun paramétrage pour le moment' }}
+              locale={{ emptyText: t('Aucun paramétrage pour le moment') }}
               pagination={{
                 pageSize: 10,
                 showSizeChanger: true,
                 pageSizeOptions: ['10', '20', '50'],
-                showTotal: (t) => `${t} paramétrage${t > 1 ? 's' : ''}`,
+                showTotal: (total) => tn(total, '{count} paramétrage', '{count} paramétrages'),
               }}
             />
           </div>

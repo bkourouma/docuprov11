@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Card, Skeleton, Typography } from 'antd';
 import { icons, iconDefaults, type IconName } from '../theme/icons';
-import { fmtPct } from '../theme/charts';
+import { useT } from '../i18n/LocaleProvider';
 import { figureText } from './figure-format';
 import { fontSize, motion } from '../theme/tokens';
 import { InfoTooltip } from './InfoTooltip';
@@ -64,8 +64,9 @@ export function KpiCard({
   /** Relance la lecture ; affiche « Réessayer » dans la tuile en échec. */
   onRetry?: () => void | Promise<void>;
 }) {
+  const { locale } = useT();
   const couleur = COULEURS[tone];
-  const affichage = figureText(value);
+  const affichage = figureText(value, locale);
   const Glyph = icon ? icons[icon] : null;
   // Une tuile en échec n'est pas un lien : « Réessayer » est un bouton (pas d'interactif imbriqué).
   const cliquable = Boolean(href) && !error;
@@ -158,9 +159,10 @@ function BadgeVariation({
   variation: KpiVariation;
   defavorable: boolean;
 }) {
+  const { t, format } = useT();
   if (variation.ratio === null || variation.sens === 'indetermine') {
     return (
-      <InfoTooltip title="Aucune comparaison possible : la période précédente est à zéro.">
+      <InfoTooltip title={t('Aucune comparaison possible : la période précédente est à zéro.')}>
         <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
           —
         </Typography.Text>
@@ -179,10 +181,14 @@ function BadgeVariation({
   const hausse = variation.sens === 'hausse';
   const bon = hausse !== defavorable;
   return (
-    <InfoTooltip title="Comparé à la période précédente de même durée">
+    <InfoTooltip title={t('Comparé à la période précédente de même durée')}>
       <Typography.Text
         // Le sens est dit en toutes lettres aux lecteurs d'écran : la flèche est décorative.
-        aria-label={`${hausse ? 'Hausse' : 'Baisse'} de ${fmtPct(Math.abs(variation.ratio), 0)}`}
+        aria-label={
+          hausse
+            ? t('Hausse de {valeur}', { valeur: format.percent(Math.abs(variation.ratio), 0) })
+            : t('Baisse de {valeur}', { valeur: format.percent(Math.abs(variation.ratio), 0) })
+        }
         style={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -197,7 +203,7 @@ function BadgeVariation({
         ) : (
           <icons.arrowDown size={12} strokeWidth={2.25} aria-hidden />
         )}
-        {fmtPct(Math.abs(variation.ratio), 0)}
+        {format.percent(Math.abs(variation.ratio), 0)}
       </Typography.Text>
     </InfoTooltip>
   );

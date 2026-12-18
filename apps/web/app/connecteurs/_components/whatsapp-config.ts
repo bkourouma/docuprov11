@@ -13,8 +13,13 @@ import {
   type GedConnectorView,
   type GedWhatsappConfig,
 } from '@archivage/types';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
 
 export { GED_WHATSAPP_CONNECTOR_TYPE };
+
+/** Traducteur par défaut des messages de validation : le français (les tests existants restent verts). */
+const FR: TFunction = createTranslator('fr').t;
 
 export const isWhatsappType = (type: string | undefined | null): boolean =>
   type === GED_WHATSAPP_CONNECTOR_TYPE;
@@ -47,28 +52,36 @@ export type PhoneCheck = { ok: true; phone: string } | { ok: false; error: strin
  * Même règle que le serveur : retire espaces, points, tirets, parenthèses et `+`, puis exige
  * 8 à 15 chiffres, sans 0 initial (format international, indicatif du pays en tête).
  */
-export function normalizeWhatsappPhone(input: string | null | undefined): PhoneCheck {
+export function normalizeWhatsappPhone(
+  input: string | null | undefined,
+  t: TFunction = FR,
+): PhoneCheck {
   const raw = (input ?? '').trim();
-  if (raw === '') return { ok: false, error: 'Saisissez un numéro de téléphone.' };
+  if (raw === '') return { ok: false, error: t('Saisissez un numéro de téléphone.') };
   const digits = raw.replace(/[\s.\-()+]/g, '');
   if (!/^\d+$/.test(digits)) {
     return {
       ok: false,
-      error:
+      error: t(
         'Le numéro ne doit contenir que des chiffres (les espaces, points, tirets, parenthèses et « + » sont ignorés).',
+      ),
     };
   }
   if (digits.length < PHONE_MIN_DIGITS || digits.length > PHONE_MAX_DIGITS) {
     return {
       ok: false,
-      error: `Le numéro doit comporter de ${PHONE_MIN_DIGITS} à ${PHONE_MAX_DIGITS} chiffres, indicatif du pays compris.`,
+      error: t(
+        'Le numéro doit comporter de {min} à {max} chiffres, indicatif du pays compris.',
+        { min: PHONE_MIN_DIGITS, max: PHONE_MAX_DIGITS },
+      ),
     };
   }
   if (digits.startsWith('0')) {
     return {
       ok: false,
-      error:
+      error: t(
         'Utilisez le format international, sans 0 au début : commencez par l’indicatif du pays (ex. 221 77 123 45 67).',
+      ),
     };
   }
   return { ok: true, phone: digits };
@@ -183,37 +196,43 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 export function buildWhatsappPayload(
   values: WhatsappFormValues,
   opts: { editing: boolean; existingConfig?: Record<string, unknown> | null } = { editing: false },
+  t: TFunction = FR,
 ): WhatsappPayloadResult {
   const errors: string[] = [];
 
   const phoneNumberId = (values.phoneNumberId ?? '').trim();
   if (!/^\d+$/.test(phoneNumberId)) {
     errors.push(
-      'Le numéro WhatsApp Business (Phone Number ID) est obligatoire et composé de chiffres.',
+      t('Le numéro WhatsApp Business (Phone Number ID) est obligatoire et composé de chiffres.'),
     );
   }
 
   const graphApiVersion = (values.graphApiVersion ?? '').trim();
   if (graphApiVersion !== '' && !/^v\d+\.\d+$/.test(graphApiVersion)) {
-    errors.push('La version de l’API Graph doit ressembler à « v21.0 ».');
+    errors.push(t('La version de l’API Graph doit ressembler à « v21.0 ».'));
   }
 
   const mio = values.maxFileMio;
   if (mio != null && !(typeof mio === 'number' && Number.isFinite(mio) && mio > 0)) {
-    errors.push('La taille maximale doit être un nombre positif de Mio.');
+    errors.push(t('La taille maximale doit être un nombre positif de Mio.'));
   }
 
   const senders: { phone: string; label?: string }[] = [];
   const principalMap: Record<string, number> = {};
   const seen = new Set<string>();
   for (const row of values.senders ?? []) {
-    const check = normalizeWhatsappPhone(row.phone);
+    const check = normalizeWhatsappPhone(row.phone, t);
     if (!check.ok) {
-      errors.push(`Expéditeur « ${row.label?.trim() || row.phone || '?'} » : ${check.error}`);
+      errors.push(
+        t('Expéditeur « {sender} » : {error}', {
+          sender: row.label?.trim() || row.phone || '?',
+          error: check.error,
+        }),
+      );
       continue;
     }
     if (seen.has(check.phone)) {
-      errors.push(`Le numéro ${maskWhatsappPhone(check.phone)} figure plusieurs fois.`);
+      errors.push(t('Le numéro {phone} figure plusieurs fois.', { phone: maskWhatsappPhone(check.phone) }));
       continue;
     }
     seen.add(check.phone);
@@ -225,7 +244,7 @@ export function buildWhatsappPayload(
 
   const fallback = cleanGroupIds(values.fallbackGroupIds);
   if (fallback.length === 0) {
-    errors.push('Choisissez au moins un groupe de repli.');
+    errors.push(t('Choisissez au moins un groupe de repli.'));
   }
 
   const wantCredentials = !opts.editing || values.replaceSecrets === true;
@@ -237,7 +256,9 @@ export function buildWhatsappPayload(
     const verifyToken = s.verifyToken ?? '';
     if (accessToken === '' || appSecret === '' || verifyToken === '') {
       errors.push(
-        'Renseignez les trois secrets (jeton d’accès, secret de l’application, jeton de vérification).',
+        t(
+          'Renseignez les trois secrets (jeton d’accès, secret de l’application, jeton de vérification).',
+        ),
       );
     } else {
       credentials = { accessToken, appSecret, verifyToken };

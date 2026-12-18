@@ -3,7 +3,8 @@
 import dynamic from 'next/dynamic';
 import type { ComponentType } from 'react';
 import { Skeleton } from 'antd';
-import { fmtDateFr, fmtInt, useChartTheme } from '../../../theme/charts';
+import { useChartTheme } from '../../../theme/charts';
+import { useT } from '../../../i18n/LocaleProvider';
 import type { FluxPoint, RepartitionTranche } from '../lib/api';
 
 // Import client-only : @ant-design/plots (G2 v5) ne supporte pas le rendu serveur. Le cast évite
@@ -27,6 +28,20 @@ const Bar = dynamic(() => import('@ant-design/plots').then((m) => m.Bar), {
 }) as ComponentType<Record<string, unknown>>;
 
 /**
+ * Formateurs communs des graphiques : date des seaux (ISO `AAAA-MM-JJ`, lue en UTC pour ne pas
+ * glisser d'un jour selon le fuseau) et entiers, dans la langue courante.
+ */
+function useFormatsGraphique() {
+  const { format } = useT();
+  const date = (v: string | null | undefined): string =>
+    v && /^\d{4}-\d{2}-\d{2}/.test(v)
+      ? format.date(v.slice(0, 10), { dateStyle: 'short', timeZone: 'UTC' })
+      : (v ?? '');
+  const entier = (v: number | null | undefined): string => format.number(Math.round(v ?? 0));
+  return { date, entier };
+}
+
+/**
  * Entrées et sorties par période, en barres groupées.
  *
  * Les séries sont mises au format long ({ bucket, serie, valeur }) : c'est ce que G2 attend pour
@@ -35,9 +50,11 @@ const Bar = dynamic(() => import('@ant-design/plots').then((m) => m.Bar), {
  */
 export function FluxColonnes({ points, height = 260 }: { points: FluxPoint[]; height?: number }) {
   const t = useChartTheme();
+  const { t: tr } = useT();
+  const f = useFormatsGraphique();
   const data = points.flatMap((p) => [
-    { bucket: p.bucket, serie: 'Entrées', valeur: p.entrees },
-    { bucket: p.bucket, serie: 'Sorties', valeur: p.sorties },
+    { bucket: p.bucket, serie: tr('Entrées'), valeur: p.entrees },
+    { bucket: p.bucket, serie: tr('Sorties'), valeur: p.sorties },
   ]);
 
   return (
@@ -52,8 +69,12 @@ export function FluxColonnes({ points, height = 260 }: { points: FluxPoint[]; he
       animate={false}
       scale={{ color: { range: [t.palette[0], t.palette[2]] } }}
       axis={{
-        x: { labelFormatter: (v: string) => fmtDateFr(v), labelFill: t.label, labelFontFamily: t.fontFamily },
-        y: { labelFormatter: (v: number) => fmtInt(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+        x: { labelFormatter: (v: string) => f.date(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+        y: { labelFormatter: (v: number) => f.entier(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+      }}
+      tooltip={{
+        title: (d: { bucket: string }) => f.date(d.bucket),
+        items: [{ channel: 'y', valueFormatter: (v: number) => f.entier(v) }],
       }}
       legend={{ color: { itemLabelFill: t.label, itemLabelFontFamily: t.fontFamily } }}
     />
@@ -67,6 +88,8 @@ export function FluxColonnes({ points, height = 260 }: { points: FluxPoint[]; he
  */
 export function EncoursAire({ points, height = 200 }: { points: FluxPoint[]; height?: number }) {
   const t = useChartTheme();
+  const { t: tr } = useT();
+  const f = useFormatsGraphique();
   return (
     <Area
       data={points}
@@ -77,13 +100,17 @@ export function EncoursAire({ points, height = 200 }: { points: FluxPoint[]; hei
       animate={false}
       style={{ fill: t.primary, fillOpacity: 0.4 }}
       axis={{
-        x: { labelFormatter: (v: string) => fmtDateFr(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+        x: { labelFormatter: (v: string) => f.date(v), labelFill: t.label, labelFontFamily: t.fontFamily },
         y: {
-          labelFormatter: (v: number) => fmtInt(v),
-          title: 'Encours',
+          labelFormatter: (v: number) => f.entier(v),
+          title: tr('Encours'),
           labelFill: t.label, labelFontFamily: t.fontFamily,
           titleFill: t.label, titleFontFamily: t.fontFamily,
         },
+      }}
+      tooltip={{
+        title: (d: { bucket: string }) => f.date(d.bucket),
+        items: [{ channel: 'y', name: tr('Encours'), valueFormatter: (v: number) => f.entier(v) }],
       }}
       legend={false}
     />
@@ -99,6 +126,7 @@ export function RepartitionAnneau({
   height?: number;
 }) {
   const t = useChartTheme();
+  const f = useFormatsGraphique();
   return (
     <Pie
       data={tranches}
@@ -110,6 +138,7 @@ export function RepartitionAnneau({
       animate={false}
       scale={{ color: { range: t.palette } }}
       label={false}
+      tooltip={{ items: [{ channel: 'y', valueFormatter: (v: number) => f.entier(v) }] }}
       legend={{ color: { itemLabelFill: t.label, itemLabelFontFamily: t.fontFamily, maxRows: 3 } }}
     />
   );
@@ -124,6 +153,8 @@ export function RepartitionBarres({
   height?: number;
 }) {
   const t = useChartTheme();
+  const { t: tr } = useT();
+  const f = useFormatsGraphique();
   return (
     <Bar
       data={tranches}
@@ -135,7 +166,10 @@ export function RepartitionBarres({
       style={{ fill: t.primary }}
       axis={{
         x: { labelFill: t.label, labelFontFamily: t.fontFamily },
-        y: { labelFormatter: (v: number) => fmtInt(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+        y: { labelFormatter: (v: number) => f.entier(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+      }}
+      tooltip={{
+        items: [{ channel: 'y', name: tr('Courriers'), valueFormatter: (v: number) => f.entier(v) }],
       }}
       legend={false}
     />

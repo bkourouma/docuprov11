@@ -15,7 +15,8 @@ import { CountBadge } from '../CountBadge';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
 import { TableSkeleton } from '../skeletons';
-import { fmt } from './mailFormat';
+import { deadlineDelay, fmt } from './mailFormat';
+import { useT } from '../../i18n/LocaleProvider';
 import { memoriserAdresse, stockageSession } from './listeRetour';
 import {
   DEFAULT_WORKLIST_PAGE,
@@ -24,9 +25,6 @@ import {
   serializeWorklistQuery,
 } from './MailWorklist.query';
 import { MailStatusTag, MailTypeTag } from './tags';
-
-/** Formulation unique du comptage : le titre de carte et le pied de pagination ne divergent plus. */
-const courriersLabel = (n: number) => `courrier${n > 1 ? 's' : ''}`;
 
 /**
  * Cible tactile ≥ 40 px sur les boutons d'action de ligne. Contrainte : ces boutons sont
@@ -61,34 +59,35 @@ function daysLate(iso: string | null, treated: boolean): number {
 }
 
 function DateButoireCell({ iso, treated }: { iso: string | null; treated: boolean }) {
+  const { t, locale } = useT();
   if (!iso) return <>—</>;
   const deadline = dayjs(iso);
-  if (!deadline.isValid()) return <>{fmt(iso)}</>;
-  if (treated) return <>{fmt(iso)}</>;
+  if (!deadline.isValid()) return <>{fmt(iso, locale)}</>;
+  if (treated) return <>{fmt(iso, locale)}</>;
 
   // Le délai est TOUJOURS écrit à côté de la date : « retard 3 j », « aujourd'hui »,
   // « dans 2 j ». La couleur ne fait que le renforcer — rouge en retard, ambre à trois
   // jours ou moins — elle ne porte jamais seule l'état (WCAG 1.4.1).
-  const days = deadline.startOf('day').diff(dayjs().startOf('day'), 'day');
-  if (days < 0) {
+  const delay = deadlineDelay(iso, dayjs(), t);
+  if (!delay) return <>{fmt(iso, locale)}</>;
+  if (delay.tone === 'late') {
     return (
       <span style={{ color: 'var(--ant-color-error)', fontWeight: 600, whiteSpace: 'nowrap' }}>
-        {fmt(iso)} · retard {Math.abs(days)} j
+        {fmt(iso, locale)} · {delay.label}
       </span>
     );
   }
-  const delai = days === 0 ? 'aujourd’hui' : `dans ${days} j`;
-  if (days <= 3) {
+  if (delay.tone === 'soon') {
     return (
       <span style={{ color: 'var(--ant-color-warning)', fontWeight: 600, whiteSpace: 'nowrap' }}>
-        {fmt(iso)} · {delai}
+        {fmt(iso, locale)} · {delay.label}
       </span>
     );
   }
   return (
     <span style={{ whiteSpace: 'nowrap' }}>
-      {fmt(iso)}
-      <span style={{ color: 'var(--ant-color-text-secondary)' }}> · {delai}</span>
+      {fmt(iso, locale)}
+      <span style={{ color: 'var(--ant-color-text-secondary)' }}> · {delay.label}</span>
     </span>
   );
 }
@@ -116,7 +115,7 @@ export function MailWorklist({
   rowSelection,
   onOpen,
   getHref,
-  emptyTitle = 'Aucun courrier',
+  emptyTitle,
   hideStatusColumn = false,
   hideDeadlineColumn = false,
 }: {
@@ -131,6 +130,7 @@ export function MailWorklist({
   hideStatusColumn?: boolean;
   hideDeadlineColumn?: boolean;
 }) {
+  const { t, tn } = useT();
   const router = useRouter();
   const pathname = usePathname();
   // `md === false` et non `!screens.md` : au premier rendu le point de rupture est inconnu,
@@ -218,7 +218,7 @@ export function MailWorklist({
     {
       // Écran étroit : l'en-tête se réduit à « N° » pour que la marge ne prenne pas 40 %
       // de la ligne.
-      title: narrow ? 'N°' : 'N° enregistrement',
+      title: narrow ? t('N°') : t('N° enregistrement'),
       dataIndex: 'nReference',
       key: 'nReference',
       width: narrow ? 116 : 148,
@@ -227,7 +227,7 @@ export function MailWorklist({
       render: (v: string | null) => v ?? '—',
     },
     {
-      title: 'Objet',
+      title: t('Objet'),
       dataIndex: 'title',
       key: 'title',
       ellipsis: true,
@@ -252,7 +252,7 @@ export function MailWorklist({
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
-                  textAlign: 'left',
+                  textAlign: 'start',
                 }}
               >
                 {v}
@@ -272,7 +272,7 @@ export function MailWorklist({
       ),
     },
     {
-      title: 'Sens',
+      title: t('Sens'),
       dataIndex: 'mailType',
       key: 'mailType',
       width: 84,
@@ -280,7 +280,7 @@ export function MailWorklist({
       render: (v: number) => <MailTypeTag mailType={v} />,
     },
     {
-      title: 'Correspondant',
+      title: t('Correspondant'),
       key: 'externalEntity',
       width: 144,
       responsive: ['sm' as const],
@@ -288,7 +288,7 @@ export function MailWorklist({
       render: (_, r) => r.externalEntity?.label || '—',
     },
     {
-      title: 'Destinataire',
+      title: t('Destinataire'),
       key: 'destinataire',
       width: 140,
       responsive: ['sm' as const],
@@ -299,7 +299,7 @@ export function MailWorklist({
       ? []
       : [
           {
-            title: 'Statut',
+            title: t('Statut'),
             dataIndex: 'status',
             key: 'status',
             width: 120,
@@ -310,7 +310,7 @@ export function MailWorklist({
       ? []
       : [
           {
-            title: 'Date butoir',
+            title: t('Date butoir'),
             dataIndex: 'dateButoire',
             key: 'dateButoire',
             // « 19/11/2026 · retard 3 j » doit tenir sur une ligne.
@@ -331,7 +331,7 @@ export function MailWorklist({
   const lateOnPage = rows.filter(isLate).length;
   // Lignes restant sur les pages suivantes : le « à reporter » du pied de registre.
   const carriedOver = Math.max(0, total - page * pageSize);
-  const lignes = (n: number) => `${n} ligne${n > 1 ? 's' : ''}`;
+  const lignes = (n: number) => tn(n, '{count} ligne', '{count} lignes');
 
   // Largeur minimale du tableau : la somme des colonnes à largeur fixe, plus 184 px garantis
   // à « Objet » (la seule colonne élastique). Le total (924 px sur la file de suivi) tient dans
@@ -351,6 +351,9 @@ export function MailWorklist({
   const denied = forbidden && !loading;
   const failedEmpty = failed && rows.length === 0 && !loading;
 
+  /** Formulation unique du comptage : le titre de carte et le pied de pagination ne divergent plus. */
+  const courriersLabel = (n: number) => tn(n, 'courrier', 'courriers');
+
   const onChange = (pagination: TablePaginationConfig) => {
     goTo(pagination.current ?? 1, pagination.pageSize ?? DEFAULT_WORKLIST_PAGE_SIZE);
   };
@@ -368,12 +371,15 @@ export function MailWorklist({
         denied || failedEmpty ? undefined : (
           <span className="da-list-head">
             {firstLoad && loading ? (
-              <CountBadge value="…" label="courriers" />
+              // Pluriel par défaut pendant le premier chargement (3 : forme « few » en arabe).
+              <CountBadge value="…" label={courriersLabel(3)} />
             ) : (
               <CountBadge value={total} label={courriersLabel(total)} />
             )}
             {lateOnPage > 0 && (
-              <span className="da-list-late">{lateOnPage} en retard sur cette page</span>
+              <span className="da-list-late">
+                {t('{count} en retard sur cette page', { count: lateOnPage })}
+              </span>
             )}
           </span>
         )
@@ -391,11 +397,11 @@ export function MailWorklist({
       ) : failedEmpty ? (
         // Échec de lecture : dit comme tel, avec de quoi relancer — jamais « aucun courrier ».
         <div style={{ padding: 24 }}>
-          <LoadFailure title="La liste n’a pas pu être chargée" onRetry={fetchPage} />
+          <LoadFailure title={t('La liste n’a pas pu être chargée')} onRetry={fetchPage} />
         </div>
       ) : total === 0 && !loading ? (
         <div style={{ padding: 24 }}>
-          <EmptyState icon="mail" title={emptyTitle} />
+          <EmptyState icon="mail" title={emptyTitle ?? t('Aucun courrier')} />
         </div>
       ) : (
         <>
@@ -427,7 +433,9 @@ export function MailWorklist({
                       {lignes(rows.length)}
                     </Table.Summary.Cell>
                     <Table.Summary.Cell index={offset + 1} colSpan={visibleColumns.length - 1}>
-                      {carriedOver > 0 ? `${lignes(carriedOver)} à reporter` : 'Fin du registre'}
+                      {carriedOver > 0
+                        ? tn(carriedOver, '{count} ligne à reporter', '{count} lignes à reporter')
+                        : t('Fin du registre')}
                     </Table.Summary.Cell>
                   </Table.Summary.Row>
                 </Table.Summary>
@@ -440,7 +448,8 @@ export function MailWorklist({
               showSizeChanger: true,
               pageSizeOptions: [10, 25, 50, 100],
               // Le total est déjà en tête de carte : le pied dit où l'on est dans le registre.
-              showTotal: (t) => `Folio ${page} sur ${Math.max(1, Math.ceil(t / pageSize))}`,
+              showTotal: (n) =>
+                t('Folio {page} sur {total}', { page, total: Math.max(1, Math.ceil(n / pageSize)) }),
             }}
             onChange={onChange}
           />

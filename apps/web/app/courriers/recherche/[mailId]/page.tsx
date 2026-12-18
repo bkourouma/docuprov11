@@ -1,6 +1,7 @@
 'use client';
 
 import { useParams } from 'next/navigation';
+import { useT } from '../../../i18n/LocaleProvider';
 import { MailDetailPage } from '../../../components/mail/MailDetailPage';
 
 /**
@@ -13,6 +14,7 @@ import { MailDetailPage } from '../../../components/mail/MailDetailPage';
  * Le statut d'une imputation reste lisible : sa frise indique « Traitée le … » le cas échéant.
  */
 export default function RechercheMailPage() {
+  const { t } = useT();
   const params = useParams<{ mailId: string }>();
   const id = Number(params.mailId);
   const mailId = Number.isFinite(id) ? id : null;
@@ -21,7 +23,7 @@ export default function RechercheMailPage() {
     <MailDetailPage
       mailId={mailId}
       listHref="/courriers/recherche"
-      listLabel="Recherche courrier"
+      listLabel={t('Recherche courrier')}
       canAddImputations={false}
       showFilesTab
       allowArchive={false}

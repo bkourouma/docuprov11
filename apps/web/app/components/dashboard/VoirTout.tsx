@@ -2,6 +2,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import { Button } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { libelleVoirTout, plafonner } from './plafond';
 
 /**
@@ -19,6 +20,7 @@ export function useListePlafonnee<T>(
   lignes: readonly T[],
   options: { plafond?: number; tolerance?: number } = {},
 ): { visibles: T[]; idRegion: string; lien: ReactNode } {
+  const { t } = useT();
   const [deplie, setDeplie] = useState(false);
   const idRegion = useId();
   const liste = plafonner(lignes, deplie, options.plafond, options.tolerance);
@@ -31,7 +33,7 @@ export function useListePlafonnee<T>(
       onClick={() => setDeplie((d) => !d)}
       style={{ paddingInline: 0 }}
     >
-      {libelleVoirTout(liste.total, deplie)}
+      {libelleVoirTout(liste.total, deplie, t)}
     </Button>
   ) : null;
 

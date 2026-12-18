@@ -1,6 +1,17 @@
+import { createTranslator } from '../../../i18n/translate';
+import type { TFunction, TnFunction } from '../../../i18n/types';
+
 /**
  * Sélection des comptes à habiliter : logique pure, indépendante de l'écran.
  */
+
+/** Traducteur reçu en paramètre facultatif ; sans lui, les libellés restent en français. */
+export interface SelectionI18n {
+  t: TFunction;
+  tn: TnFunction;
+}
+
+const FR: SelectionI18n = createTranslator('fr');
 
 /**
  * « Sélectionner tout le monde » : ajoute à la sélection les seuls comptes VISIBLES (ceux que le
@@ -18,13 +29,13 @@ export function clearSelection(): number[] {
 }
 
 /** Libellé du bouton de sélection : le nombre est celui des comptes affichés. */
-export function selectVisibleLabel(visibleCount: number): string {
-  return `Sélectionner tout le monde (${visibleCount})`;
+export function selectVisibleLabel(visibleCount: number, { t }: SelectionI18n = FR): string {
+  return t('Sélectionner tout le monde ({n})', { n: visibleCount });
 }
 
-/** Pluriel français : 0 et 1 au singulier. */
-export function utilisateurs(n: number): string {
-  return `${n} ${n > 1 ? 'utilisateurs' : 'utilisateur'}`;
+/** Pluriel (en français : 0 et 1 au singulier). */
+export function utilisateurs(n: number, { tn }: SelectionI18n = FR): string {
+  return tn(n, '{count} utilisateur', '{count} utilisateurs');
 }
 
 /** Comptes cochés que la recherche masque actuellement (ils restent pourtant dans la sélection). */
@@ -37,10 +48,18 @@ export function nombreMasques(selected: number[], visibleIds: number[]): number 
  * Titre de la confirmation d'application en masse : chiffre la portée réelle, et dit combien de
  * comptes cochés ne sont plus affichés (« dont 2 masqués par la recherche »).
  */
-export function libelleConfirmation(selectedCount: number, hiddenCount: number): string {
-  const base = `Appliquer à ${utilisateurs(selectedCount)}`;
-  if (hiddenCount <= 0) return `${base} ?`;
-  return `${base}, dont ${hiddenCount} ${hiddenCount > 1 ? 'masqués' : 'masqué'} par la recherche ?`;
+export function libelleConfirmation(
+  selectedCount: number,
+  hiddenCount: number,
+  i18n: SelectionI18n = FR,
+): string {
+  const { t, tn } = i18n;
+  const users = utilisateurs(selectedCount, i18n);
+  if (hiddenCount <= 0) return t('Appliquer à {users} ?', { users });
+  return t('Appliquer à {users}, dont {hidden} par la recherche ?', {
+    users,
+    hidden: tn(hiddenCount, '{count} masqué', '{count} masqués'),
+  });
 }
 
 /** Après un rechargement : retire de la sélection les comptes qui n'existent plus. */

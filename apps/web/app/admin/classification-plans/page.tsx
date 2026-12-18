@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Input, Popconfirm, Table, TreeSelect } from 'antd';
 import type { TableColumnsType } from 'antd';
-import { apiJson } from '../../lib/api';
+import { apiJson, errorMessage } from '../../lib/api';
 import { RefLayout, NewItemField, NewItemForm } from '../../components/RefLayout';
 import { EditableText } from '../../components/editable';
+import { useT } from '../../i18n/LocaleProvider';
+import { intlTag } from '../../i18n/config';
 import { icons } from '../../theme/icons';
 import { isForbidden } from '../../components/archives/forbidden';
 
@@ -13,6 +15,7 @@ import { isForbidden } from '../../components/archives/forbidden';
  * Conséquence énoncée dans la confirmation (« verbe + objet + conséquence ») : la suppression est
  * une DÉSACTIVATION en cascade côté serveur (la branche entière passe à `isActive = false`), jamais
  * un effacement des documents qui la citent.
+ * Clé du dictionnaire (traduite à l'affichage, jamais au niveau du module).
  */
 const EFFET_SUPPRESSION =
   'Les sous-éléments partent avec lui. Les documents déjà classés restent lisibles, mais la rubrique ne sera plus proposée au classement.';
@@ -44,14 +47,14 @@ interface TreeOpt {
  * non cotées (dossiers, géolocalisation), et c'est bien le plan de classement — seul référentiel
  * dont la cote porte l'ordre — qui a besoin d'être présenté autrement.
  */
-function compareParCote(a: Plan, b: Plan): number {
-  if (a.code && b.code) return a.code.localeCompare(b.code, 'fr', { numeric: true });
+function compareParCote(a: Plan, b: Plan, tag: string): number {
+  if (a.code && b.code) return a.code.localeCompare(b.code, tag, { numeric: true });
   if (a.code) return -1;
   if (b.code) return 1;
-  return a.label.localeCompare(b.label, 'fr');
+  return a.label.localeCompare(b.label, tag);
 }
 
-function buildTree(rows: Plan[]): PlanNode[] {
+function buildTree(rows: Plan[], tag: string): PlanNode[] {
   const byId = new Map<number, PlanNode>();
   rows.forEach((r) => byId.set(r.planId, { ...r }));
   const roots: PlanNode[] = [];
@@ -61,7 +64,7 @@ function buildTree(rows: Plan[]): PlanNode[] {
     else roots.push(node);
   });
   const trier = (nodes: PlanNode[]): void => {
-    nodes.sort(compareParCote);
+    nodes.sort((a, b) => compareParCote(a, b, tag));
     nodes.forEach((n) => n.children && trier(n.children));
   };
   trier(roots);
@@ -77,6 +80,7 @@ function toTreeSelect(nodes: PlanNode[]): TreeOpt[] {
 }
 
 export default function ClassificationPlansPage() {
+  const { t, tn, locale } = useT();
   const { message } = App.useApp();
   const [rows, setRows] = useState<Plan[]>([]);
   const [expandedKeys, setExpandedKeys] = useState<number[]>([]);
@@ -101,17 +105,17 @@ export default function ClassificationPlansPage() {
     } catch (e) {
       setLoadFailed(true);
       setDenied(isForbidden(e));
-      message.error(e instanceof Error ? e.message : 'Erreur de chargement');
+      message.error(errorMessage(e, t('Erreur de chargement'), t));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const tree = useMemo(() => buildTree(rows), [rows]);
+  const tree = useMemo(() => buildTree(rows, intlTag(locale)), [rows, locale]);
   const parentOptions = useMemo(() => toTreeSelect(tree), [tree]);
 
   const flash = (id: number) => {
@@ -138,10 +142,10 @@ export default function ClassificationPlansPage() {
       setParentId(null);
       await load();
       if (created?.planId) flash(created.planId);
-      message.success('Élément créé');
+      message.success(t('Élément créé'));
       close();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Création impossible');
+      message.error(errorMessage(e, t('Création impossible'), t));
     } finally {
       setBusy(false);
     }
@@ -151,9 +155,9 @@ export default function ClassificationPlansPage() {
     try {
       await apiJson(`/referentials/plans/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
       await load();
-      message.success('Modifié');
+      message.success(t('Modifié'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Modification impossible');
+      message.error(errorMessage(e, t('Modification impossible'), t));
       await load();
     }
   };
@@ -162,15 +166,15 @@ export default function ClassificationPlansPage() {
     try {
       await apiJson(`/referentials/plans/${id}`, { method: 'DELETE' });
       await load();
-      message.success('Élément désactivé');
+      message.success(t('Élément désactivé'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : 'Désactivation impossible');
+      message.error(errorMessage(e, t('Désactivation impossible'), t));
     }
   };
 
   const columns: TableColumnsType<PlanNode> = [
     {
-      title: "Nom de l’élément",
+      title: t('Nom de l’élément'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -182,7 +186,7 @@ export default function ClassificationPlansPage() {
       ),
     },
     {
-      title: 'Code',
+      title: t('Code'),
       dataIndex: 'code',
       key: 'code',
       width: 200,
@@ -197,18 +201,18 @@ export default function ClassificationPlansPage() {
       align: 'center',
       render: (_, r) => (
         <Popconfirm
-          title="Désactiver cet élément et ses sous-éléments ?"
-          description={EFFET_SUPPRESSION}
-          okText="Désactiver"
+          title={t('Désactiver cet élément et ses sous-éléments ?')}
+          description={t(EFFET_SUPPRESSION)}
+          okText={t('Désactiver')}
           okButtonProps={{ danger: true }}
-          cancelText="Annuler"
+          cancelText={t('Annuler')}
           onConfirm={() => void remove(r.planId)}
         >
           <Button
             type="text"
             className="da-ref-remove"
             size="small"
-            aria-label="Désactiver cet élément"
+            aria-label={t('Désactiver cet élément')}
             icon={<icons.disable size={16} />}
           />
         </Popconfirm>
@@ -223,11 +227,11 @@ export default function ClassificationPlansPage() {
       accessDenied={denied && rows.length === 0}
       onRetry={load}
       icon="classification"
-      title="Plan de classement"
+      title={t('Plan de classement')}
       exportPath="/referentials/plans/export"
       exportFilename="plan-classement"
-      tableTitle="Éléments du plan"
-      formTitle="Nouvel élément"
+      tableTitle={t('Éléments du plan')}
+      formTitle={t('Nouvel élément')}
       tableSpan={16}
       table={
         <Table<PlanNode>
@@ -252,7 +256,7 @@ export default function ClassificationPlansPage() {
             pageSizeOptions: ['10', '20', '50', '100'],
             // La pagination porte sur les RACINES : l'arbre étant déplié, « 10 » peut couvrir
             // beaucoup plus de lignes à l'écran — le compteur le dit plutôt que de le masquer.
-            showTotal: (total) => `${total} racine${total > 1 ? 's' : ''}`,
+            showTotal: (total) => tn(total, '{count} racine', '{count} racines'),
           }}
           expandable={{
             expandedRowKeys: expandedKeys,
@@ -264,26 +268,26 @@ export default function ClassificationPlansPage() {
         // Ordre Nom → Code → Parent, identique aux deux autres arbres (dossiers, géolocalisation) :
         // l'identité de l'élément d'abord, son emplacement ensuite.
         <NewItemForm>
-          <NewItemField label="Nom de l’élément" required>
+          <NewItemField label={t('Nom de l’élément')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
-              placeholder="Ex. Ressources humaines"
+              placeholder={t('Ex. Ressources humaines')}
             />
           </NewItemField>
-          <NewItemField label="Code">
+          <NewItemField label={t('Code')}>
             <Input
               value={code}
               onChange={(e) => setCode(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
-              placeholder="Ex. RH"
+              placeholder={t('Ex. RH')}
             />
           </NewItemField>
           {/* Parent FACULTATIF, comme pour les dossiers et la géolocalisation : sans cela,
               un plan vide (ou dont la racine a été désactivée) ne pouvait plus rien accueillir
               — aucun parent proposé, donc aucune création possible. */}
-          <NewItemField label="Élément parent">
+          <NewItemField label={t('Élément parent')}>
             <TreeSelect
               style={{ width: '100%' }}
               value={parentId ?? undefined}
@@ -293,7 +297,7 @@ export default function ClassificationPlansPage() {
               allowClear
               showSearch
               treeNodeFilterProp="title"
-              placeholder="Aucun (élément racine)"
+              placeholder={t('Aucun (élément racine)')}
             />
           </NewItemField>
           <Button
@@ -303,7 +307,7 @@ export default function ClassificationPlansPage() {
             disabled={!label.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

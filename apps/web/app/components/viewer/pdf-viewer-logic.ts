@@ -2,6 +2,11 @@
  * Logique pure de la visionneuse PDF : texte du compteur de recherche, bornage de page,
  * décision de traitement d’un raccourci clavier. Sans React ni DOM, donc testable seule.
  */
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
+
+/** Traducteur par défaut (français) : sans `t`, les textes d’origine sont conservés. */
+const frT: TFunction = createTranslator('fr').t;
 
 /** État de l’extraction du texte du document (base de la recherche). */
 export type TextIndexState = 'extracting' | 'ready';
@@ -23,12 +28,20 @@ export type SearchStatusInput = {
  * Texte du compteur de résultats. `null` : rien à afficher (requête vide).
  * L’ordre compte : tant que l’extraction n’est pas finie, « aucun » serait faux.
  */
-export function searchStatusLabel(input: SearchStatusInput): string | null {
+export function searchStatusLabel(
+  input: SearchStatusInput,
+  t: TFunction = frT,
+  /** Formatage des nombres de la langue courante (défaut : chiffres bruts). */
+  formatNumber: (n: number) => string = String,
+): string | null {
   if (input.query.trim() === '') return null;
-  if (input.indexState === 'extracting') return 'Recherche en cours…';
-  if (!input.hasText) return 'Ce PDF n’a pas de texte à rechercher (document numérisé)';
-  if (input.total === 0) return 'aucun résultat';
-  return `${input.position + 1} / ${input.total}`;
+  if (input.indexState === 'extracting') return t('Recherche en cours…');
+  if (!input.hasText) return t('Ce PDF n’a pas de texte à rechercher (document numérisé)');
+  if (input.total === 0) return t('aucun résultat');
+  return t('{position} / {total}', {
+    position: formatNumber(input.position + 1),
+    total: formatNumber(input.total),
+  });
 }
 
 /** Vrai si au moins un fragment non vide existe dans l’index (PDF avec couche texte). */

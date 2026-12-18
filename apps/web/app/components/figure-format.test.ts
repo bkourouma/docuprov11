@@ -18,4 +18,8 @@ describe('figureText', () => {
   it('donne un tiret pour une valeur absente', () => {
     assert.equal(figureText(null), '—');
   });
+  it('suit la langue demandée', () => {
+    assert.equal(figureText(11020, 'en'), '11,020');
+    assert.equal(figureText(11020, 'fr'), '11 020');
+  });
 });

@@ -11,6 +11,7 @@ import {
   type ExternalEntityRow,
   type ExternalEntityTypeRow,
 } from '../../lib/courriers';
+import { useT } from '../../i18n/LocaleProvider';
 
 /** Validation d'adresse identique à celle de l'écran des entités externes (alignée sur l'API). */
 const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
@@ -42,6 +43,7 @@ export function NewExternalEntityModal({
   onRetryTypes?: () => void | Promise<void>;
 }) {
   const notify = useNotify();
+  const { t } = useT();
   const labelRef = useRef<InputRef>(null);
   const [label, setLabel] = useState('');
   const [typeId, setTypeId] = useState<number | null>(null);
@@ -73,11 +75,11 @@ export function NewExternalEntityModal({
         email: email.trim() || undefined,
         telephone: tel.trim() || undefined,
       });
-      notify.success('Correspondant créé');
+      notify.success(t('Correspondant créé'));
       onCreated(created);
       onClose();
     } catch (e) {
-      notify.error(e, 'Création impossible.');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -88,18 +90,18 @@ export function NewExternalEntityModal({
       open={open}
       onCancel={onClose}
       onOk={() => void submit()}
-      okText="Créer"
-      cancelText="Annuler"
+      okText={t('Créer')}
+      cancelText={t('Annuler')}
       okButtonProps={{ loading: busy, disabled: !label.trim() || emailInvalid }}
-      title="Nouvel expéditeur (entité externe)"
+      title={t('Nouvel expéditeur (entité externe)')}
       destroyOnHidden
       afterOpenChange={(opened) => opened && labelRef.current?.focus()}
     >
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <FormField
-          label="Nom"
+          label={t('Nom')}
           required
-          help={label.trim() ? undefined : 'Le nom est obligatoire pour créer l’expéditeur.'}
+          help={label.trim() ? undefined : t('Le nom est obligatoire pour créer l’expéditeur.')}
         >
           <Input
             id="new-entity-label"
@@ -108,15 +110,15 @@ export function NewExternalEntityModal({
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             onPressEnter={() => void submit()}
-            placeholder="Ex. Ministère des Finances"
+            placeholder={t('Ex. Ministère des Finances')}
           />
         </FormField>
         {/* Liste de choix non chargée : on le dit (et on propose de réessayer) au lieu de
             présenter un sélecteur vide. */}
         {typesFailed ? (
-          <LoadFailure compact title="Les types n’ont pas pu être chargés" onRetry={onRetryTypes} />
+          <LoadFailure compact title={t('Les types n’ont pas pu être chargés')} onRetry={onRetryTypes} />
         ) : (
-          <FormField label="Type" optional>
+          <FormField label={t('Type')} optional>
             <Select
               id="new-entity-type"
               style={{ width: '100%' }}
@@ -126,14 +128,14 @@ export function NewExternalEntityModal({
               placeholder="—"
               value={typeId ?? undefined}
               onChange={(v) => setTypeId((v as number) ?? null)}
-              options={types.map((t) => ({ value: t.externalEntityTypeId, label: t.label }))}
+              options={types.map((it) => ({ value: it.externalEntityTypeId, label: it.label }))}
             />
           </FormField>
         )}
         <FormField
-          label="E-mail"
+          label={t('E-mail')}
           optional
-          error={emailInvalid ? 'Adresse e-mail invalide' : undefined}
+          error={emailInvalid ? t('Adresse e-mail invalide') : undefined}
         >
           <Input
             id="new-entity-email"
@@ -142,10 +144,10 @@ export function NewExternalEntityModal({
             onChange={(e) => setEmail(e.target.value)}
             onPressEnter={() => void submit()}
             status={emailInvalid ? 'error' : undefined}
-            placeholder="contact@exemple.org"
+            placeholder={t('contact@exemple.org')}
           />
         </FormField>
-        <FormField label="Téléphone" optional>
+        <FormField label={t('Téléphone')} optional>
           <Input
             id="new-entity-tel"
             value={tel}

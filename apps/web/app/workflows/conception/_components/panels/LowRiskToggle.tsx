@@ -1,6 +1,7 @@
 'use client';
 
 import { Popconfirm, Switch } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { StateMark } from '../../../../components/StateMark';
 
 export interface LowRiskToggleProps {
@@ -15,11 +16,12 @@ export interface LowRiskToggleProps {
 }
 
 export function LowRiskToggle({ isLowRisk, canMark, busy, hasAutonomousStep, onChange }: LowRiskToggleProps) {
+  const { t } = useT();
   if (!canMark) {
     return (
       <div className="wfp-lowrisk">
-        <StateMark tone={isLowRisk ? 'success' : 'neutral'}>{`Faible risque : ${isLowRisk ? 'oui' : 'non'}`}</StateMark>
-        <span className="wfp-hint">Réservé aux administrateurs.</span>
+        <StateMark tone={isLowRisk ? 'success' : 'neutral'}>{isLowRisk ? t('Faible risque : oui') : t('Faible risque : non')}</StateMark>
+        <span className="wfp-hint">{t('Réservé aux administrateurs.')}</span>
       </div>
     );
   }
@@ -31,14 +33,14 @@ export function LowRiskToggle({ isLowRisk, canMark, busy, hasAutonomousStep, onC
     <div className="wfp-lowrisk">
       <div className="wfp-switch-row">
         <Popconfirm
-          title={next ? 'Marquer ce workflow à faible risque ?' : 'Retirer le faible risque ?'}
+          title={next ? t('Marquer ce workflow à faible risque ?') : t('Retirer le faible risque ?')}
           description={
             next
-              ? 'Les étapes agent pourront alors être autonomes, sous réserve d’une évaluation réussie.'
-              : 'Les étapes agent ne pourront plus être autonomes.'
+              ? t('Les étapes agent pourront alors être autonomes, sous réserve d’une évaluation réussie.')
+              : t('Les étapes agent ne pourront plus être autonomes.')
           }
-          okText="Confirmer"
-          cancelText="Annuler"
+          okText={t('Confirmer')}
+          cancelText={t('Annuler')}
           disabled={busy || blocked}
           onConfirm={() => onChange(next)}
         >
@@ -50,12 +52,12 @@ export function LowRiskToggle({ isLowRisk, canMark, busy, hasAutonomousStep, onC
             aria-describedby="wfp-lowrisk-help"
           />
         </Popconfirm>
-        <label htmlFor="wfp-lowrisk-switch">Workflow à faible risque</label>
+        <label htmlFor="wfp-lowrisk-switch">{t('Workflow à faible risque')}</label>
       </div>
       <div id="wfp-lowrisk-help" className="wfp-hint">
         {blocked
-          ? "Impossible à retirer tant qu’une étape agent est autonome : changez d’abord son niveau d’autonomie."
-          : 'Un workflow à faible risque peut contenir des étapes agent autonomes. Seul un administrateur peut le décider.'}
+          ? t('Impossible à retirer tant qu’une étape agent est autonome : changez d’abord son niveau d’autonomie.')
+          : t('Un workflow à faible risque peut contenir des étapes agent autonomes. Seul un administrateur peut le décider.')}
       </div>
     </div>
   );

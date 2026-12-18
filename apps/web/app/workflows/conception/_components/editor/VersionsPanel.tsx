@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { WfDefinitionVersionStatus } from '@archivage/types';
 import { icons, iconDefaults } from '../../../../theme/icons';
 import type { WfDefinitionVersionSummary } from '../../../../lib/workflows-api';
@@ -27,16 +28,17 @@ export function VersionsPanel({
   onOpen,
   onCreateDraftFrom,
 }: VersionsPanelProps) {
+  const { t, locale } = useT();
   const sorted = [...versions].sort((a, b) => b.versionNumber - a.versionNumber);
   const Lock = icons.lock;
 
   return (
     <section className="wfe-versions" aria-labelledby="wfe-versions-title">
       <h3 id="wfe-versions-title" className="wfe-section-title">
-        Versions
+        {t('Versions')}
       </h3>
       {sorted.length === 0 ? (
-        <p className="wf-muted">Aucune version.</p>
+        <p className="wf-muted">{t('Aucune version.')}</p>
       ) : (
         <ul className="wfe-version-list">
           {sorted.map((v) => {
@@ -49,35 +51,35 @@ export function VersionsPanel({
                 aria-current={isOpen ? 'true' : undefined}
               >
                 <div className="wfe-version-head">
-                  <strong>Version n° {v.versionNumber}</strong>
+                  <strong>{t('Version n° {n}', { n: v.versionNumber })}</strong>
                   <VersionStatusTag status={v.status} />
-                  {isOpen && <span className="wfe-version-open">Ouverte</span>}
+                  {isOpen && <span className="wfe-version-open">{t('Ouverte')}</span>}
                 </div>
                 {immutable && (
                   <div className="wfe-version-lock">
                     <Lock {...iconDefaults} size={14} aria-hidden="true" />
-                    <span>immuable</span>
+                    <span>{t('immuable')}</span>
                   </div>
                 )}
-                {v.publishedAt && <div className="wf-muted">Publiée le {formatDateTime(v.publishedAt)}</div>}
-                {v.changeNote && <div className="wfe-version-note">Note : {v.changeNote}</div>}
+                {v.publishedAt && <div className="wf-muted">{t('Publiée le {date}', { date: formatDateTime(v.publishedAt, locale) })}</div>}
+                {v.changeNote && <div className="wfe-version-note">{t('Note : {note}', { note: v.changeNote })}</div>}
                 <div className="wfe-row-actions">
                   <Button
                     size="small"
                     disabled={isOpen || busy}
                     onClick={() => onOpen(v.versionNumber)}
-                    aria-label={`Ouvrir la version n° ${v.versionNumber}`}
+                    aria-label={t('Ouvrir la version n° {n}', { n: v.versionNumber })}
                   >
-                    Ouvrir
+                    {t('Ouvrir')}
                   </Button>
                   {immutable && (
                     <Button
                       size="small"
                       disabled={busy || definitionArchived}
                       onClick={() => onCreateDraftFrom(v.versionNumber)}
-                      aria-label={`Créer un brouillon à partir de la version n° ${v.versionNumber}`}
+                      aria-label={t('Créer un brouillon à partir de la version n° {n}', { n: v.versionNumber })}
                     >
-                      Créer un brouillon à partir de celle-ci
+                      {t('Créer un brouillon à partir de celle-ci')}
                     </Button>
                   )}
                 </div>

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Alert, Button } from 'antd';
+import { useT } from '../i18n/LocaleProvider';
 import { EmptyState } from './EmptyState';
 
 /**
@@ -25,6 +26,7 @@ export function LoadFailure({
   compact?: boolean;
   variant?: 'block' | 'inline';
 }) {
+  const { t } = useT();
   const [retrying, setRetrying] = useState(false);
   const retry = async () => {
     if (!onRetry) return;
@@ -39,8 +41,8 @@ export function LoadFailure({
   const label =
     title ??
     (inline
-      ? 'L’actualisation a échoué. Les données affichées peuvent ne plus être à jour.'
-      : 'Le chargement a échoué');
+      ? t('L’actualisation a échoué. Les données affichées peuvent ne plus être à jour.')
+      : t('Le chargement a échoué'));
 
   if (inline) {
     return (
@@ -53,7 +55,7 @@ export function LoadFailure({
         action={
           onRetry ? (
             <Button loading={retrying} onClick={() => void retry()}>
-              Réessayer
+              {t('Réessayer')}
             </Button>
           ) : undefined
         }
@@ -68,7 +70,7 @@ export function LoadFailure({
       action={
         onRetry ? (
           <Button loading={retrying} onClick={() => void retry()}>
-            Réessayer
+            {t('Réessayer')}
           </Button>
         ) : undefined
       }

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Drawer, Grid, Skeleton } from 'antd';
 import type { AsstPageContext } from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { ConversationList } from './ConversationList';
 import { MessageInput } from './MessageInput';
@@ -24,6 +25,7 @@ export interface AssistantDrawerProps {
 }
 
 export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerProps) {
+  const { t, dir } = useT();
   const screens = Grid.useBreakpoint();
   // Plein écran sous 768 px ; sinon 480 px (jamais plus large que l'écran).
   const fullScreen = !screens.md;
@@ -51,12 +53,12 @@ export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerP
   useEffect(() => {
     const id = lastAssistant?.messageId ?? null;
     if (lastAssistantRef.current !== null && id !== null && id !== lastAssistantRef.current && state.send.status === 'idle') {
-      setAnnounce('Nouvelle réponse de l’assistant.');
+      setAnnounce(t('Nouvelle réponse de l’assistant.'));
     } else if (id !== lastAssistantRef.current) {
       setAnnounce('');
     }
     lastAssistantRef.current = id;
-  }, [lastAssistant?.messageId, state.send.status]);
+  }, [lastAssistant?.messageId, state.send.status, t]);
 
   // Fil : on suit le bas à chaque nouveau message ou état d'attente.
   useEffect(() => {
@@ -76,17 +78,17 @@ export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerP
   const title = (
     <span className="asst-drawer-title">
       <icons.sparkle size={18} strokeWidth={1.75} aria-hidden="true" />
-      <span>Assistant</span>
+      <span>{t('Assistant')}</span>
     </span>
   );
 
   const extra = inChat ? (
     <div className="asst-drawer-actions">
       <Button type="text" onClick={chat.openList}>
-        Mes échanges
+        {t('Mes échanges')}
       </Button>
       <Button type="text" onClick={chat.newConversation}>
-        Nouvel échange
+        {t('Nouvel échange')}
       </Button>
     </div>
   ) : null;
@@ -95,12 +97,13 @@ export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerP
     <Drawer
       open={open}
       onClose={onClose}
-      placement="right"
+      // Tiroir latéral « de fin » : à droite en LTR, à gauche en RTL.
+      placement={dir === 'rtl' ? 'left' : 'right'}
       width={fullScreen ? '100%' : 480}
       title={title}
       extra={extra}
       closeIcon={undefined}
-      aria-label="Assistant"
+      aria-label={t('Assistant')}
       afterOpenChange={(visible) => {
         if (visible && state.view === 'chat') focusInput();
       }}
@@ -159,7 +162,7 @@ export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerP
 
             {state.send.status === 'error' && state.send.error && (
               <div className="asst-panel-banner">
-                <UiErrorBanner error={state.send.error} onRetry={chat.retrySend} retryLabel="Renvoyer le message" />
+                <UiErrorBanner error={state.send.error} onRetry={chat.retrySend} retryLabel={t('Renvoyer le message')} />
               </div>
             )}
             {blocked && (
@@ -181,7 +184,9 @@ export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerP
             />
           </>
         )}
-        <p className="asst-panel-hint">Raccourci : {ASSISTANT_SHORTCUT_LABEL}. Rien n’est appliqué sans votre confirmation.</p>
+        <p className="asst-panel-hint">
+          {t('Raccourci : {raccourci}. Rien n’est appliqué sans votre confirmation.', { raccourci: ASSISTANT_SHORTCUT_LABEL })}
+        </p>
       </div>
     </Drawer>
   );

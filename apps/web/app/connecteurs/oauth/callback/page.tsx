@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Alert, Card, Spin } from 'antd';
+import { useT } from '../../../i18n/LocaleProvider';
 import { PageHeader } from '../../../components/PageHeader';
 import { LinkButton } from '../../../components/LinkButton';
 import { icons, iconDefaults } from '../../../theme/icons';
@@ -13,6 +14,7 @@ import {
   formatDateTime,
   isForbiddenError,
 } from '../../../lib/connecteurs';
+import { errorMessage } from '../../../lib/api';
 import { ForbiddenState } from '../../_components/ForbiddenState';
 
 /** Délai d'affichage du message de réussite avant le retour à la fiche du connecteur. */
@@ -26,11 +28,6 @@ type View =
   | { kind: 'failure'; message: string }
   | { kind: 'success'; connectorId: number; expiresAt: string | null };
 
-const crumbs = [
-  { label: 'Connecteurs', href: '/connecteurs' },
-  { label: 'Autorisation du compte' },
-];
-
 /**
  * Docu-GED lot 2b — page de retour de l'autorisation OAuth (Google, Microsoft).
  *
@@ -39,6 +36,7 @@ const crumbs = [
  * code ni le `state` ne sont jamais affichés. L'accès réel est décidé par l'API (administrateur).
  */
 export default function OAuthCallbackPage() {
+  const { t, locale } = useT();
   const router = useRouter();
   const [view, setView] = useState<View>({ kind: 'loading' });
   const started = useRef(false);
@@ -63,10 +61,7 @@ export default function OAuthCallbackPage() {
       else {
         setView({
           kind: 'failure',
-          message:
-            outcome.error instanceof Error && outcome.error.message
-              ? outcome.error.message
-              : 'L’autorisation n’a pas pu être finalisée.',
+          message: errorMessage(outcome.error, t('L’autorisation n’a pas pu être finalisée.'), t),
         });
       }
     });
@@ -83,11 +78,15 @@ export default function OAuthCallbackPage() {
   }, [successId, router]);
 
   const Back = icons.arrowLeft;
+  const crumbs = [
+    { label: t('Connecteurs'), href: '/connecteurs' },
+    { label: t('Autorisation du compte') },
+  ];
 
   if (view.kind === 'forbidden') {
     return (
       <div>
-        <PageHeader title="Autorisation du compte" breadcrumb={crumbs} />
+        <PageHeader title={t('Autorisation du compte')} breadcrumb={crumbs} />
         <ForbiddenState />
       </div>
     );
@@ -95,7 +94,7 @@ export default function OAuthCallbackPage() {
 
   return (
     <div>
-      <PageHeader title="Autorisation du compte" breadcrumb={crumbs} />
+      <PageHeader title={t('Autorisation du compte')} breadcrumb={crumbs} />
       <Card>
         {view.kind === 'loading' && (
           <div
@@ -104,17 +103,22 @@ export default function OAuthCallbackPage() {
             style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}
           >
             <Spin />
-            <span>Finalisation de l’autorisation en cours…</span>
+            <span>{t('Finalisation de l’autorisation en cours…')}</span>
           </div>
         )}
         {view.kind === 'success' && (
           <Alert
             type="success"
             showIcon
-            message="Compte autorisé"
-            description={`L’accès en lecture seule est enregistré${
-              view.expiresAt ? ` (valable jusqu’au ${formatDateTime(view.expiresAt)})` : ''
-            }. Retour à la fiche du connecteur…`}
+            message={t('Compte autorisé')}
+            description={
+              view.expiresAt
+                ? t(
+                    'L’accès en lecture seule est enregistré (valable jusqu’au {date}). Retour à la fiche du connecteur…',
+                    { date: formatDateTime(view.expiresAt, locale) },
+                  )
+                : t('L’accès en lecture seule est enregistré. Retour à la fiche du connecteur…')
+            }
           />
         )}
         {(view.kind === 'denied' || view.kind === 'missing' || view.kind === 'failure') && (
@@ -125,21 +129,30 @@ export default function OAuthCallbackPage() {
               style={{ marginBottom: spacing.lg }}
               message={
                 view.kind === 'denied'
-                  ? 'Autorisation refusée'
+                  ? t('Autorisation refusée')
                   : view.kind === 'missing'
-                    ? 'Retour d’autorisation incomplet'
-                    : 'Autorisation impossible'
+                    ? t('Retour d’autorisation incomplet')
+                    : t('Autorisation impossible')
               }
               description={
                 view.kind === 'denied'
-                  ? 'L’autorisation a été refusée ou annulée : aucun accès n’a été accordé. Vous pouvez recommencer depuis la fiche du connecteur.'
+                  ? t(
+                      'L’autorisation a été refusée ou annulée : aucun accès n’a été accordé. Vous pouvez recommencer depuis la fiche du connecteur.',
+                    )
                   : view.kind === 'missing'
-                    ? 'Cette page doit être ouverte par le fournisseur après l’autorisation. Relancez l’autorisation depuis la fiche du connecteur.'
-                    : `${view.message} Relancez l’autorisation depuis la fiche du connecteur si besoin.`
+                    ? t(
+                        'Cette page doit être ouverte par le fournisseur après l’autorisation. Relancez l’autorisation depuis la fiche du connecteur.',
+                      )
+                    : t('{message} Relancez l’autorisation depuis la fiche du connecteur si besoin.', {
+                        message: view.message,
+                      })
               }
             />
-            <LinkButton icon={<Back size={iconDefaults.size} />} href="/connecteurs">
-              Retour aux connecteurs
+            <LinkButton
+              icon={<Back size={iconDefaults.size} className="rtl:-scale-x-100" />}
+              href="/connecteurs"
+            >
+              {t('Retour aux connecteurs')}
             </LinkButton>
           </>
         )}

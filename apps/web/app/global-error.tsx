@@ -1,6 +1,24 @@
 'use client';
 
+import { useSyncExternalStore } from 'react';
 import { colors, fontSize, fonts, radii } from './theme/tokens';
+import { DEFAULT_LOCALE, LOCALE_COOKIE, dirOf, normalizeLocale, type Locale } from './i18n/config';
+import { getTranslator } from './i18n/translate';
+
+/** Langue lue dans le cookie `docupro-locale` (cette page est hors du fournisseur de langue) ; français si illisible. */
+function readLocaleCookie(): Locale {
+  try {
+    const found = document.cookie
+      .split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${LOCALE_COOKIE}=`));
+    return normalizeLocale(found ? decodeURIComponent(found.slice(LOCALE_COOKIE.length + 1)) : null);
+  } catch {
+    return DEFAULT_LOCALE;
+  }
+}
+
+const noopSubscribe = () => () => {};
 
 /**
  * Dernier filet : erreur dans la racine de l'application (layout compris). Cette page remplace
@@ -15,6 +33,9 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  // Rendu serveur : français ; une fois hydraté, la langue du cookie.
+  const locale = useSyncExternalStore(noopSubscribe, readLocaleCookie, () => DEFAULT_LOCALE);
+  const { t } = getTranslator(locale);
   const button = {
     font: 'inherit',
     fontSize: fontSize.sm,
@@ -28,7 +49,7 @@ export default function GlobalError({
     alignItems: 'center',
   } as const;
   return (
-    <html lang="fr">
+    <html lang={locale} dir={dirOf(locale)}>
       <body
         style={{
           margin: 0,
@@ -43,7 +64,7 @@ export default function GlobalError({
       >
         <main role="alert" style={{ textAlign: 'center', padding: 24, maxWidth: 440 }}>
           <h1 style={{ fontSize: fontSize.lg, fontWeight: 700, margin: '0 0 16px' }}>
-            L’application a rencontré une erreur
+            {t('L’application a rencontré une erreur')}
           </h1>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button
@@ -56,7 +77,7 @@ export default function GlobalError({
                 border: `1px solid ${colors.primary}`,
               }}
             >
-              Réessayer
+              {t('Réessayer')}
             </button>
             <a
               href="/dashboards"
@@ -67,12 +88,12 @@ export default function GlobalError({
                 border: `1px solid ${colors.borderControl}`,
               }}
             >
-              Retour à l’accueil
+              {t('Retour à l’accueil')}
             </a>
           </div>
           {error.digest && (
             <p style={{ marginTop: 16, fontSize: fontSize.xs, color: colors.textSecondary }}>
-              Référence : {error.digest}
+              {t('Référence : {digest}', { digest: error.digest })}
             </p>
           )}
         </main>

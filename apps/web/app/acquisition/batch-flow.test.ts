@@ -4,12 +4,15 @@ import {
   CREATE_FAILED,
   SEND_FAILED,
   failureCause,
+  failureText,
   POLL_DELAY_MS,
   RELAUNCH_GRACE_TURNS,
   createBatchToken,
   pipelinePhase,
   pollBatch,
 } from './batch-flow';
+
+import { createTranslator } from '../i18n/translate';
 
 const noSleep = () => Promise.resolve();
 
@@ -156,4 +159,20 @@ test('failureCause : le texte de repli n’est pas une cause, une vraie cause ou
   assert.equal(failureCause(SEND_FAILED), '');
   assert.equal(failureCause(CREATE_FAILED), '');
   assert.equal(failureCause('Le serveur est injoignable.'), 'Le serveur est injoignable. ');
+});
+
+test('failureText : le texte de repli est traduit, une cause du serveur est gardée telle quelle', () => {
+  // Sans traducteur : français inchangé.
+  assert.equal(failureText(SEND_FAILED), SEND_FAILED);
+  assert.equal(failureText('Le serveur est injoignable.'), 'Le serveur est injoignable.');
+  const en = createTranslator('en').t;
+  const ar = createTranslator('ar').t;
+  assert.equal(failureText(SEND_FAILED, en), 'Sending the files failed.');
+  assert.equal(failureText(CREATE_FAILED, en), 'Creating the batch failed.');
+  assert.equal(failureText(SEND_FAILED, ar), 'فشل إرسال الملفات.');
+  assert.equal(failureText(CREATE_FAILED, ar), 'فشل إنشاء الدفعة.');
+  // La cause renvoyée par le serveur n'est jamais retraduite ni altérée.
+  assert.equal(failureText('Disk full', en), 'Disk full');
+  // Les constantes françaises restent les clés stables de failureCause, quelle que soit la langue.
+  assert.equal(failureCause(SEND_FAILED), '');
 });

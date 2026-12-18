@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Input, Select, TreeSelect, Typography } from 'antd';
 import { icons } from '../theme/icons';
 import { radii } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 import { useNotify } from './feedback';
 import { decideTextCommit } from './editable-logic';
 
@@ -17,7 +18,7 @@ import { decideTextCommit } from './editable-logic';
  * Validation : Entrée/blur. Champ requis vidé → restauré. Champ optionnel vidé
  * → enregistre la valeur vide. Retour visuel : flash bref après sauvegarde.
  * Échap annule sans enregistrer. Un enregistrement en cours désactive le champ (aria-busy) et
- * ne peut pas être doublé ; un échec est dit en français et la valeur d'avant est conservée.
+ * ne peut pas être doublé ; un échec est dit dans la langue courante et la valeur d'avant est conservée.
  */
 
 const Pencil = icons['edit'];
@@ -39,6 +40,7 @@ function Display({
 }) {
   // Révélation du crayon au clavier : la souris est déjà couverte par
   // `.da-editable:hover` (globals.css), qui force l'opacité en !important.
+  const { t } = useT();
   const [keyboardFocus, setKeyboardFocus] = useState(false);
 
   return (
@@ -57,7 +59,7 @@ function Display({
       // Pas de crayon sur un focus pris à la souris : seul le focus VISIBLE compte.
       onFocus={(e) => setKeyboardFocus(e.currentTarget.matches(':focus-visible'))}
       onBlur={() => setKeyboardFocus(false)}
-      title="Cliquer pour modifier"
+      title={t('Cliquer pour modifier')}
       style={{
         cursor: 'pointer',
         display: 'inline-flex',
@@ -86,14 +88,13 @@ function Display({
 
 const Dash = <Typography.Text type="secondary">—</Typography.Text>;
 
-const SAVE_FALLBACK = 'Enregistrement impossible. Réessayez.';
-
 /**
  * Enregistrement gardé : un seul à la fois (ref, donc effectif avant le prochain rendu : Entrée puis
- * blur ne le doublent pas) et un échec est dit en français. `run` rend `true` si l'enregistrement a abouti.
+ * blur ne le doublent pas) et un échec est dit dans la langue courante. `run` rend `true` si l'enregistrement a abouti.
  */
 function useGuardedSave() {
   const notify = useNotify();
+  const { t } = useT();
   const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
 
@@ -106,14 +107,14 @@ function useGuardedSave() {
         await save();
         return true;
       } catch (e) {
-        notify.error(e, SAVE_FALLBACK);
+        notify.error(e, t('Enregistrement impossible. Réessayez.'));
         return false;
       } finally {
         savingRef.current = false;
         setSaving(false);
       }
     },
-    [notify],
+    [notify, t],
   );
 
   return { saving, savingRef, run };
@@ -133,6 +134,7 @@ export function EditableText({
   const [editing, setEditing] = useState(false);
   const [flash, setFlash] = useState(false);
   const [draft, setDraft] = useState(value ?? '');
+  const { t } = useT();
   const { saving, savingRef, run } = useGuardedSave();
   // Échap : la sortie du champ qui suit ne doit pas valoir validation.
   const cancelledRef = useRef(false);
@@ -170,7 +172,7 @@ export function EditableText({
         value={draft}
         disabled={saving}
         aria-busy={saving || undefined}
-        aria-label="Modifier la valeur"
+        aria-label={t('Modifier la valeur')}
         status={required && !draft.trim() ? 'error' : undefined}
         onChange={(e) => setDraft(e.target.value)}
         onPressEnter={() => void commit()}
@@ -224,6 +226,7 @@ export function EditableSelect({
   onSave: (v: number | null) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  const { t } = useT();
   const [open, setOpen] = useState(true);
   const { saving, savingRef, run } = useGuardedSave();
 
@@ -250,7 +253,7 @@ export function EditableSelect({
       options={options}
       showSearch
       optionFilterProp="label"
-      placeholder="Sélectionner"
+      placeholder={t('Sélectionner')}
       loading={saving}
       disabled={saving}
       aria-busy={saving || undefined}
@@ -281,6 +284,7 @@ export function EditableLocation({
   onSave: (v: number | null) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  const { t } = useT();
   const [open, setOpen] = useState(true);
   const { saving, savingRef, run } = useGuardedSave();
 
@@ -307,7 +311,7 @@ export function EditableLocation({
       treeData={options}
       showSearch
       treeNodeFilterProp="title"
-      placeholder="Sélectionner"
+      placeholder={t('Sélectionner')}
       loading={saving}
       disabled={saving}
       aria-busy={saving || undefined}

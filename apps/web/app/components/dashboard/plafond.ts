@@ -1,3 +1,6 @@
+import { getTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
+
 /**
  * Plafond de lignes d'une liste de tableau de bord (logique pure, testée).
  *
@@ -44,7 +47,11 @@ export function plafonner<T>(
   return { visibles, total, plafonnee, masquees: total - visibles.length };
 }
 
-/** Texte du lien : « Voir tout (24) » replié, « Réduire » déplié. */
-export function libelleVoirTout(total: number, deplie: boolean): string {
-  return deplie ? 'Réduire' : `Voir tout (${total})`;
+/** Texte du lien : « Voir tout (24) » replié, « Réduire » déplié (`t` facultatif, défaut : français). */
+export function libelleVoirTout(
+  total: number,
+  deplie: boolean,
+  t: TFunction = getTranslator('fr').t,
+): string {
+  return deplie ? t('Réduire') : t('Voir tout ({total})', { total });
 }

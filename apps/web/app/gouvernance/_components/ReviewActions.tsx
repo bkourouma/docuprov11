@@ -1,9 +1,10 @@
 'use client';
 
 import { Button, Popconfirm, Typography } from 'antd';
-import { GOVERNANCE_STATUS_LABELS, GovernanceKind, type GovernanceProposalView } from '@archivage/types';
+import { GovernanceKind, type GovernanceProposalView } from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons, iconDefaults } from '../../theme/icons';
-import { validateWording } from './labels';
+import { statusLabel, validateWording } from './labels';
 
 /**
  * Boutons Valider / Rejeter d'une proposition. Visibles seulement pour une proposition en attente.
@@ -32,20 +33,21 @@ export function ReviewActions({
   onAskLowering: (view: GovernanceProposalView) => void;
   placement?: 'row' | 'drawer';
 }) {
+  const { t } = useT();
   if (view.status !== 0) {
     return (
       <Typography.Text type="secondary">
-        {GOVERNANCE_STATUS_LABELS[view.status]}
+        {statusLabel(view.status, t)}
       </Typography.Text>
     );
   }
   const Ok = icons.check;
   const No = icons.close;
-  const wording = validateWording(view.kind);
+  const wording = validateWording(view.kind, t);
   const size = placement === 'drawer' ? 'middle' : 'large';
   const type = placement === 'drawer' ? 'primary' : 'default';
-  const name = view.documentLabel ?? `document n° ${view.documentId ?? '?'}`;
-  const label = `${wording.button} (${name})`;
+  const name = view.documentLabel ?? t('document n° {id}', { id: view.documentId ?? '?' });
+  const label = t('{action} ({name})', { action: wording.button, name });
   // Une action sur la proposition (validation, rejet) grise l'autre ; seule celle en cours tourne.
   const validating = busy && busyAction !== 'reject';
   const rejecting = busy && busyAction === 'reject';
@@ -71,8 +73,8 @@ export function ReviewActions({
         <Popconfirm
           title={wording.title}
           description={wording.note ?? undefined}
-          okText="Confirmer"
-          cancelText="Annuler"
+          okText={t('Confirmer')}
+          cancelText={t('Annuler')}
           onConfirm={() => onValidate(view)}
         >
           {validateButton}
@@ -97,10 +99,10 @@ export function ReviewActions({
         icon={<No size={iconDefaults.size} />}
         loading={rejecting}
         disabled={validating}
-        aria-label={`Rejeter la proposition (${name})`}
+        aria-label={t('Rejeter la proposition ({name})', { name })}
         onClick={() => onReject(view)}
       >
-        Rejeter
+        {t('Rejeter')}
       </Button>
     </div>
   );

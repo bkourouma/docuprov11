@@ -1,8 +1,18 @@
 // Client API + types du module Docu-Courriers. Réutilise les constantes partagées de @archivage/types.
 import { MailStatus, MailType, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS } from '@archivage/types';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 import { ApiError, apiBlob, apiJson, apiUpload, downloadBlob } from './api';
 
 export { MailStatus, MailType, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS };
+
+/** Libellé d'un statut de courrier (`MAIL_STATUS_LABELS`) traduit ; `t` facultatif (défaut : français). */
+export const mailStatusLabel = (status: MailStatus, t: TFunction = getTranslator('fr').t): string =>
+  t(MAIL_STATUS_LABELS[status] ?? String(status));
+
+/** Libellé d'un type de courrier (`MAIL_TYPE_LABELS`) traduit ; `t` facultatif (défaut : français). */
+export const mailTypeLabel = (type: MailType, t: TFunction = getTranslator('fr').t): string =>
+  t(MAIL_TYPE_LABELS[type] ?? String(type));
 
 export interface MailSummary {
   mailId: number;

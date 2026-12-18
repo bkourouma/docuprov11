@@ -8,8 +8,8 @@ import Link from 'next/link';
 import { icons } from '../../theme/icons';
 import { fontSize, space as spacing } from '../../theme/tokens';
 import type { GedSpaceDocumentRow } from '../../lib/espaces';
+import { useT } from '../../i18n/LocaleProvider';
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('fr-FR') : null);
 const dash = <Typography.Text type="secondary">—</Typography.Text>;
 
 /**
@@ -33,6 +33,8 @@ export function SpaceDocumentsTable({
   loading?: boolean;
   onDetach?: (documentId: number) => void | Promise<void>;
 }) {
+  const { t, format } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(iso) || null : null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const Unlink = icons.close;
 
@@ -48,29 +50,29 @@ export function SpaceDocumentsTable({
 
   const columns: TableColumnsType<GedSpaceDocumentRow> = [
     {
-      title: 'Document',
+      title: t('Document'),
       dataIndex: 'label',
       render: (v: string, r) => <Link href={`/documents/${r.documentId}`}>{v}</Link>,
     },
-    { title: 'Type', dataIndex: 'documentTypeLabel', render: (v: string | null) => v ?? dash },
-    { title: 'Date', dataIndex: 'documentDate', render: (v: string | null) => fmt(v) ?? dash },
-    { title: 'Rattaché le', dataIndex: 'addedAt', render: (v: string) => fmt(v) ?? dash },
+    { title: t('Type'), dataIndex: 'documentTypeLabel', render: (v: string | null) => v ?? dash },
+    { title: t('Date'), dataIndex: 'documentDate', render: (v: string | null) => fmt(v) ?? dash },
+    { title: t('Rattaché le'), dataIndex: 'addedAt', render: (v: string) => fmt(v) ?? dash },
   ];
   if (onDetach) {
     columns.push({
-      title: 'Actions',
+      title: t('Actions'),
       key: 'actions',
       width: spacing.xxxl * 3,
       render: (_, r) => (
         <Button
           style={ROW_ACTION_STYLE}
           icon={<Unlink size={fontSize.base} />}
-          aria-label={`Détacher ${r.label}`}
+          aria-label={t('Détacher {label}', { label: r.label })}
           loading={busyId === r.documentId}
           disabled={busyId !== null && busyId !== r.documentId}
           onClick={() => void detach(r.documentId)}
         >
-          Détacher
+          {t('Détacher')}
         </Button>
       ),
     });

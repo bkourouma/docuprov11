@@ -19,6 +19,8 @@ import {
   type AsstRefuseProposalResponse,
   type AsstRouteKey,
 } from '@archivage/types';
+import { getTranslator } from '../i18n/translate';
+import type { TFunction } from '../i18n/types';
 import { API_BASE, authHeaders } from './api';
 import { handleSessionExpired, readSessionToken } from './session';
 
@@ -72,56 +74,61 @@ function invalidInput(): AssistantApiError {
   return new AssistantApiError({ status: 0, errorCode: AsstErrorCode.InvalidInput });
 }
 
-function dans(seconds: number | null): string {
-  return seconds ? `dans ${seconds} s` : 'dans quelques instants';
+function dans(seconds: number | null, t: TFunction): string {
+  return seconds ? t('dans {secondes} s', { secondes: seconds }) : t('dans quelques instants');
 }
 
-/** Message français affichable, sans détail technique brut. */
-export function assistantErrorMessage(err: AssistantApiError): string {
+/**
+ * Message affichable, sans détail technique brut. `t` : traducteur facultatif (défaut : français),
+ * à passer depuis `useT()`. Le message serveur (`extra`) est repris tel quel, jamais traduit.
+ */
+export function assistantErrorMessage(err: AssistantApiError, t: TFunction = getTranslator('fr').t): string {
   // Le message serveur n'est repris que pour les codes dont le contrat le permet (français, sans courrier).
   const extra = err.serverMessage && err.serverMessage.trim() ? ` ${err.serverMessage.trim()}` : '';
   switch (err.errorCode) {
     case AsstErrorCode.NotImplemented:
-      return 'Fonction indisponible pour l’instant.';
+      return t('Fonction indisponible pour l’instant.');
     case AsstErrorCode.NotFound:
-      return 'Élément introuvable. Il a peut-être été supprimé.';
+      return t('Élément introuvable. Il a peut-être été supprimé.');
     case AsstErrorCode.IdentityRefused:
-      return `Accès refusé pour ce compte. Reconnectez-vous ou contactez un administrateur.${extra}`;
+      return `${t('Accès refusé pour ce compte. Reconnectez-vous ou contactez un administrateur.')}${extra}`;
     case AsstErrorCode.ProposalExpired:
-      return 'Cette proposition a expiré. Reformulez votre demande.';
+      return t('Cette proposition a expiré. Reformulez votre demande.');
     case AsstErrorCode.ProposalNotPending:
-      return 'Cette proposition n’est plus en attente.';
+      return t('Cette proposition n’est plus en attente.');
     case AsstErrorCode.Conflict:
-      return 'La proposition a changé. Relisez-la avant de confirmer.';
+      return t('La proposition a changé. Relisez-la avant de confirmer.');
     case AsstErrorCode.EffectForbidden:
-      return `Vos droits ne permettent pas d’appliquer cette action.${extra}`;
+      return `${t('Vos droits ne permettent pas d’appliquer cette action.')}${extra}`;
     case AsstErrorCode.EffectFailed:
-      return `L’action n’a pas pu être appliquée.${extra}`;
+      return `${t('L’action n’a pas pu être appliquée.')}${extra}`;
     case AsstErrorCode.BudgetExceeded:
       return err.retryAfterSeconds
-        ? `Le plafond d’utilisation de l’assistant est atteint. Réessayez dans ${err.retryAfterSeconds} s.`
-        : 'Le plafond d’utilisation de l’assistant est atteint. Réessayez plus tard.';
+        ? t('Le plafond d’utilisation de l’assistant est atteint. Réessayez dans {secondes} s.', {
+            secondes: err.retryAfterSeconds,
+          })
+        : t('Le plafond d’utilisation de l’assistant est atteint. Réessayez plus tard.');
     case AsstErrorCode.AssistantUnavailable:
-      return 'L’assistant est indisponible pour le moment (désactivé ou arrêt d’urgence).';
+      return t('L’assistant est indisponible pour le moment (désactivé ou arrêt d’urgence).');
     case AsstErrorCode.InvalidInput:
-      return 'Votre demande n’a pas pu être traitée. Vérifiez la saisie et réessayez.';
+      return t('Votre demande n’a pas pu être traitée. Vérifiez la saisie et réessayez.');
     default:
       break;
   }
-  if (err.kind === 'network') return 'Impossible de joindre le serveur. Vérifiez votre connexion.';
+  if (err.kind === 'network') return t('Impossible de joindre le serveur. Vérifiez votre connexion.');
   switch (err.status) {
     case 401:
-      return 'Votre session a expiré. Reconnectez-vous.';
+      return t('Votre session a expiré. Reconnectez-vous.');
     case 403:
-      return 'Vous n’avez pas accès à l’assistant.';
+      return t('Vous n’avez pas accès à l’assistant.');
     case 429:
-      return `Trop de demandes en peu de temps. Réessayez ${dans(err.retryAfterSeconds)}.`;
+      return t('Trop de demandes en peu de temps. Réessayez {delai}.', { delai: dans(err.retryAfterSeconds, t) });
     case 503:
-      return 'L’assistant est indisponible pour le moment (désactivé ou arrêt d’urgence).';
+      return t('L’assistant est indisponible pour le moment (désactivé ou arrêt d’urgence).');
     case 501:
-      return 'Fonction indisponible pour l’instant.';
+      return t('Fonction indisponible pour l’instant.');
     default:
-      return 'Une erreur est survenue. Réessayez dans un instant.';
+      return t('Une erreur est survenue. Réessayez dans un instant.');
   }
 }
 

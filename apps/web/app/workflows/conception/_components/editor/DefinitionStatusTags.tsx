@@ -7,6 +7,7 @@ import {
   WfDefinitionVersionStatus,
 } from '@archivage/types';
 import { StateMark, type MarkTone } from '../../../../components/StateMark';
+import { useT } from '../../../../i18n/LocaleProvider';
 
 // Pastille + libellé : la couleur ne porte jamais seule l'état.
 const DEFINITION_TONE: Record<WfDefinitionStatus, MarkTone> = {
@@ -22,9 +23,13 @@ const VERSION_TONE: Record<WfDefinitionVersionStatus, MarkTone> = {
 };
 
 export function DefinitionStatusTag({ status }: { status: WfDefinitionStatus }) {
-  return <StateMark tone={DEFINITION_TONE[status] ?? 'neutral'}>{WF_DEFINITION_STATUS_LABELS[status] ?? `Statut ${status}`}</StateMark>;
+  const { t } = useT();
+  const label = WF_DEFINITION_STATUS_LABELS[status];
+  return <StateMark tone={DEFINITION_TONE[status] ?? 'neutral'}>{label ? t(label) : t('Statut {s}', { s: status })}</StateMark>;
 }
 
 export function VersionStatusTag({ status }: { status: WfDefinitionVersionStatus }) {
-  return <StateMark tone={VERSION_TONE[status] ?? 'neutral'}>{WF_DEFINITION_VERSION_STATUS_LABELS[status] ?? `Statut ${status}`}</StateMark>;
+  const { t } = useT();
+  const label = WF_DEFINITION_VERSION_STATUS_LABELS[status];
+  return <StateMark tone={VERSION_TONE[status] ?? 'neutral'}>{label ? t(label) : t('Statut {s}', { s: status })}</StateMark>;
 }

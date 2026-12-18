@@ -1,6 +1,9 @@
 // Docu-Flow — écran « Outils autorisés » : état d'édition des autorisations. Logique PURE (sans React ni réseau).
 // S'appuie sur la logique commune de _lib/guardrails-logic.ts (fusion catalogue/autorisations, validation, diff).
 import { WfToolSideEffect } from '@archivage/types';
+import { DEFAULT_LOCALE, type Locale } from '../../../../i18n/config';
+import { createTranslator } from '../../../../i18n/translate';
+import type { TFunction } from '../../../../i18n/types';
 import {
   diffGrants,
   grantsToPayload,
@@ -14,6 +17,8 @@ import {
   type MissingGrant,
   type ToolGrantInput,
 } from '../../../_lib/guardrails-logic';
+
+const FR_T: TFunction = createTranslator('fr').t;
 
 /** Ligne éditable : la ligne fusionnée plus le texte brut du plafond (vide = illimité). */
 export interface EditRow extends GrantRow {
@@ -30,19 +35,19 @@ export function isIrreversible(sideEffect: number): boolean {
 }
 
 /** Erreur à afficher sous une ligne, ou undefined. Les lignes non cochées ne sont pas contrôlées. */
-export function rowError(row: EditRow): string | undefined {
+export function rowError(row: EditRow, t: TFunction = FR_T, locale: Locale = DEFAULT_LOCALE): string | undefined {
   if (!row.granted) return undefined;
   if (!row.isEnabled) {
     return row.orphan
-      ? "Cet outil n’existe plus dans le catalogue : décochez-le pour pouvoir enregistrer."
-      : 'Cet outil est désactivé dans le catalogue : décochez-le pour pouvoir enregistrer.';
+      ? t('Cet outil n’existe plus dans le catalogue : décochez-le pour pouvoir enregistrer.')
+      : t('Cet outil est désactivé dans le catalogue : décochez-le pour pouvoir enregistrer.');
   }
-  const res = validateMaxCalls(row.maxCallsText);
+  const res = validateMaxCalls(row.maxCallsText, t, locale);
   return res.ok ? undefined : res.error;
 }
 
-export function hasBlockingErrors(rows: readonly EditRow[]): boolean {
-  return rows.some((r) => rowError(r) !== undefined);
+export function hasBlockingErrors(rows: readonly EditRow[], t: TFunction = FR_T): boolean {
+  return rows.some((r) => rowError(r, t) !== undefined);
 }
 
 /** Corps du PUT. Appeler seulement quand `hasBlockingErrors` est faux. */
@@ -94,11 +99,11 @@ export function usedByIndex(graph: GraphLike | null | undefined): Map<string, st
 }
 
 /** « utilisé par l'étape X » / « utilisé par les étapes X, Y ». */
-export function usedByLabel(stepNames: readonly string[]): string {
+export function usedByLabel(stepNames: readonly string[], t: TFunction = FR_T): string {
   if (stepNames.length === 0) return '';
   return stepNames.length === 1
-    ? `utilisé par l’étape « ${stepNames[0]} »`
-    : `utilisé par les étapes ${stepNames.map((n) => `« ${n} »`).join(', ')}`;
+    ? t('utilisé par l’étape « {name} »', { name: stepNames[0] ?? '' })
+    : t('utilisé par les étapes {names}', { names: stepNames.map((n) => `« ${n} »`).join(', ') });
 }
 
 /** Outils utilisés par le graphe mais non cochés dans l'état d'édition (publication refusée). */

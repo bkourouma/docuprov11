@@ -12,7 +12,7 @@
 .wfb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .wfb-item { margin: 0; }
 .wfb-card {
-  display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 44px; text-align: left;
+  display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 44px; text-align: start;
   font: inherit; color: var(--ant-color-text); cursor: pointer;
   padding: 12px 16px; background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border); border-radius: var(--ant-border-radius-lg);

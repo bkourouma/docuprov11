@@ -30,6 +30,8 @@ import { PageHeader } from '../components/PageHeader';
 import { StatTile } from '../components/StatTile';
 import { StateMark } from '../components/StateMark';
 import { StatusTile } from '../components/StatusTile';
+import { useT } from '../i18n/LocaleProvider';
+import type { TFunction } from '../i18n/types';
 import { icons } from '../theme/icons';
 import { colors, colorsDark, fontSize, radii } from '../theme/tokens';
 
@@ -101,39 +103,54 @@ interface DemoRow {
   type: string;
   date: string;
 }
-const DEMO_ROWS: DemoRow[] = [
-  { key: 1, libelle: 'Facture fournisseur 2026-0812', type: 'Facture', date: '12/07/2026' },
-  { key: 2, libelle: 'Marché public — avenant n°2', type: 'Contrat', date: '03/07/2026' },
-  { key: 3, libelle: 'Courrier préfecture — réponse', type: 'Courrier', date: '28/06/2026' },
-  { key: 4, libelle: 'PV du conseil du 15 juin', type: 'Procès-verbal', date: '15/06/2026' },
-];
-const DEMO_COLS = [
-  { title: 'Libellé', dataIndex: 'libelle' },
-  { title: 'Type', dataIndex: 'type' },
-  { title: 'Enregistré le', dataIndex: 'date' },
-];
+
+/** Lignes de démonstration : textes traduits, dates écrites dans la langue courante. */
+function demoRows(t: TFunction, formatDate: (v: Date) => string): DemoRow[] {
+  return [
+    { key: 1, libelle: t('Facture fournisseur 2026-0812'), type: t('Facture'), date: formatDate(new Date(2026, 6, 12)) },
+    { key: 2, libelle: t('Marché public — avenant n°2'), type: t('Contrat'), date: formatDate(new Date(2026, 6, 3)) },
+    { key: 3, libelle: t('Courrier préfecture — réponse'), type: t('Courrier'), date: formatDate(new Date(2026, 5, 28)) },
+    { key: 4, libelle: t('PV du conseil du 15 juin'), type: t('Procès-verbal'), date: formatDate(new Date(2026, 5, 15)) },
+  ];
+}
+
+function demoCols(t: TFunction) {
+  return [
+    { title: t('Libellé'), dataIndex: 'libelle' },
+    { title: t('Type'), dataIndex: 'type' },
+    { title: t('Enregistré le'), dataIndex: 'date' },
+  ];
+}
 
 /* ----------------------------------------------------------------------- */
 
 export default function DesignPage() {
+  const { t, dir, format } = useT();
   const [modalOpen, setModalOpen] = useState(false);
   const CollapseGlyph = icons['collapse'];
 
   const semantics = [
-    { name: 'Succès', strong: colors.success, vivid: colors.successVivid },
-    { name: 'Info', strong: colors.info, vivid: colors.infoVivid },
-    { name: 'Alerte', strong: colors.warning, vivid: colors.warningVivid },
-    { name: 'Danger', strong: colors.danger, vivid: colors.dangerVivid },
+    { name: t('Succès'), strong: colors.success, vivid: colors.successVivid },
+    { name: t('Info'), strong: colors.info, vivid: colors.infoVivid },
+    { name: t('Alerte'), strong: colors.warning, vivid: colors.warningVivid },
+    { name: t('Danger'), strong: colors.danger, vivid: colors.dangerVivid },
   ];
+  const rows = demoRows(t, (d) => format.date(d, { day: '2-digit', month: '2-digit', year: 'numeric' }));
+  const cols = demoCols(t);
+  // Marge numérotée : le double filet est du côté du texte, donc inversé en écriture de droite à gauche.
+  const filet = dir === 'rtl' ? '' : '-';
+  const [carteAvant = '', carteApres = ''] = t(
+    '4 · Carte plate bordée : bordure fine, {emphasis} — la hiérarchie vient du fond de page, pas des ombres.',
+  ).split('{emphasis}');
 
   return (
     <div>
-      <PageHeader title="Design system Registre" />
+      <PageHeader title={t('Design system Registre')} />
 
       {/* 1. Palette ------------------------------------------------------- */}
       <Section
-        title="Palette (thème clair — les valeurs sombres sont dans colorsDark)"
-        hint="Règle d'or §4.1 : les sémantiques VIVES ne portent jamais de texte (pastilles, icônes, remplissages) ; tout texte d'état et tout fond de badge passe par les dérivés FORTS AA."
+        title={t('Palette (thème clair — les valeurs sombres sont dans colorsDark)')}
+        hint={t("Règle d'or §4.1 : les sémantiques VIVES ne portent jamais de texte (pastilles, icônes, remplissages) ; tout texte d'état et tout fond de badge passe par les dérivés FORTS AA.")}
       >
         <Space size={16} wrap>
           <Swatch name="primary" value={colors.primary} />
@@ -147,42 +164,42 @@ export default function DesignPage() {
           <Swatch name="textSecondary" value={colors.textSecondary} />
         </Space>
         <Title level={5} style={{ marginTop: 20 }}>
-          Sémantiques : forte (texte + badge) vs vive (surface seule)
+          {t('Sémantiques : forte (texte + badge) vs vive (surface seule)')}
         </Title>
         <Space size={16} wrap>
           {semantics.map((s) => (
             <div key={s.name} style={{ display: 'flex', gap: 8 }}>
-              <Swatch name={`${s.name} — forte`} value={s.strong} note="texte OK (≥ 4,5:1)" />
-              <Swatch name={`${s.name} — vive`} value={s.vivid} note="jamais de texte" />
+              <Swatch name={t('{name} — forte', { name: s.name })} value={s.strong} note={t('texte OK (≥ 4,5:1)')} />
+              <Swatch name={t('{name} — vive', { name: s.name })} value={s.vivid} note={t('jamais de texte')} />
             </div>
           ))}
         </Space>
         <Title level={5} style={{ marginTop: 20 }}>
-          Sombre (extraits)
+          {t('Sombre (extraits)')}
         </Title>
         <Space size={16} wrap>
-          <Swatch name="primary (sombre)" value={colorsDark.primary} />
-          <Swatch name="bgLayout (sombre)" value={colorsDark.bgLayout} />
-          <Swatch name="bgContainer (sombre)" value={colorsDark.bgContainer} />
-          <Swatch name="borderControl (sombre)" value={colorsDark.borderControl} />
+          <Swatch name={t('{name} (sombre)', { name: 'primary' })} value={colorsDark.primary} />
+          <Swatch name={t('{name} (sombre)', { name: 'bgLayout' })} value={colorsDark.bgLayout} />
+          <Swatch name={t('{name} (sombre)', { name: 'bgContainer' })} value={colorsDark.bgContainer} />
+          <Swatch name={t('{name} (sombre)', { name: 'borderControl' })} value={colorsDark.borderControl} />
         </Space>
       </Section>
 
       {/* 2. Typographie ---------------------------------------------------- */}
       <Section
-        title="Typographie — Open Sans"
-        hint="Graisses 300 / 400 / 600 / 700 uniquement ; Geist Mono pour les cotes et références."
+        title={t('Typographie — Open Sans')}
+        hint={t('Graisses 300 / 400 / 600 / 700 uniquement ; Geist Mono pour les cotes et références.')}
       >
         <Space direction="vertical" size={8}>
-          <span style={{ fontWeight: 300, fontSize: 20 }}>Open Sans 300 — top bar</span>
+          <span style={{ fontWeight: 300, fontSize: 20 }}>{t('Open Sans 300 — top bar')}</span>
           <span style={{ fontWeight: 400, fontSize: fontSize.base }}>
-            Open Sans 400 · 14 px — corps, tables, labels
+            {t('Open Sans 400 · 14 px — corps, tables, labels')}
           </span>
           <span style={{ fontWeight: 400, fontSize: fontSize.sm }}>
-            Open Sans 400 · 13 px — champs de saisie
+            {t('Open Sans 400 · 13 px — champs de saisie')}
           </span>
           <span style={{ fontWeight: 600, fontSize: fontSize.xs }}>
-            OPEN SANS 600 · 12 PX — BOUTONS
+            {t('OPEN SANS 600 · 12 PX — BOUTONS')}
           </span>
           <span
             style={{
@@ -191,24 +208,24 @@ export default function DesignPage() {
               color: 'var(--ant-color-text-heading)',
             }}
           >
-            Open Sans 700 · 16 px — titre de carte
+            {t('Open Sans 700 · 16 px — titre de carte')}
           </span>
           <span className="da-mono" style={{ fontSize: fontSize.base }}>
-            Geist Mono — ARR-2026-000814 · N° pièce 042
+            {t('Geist Mono — ARR-2026-000814 · N° pièce 042')}
           </span>
         </Space>
       </Section>
 
       {/* 3. Grille de rondeur ---------------------------------------------- */}
       <Section
-        title="Grille de rondeur (règle d'or §4.2)"
-        hint="Champs 8 px · cartes 12 px · boutons 8 px · badges 4 px · modales, dropdowns, popovers, infobulles 12 px · pilules 50 px · avatars cercle. Aucun autre rayon n'existe."
+        title={t("Grille de rondeur (règle d'or §4.2)")}
+        hint={t("Champs 8 px · cartes 12 px · boutons 8 px · badges 4 px · modales, dropdowns, popovers, infobulles 12 px · pilules 50 px · avatars cercle. Aucun autre rayon n'existe.")}
       >
         <Space size={24} wrap align="end">
-          <RadiusSample label={`Champ — ${radii.field} px`}>
-            <Input placeholder="Saisie" style={{ width: 160 }} />
+          <RadiusSample label={t('Champ — {value} px', { value: radii.field })}>
+            <Input placeholder={t('Saisie')} style={{ width: 160 }} />
           </RadiusSample>
-          <RadiusSample label={`Carte — ${radii.card} px`}>
+          <RadiusSample label={t('Carte — {value} px', { value: radii.card })}>
             <div
               style={{
                 width: 120,
@@ -219,25 +236,25 @@ export default function DesignPage() {
               }}
             />
           </RadiusSample>
-          <RadiusSample label={`Bouton — ${radii.field} px`}>
-            <Button type="primary">Enregistrer</Button>
+          <RadiusSample label={t('Bouton — {value} px', { value: radii.field })}>
+            <Button type="primary">{t('Enregistrer')}</Button>
           </RadiusSample>
-          <RadiusSample label={`Badge — ${radii.base} px`}>
+          <RadiusSample label={t('Badge — {value} px', { value: radii.base })}>
             <StateMark tone="success" icon={<icons.validated size={14} aria-hidden />}>
-              Validé
+              {t('Validé')}
             </StateMark>
           </RadiusSample>
-          <RadiusSample label={`Infobulle / Popover — ${radii.card} px`}>
+          <RadiusSample label={t('Infobulle / Popover — {value} px', { value: radii.card })}>
             <Space>
-              <Tooltip title={`Infobulle ${radii.card} px`}>
+              <Tooltip title={t('Infobulle {value} px', { value: radii.card })}>
                 <Button>Tooltip</Button>
               </Tooltip>
-              <Popover content={`Popover ${radii.card} px`} title="Aperçu">
+              <Popover content={t('Popover {value} px', { value: radii.card })} title={t('Aperçu')}>
                 <Button>Popover</Button>
               </Popover>
             </Space>
           </RadiusSample>
-          <RadiusSample label={`Dropdown — ${radii.card} px`}>
+          <RadiusSample label={t('Dropdown — {value} px', { value: radii.card })}>
             <Dropdown
               menu={{
                 items: [
@@ -247,13 +264,13 @@ export default function DesignPage() {
                 ],
               }}
             >
-              <Button>Exporter</Button>
+              <Button>{t('Exporter')}</Button>
             </Dropdown>
           </RadiusSample>
-          <RadiusSample label={`Modale — ${radii.card} px`}>
-            <Button onClick={() => setModalOpen(true)}>Ouvrir la modale</Button>
+          <RadiusSample label={t('Modale — {value} px', { value: radii.card })}>
+            <Button onClick={() => setModalOpen(true)}>{t('Ouvrir la modale')}</Button>
           </RadiusSample>
-          <RadiusSample label="Pilule — 50 px">
+          <RadiusSample label={t('Pilule — 50 px')}>
             <span
               className="da-pill"
               style={{
@@ -264,26 +281,26 @@ export default function DesignPage() {
                 padding: '2px 10px',
               }}
             >
-              12 résultats
+              {t('12 résultats')}
             </span>
           </RadiusSample>
-          <RadiusSample label="Avatar — cercle">
+          <RadiusSample label={t('Avatar — cercle')}>
             <Avatar style={{ background: colors.primary }}>AD</Avatar>
           </RadiusSample>
         </Space>
         <Modal
-          title="Modale de démonstration"
+          title={t('Modale de démonstration')}
           open={modalOpen}
           onOk={() => setModalOpen(false)}
           onCancel={() => setModalOpen(false)}
-          okText="Fermer"
+          okText={t('Fermer')}
         >
-          Rayon {radii.card} px, ombre portée réservée aux surfaces flottantes.
+          {t('Rayon {value} px, ombre portée réservée aux surfaces flottantes.', { value: radii.card })}
         </Modal>
       </Section>
 
       {/* 4. Signatures du thème --------------------------------------------- */}
-      <Section title="Signatures du thème">
+      <Section title={t('Signatures du thème')}>
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           {/* 1 : barre supérieure posée sur le fond de page */}
           <div
@@ -315,8 +332,9 @@ export default function DesignPage() {
               <CollapseGlyph size={20} strokeWidth={1.75} />
             </span>
             <span>
-              1 · Barre supérieure posée sur le fond de page ({colors.topbarBg}), un filet pour
-              seule limite
+              {t('1 · Barre supérieure posée sur le fond de page ({color}), un filet pour seule limite', {
+                color: colors.topbarBg,
+              })}
             </span>
           </div>
           {/* 2 : écran courant du panneau de navigation */}
@@ -329,7 +347,7 @@ export default function DesignPage() {
               borderRadius: radii.field,
             }}
           >
-            2 · Écran courant : aplat de toile, libellé blanc ({colors.menuSelectedBg})
+            {t('2 · Écran courant : aplat de toile, libellé blanc ({color})', { color: colors.menuSelectedBg })}
           </div>
           {/* 3 : la marge numérotée */}
           <div
@@ -345,35 +363,38 @@ export default function DesignPage() {
               style={{
                 flex: 'none',
                 width: 148,
-                padding: '10px 18px 10px 12px',
-                textAlign: 'right',
+                paddingBlock: 10,
+                paddingInlineStart: 12,
+                paddingInlineEnd: 18,
+                textAlign: 'end',
                 fontWeight: 700,
                 background: 'var(--da-margin-bg)',
                 boxShadow:
-                  'inset -1px 0 0 var(--da-margin-rule), inset -3px 0 0 var(--da-margin-bg), inset -4px 0 0 var(--da-margin-rule)',
+                  `inset ${filet}1px 0 0 var(--da-margin-rule), inset ${filet}3px 0 0 var(--da-margin-bg), inset ${filet}4px 0 0 var(--da-margin-rule)`,
               }}
             >
               A-2026-1836
             </span>
             <span style={{ padding: '10px 14px' }}>
-              3 · Marge numérotée : le numéro à gauche du double filet rouge
+              {t('3 · Marge numérotée : le numéro à gauche du double filet rouge')}
             </span>
           </div>
           {/* 5 : cartes plates bordées */}
           <Card size="small">
-            4 · Carte plate bordée : bordure fine, <Text strong>aucune ombre</Text> — la hiérarchie
-            vient du fond de page, pas des ombres.
+            {carteAvant}
+            <Text strong>{t('aucune ombre')}</Text>
+            {carteApres}
           </Card>
           {/* 5-6 : coins nets + états en pastille */}
           <Space wrap size={[16, 8]}>
-            <Text>5 · Coins nets (section précédente) · 6 · États en pastille + libellé :</Text>
+            <Text>{t('5 · Coins nets (section précédente) · 6 · États en pastille + libellé :')}</Text>
             {semantics.map((s) => (
               <span key={`etat-${s.name}`} className="da-state" style={{ color: s.strong }}>
                 <span className="da-state-dot" aria-hidden />
                 {s.name}
               </span>
             ))}
-            <Text type="secondary">et pastilles vives sans texte :</Text>
+            <Text type="secondary">{t('et pastilles vives sans texte :')}</Text>
             {semantics.map((s) => (
               <span
                 key={`dot-${s.name}`}
@@ -393,25 +414,25 @@ export default function DesignPage() {
 
       {/* 5. Tables — deux densités ----------------------------------------- */}
       <Section
-        title="Tables — deux densités (§4.4)"
-        hint="Production (size=small, lignes 32-36 px) pour les files et recherches ; consultation (middle, padding 15 px) pour les référentiels et registres."
+        title={t('Tables — deux densités (§4.4)')}
+        hint={t('Production (size=small, lignes 32-36 px) pour les files et recherches ; consultation (middle, padding 15 px) pour les référentiels et registres.')}
       >
         <Row gutter={24}>
           <Col xs={24} lg={12}>
-            <Title level={5}>Production — size=&quot;small&quot;</Title>
+            <Title level={5}>{t('Production — size="small"')}</Title>
             <Table<DemoRow>
               size="small"
-              columns={DEMO_COLS}
-              dataSource={DEMO_ROWS}
+              columns={cols}
+              dataSource={rows}
               pagination={false}
             />
           </Col>
           <Col xs={24} lg={12}>
-            <Title level={5}>Consultation — size=&quot;middle&quot;</Title>
+            <Title level={5}>{t('Consultation — size="middle"')}</Title>
             <Table<DemoRow>
               size="middle"
-              columns={DEMO_COLS}
-              dataSource={DEMO_ROWS}
+              columns={cols}
+              dataSource={rows}
               pagination={false}
             />
           </Col>
@@ -420,25 +441,25 @@ export default function DesignPage() {
 
       {/* 6. Formulaires ----------------------------------------------------- */}
       <Section
-        title="Formulaires (§6.2)"
-        hint="Densité UNIQUE : tous les champs et boutons de l'application sont à 36 px, rayon 8 px, libellés 14 px au-dessus. Le gabarit 46 px n'existe plus nulle part."
+        title={t('Formulaires (§6.2)')}
+        hint={t("Densité UNIQUE : tous les champs et boutons de l'application sont à 36 px, rayon 8 px, libellés 14 px au-dessus. Le gabarit 46 px n'existe plus nulle part.")}
       >
         <Row gutter={24}>
           <Col xs={24} lg={12}>
             <Form layout="vertical" style={{ maxWidth: 400 }}>
-              <Form.Item label="Objet du courrier">
-                <Input placeholder="ex. Demande de subvention" />
+              <Form.Item label={t('Objet du courrier')}>
+                <Input placeholder={t('ex. Demande de subvention')} />
               </Form.Item>
-              <Form.Item label="Type de document">
+              <Form.Item label={t('Type de document')}>
                 <Select
-                  placeholder="Choisir…"
+                  placeholder={t('Choisir…')}
                   options={[
-                    { value: 1, label: 'Facture' },
-                    { value: 2, label: 'Contrat' },
+                    { value: 1, label: t('Facture') },
+                    { value: 2, label: t('Contrat') },
                   ]}
                 />
               </Form.Item>
-              <Form.Item label="Date du courrier">
+              <Form.Item label={t('Date du courrier')}>
                 <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
               </Form.Item>
             </Form>
@@ -448,41 +469,41 @@ export default function DesignPage() {
 
       {/* 7. Tuiles ---------------------------------------------------------- */}
       <Section
-        title="Tuiles de synthèse"
-        hint="StatTile (pastille décorative) et StatusTile (pastille et chiffre à la couleur d’état) — tuiles de papier."
+        title={t('Tuiles de synthèse')}
+        hint={t('StatTile (pastille décorative) et StatusTile (pastille et chiffre à la couleur d’état) — tuiles de papier.')}
       >
         <Row gutter={[16, 16]}>
           <Col xs={12} lg={6}>
-            <StatTile tone="ink" label="Documents au fonds" value={12840} />
+            <StatTile tone="ink" label={t('Documents au fonds')} value={12840} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatTile tone="sky" label="Lots ce mois" value={32} />
+            <StatTile tone="sky" label={t('Lots ce mois')} value={32} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatTile tone="violet" label="Types actifs" value={18} />
+            <StatTile tone="violet" label={t('Types actifs')} value={18} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatTile tone="coral" label="Exports" value={241} />
+            <StatTile tone="coral" label={t('Exports')} value={241} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatusTile tone="success" label="Traités" value={182} />
+            <StatusTile tone="success" label={t('Traités')} value={182} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatusTile tone="warning" label="Échéance proche" value={9} />
+            <StatusTile tone="warning" label={t('Échéance proche')} value={9} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatusTile tone="danger" label="En retard" value={3} />
+            <StatusTile tone="danger" label={t('En retard')} value={3} />
           </Col>
           <Col xs={12} lg={6}>
-            <StatusTile tone="info" label="En cours" value={27} />
+            <StatusTile tone="info" label={t('En cours')} value={27} />
           </Col>
         </Row>
       </Section>
 
       {/* 8. Espacement & ombres --------------------------------------------- */}
       <Section
-        title="Espacement (8 / 16 / 24 / 28) et ombres"
-        hint="Une seule échelle d'espacement ; cartes sans ombre, popovers 0 3px 21px."
+        title={t('Espacement (8 / 16 / 24 / 28) et ombres')}
+        hint={t("Une seule échelle d'espacement ; cartes sans ombre, popovers 0 3px 21px.")}
       >
         <Space direction="vertical" size={8} style={{ marginBottom: 20 }}>
           {[8, 16, 24, 28].map((s) => (
@@ -511,7 +532,7 @@ export default function DesignPage() {
               background: 'var(--ant-color-bg-container)',
             }}
           >
-            Carte plate — aucune ombre
+            {t('Carte plate — aucune ombre')}
           </div>
           <div
             style={{
@@ -523,7 +544,7 @@ export default function DesignPage() {
               boxShadow: 'var(--da-shadow-popover)',
             }}
           >
-            Surface flottante — 0 3px 21px
+            {t('Surface flottante — 0 3px 21px')}
           </div>
         </Space>
       </Section>

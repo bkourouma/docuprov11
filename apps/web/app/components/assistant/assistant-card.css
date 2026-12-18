@@ -4,17 +4,17 @@
   display: grid; gap: 10px; min-width: 0; max-width: 100%;
   padding: 12px 14px;
   border: 1px solid var(--ant-color-border-secondary);
-  border-left-width: 4px;
+  border-inline-start-width: 4px;
   border-radius: var(--ant-border-radius);
   background: var(--ant-color-bg-container);
   color: var(--ant-color-text);
   overflow-wrap: anywhere;
 }
-.asst-card--proposed, .asst-card--confirming { border-left-color: var(--ant-color-primary); }
-.asst-card--applied { border-left-color: var(--ant-color-success); }
-.asst-card--refused { border-left-color: var(--ant-color-border); }
-.asst-card--expired { border-left-color: var(--ant-color-warning); }
-.asst-card--failed { border-left-color: var(--ant-color-error); }
+.asst-card--proposed, .asst-card--confirming { border-inline-start-color: var(--ant-color-primary); }
+.asst-card--applied { border-inline-start-color: var(--ant-color-success); }
+.asst-card--refused { border-inline-start-color: var(--ant-color-border); }
+.asst-card--expired { border-inline-start-color: var(--ant-color-warning); }
+.asst-card--failed { border-inline-start-color: var(--ant-color-error); }
 
 .asst-card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .asst-card-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--ant-color-text); }
@@ -40,8 +40,8 @@
   background: var(--ant-color-primary-bg); border-radius: var(--ant-border-radius);
 }
 .asst-card-summary { font-size: 14px; color: var(--ant-color-text); }
-.asst-card-actions { list-style: decimal; padding-left: 20px; display: grid; gap: 10px; }
-.asst-card-action { padding-left: 4px; }
+.asst-card-actions { list-style: decimal; padding-inline-start: 20px; display: grid; gap: 10px; }
+.asst-card-action { padding-inline-start: 4px; }
 .asst-card-action-title, .asst-card-recipient-title, .asst-card-effect-title { font-weight: 600; margin-bottom: 4px; }
 .asst-card-action-note { margin-top: 4px; font-size: 13px; color: var(--ant-color-text-secondary); }
 .asst-card-rows { display: grid; gap: 4px; }
@@ -58,7 +58,7 @@
   background: var(--ant-color-warning-bg); border: 1px solid var(--ant-color-warning-border, var(--ant-color-warning));
   border-radius: var(--ant-border-radius);
 }
-.asst-card-warnings ul { padding-left: 18px; display: grid; gap: 2px; }
+.asst-card-warnings ul { padding-inline-start: 18px; display: grid; gap: 2px; }
 .asst-card-deadline { font-size: 13px; color: var(--ant-color-text-secondary); }
 .asst-card-countdown { font-weight: 700; color: var(--ant-color-text); font-variant-numeric: tabular-nums; }
 .asst-card-state { font-size: 14px; color: var(--ant-color-text); }
@@ -86,7 +86,7 @@
 .asst-choices-question { margin: 0; color: var(--ant-color-text); overflow-wrap: anywhere; }
 .asst-choices-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .asst-choice {
-  min-height: 44px; max-width: 100%; padding: 8px 14px; font: inherit; text-align: left; cursor: pointer;
+  min-height: 44px; max-width: 100%; padding: 8px 14px; font: inherit; text-align: start; cursor: pointer;
   color: var(--ant-color-text); background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border-secondary); border-radius: var(--ant-border-radius);
   overflow-wrap: anywhere;

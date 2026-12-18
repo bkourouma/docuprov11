@@ -2,19 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Col, Row, Space } from 'antd';
-import dayjs from 'dayjs';
 import { documentsApi, type DocumentLifeCycleView } from '../../lib/archives';
 import { InfoCard, InfoRow } from '../InfoCard';
 import { LoadFailure } from '../LoadFailure';
 import { SectionTitle, StateTag, TabSkeleton, sectionDivider } from './shared';
+import { useT } from '../../i18n/LocaleProvider';
 import { space } from '../../theme/tokens';
-
-const fmt = (iso: string | null) => (iso ? dayjs(iso).format('DD/MM/YYYY') : '—');
-/** Durée en mois → années : l'écran « Cycles de vie » raisonne en années, on reste cohérent. */
-const years = (months: number) => {
-  const y = Math.round(months / 12);
-  return y === 0 ? 'immédiat' : `${y} an${y > 1 ? 's' : ''}`;
-};
 
 /**
  * Onglet « Cycle de vie » : la règle du TYPE de document (référence) face au cycle de vie PROPRE
@@ -36,6 +29,13 @@ export function LifeCycleTab({
   documentId: number;
   documentTypeLabel: string | null;
 }) {
+  const { t, tn, format } = useT();
+  const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
+  /** Durée en mois → années : l'écran « Cycles de vie » raisonne en années, on reste cohérent. */
+  const years = (months: number) => {
+    const y = Math.round(months / 12);
+    return y === 0 ? t('immédiat') : tn(y, '{count} an', '{count} ans');
+  };
   const [data, setData] = useState<DocumentLifeCycleView | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -65,7 +65,7 @@ export function LifeCycleTab({
   if (failed) {
     return (
       <LoadFailure
-        title="Cycle de vie indisponible : les règles de conservation n’ont pas pu être chargées"
+        title={t('Cycle de vie indisponible : les règles de conservation n’ont pas pu être chargées')}
         onRetry={load}
       />
     );
@@ -78,28 +78,30 @@ export function LifeCycleTab({
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <div>
         <SectionTitle>
-          Règle du type {documentTypeLabel ? `« ${documentTypeLabel} »` : ''}
+          {documentTypeLabel
+            ? t('Règle du type « {label} »', { label: documentTypeLabel })
+            : t('Règle du type')}
         </SectionTitle>
         {rule ? (
           <Row gutter={[16, 16]}>
             <Col xs={24} lg={12}>
-              <InfoCard icon="dates" title="Dates">
+              <InfoCard icon="dates" title={t('Dates')}>
                 <InfoRow
-                  label="Durée d’utilité administrative"
+                  label={t('Durée d’utilité administrative')}
                   value={years(rule.usefulnessLifespanMonths)}
                 />
-                <InfoRow label="Durée de conformité" value={years(rule.complianceLifespanMonths)} />
-                <InfoRow label="Échéance DUA calculée" value={fmt(rule.projectedUsefulness)} />
+                <InfoRow label={t('Durée de conformité')} value={years(rule.complianceLifespanMonths)} />
+                <InfoRow label={t('Échéance DUA calculée')} value={fmt(rule.projectedUsefulness)} />
                 <InfoRow
-                  label="Échéance conformité calculée"
+                  label={t('Échéance conformité calculée')}
                   value={fmt(rule.projectedCompliance)}
                 />
               </InfoCard>
             </Col>
             <Col xs={24} lg={12}>
-              <InfoCard icon="archive" title="Sort final">
-                <InfoRow label="Sort final" value={rule.finalFate?.label ?? '—'} />
-                <InfoRow label="Mode de destruction" value={rule.destructionMode?.label ?? '—'} />
+              <InfoCard icon="archive" title={t('Sort final')}>
+                <InfoRow label={t('Sort final')} value={rule.finalFate?.label ?? '—'} />
+                <InfoRow label={t('Mode de destruction')} value={rule.destructionMode?.label ?? '—'} />
               </InfoCard>
             </Col>
           </Row>
@@ -107,8 +109,10 @@ export function LifeCycleTab({
           <Alert
             type="info"
             showIcon
-            message="Aucune règle de conservation pour ce type"
-            description="Définissez-la dans « Cycles de vie des documents » pour que les échéances se calculent automatiquement."
+            message={t('Aucune règle de conservation pour ce type')}
+            description={t(
+              'Définissez-la dans « Cycles de vie des documents » pour que les échéances se calculent automatiquement.',
+            )}
           />
         )}
       </div>
@@ -118,20 +122,20 @@ export function LifeCycleTab({
           {/* Badge PLEIN : la dérogation est l'information qui prime sur la règle du type juste
               au-dessus — en Tag pâle, elle se lisait comme un simple intitulé de bloc. */}
           <Space size={space.sm} style={{ marginBottom: space.sm }}>
-            <StateTag tone="brand">Dérogation active</StateTag>
+            <StateTag tone="brand">{t('Dérogation active')}</StateTag>
           </Space>
           <Row gutter={[16, 16]}>
             <Col xs={24} lg={12}>
-              <InfoCard icon="dates" title="Dates">
-                <InfoRow label="Échéance DUA" value={fmt(own.usefulnessLifespan)} />
-                <InfoRow label="Échéance conformité" value={fmt(own.complianceLifespan)} />
+              <InfoCard icon="dates" title={t('Dates')}>
+                <InfoRow label={t('Échéance DUA')} value={fmt(own.usefulnessLifespan)} />
+                <InfoRow label={t('Échéance conformité')} value={fmt(own.complianceLifespan)} />
               </InfoCard>
             </Col>
             <Col xs={24} lg={12}>
-              <InfoCard icon="archive" title="Sort final">
-                <InfoRow label="Sort final" value={own.finalFate?.label ?? '—'} />
-                <InfoRow label="Mode de destruction" value={own.destructionMode?.label ?? '—'} />
-                <InfoRow label="Observations" value={own.observations || '—'} />
+              <InfoCard icon="archive" title={t('Sort final')}>
+                <InfoRow label={t('Sort final')} value={own.finalFate?.label ?? '—'} />
+                <InfoRow label={t('Mode de destruction')} value={own.destructionMode?.label ?? '—'} />
+                <InfoRow label={t('Observations')} value={own.observations || '—'} />
               </InfoCard>
             </Col>
           </Row>

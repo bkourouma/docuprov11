@@ -3,6 +3,7 @@
 import { Progress, Typography } from 'antd';
 import { icons } from '../theme/icons';
 import { fontSize, radii } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 import { StateMark } from './StateMark';
 import { pipelineCounts, pipelineMessage, realPercent } from './batchPipelineLogic';
 
@@ -26,6 +27,7 @@ const QR_STAGES = [
 ] as const;
 
 function PipelineLegend({ phase }: { phase: PipelinePhase }) {
+  const { t } = useT();
   const activeIndex =
     phase === 'uploading' ? 0 : phase === 'processing' ? 1 : phase === 'ready' ? 3 : 0;
   const Check = icons.validated;
@@ -37,13 +39,13 @@ function PipelineLegend({ phase }: { phase: PipelinePhase }) {
         if (done && !active) {
           return (
             <StateMark key={label} tone="success" icon={<Check size={14} aria-hidden />}>
-              {label}
+              {t(label)}
             </StateMark>
           );
         }
         return (
           <StateMark key={label} tone={active ? 'brand' : 'neutral'} spinning={active}>
-            {label}
+            {t(label)}
           </StateMark>
         );
       })}
@@ -71,6 +73,8 @@ export function BatchPipeline({
    */
   failureMessage?: string;
 }) {
+  const tr = useT();
+  const { t } = tr;
   const total = fileCount && fileCount > 0 ? fileCount : undefined;
   // Avancement RÉEL uniquement (fichiers envoyés / traités signalés par le serveur) ; sans
   // signal, barre indéterminée : aucun pourcentage n'est inventé.
@@ -83,7 +87,7 @@ export function BatchPipeline({
   const message =
     phase === 'failed' && failureMessage
       ? failureMessage
-      : pipelineMessage(phase, processed, total, documentCount);
+      : pipelineMessage(phase, processed, total, documentCount, tr);
 
   return (
     <div
@@ -137,7 +141,7 @@ export function BatchPipeline({
             >
               {processed}
             </span>
-            {pipelineCounts(phase, processed, total, documentCount)}
+            {pipelineCounts(phase, processed, total, documentCount, tr)}
           </Typography.Text>
         </div>
       </div>
@@ -145,7 +149,7 @@ export function BatchPipeline({
       {percent === null && phase !== 'failed' ? (
         // Pas de valeur réelle : barre indéterminée native, nommée pour les lecteurs d'écran.
         <progress
-          aria-label="Traitement du lot en cours"
+          aria-label={t('Traitement du lot en cours')}
           style={{ width: '100%', height: 8, accentColor: 'var(--ant-color-primary)' }}
         />
       ) : (

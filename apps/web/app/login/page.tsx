@@ -11,6 +11,9 @@ import { Logo } from '../components/BrandMark';
 import { CLIENT_BRAND } from '../theme/client-brand';
 import { icons } from '../theme/icons';
 import { fadeUp } from '../theme/motion';
+import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
+import { useT } from '../i18n/LocaleProvider';
+import { usePageTitle } from '../components/usePageTitle';
 
 interface LoginForm {
   username: string;
@@ -48,6 +51,7 @@ const AGEF = {
 
 /** Panneau de marque (gauche desktop / bandeau mobile) : fond « Encre », motif QR → archive. */
 function BrandPanel({ compact = false }: { compact?: boolean }) {
+  const { t } = useT();
   return (
     <div
       style={{
@@ -71,7 +75,7 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
           width="420"
           height="420"
           viewBox="0 0 420 420"
-          style={{ position: 'absolute', right: -80, bottom: -60, opacity: 0.16 }}
+          style={{ position: 'absolute', insetInlineEnd: -80, bottom: -60, opacity: 0.16 }}
         >
           {/* Motif sombre et non blanc : sur un fond clair, un décor blanc
               disparaîtrait purement et simplement. */}
@@ -108,11 +112,12 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
             className="da-display"
             style={{ color: AGEF.ink, marginBottom: 12 }}
           >
-            Vos archives, retrouvées en un instant.
+            {t('Vos archives, retrouvées en un instant.')}
           </Typography.Title>
           <Typography.Paragraph style={{ color: AGEF.inkMuted, fontSize: 16, margin: 0 }}>
-            Transformez vos piles de documents papier en archives numériques classées et
-            recherchables — des intercalaires QR jusqu'à la recherche plein-texte.
+            {t(
+              "Transformez vos piles de documents papier en archives numériques classées et recherchables — des intercalaires QR jusqu'à la recherche plein-texte.",
+            )}
           </Typography.Paragraph>
         </div>
       )}
@@ -127,8 +132,10 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
           }}
         >
           {CLIENT_BRAND
-            ? `Espace d'archivage de ${CLIENT_BRAND.longNameInSentence} — intercalaires QR, acquisition par lot, recherche & export.`
-            : "Génération d'intercalaires · Acquisition par lot · Recherche & export"}
+            ? t("Espace d'archivage de {name} — intercalaires QR, acquisition par lot, recherche & export.", {
+                name: CLIENT_BRAND.longNameInSentence,
+              })
+            : t("Génération d'intercalaires · Acquisition par lot · Recherche & export")}
         </div>
       )}
     </div>
@@ -136,6 +143,8 @@ function BrandPanel({ compact = false }: { compact?: boolean }) {
 }
 
 export default function LoginPage() {
+  const { t, tn } = useT();
+  usePageTitle(t('Connexion'));
   const router = useRouter();
   const screens = Grid.useBreakpoint();
   const isWide = screens.lg;
@@ -157,7 +166,7 @@ export default function LoginPage() {
         // 401 : identifiants inconnus, mot de passe faux ou compte désactivé (volontairement
         // indistincts) ; 400 : champ vide ou blanc ; 429 : trop d'essais, avec le délai annoncé
         // par `Retry-After` ; tout le reste est une panne.
-        setError(loginErrorMessage(res.status, res.headers.get('Retry-After')));
+        setError(loginErrorMessage(res.status, res.headers.get('Retry-After'), Date.now(), t, tn));
         return;
       }
       const data = (await res.json()) as { accessToken: string };
@@ -173,7 +182,7 @@ export default function LoginPage() {
         router.replace(target);
       }
     } catch {
-      setError(loginErrorMessage(0));
+      setError(loginErrorMessage(0, null, Date.now(), t, tn));
     } finally {
       setLoading(false);
     }
@@ -201,6 +210,11 @@ export default function LoginPage() {
           background: 'var(--ant-color-bg-container, #fff)',
         }}
       >
+        {/* Sélecteur de langue : en haut de la colonne du formulaire, au coin de fin de ligne. */}
+        <div style={{ position: 'absolute', top: 16, insetInlineEnd: 16, zIndex: 2 }}>
+          <LanguageSwitcher />
+        </div>
+
         {/* Filigrane du logo client. Décoratif : `aria-hidden`, et l'appartenance
             reste énoncée en toutes lettres sous le titre du formulaire. */}
         {CLIENT_BRAND && (
@@ -245,14 +259,16 @@ export default function LoginPage() {
           >
             <motion.div variants={fadeUp} initial="hidden" animate="show">
               <Typography.Title level={3} className="da-display" style={{ marginBottom: 4 }}>
-                Connexion
+                {t('Connexion')}
               </Typography.Title>
               {/* Pas de `type="secondary"` : ce gris est calibré pour un blanc plein,
                   il s'affadit sur une carte translucide posée sur le motif. */}
               <Typography.Paragraph style={{ color: AGEF.inkMuted, marginBottom: 24 }}>
                 {CLIENT_BRAND
-                  ? `Accédez à l'espace d'archivage de ${CLIENT_BRAND.longNameInSentence}.`
-                  : "Accédez à votre espace d'archivage."}
+                  ? t("Accédez à l'espace d'archivage de {name}.", {
+                      name: CLIENT_BRAND.longNameInSentence,
+                    })
+                  : t("Accédez à votre espace d'archivage.")}
               </Typography.Paragraph>
 
               <SessionNotice />
@@ -263,13 +279,13 @@ export default function LoginPage() {
               <Form layout="vertical" onFinish={onFinish} requiredMark={false} autoComplete="off">
                 <Form.Item
                   name="username"
-                  label="Nom d'utilisateur"
-                  rules={[{ required: true, message: 'Saisissez votre nom d’utilisateur.' }]}
+                  label={t("Nom d'utilisateur")}
+                  rules={[{ required: true, message: t('Saisissez votre nom d’utilisateur.') }]}
                 >
                   <Input
                     autoFocus
                     autoComplete="username"
-                    placeholder="ex. agent.archives"
+                    placeholder={t('ex. agent.archives')}
                     prefix={
                       <icons.users
                         size={16}
@@ -281,8 +297,8 @@ export default function LoginPage() {
                 </Form.Item>
                 <Form.Item
                   name="password"
-                  label="Mot de passe"
-                  rules={[{ required: true, message: 'Saisissez votre mot de passe.' }]}
+                  label={t('Mot de passe')}
+                  rules={[{ required: true, message: t('Saisissez votre mot de passe.') }]}
                 >
                   <Input.Password
                     autoComplete="current-password"
@@ -304,7 +320,7 @@ export default function LoginPage() {
                   className="da-login-cta"
                   style={{ marginTop: 4 }}
                 >
-                  Se connecter
+                  {t('Se connecter')}
                 </Button>
               </Form>
 
@@ -324,7 +340,7 @@ export default function LoginPage() {
                 }}
               >
                 <Lock size={13} strokeWidth={1.75} style={{ flex: 'none', marginTop: 2 }} />
-                <span>Connexion sécurisée — vos accès sont journalisés.</span>
+                <span>{t('Connexion sécurisée — vos accès sont journalisés.')}</span>
               </div>
             </motion.div>
           </div>

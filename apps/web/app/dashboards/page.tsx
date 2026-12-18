@@ -11,6 +11,7 @@ import { LoadFailure } from '../components/LoadFailure';
 import { DashboardSkeleton } from '../components/skeletons';
 import { ModaleAjoutWidget } from '../components/dashboard/ModaleAjoutWidget';
 import { useConfirm, useNotify } from '../components/feedback';
+import { useT } from '../i18n/LocaleProvider';
 import { useLeaveGuard } from '../lib/useLeaveGuard';
 import { icons, iconDefaults } from '../theme/icons';
 import { fontSize } from '../theme/tokens';
@@ -58,6 +59,8 @@ const GrilleWidgets = dynamic(
  * accidentel ne modifie pas une mise en page qu'on croit stable.
  */
 export default function DashboardsPage() {
+  const lang = useT();
+  const { t } = lang;
   const router = useRouter();
   const notify = useNotify();
   const { confirm, ask } = useConfirm();
@@ -219,9 +222,9 @@ export default function DashboardsPage() {
       setBrouillon(null);
       setReference(null);
       setEdition(false);
-      notify.success('Tableau de bord enregistré');
+      notify.success(t('Tableau de bord enregistré'));
     } catch (e) {
-      notify.error(e, 'Le tableau de bord n’a pas pu être enregistré.');
+      notify.error(e, t('Le tableau de bord n’a pas pu être enregistré.'));
     } finally {
       setEnregistrement(false);
     }
@@ -236,7 +239,7 @@ export default function DashboardsPage() {
       setBrouillon(null);
       setReference(null);
       setEdition(false);
-      notify.success('Agencement par défaut rétabli');
+      notify.success(t('Agencement par défaut rétabli'));
     } finally {
       setEnregistrement(false);
     }
@@ -244,11 +247,12 @@ export default function DashboardsPage() {
 
   const demanderReinitialisation = () =>
     confirm({
-      title: 'Rétablir l’agencement par défaut ?',
-      content:
+      title: t('Rétablir l’agencement par défaut ?'),
+      content: t(
         'Votre agencement personnalisé sera remplacé par celui livré avec l’application, et vous suivrez ses évolutions futures. Cette action ne peut pas être annulée.',
+      ),
       kind: 'confirm',
-      okText: 'Réinitialiser',
+      okText: t('Réinitialiser'),
       onOk: reinitialiser,
     });
 
@@ -261,9 +265,9 @@ export default function DashboardsPage() {
     dirty,
     () =>
       ask({
-        title: 'Quitter sans enregistrer ?',
-        content: 'Les modifications de l’agencement ne seront pas conservées.',
-        okText: 'Quitter',
+        title: t('Quitter sans enregistrer ?'),
+        content: t('Les modifications de l’agencement ne seront pas conservées.'),
+        okText: t('Quitter'),
       }),
     (href) => router.push(href),
   );
@@ -271,10 +275,10 @@ export default function DashboardsPage() {
   /** Sous « Aucun widget affiché » : de quoi repartir sans chercher dans l'en-tête. */
   const videAction = (
     <Space wrap>
-      <Button onClick={ouvrirAjout}>Ajouter un widget</Button>
+      <Button onClick={ouvrirAjout}>{t('Ajouter un widget')}</Button>
       {!edition && (
         <Button onClick={demanderReinitialisation} loading={enregistrement}>
-          Rétablir l’agencement par défaut
+          {t('Rétablir l’agencement par défaut')}
         </Button>
       )}
     </Space>
@@ -287,26 +291,27 @@ export default function DashboardsPage() {
     data?.period.from ?? period.period.from,
     data?.period.to ?? period.period.to,
     actualiseA,
+    lang,
   );
 
   return (
     <div className="dash-readable" style={{ width: '100%' }}>
       <PageHeader
-        title="Tableaux de bord"
+        title={t('Tableaux de bord')}
         actions={
           <Space wrap>
             {!edition && <PeriodFilter value={period} onChange={setPeriod} />}
             {edition ? (
               <>
-                <Button onClick={ouvrirAjout}>Ajouter un widget</Button>
-                <Button onClick={annulerEdition}>Annuler</Button>
+                <Button onClick={ouvrirAjout}>{t('Ajouter un widget')}</Button>
+                <Button onClick={annulerEdition}>{t('Annuler')}</Button>
                 <Button type="primary" onClick={enregistrer} loading={enregistrement}>
-                  Enregistrer
+                  {t('Enregistrer')}
                 </Button>
               </>
             ) : (
               <Button onClick={entrerEdition} disabled={!agencement}>
-                Personnaliser
+                {t('Personnaliser')}
               </Button>
             )}
           </Space>
@@ -333,7 +338,7 @@ export default function DashboardsPage() {
             loading={loading}
             onClick={() => void charger()}
           >
-            Actualiser
+            {t('Actualiser')}
           </Button>
         </div>
       )}
@@ -345,7 +350,7 @@ export default function DashboardsPage() {
           plan, qui est ce qu'on manipule à ce moment-là. */}
       {!edition && (
         <HeroBanner
-          title="Bienvenue sur Docu-Archives"
+          title={t('Bienvenue sur Docu-Archives')}
           actions={
             <>
               <LinkButton
@@ -353,13 +358,13 @@ export default function DashboardsPage() {
                 href="/acquisition"
                 icon={<icons.acquisition {...iconDefaults} size={16} />}
               >
-                Démarrer une acquisition
+                {t('Démarrer une acquisition')}
               </LinkButton>
               <LinkButton
                 href="/search"
                 icon={<icons.search {...iconDefaults} size={16} />}
               >
-                Rechercher un document
+                {t('Rechercher un document')}
               </LinkButton>
             </>
           }
@@ -378,13 +383,11 @@ export default function DashboardsPage() {
           }}
         >
           <Typography.Paragraph style={{ fontSize: fontSize.base, margin: 0, minWidth: 0 }}>
-            Glissez l’en-tête d’un widget pour le déplacer, son coin inférieur droit pour le
-            redimensionner. Au clavier, utilisez les boutons « Monter » et « Descendre » de chaque
-            widget.
+            {t('Glissez l’en-tête d’un widget pour le déplacer, son coin inférieur droit pour le redimensionner. Au clavier, utilisez les boutons « Monter » et « Descendre » de chaque widget.')}
           </Typography.Paragraph>
-          <Tooltip title="Rétablir l’agencement livré et suivre ses évolutions futures">
+          <Tooltip title={t('Rétablir l’agencement livré et suivre ses évolutions futures')}>
             <Button onClick={demanderReinitialisation} loading={enregistrement}>
-              Réinitialiser
+              {t('Réinitialiser')}
             </Button>
           </Tooltip>
         </div>
@@ -393,7 +396,7 @@ export default function DashboardsPage() {
       {agencement === null ? (
         agencementEchec ? (
           <LoadFailure
-            title="L’agencement du tableau de bord n’a pas pu être chargé."
+            title={t('L’agencement du tableau de bord n’a pas pu être chargé.')}
             onRetry={chargerAgencement}
           />
         ) : (

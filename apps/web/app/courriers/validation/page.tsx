@@ -3,6 +3,7 @@
 import { useCallback, useState } from 'react';
 import { Button, Space, Typography } from 'antd';
 import type { TableRowSelection } from 'antd/es/table/interface';
+import { useT } from '../../i18n/LocaleProvider';
 import { PageHeader } from '../../components/PageHeader';
 import { MailWorklist } from '../../components/mail/MailWorklist';
 import { MailViewer } from '../../components/mail/MailViewer';
@@ -15,6 +16,7 @@ import {
 } from '../../lib/courriers';
 
 export default function ValidationPage() {
+  const { t, tn, format } = useT();
   const notify = useNotify();
   const { confirm } = useConfirm();
   const [refresh, setRefresh] = useState(0);
@@ -35,16 +37,30 @@ export default function ValidationPage() {
     const ids = selected;
     const n = ids.length;
     confirm({
-      title: n > 1 ? `Marquer ${n} courriers comme traités ?` : 'Marquer 1 courrier comme traité ?',
-      content: `Les imputations ${n > 1 ? 'de ces courriers seront closes' : 'de ce courrier seront closes'} : il ne sera plus possible de les rouvrir depuis l’application.`,
-      okText: 'Marquer comme traité',
+      title: tn(
+        n,
+        'Marquer {count} courrier comme traité ?',
+        'Marquer {count} courriers comme traités ?',
+        { count: format.number(n) },
+      ),
+      content: tn(
+        n,
+        'Les imputations de ce courrier seront closes : il ne sera plus possible de les rouvrir depuis l’application.',
+        'Les imputations de ces courriers seront closes : il ne sera plus possible de les rouvrir depuis l’application.',
+      ),
+      okText: t('Marquer comme traité'),
       onOk: async () => {
         setBusy(true);
         try {
           // L'échec remonte : la modale reste ouverte et le dit.
           const { updated } = await validationDirection(ids);
           notify.success(
-            `${updated} courrier${updated > 1 ? 's' : ''} marqué${updated > 1 ? 's' : ''} comme traité${updated > 1 ? 's' : ''}.`,
+            tn(
+              updated,
+              '{count} courrier marqué comme traité.',
+              '{count} courriers marqués comme traités.',
+              { count: format.number(updated) },
+            ),
           );
           setSelected([]);
           setRefresh((r) => r + 1);
@@ -53,7 +69,7 @@ export default function ValidationPage() {
         }
       },
     });
-  }, [selected, busy, confirm, notify]);
+  }, [selected, busy, confirm, notify, t, tn, format]);
 
   const rowSelection: TableRowSelection<MailSummary> = {
     selectedRowKeys: selected,
@@ -64,13 +80,13 @@ export default function ValidationPage() {
 
   return (
     <div>
-      <PageHeader title="Validation" />
+      <PageHeader title={t('Validation')} />
       <MailWorklist
         load={load}
         refreshSignal={refresh}
         rowSelection={rowSelection}
         onOpen={(m) => setDetailId(m.mailId)}
-        emptyTitle="Aucun courrier à traiter"
+        emptyTitle={t('Aucun courrier à traiter')}
       />
       {/* Seule file à sélection multiple : l'action de lot reste dans le champ de vision quand on
           coche des lignes en bas de page. Barre toujours rendue (bouton désactivé à vide) pour ne
@@ -78,11 +94,13 @@ export default function ValidationPage() {
       <div className="da-sticky-actions">
         <Typography.Text type="secondary">
           {count > 0
-            ? `${count} courrier${count > 1 ? 's' : ''} sélectionné${count > 1 ? 's' : ''}`
-            : 'Sélectionnez des courriers à marquer comme traités.'}
+            ? tn(count, '{count} courrier sélectionné', '{count} courriers sélectionnés', {
+                count: format.number(count),
+              })
+            : t('Sélectionnez des courriers à marquer comme traités.')}
         </Typography.Text>
         <Space>
-          {count > 0 && <Button onClick={() => setSelected([])}>Tout désélectionner</Button>}
+          {count > 0 && <Button onClick={() => setSelected([])}>{t('Tout désélectionner')}</Button>}
           {/* En lot, l'action ferme des imputations sans retour possible : confirmation (le
               « Marquer traité » à l'unité de la fiche reste en un clic). */}
           <Button
@@ -92,7 +110,7 @@ export default function ValidationPage() {
             loading={busy}
             onClick={doBatch}
           >
-            Marquer comme traité
+            {t('Marquer comme traité')}
           </Button>
         </Space>
       </div>

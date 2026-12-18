@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Alert, Col, Progress, Row, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
 import { StateMark } from '../../../components/StateMark';
-import { fmtInt } from '../../../theme/charts';
+import { useT } from '../../../i18n/LocaleProvider';
 import { fontSize, space } from '../../../theme/tokens';
 import type { DelaiStat, DelaisResponse } from '../lib/api';
 import { InfoTooltip } from '../../../components/InfoTooltip';
@@ -34,14 +34,17 @@ export function ZoneDelais({
   failed?: boolean;
   onRetry?: () => void | Promise<void>;
 }) {
+  const { t } = useT();
   const enAttente = loading && !data;
 
   return (
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={12}>
         <ChartCard
-          title="Délais de traitement"
-          subtitle="Délai habituel (médiane), puis délai dans lequel 9 courriers sur 10 sont traités — la moyenne serait trompeuse sur ces volumes."
+          title={t('Délais de traitement')}
+          subtitle={t(
+            'Délai habituel (médiane), puis délai dans lequel 9 courriers sur 10 sont traités — la moyenne serait trompeuse sur ces volumes.',
+          )}
           height={200}
           loading={enAttente}
           failed={failed}
@@ -49,32 +52,37 @@ export function ZoneDelais({
           empty={!enAttente && !data}
         >
           <LigneDelai
-            libelle="Prise en charge"
-            aide="De la date du courrier à son enregistrement au bureau d'ordre."
+            libelle={t('Prise en charge')}
+            aide={t("De la date du courrier à son enregistrement au bureau d'ordre.")}
             stat={data?.priseEnCharge}
             nature="priseEnCharge"
           />
           <LigneDelai
-            libelle="Traitement complet"
-            aide="De l'enregistrement à l'archivage. Pour un Départ, la date d'archivage est celle de décharge."
+            libelle={t('Traitement complet')}
+            aide={t(
+              "De l'enregistrement à l'archivage. Pour un Départ, la date d'archivage est celle de décharge.",
+            )}
             stat={data?.traitementGlobal}
             nature="traitement"
           />
           <div style={{ marginTop: space.md }}>
             <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              Imputations — ségrégées, car les types « auto-traités » sont soldés à la simple
-              lecture du courrier :
+              {t(
+                'Imputations — ségrégées, car les types « auto-traités » sont soldés à la simple lecture du courrier :',
+              )}
             </Typography.Text>
           </div>
           <LigneDelai
-            libelle="Imputations (travail réel)"
-            aide="Types sans auto-traitement : le délai reflète un traitement effectif."
+            libelle={t('Imputations (travail réel)')}
+            aide={t('Types sans auto-traitement : le délai reflète un traitement effectif.')}
             stat={data?.imputations.manuel}
             nature="imputations"
           />
           <LigneDelai
-            libelle="Imputations (auto-traitées)"
-            aide="Soldées à l'ouverture du courrier : un délai proche de zéro n'y est pas une performance."
+            libelle={t('Imputations (auto-traitées)')}
+            aide={t(
+              "Soldées à l'ouverture du courrier : un délai proche de zéro n'y est pas une performance.",
+            )}
             stat={data?.imputations.auto}
             nature="imputations"
             attenue
@@ -84,8 +92,8 @@ export function ZoneDelais({
 
       <Col xs={24} lg={12}>
         <ChartCard
-          title="Respect des délais"
-          subtitle="Comparaison au délai de suivi paramétré sur l'objet du courrier."
+          title={t('Respect des délais')}
+          subtitle={t("Comparaison au délai de suivi paramétré sur l'objet du courrier.")}
           height={200}
           loading={enAttente}
           empty={!enAttente && !data}
@@ -113,6 +121,7 @@ function LigneDelai({
   nature?: NatureDelai;
   attenue?: boolean;
 }) {
+  const { t, tn, format } = useT();
   const faible = (stat?.n ?? 0) > 0 && (stat?.n ?? 0) < EFFECTIF_MINIMAL;
   // La ligne se règle sur la largeur de SA CARTE, pas sur celle de l'écran : un widget en
   // demi-largeur à 1440 px est aussi étroit qu'une carte pleine largeur sur un téléphone. Le
@@ -143,27 +152,27 @@ function LigneDelai({
         {stat && stat.medianeJours !== null ? (
           <>
             <span className="da-mono" style={{ fontSize: fontSize.base, fontWeight: 600 }}>
-              {stat.medianeJours} j
+              {t('{n} j', { n: format.number(stat.medianeJours) })}
             </span>
             <Typography.Text
               type="secondary"
-              style={{ fontSize: fontSize.xs, marginLeft: space.sm }}
+              style={{ fontSize: fontSize.xs, marginInlineStart: space.sm }}
             >
-              {phraseDelai(nature, stat.p90Jours, stat.n, fmtInt(stat.n))}
+              {phraseDelai(nature, stat.p90Jours, stat.n, format.number(stat.n), { t, tn })}
             </Typography.Text>
             {faible && (
               <StateMark
                 tone="warning"
                 icon={<span aria-hidden>⚠︎</span>}
-                style={{ fontSize: fontSize.xs, marginLeft: space.sm }}
+                style={{ fontSize: fontSize.xs, marginInlineStart: space.sm }}
               >
-                effectif faible
+                {t('effectif faible')}
               </StateMark>
             )}
           </>
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-            Aucune donnée sur la période
+            {t('Aucune donnée sur la période')}
           </Typography.Text>
         )}
       </span>
@@ -177,35 +186,41 @@ function LigneDelai({
  * à une absence de courriers, alors que c'est un défaut de paramétrage.
  */
 function BlocSla({ sla }: { sla: DelaisResponse['sla'] }) {
+  const { t, tn, format } = useT();
   if (!sla.configure) {
+    // Phrase à lien : la traduction place le marqueur où elle veut, on coupe autour.
+    const MARQUEUR = '\u0001';
+    const [avantLien = '', apresLien = ''] = t(
+      'Renseignez les durées dans {lien} pour activer cet indicateur.',
+      { lien: MARQUEUR },
+    ).split(MARQUEUR);
     return (
       <Alert
         type="info"
         showIcon
-        message="Délai cible non configuré"
+        message={t('Délai cible non configuré')}
         description={
           <>
-            Aucun objet de courrier ne porte de durée de suivi exploitable
-            {sla.objetsSansDuree > 0 && (
-              <>
-                {' '}({fmtInt(sla.objetsSansDuree)} {sla.objetsSansDuree > 1 ? 'objets' : 'objet'} à
-                zéro)
-              </>
-            )}
-            .{' '}
+            {sla.objetsSansDuree > 0
+              ? tn(
+                  sla.objetsSansDuree,
+                  'Aucun objet de courrier ne porte de durée de suivi exploitable ({n} objet à zéro).',
+                  'Aucun objet de courrier ne porte de durée de suivi exploitable ({n} objets à zéro).',
+                  { n: format.number(sla.objetsSansDuree) },
+                )
+              : t('Aucun objet de courrier ne porte de durée de suivi exploitable.')}{' '}
             {sla.lienConfiguration ? (
               <>
-                Renseignez les durées dans{' '}
-                <Link href={sla.lienConfiguration}>Objets de courrier</Link> pour activer cet
-                indicateur.
+                {avantLien}
+                <Link href={sla.lienConfiguration}>{t('Objets de courrier')}</Link>
+                {apresLien}
               </>
             ) : (
               // L'écran de paramétrage est masqué : proposer un lien inatteignable pour un
               // non-admin serait pire que de n'en proposer aucun.
-              <>
-                Les durées se règlent sur l’objet du courrier, dont l’écran de paramétrage n’est pas
-                ouvert : demandez à un administrateur de les renseigner.
-              </>
+              t(
+                'Les durées se règlent sur l’objet du courrier, dont l’écran de paramétrage n’est pas ouvert : demandez à un administrateur de les renseigner.',
+              )
             )}
           </>
         }
@@ -229,10 +244,10 @@ function BlocSla({ sla }: { sla: DelaisResponse['sla'] }) {
             color: taux >= 0.8 ? 'var(--ant-color-success)' : 'var(--ant-color-warning)',
           }}
         >
-          {Math.round(taux * 100)} %
+          {format.percent(Math.round(taux * 100) / 100)}
         </span>
         <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-          traités dans les délais
+          {t('traités dans les délais')}
         </Typography.Text>
       </div>
 
@@ -244,29 +259,37 @@ function BlocSla({ sla }: { sla: DelaisResponse['sla'] }) {
 
       <div style={{ marginTop: space.sm, fontSize: fontSize.xs }}>
         <Typography.Text type="secondary">
-          {fmtInt(sla.dansLesDelais)} dans les délais · {fmtInt(sla.horsDelais)} hors délais
+          {t('{dans} dans les délais · {hors} hors délais', {
+            dans: format.number(sla.dansLesDelais),
+            hors: format.number(sla.horsDelais),
+          })}
         </Typography.Text>
       </div>
 
       {sla.nonEvalues > 0 && (
         <div style={{ marginTop: space.xs }}>
-          <InfoTooltip title="Ces courriers n'ont pas de durée de suivi paramétrée sur leur objet. Ils ne sont comptés ni en succès ni en échec — les compter en échec fausserait l'indicateur.">
+          <InfoTooltip
+            title={t(
+              "Ces courriers n'ont pas de durée de suivi paramétrée sur leur objet. Ils ne sont comptés ni en succès ni en échec — les compter en échec fausserait l'indicateur.",
+            )}
+          >
             <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              {fmtInt(sla.nonEvalues)}{' '}
-              {sla.nonEvalues > 1 ? 'courriers non évalués' : 'courrier non évalué'}
+              {tn(sla.nonEvalues, '{n} courrier non évalué', '{n} courriers non évalués', {
+                n: format.number(sla.nonEvalues),
+              })}
               {sla.objetsSansDuree > 0 && (
                 <>
                   {' · '}
                   {sla.lienConfiguration ? (
                     <Link href={sla.lienConfiguration}>
-                      {fmtInt(sla.objetsSansDuree)}{' '}
-                      {sla.objetsSansDuree > 1 ? 'objets sans durée' : 'objet sans durée'}
+                      {tn(sla.objetsSansDuree, '{n} objet sans durée', '{n} objets sans durée', {
+                        n: format.number(sla.objetsSansDuree),
+                      })}
                     </Link>
                   ) : (
-                    <>
-                      {fmtInt(sla.objetsSansDuree)}{' '}
-                      {sla.objetsSansDuree > 1 ? 'objets sans durée' : 'objet sans durée'}
-                    </>
+                    tn(sla.objetsSansDuree, '{n} objet sans durée', '{n} objets sans durée', {
+                      n: format.number(sla.objetsSansDuree),
+                    })
                   )}
                 </>
               )}

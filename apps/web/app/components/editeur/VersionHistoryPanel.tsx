@@ -2,8 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Popconfirm, Timeline, Typography } from 'antd';
-import dayjs from 'dayjs';
-import { GED_VERSION_CHANGE_KIND_LABELS, type GedDocumentVersionRow } from '@archivage/types';
+import {
+  GED_VERSION_CHANGE_KIND_LABELS,
+  GedVersionChangeKind,
+  type GedDocumentVersionRow,
+} from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
+import type { TFunction } from '../../i18n/types';
 import { ApiError, errorMessage } from '../../lib/api';
 import { docVersionsApi } from '../../lib/doc-versions';
 import { editeurApi } from '../../lib/editeur';
@@ -14,6 +19,24 @@ import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
 const { Text } = Typography;
+
+/** Libellé (traduit) du type de modification d'une version ; le libellé du contrat sinon. */
+function changeKindLabel(kind: GedDocumentVersionRow['changeKind'], t: TFunction): string {
+  switch (kind) {
+    case GedVersionChangeKind.Creation:
+      return t('Création');
+    case GedVersionChangeKind.Modification:
+      return t('Modification');
+    case GedVersionChangeKind.SynchroSource:
+      return t('Synchro depuis la source');
+    case GedVersionChangeKind.Restauration:
+      return t('Restauration');
+    case GedVersionChangeKind.ModificationIa:
+      return t('Modification par l’IA');
+    default:
+      return GED_VERSION_CHANGE_KIND_LABELS[kind] ?? String(kind);
+  }
+}
 
 /**
  * Historique des versions d'un document texte. « Restaurer » demande au serveur une NOUVELLE
@@ -34,6 +57,7 @@ export function VersionHistoryPanel({
   onRestored: (restored: GedDocumentVersionRow) => void;
   onError: (message: string) => void;
 }) {
+  const { t, format } = useT();
   const [rows, setRows] = useState<GedDocumentVersionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -47,13 +71,13 @@ export function VersionHistoryPanel({
     } catch (e) {
       setLoadError(
         e instanceof ApiError && e.status === 403
-          ? 'Votre niveau d’accès ne permet pas de consulter l’historique de ce document.'
-          : errorMessage(e, 'Le chargement de l’historique a échoué.'),
+          ? t('Votre niveau d’accès ne permet pas de consulter l’historique de ce document.')
+          : errorMessage(e, t('Le chargement de l’historique a échoué.'), t),
       );
     } finally {
       setLoading(false);
     }
-  }, [documentId]);
+  }, [documentId, t]);
 
   useEffect(() => {
     void load();
@@ -66,7 +90,7 @@ export function VersionHistoryPanel({
       onRestored(created);
       await load();
     } catch (e) {
-      onError(errorMessage(e, 'Restauration impossible.'));
+      onError(errorMessage(e, t('Restauration impossible.'), t));
     } finally {
       setRestoringId(null);
     }
@@ -81,7 +105,7 @@ export function VersionHistoryPanel({
   }
 
   if (rows.length === 0) {
-    return <EmptyState compact icon="document" title="Aucune version enregistrée" />;
+    return <EmptyState compact icon="document" title={t('Aucune version enregistrée')} />;
   }
 
   return (
@@ -93,36 +117,43 @@ export function VersionHistoryPanel({
           <div style={{ display: 'flex', flexDirection: 'column', gap: space.xs }}>
             <div style={{ display: 'flex', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }}>
               <Text strong style={{ fontSize: fontSize.base }}>
-                Version {r.versionNumber}
+                {t('Version {numero}', { numero: r.versionNumber })}
               </Text>
-              {r.isCurrent && <StateTag tone="brand">Courante</StateTag>}
+              {r.isCurrent && <StateTag tone="brand">{t('Courante')}</StateTag>}
               <StateTag tone="neutral">
-                {GED_VERSION_CHANGE_KIND_LABELS[r.changeKind] ?? r.changeKind}
+                {changeKindLabel(r.changeKind, t)}
               </StateTag>
             </div>
             <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              {dayjs(r.createdAt).format('DD/MM/YYYY HH:mm')}
-              {r.createdByName ? ` · ${r.createdByName}` : ''}
-              {r.restoredFromVersionNumber != null
-                ? ` · Restaurée depuis la v${r.restoredFromVersionNumber}`
-                : ''}
+              {[
+                format.dateTime(r.createdAt),
+                r.createdByName,
+                r.restoredFromVersionNumber != null
+                  ? t('Restaurée depuis la v{numero}', { numero: r.restoredFromVersionNumber })
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </Text>
             {r.changeSummary && <Text style={{ fontSize: fontSize.sm }}>{r.changeSummary}</Text>}
             {canRestore && !r.isCurrent && (
               <div>
                 <Popconfirm
-                  title={`Restaurer la version ${r.versionNumber} ?`}
-                  description={`Le contenu actuel sera remplacé par celui de la version ${r.versionNumber} pour toutes les personnes connectées. Une nouvelle version est créée : l’historique est conservé.`}
-                  okText="Restaurer"
-                  cancelText="Annuler"
+                  title={t('Restaurer la version {numero} ?', { numero: r.versionNumber })}
+                  description={t(
+                    'Le contenu actuel sera remplacé par celui de la version {numero} pour toutes les personnes connectées. Une nouvelle version est créée : l’historique est conservé.',
+                    { numero: r.versionNumber },
+                  )}
+                  okText={t('Restaurer')}
+                  cancelText={t('Annuler')}
                   onConfirm={() => restore(r)}
                 >
                   <Button
-                    icon={<icons.reset size={14} />}
+                    icon={<icons.reset size={14} className="rtl:-scale-x-100" />}
                     loading={restoringId === r.documentVersionId}
-                    aria-label={`Restaurer la version ${r.versionNumber}`}
+                    aria-label={t('Restaurer la version {numero}', { numero: r.versionNumber })}
                   >
-                    Restaurer cette version
+                    {t('Restaurer cette version')}
                   </Button>
                 </Popconfirm>
               </div>

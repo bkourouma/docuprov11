@@ -3,7 +3,7 @@
 import { Col, Progress, Row, Table, Typography } from 'antd';
 import { ChartCard } from '../../../dashboards/components/ChartCard';
 import { useListePlafonnee } from '../../../components/dashboard/VoirTout';
-import { fmtInt } from '../../../theme/charts';
+import { useT } from '../../../i18n/LocaleProvider';
 import { fontSize, space } from '../../../theme/tokens';
 import type { AgentCharge, ChargeResponse, ServiceCharge } from '../lib/api';
 
@@ -31,6 +31,8 @@ export function ZoneCharge({
   failed?: boolean;
   onRetry?: () => void | Promise<void>;
 }) {
+  const { t, tn, dir, format } = useT();
+  const alignFin = dir === 'rtl' ? 'left' : 'right';
   const enAttente = loading && !data;
   const maxService = Math.max(1, ...(data?.services.map((s) => s.ouvertes) ?? [1]));
   // Ni les agents ni les services ne sont bornés par le serveur : chaque liste montre ses
@@ -42,10 +44,13 @@ export function ZoneCharge({
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={14}>
         <ChartCard
-          title="Charge par agent"
+          title={t('Charge par agent')}
           subtitle={
             data
-              ? `Imputations ouvertes et traitées sur la période. Le délai médian n'est affiché qu'à partir de ${data.seuilEffectif} dossiers traités.`
+              ? t(
+                  "Imputations ouvertes et traitées sur la période. Le délai médian n'est affiché qu'à partir de {seuil} dossiers traités.",
+                  { seuil: format.number(data.seuilEffectif) },
+                )
               : undefined
           }
           height={280}
@@ -54,7 +59,7 @@ export function ZoneCharge({
           failed={failed}
           onRetry={onRetry}
           empty={!enAttente && (data?.agents.length ?? 0) === 0}
-          emptyText="Aucune imputation sur la période."
+          emptyText={t('Aucune imputation sur la période.')}
         >
           <Table<AgentCharge>
             id={agents.idRegion}
@@ -67,51 +72,51 @@ export function ZoneCharge({
             scroll={{ x: 600 }}
             dataSource={agents.visibles}
             columns={[
-              { title: 'Agent', dataIndex: 'label', ellipsis: true },
+              { title: t('Agent'), dataIndex: 'label', ellipsis: true },
               {
-                title: 'Ouvertes',
+                title: t('Ouvertes'),
                 dataIndex: 'ouvertes',
                 width: 90,
-                align: 'right',
-                render: (n: number) => <span className="da-mono">{fmtInt(n)}</span>,
+                align: alignFin,
+                render: (n: number) => <span className="da-mono">{format.number(n)}</span>,
               },
               {
-                title: 'Traitées',
+                title: t('Traitées'),
                 dataIndex: 'traitees',
                 width: 90,
-                align: 'right',
-                render: (n: number) => <span className="da-mono">{fmtInt(n)}</span>,
+                align: alignFin,
+                render: (n: number) => <span className="da-mono">{format.number(n)}</span>,
               },
               {
-                title: 'En retard',
+                title: t('En retard'),
                 dataIndex: 'enRetard',
                 width: 95,
-                align: 'right',
+                align: alignFin,
                 render: (n: number) => (
                   <span
                     className="da-mono"
                     style={{ color: n > 0 ? 'var(--ant-color-error)' : undefined }}
                   >
-                    {fmtInt(n)}
+                    {format.number(n)}
                   </span>
                 ),
               },
               {
-                title: 'Délai médian',
+                title: t('Délai médian'),
                 dataIndex: 'delaiMedianJours',
                 width: 160,
-                align: 'right',
+                align: alignFin,
                 render: (v: number | null, r) =>
                   v === null ? (
                     <span>
-                      <Typography.Text type="secondary">Effectif insuffisant</Typography.Text>
+                      <Typography.Text type="secondary">{t('Effectif insuffisant')}</Typography.Text>
                       <br />
                       <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                        {r.n > 1 ? `${r.n} dossiers traités` : `${r.n} dossier traité`}
+                        {tn(r.n, '{count} dossier traité', '{count} dossiers traités')}
                       </Typography.Text>
                     </span>
                   ) : (
-                    <span className="da-mono">{v} j</span>
+                    <span className="da-mono">{t('{n} j', { n: format.number(v) })}</span>
                   ),
               },
             ]}
@@ -124,14 +129,16 @@ export function ZoneCharge({
 
       <Col xs={24} lg={10}>
         <ChartCard
-          title="Charge par service"
-          subtitle="Un service inclut ses sous-services. Arrivées uniquement — les Départs ne portent pas d'organigramme."
+          title={t('Charge par service')}
+          subtitle={t(
+            "Un service inclut ses sous-services. Arrivées uniquement — les Départs ne portent pas d'organigramme.",
+          )}
           height={280}
           loading={enAttente}
           failed={failed}
           onRetry={onRetry}
           empty={!enAttente && (data?.services.length ?? 0) === 0}
-          emptyText="Aucun rattachement organisationnel."
+          emptyText={t('Aucun rattachement organisationnel.')}
         >
           <div id={services.idRegion}>
             {services.visibles.map((s) => (
@@ -146,19 +153,22 @@ export function ZoneCharge({
 }
 
 function LigneService({ service, max }: { service: ServiceCharge; max: number }) {
+  const { t, format } = useT();
   const nonRattache = service.organigrammeId === null;
+  // Le libellé « non rattaché » est fixé par le serveur ; les autres sont des noms de services.
+  const libelle = nonRattache ? t(service.label) : service.label;
   return (
-    <div style={{ marginBottom: space.md, paddingLeft: service.depth * space.lg }}>
+    <div style={{ marginBottom: space.md, paddingInlineStart: service.depth * space.lg }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: space.sm }}>
         <Typography.Text
           style={{ fontSize: fontSize.xs }}
           type={nonRattache ? 'secondary' : undefined}
-          ellipsis={{ tooltip: service.label }}
+          ellipsis={{ tooltip: libelle }}
         >
-          {service.label}
+          {libelle}
         </Typography.Text>
         <span className="da-mono" style={{ fontSize: fontSize.xs, flex: 'none' }}>
-          {fmtInt(service.ouvertes)}
+          {format.number(service.ouvertes)}
         </span>
       </div>
       <Progress

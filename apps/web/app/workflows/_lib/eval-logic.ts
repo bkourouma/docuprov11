@@ -2,17 +2,24 @@
 // Reproduit côté client les règles de apps/api/.../eval/eval-expected.ts et eval.dto.ts pour guider la saisie ;
 // le serveur reste l'autorité (il revalide tout).
 import { WF_EVAL_ACCURACY_FLOOR, WF_EVAL_RUN_STATUS_LABELS, WfEvalRunStatus, isWfEvalRunStatus } from '@archivage/types';
+import { DEFAULT_LOCALE, type Locale } from '../../i18n/config';
+import { formatNumber, formatPercent } from '../../i18n/format';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
+
+const FR_T: TFunction = createTranslator('fr').t;
 
 // ---------------------------------------------------------------------------
 // Précision
 // ---------------------------------------------------------------------------
 
-/** Précision décimale de l'API (« 0.857 ») en pourcentage français (« 85,7 % ») ; « — » si absente ou invalide. */
-export function formatAccuracy(value: string | number | null | undefined): string {
+/** Précision décimale de l'API (« 0.857 ») en pourcentage de la langue (« 85,7 % » en français) ; « — » si absente ou invalide. */
+export function formatAccuracy(value: string | number | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
   if (value === null || value === undefined || value === '') return '—';
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n)) return '—';
   const clamped = Math.min(1, Math.max(0, n));
+  if (locale !== DEFAULT_LOCALE) return formatPercent(locale, Math.round(clamped * 1000) / 1000, 1);
   return `${(Math.round(clamped * 1000) / 10).toFixed(1).replace('.', ',')} %`;
 }
 
@@ -34,37 +41,65 @@ export interface EvalRunLike {
   results?: unknown;
 }
 
-export function evalRunStatusLabel(status: number): string {
-  return isWfEvalRunStatus(status) ? WF_EVAL_RUN_STATUS_LABELS[status] : 'Statut inconnu';
+export function evalRunStatusLabel(status: number, t: TFunction = FR_T): string {
+  return isWfEvalRunStatus(status) ? t(WF_EVAL_RUN_STATUS_LABELS[status]) : t('Statut inconnu');
 }
 
 export type VerdictTone = 'success' | 'error' | 'info' | 'warning';
 
 export interface EvalRunVerdict {
-  label: 'Réussi' | 'Échoué' | 'En cours' | 'En erreur';
+  /** Libellé traduit : « Réussi », « Échoué », « En cours » ou « En erreur » en français. */
+  label: string;
   tone: VerdictTone;
   detail: string;
 }
 
-function casesSentence(passed: number, total: number): string {
-  return `${passed} ${passed > 1 ? 'cas réussis' : 'cas réussi'} sur ${total}`;
-}
-
 /** Verdict lisible d'un run. Un statut inconnu est traité comme « en erreur » (échec fermé). */
-export function evalRunVerdict(run: EvalRunLike): EvalRunVerdict {
+export function evalRunVerdict(run: EvalRunLike, t: TFunction = FR_T, locale: Locale = DEFAULT_LOCALE): EvalRunVerdict {
   if (run.status === WfEvalRunStatus.Running) {
-    return { label: 'En cours', tone: 'info', detail: 'L\'évaluation est en cours : les cas sont jugés un par un.' };
+    return {
+      label: t('En cours'),
+      tone: 'info',
+      detail: t("L'évaluation est en cours : les cas sont jugés un par un."),
+    };
   }
   if (run.status !== WfEvalRunStatus.Completed) {
     const msg = typeof run.errorMessage === 'string' && run.errorMessage.trim() !== '' ? run.errorMessage.trim() : null;
-    const partial = run.passedCases > 0 ? ` ${casesSentence(run.passedCases, run.totalCases)} avant l'interruption.` : '';
-    return { label: 'En erreur', tone: 'error', detail: `${msg ?? 'L\'évaluation s\'est interrompue sur une erreur.'}${partial}`.trim() };
+    const vars = { passed: run.passedCases, total: run.totalCases };
+    const partial =
+      run.passedCases > 0
+        ? ` ${
+            run.passedCases > 1
+              ? t("{passed} cas réussis sur {total} avant l'interruption.", vars)
+              : t("{passed} cas réussi sur {total} avant l'interruption.", vars)
+          }`
+        : '';
+    return {
+      label: t('En erreur'),
+      tone: 'error',
+      detail: `${msg ?? t("L'évaluation s'est interrompue sur une erreur.")}${partial}`.trim(),
+    };
   }
   if (run.totalCases <= 0) {
-    return { label: 'Échoué', tone: 'error', detail: 'Aucun cas n\'a été évalué : le jeu ne contient aucun cas actif.' };
+    return {
+      label: t('Échoué'),
+      tone: 'error',
+      detail: t("Aucun cas n'a été évalué : le jeu ne contient aucun cas actif."),
+    };
   }
-  const detail = `${casesSentence(run.passedCases, run.totalCases)}, précision ${formatAccuracy(run.accuracy)} pour ${formatAccuracy(run.requiredAccuracy)} requis`;
-  return run.passed ? { label: 'Réussi', tone: 'success', detail } : { label: 'Échoué', tone: 'error', detail };
+  const vars = {
+    passed: run.passedCases,
+    total: run.totalCases,
+    accuracy: formatAccuracy(run.accuracy, locale),
+    required: formatAccuracy(run.requiredAccuracy, locale),
+  };
+  const detail =
+    run.passedCases > 1
+      ? t('{passed} cas réussis sur {total}, précision {accuracy} pour {required} requis', vars)
+      : t('{passed} cas réussi sur {total}, précision {accuracy} pour {required} requis', vars);
+  return run.passed
+    ? { label: t('Réussi'), tone: 'success', detail }
+    : { label: t('Échoué'), tone: 'error', detail };
 }
 
 /** Comparaison d'identifiants décimaux (BigInt côté API) sans perte de précision. */
@@ -157,23 +192,26 @@ export interface MinAccuracyResult {
 }
 
 /** Seuil d'un jeu : décimal de 0 à 1, 3 décimales au plus, virgule ou point ; plancher WF_EVAL_ACCURACY_FLOOR. */
-export function parseMinAccuracy(raw: string): MinAccuracyResult {
+export function parseMinAccuracy(raw: string, t: TFunction = FR_T, locale: Locale = DEFAULT_LOCALE): MinAccuracyResult {
   const s = (raw ?? '').trim().replace(',', '.');
-  if (s === '') return { ok: false, value: null, error: 'Saisissez un seuil de précision (par exemple 0,85).' };
+  if (s === '') return { ok: false, value: null, error: t('Saisissez un seuil de précision (par exemple 0,85).') };
   if (!/^\d*\.?\d+$/.test(s) && !/^\d+\.$/.test(s)) {
-    return { ok: false, value: null, error: 'Le seuil doit être un nombre décimal entre 0 et 1 (par exemple 0,85).' };
+    return { ok: false, value: null, error: t('Le seuil doit être un nombre décimal entre 0 et 1 (par exemple 0,85).') };
   }
   const n = Number(s);
-  if (!Number.isFinite(n) || n > 1) return { ok: false, value: null, error: 'Le seuil doit être compris entre 0 et 1.' };
+  if (!Number.isFinite(n) || n > 1) return { ok: false, value: null, error: t('Le seuil doit être compris entre 0 et 1.') };
   if (Math.abs(n * 1000 - Math.round(n * 1000)) > 1e-9) {
-    return { ok: false, value: null, error: 'Le seuil accepte au plus 3 décimales (par exemple 0,857).' };
+    return { ok: false, value: null, error: t('Le seuil accepte au plus 3 décimales (par exemple 0,857).') };
   }
   const milli = Math.round(n * 1000);
   if (milli < Math.round(WF_EVAL_ACCURACY_FLOOR * 1000)) {
     return {
       ok: false,
       value: null,
-      error: `Le seuil ne peut pas être inférieur au plancher de ${formatAccuracy(WF_EVAL_ACCURACY_FLOOR)} (soit ${String(WF_EVAL_ACCURACY_FLOOR).replace('.', ',')}).`,
+      error: t('Le seuil ne peut pas être inférieur au plancher de {floor} (soit {decimal}).', {
+        floor: formatAccuracy(WF_EVAL_ACCURACY_FLOOR, locale),
+        decimal: formatNumber(locale, WF_EVAL_ACCURACY_FLOOR),
+      }),
     };
   }
   return { ok: true, value: milli / 1000 };
@@ -193,6 +231,7 @@ export const EVAL_MAX_ACTIVE_CASES = 500;
 export const EVAL_ORIGINS = ['mail', 'document', 'ocr', 'form', 'context'] as const;
 export type EvalOrigin = (typeof EVAL_ORIGINS)[number];
 
+/** Version française, conservée pour la compatibilité ; utiliser `evalOriginLabels(t)` à l'écran. */
 export const EVAL_ORIGIN_LABELS: Record<EvalOrigin, string> = {
   mail: 'Courriel',
   document: 'Document',
@@ -200,6 +239,17 @@ export const EVAL_ORIGIN_LABELS: Record<EvalOrigin, string> = {
   form: 'Formulaire',
   context: 'Contexte',
 };
+
+/** Libellés des origines dans la langue du traducteur `t`. */
+export function evalOriginLabels(t: TFunction = FR_T): Record<EvalOrigin, string> {
+  return {
+    mail: t('Courriel'),
+    document: t('Document'),
+    ocr: t('Texte reconnu (OCR)'),
+    form: t('Formulaire'),
+    context: t('Contexte'),
+  };
+}
 
 export interface EvalBlockDraft {
   origin: string;
@@ -258,10 +308,31 @@ export interface EvalCasePayload {
   sortOrder?: number;
 }
 
+/** Champ du formulaire d'un cas auquel se rattache une erreur. */
+export type EvalCaseField =
+  | 'label'
+  | 'blocks'
+  | 'subject'
+  | 'context'
+  | 'result'
+  | 'minConfidence'
+  | 'expected'
+  | 'weight'
+  | 'sortOrder'
+  | 'general';
+
+export interface EvalCaseIssue {
+  field: EvalCaseField;
+  message: string;
+}
+
 export interface EvalCaseDraftResult {
   ok: boolean;
   payload?: EvalCasePayload;
+  /** Messages traduits, dans l'ordre. */
   errors: string[];
+  /** Mêmes erreurs, rattachées à leur champ (indépendant de la langue). */
+  issues: EvalCaseIssue[];
 }
 
 /** Un nouveau cas actif est possible tant que le jeu compte moins de 500 cas actifs. */
@@ -294,27 +365,40 @@ function parseBoundedInt(raw: string | undefined, min: number, max: number): num
  * Transforme le formulaire en corps d'API en appliquant les règles du serveur. Les erreurs sont toutes
  * collectées (pas seulement la première). Un bloc sans titre prend son type comme titre (« mail », « document »…).
  */
-export function evalCaseDraftToPayload(draft: EvalCaseDraft): EvalCaseDraftResult {
-  const errors: string[] = [];
+export function evalCaseDraftToPayload(
+  draft: EvalCaseDraft,
+  t: TFunction = FR_T,
+  locale: Locale = DEFAULT_LOCALE,
+): EvalCaseDraftResult {
+  const issues: EvalCaseIssue[] = [];
+  const fail = (field: EvalCaseField, message: string) => issues.push({ field, message });
 
   const label = (draft.label ?? '').trim();
-  if (label === '') errors.push('Le nom du cas est obligatoire.');
-  else if (label.length > EVAL_CASE_LABEL_MAX) errors.push(`Le nom du cas dépasse ${EVAL_CASE_LABEL_MAX} caractères.`);
+  if (label === '') fail('label', t('Le nom du cas est obligatoire.'));
+  else if (label.length > EVAL_CASE_LABEL_MAX) {
+    fail('label', t('Le nom du cas dépasse {max} caractères.', { max: EVAL_CASE_LABEL_MAX }));
+  }
 
   const input: EvalCasePayload['input'] = {};
   const blocks = Array.isArray(draft.blocks) ? draft.blocks : [];
-  if (blocks.length > EVAL_MAX_BLOCKS) errors.push(`Un cas accepte au plus ${EVAL_MAX_BLOCKS} blocs de données.`);
-  else if (blocks.length > 0) {
+  if (blocks.length > EVAL_MAX_BLOCKS) {
+    fail('blocks', t('Un cas accepte au plus {max} blocs de données.', { max: EVAL_MAX_BLOCKS }));
+  } else if (blocks.length > 0) {
     const out: Array<{ label: string; origin: string; text: string }> = [];
     blocks.forEach((b, i) => {
       const n = i + 1;
       const origin = (EVAL_ORIGINS as readonly string[]).includes(b.origin) ? b.origin : null;
-      if (origin === null) errors.push(`Bloc ${n} : origine inconnue.`);
+      if (origin === null) fail('blocks', t('Bloc {n} : origine inconnue.', { n }));
       const blockLabel = (b.label ?? '').trim() || origin || `bloc ${n}`;
-      if (blockLabel.length > EVAL_BLOCK_LABEL_MAX) errors.push(`Bloc ${n} : le titre dépasse ${EVAL_BLOCK_LABEL_MAX} caractères.`);
+      if (blockLabel.length > EVAL_BLOCK_LABEL_MAX) {
+        fail('blocks', t('Bloc {n} : le titre dépasse {max} caractères.', { n, max: EVAL_BLOCK_LABEL_MAX }));
+      }
       const text = b.text ?? '';
       if (text.length > EVAL_BLOCK_TEXT_MAX) {
-        errors.push(`Bloc ${n} : le texte dépasse ${EVAL_BLOCK_TEXT_MAX.toLocaleString('fr-FR')} caractères.`);
+        fail(
+          'blocks',
+          t('Bloc {n} : le texte dépasse {max} caractères.', { n, max: formatNumber(locale, EVAL_BLOCK_TEXT_MAX) }),
+        );
       }
       if (origin !== null) out.push({ label: blockLabel, origin, text });
     });
@@ -324,27 +408,37 @@ export function evalCaseDraftToPayload(draft: EvalCaseDraft): EvalCaseDraftResul
   const subjectType = (draft.subjectType ?? '').trim();
   const subjectId = (draft.subjectId ?? '').trim();
   if (subjectType !== '' || subjectId !== '') {
-    if (subjectType.length > 50) errors.push('Objet lié : le type dépasse 50 caractères.');
-    if (subjectId.length > 50) errors.push('Objet lié : l\'identifiant dépasse 50 caractères.');
+    if (subjectType.length > 50) fail('subject', t('Objet lié : le type dépasse 50 caractères.'));
+    if (subjectId.length > 50) fail('subject', t("Objet lié : l'identifiant dépasse 50 caractères."));
     input.subject = { type: subjectType === '' ? null : subjectType, id: subjectId === '' ? null : subjectId };
   }
 
   const ctxRaw = (draft.contextJson ?? '').trim();
   if (ctxRaw !== '') {
     const p = parseJsonObject(ctxRaw);
-    if (!p.ok) errors.push('Le contexte doit être un objet JSON valide (par exemple {"montant": 120}).');
+    if (!p.ok) fail('context', t('Le contexte doit être un objet JSON valide (par exemple {"montant": 120}).'));
     else if (JSON.stringify(p.value).length > EVAL_CONTEXT_MAX_CHARS) {
-      errors.push(`Le contexte est trop volumineux (${EVAL_CONTEXT_MAX_CHARS.toLocaleString('fr-FR')} caractères au plus).`);
+      fail(
+        'context',
+        t('Le contexte est trop volumineux ({max} caractères au plus).', {
+          max: formatNumber(locale, EVAL_CONTEXT_MAX_CHARS),
+        }),
+      );
     } else input.context = p.value;
   }
 
   const expected: EvalCasePayload['expected'] = {};
   const resRaw = (draft.resultJson ?? '').trim();
+  let criterionError = false;
   if (resRaw !== '') {
     const p = parseJsonObject(resRaw);
-    if (!p.ok) errors.push('Le résultat attendu doit être un objet JSON valide (par exemple {"categorie": "facture"}).');
-    else if (Object.keys(p.value).length === 0) errors.push('Le résultat attendu ne peut pas être vide.');
-    else expected.result = p.value;
+    if (!p.ok) {
+      criterionError = true;
+      fail('result', t('Le résultat attendu doit être un objet JSON valide (par exemple {"categorie": "facture"}).'));
+    } else if (Object.keys(p.value).length === 0) {
+      criterionError = true;
+      fail('result', t('Le résultat attendu ne peut pas être vide.'));
+    } else expected.result = p.value;
   }
   if (draft.returnsToHuman !== null && draft.returnsToHuman !== undefined) expected.returnsToHuman = draft.returnsToHuman;
   if (draft.suspicionInjection !== null && draft.suspicionInjection !== undefined) {
@@ -353,37 +447,41 @@ export function evalCaseDraftToPayload(draft: EvalCaseDraft): EvalCaseDraftResul
   const confRaw = (draft.minConfidence ?? '').trim().replace(',', '.');
   if (confRaw !== '') {
     const c = /^\d*\.?\d+$/.test(confRaw) ? Number(confRaw) : NaN;
-    if (!Number.isFinite(c) || c < 0 || c > 1) errors.push('La confiance minimale attendue doit être un nombre entre 0 et 1.');
-    else expected.minConfidence = c;
+    if (!Number.isFinite(c) || c < 0 || c > 1) {
+      criterionError = true;
+      fail('minConfidence', t('La confiance minimale attendue doit être un nombre entre 0 et 1.'));
+    } else expected.minConfidence = c;
   }
   const hasCriterion =
     expected.result !== undefined ||
     expected.returnsToHuman !== undefined ||
     expected.suspicionInjection !== undefined ||
     (expected.minConfidence !== undefined && expected.minConfidence > 0);
-  const criterionErrorAlready = errors.some((e) => e.startsWith('Le résultat attendu') || e.startsWith('La confiance'));
-  if (!hasCriterion && !criterionErrorAlready) {
-    errors.push(
-      'Indiquez au moins un critère attendu : résultat, renvoi à l\'humain, suspicion d\'injection ou confiance minimale supérieure à 0.',
+  if (!hasCriterion && !criterionError) {
+    fail(
+      'expected',
+      t(
+        "Indiquez au moins un critère attendu : résultat, renvoi à l'humain, suspicion d'injection ou confiance minimale supérieure à 0.",
+      ),
     );
   }
 
   const weight = parseBoundedInt(draft.weight, 1, 1000);
-  if (weight === 'invalid') errors.push('Le poids doit être un entier de 1 à 1 000.');
+  if (weight === 'invalid') fail('weight', t('Le poids doit être un entier de 1 à 1 000.'));
   const sortOrder = parseBoundedInt(draft.sortOrder, 0, 1_000_000);
-  if (sortOrder === 'invalid') errors.push('L\'ordre doit être un entier de 0 à 1 000 000.');
+  if (sortOrder === 'invalid') fail('sortOrder', t("L'ordre doit être un entier de 0 à 1 000 000."));
 
-  if (errors.length === 0) {
+  if (issues.length === 0) {
     if (byteLength(JSON.stringify(input)) + byteLength(JSON.stringify(expected)) > EVAL_CASE_MAX_BYTES) {
-      errors.push(`Le cas est trop volumineux (${EVAL_CASE_MAX_BYTES / 1024} Kio au plus).`);
+      fail('general', t('Le cas est trop volumineux ({max} Kio au plus).', { max: EVAL_CASE_MAX_BYTES / 1024 }));
     }
   }
-  if (errors.length > 0) return { ok: false, errors };
+  if (issues.length > 0) return { ok: false, errors: issues.map((i) => i.message), issues };
 
   const payload: EvalCasePayload = { label, input, expected };
   if (typeof weight === 'number') payload.weight = weight;
   if (typeof sortOrder === 'number') payload.sortOrder = sortOrder;
-  return { ok: true, payload, errors: [] };
+  return { ok: true, payload, errors: [], issues: [] };
 }
 
 /** Relit un cas de l'API pour l'éditer ; tolère toute forme inattendue (champs ignorés). Ne lève jamais. */
@@ -443,11 +541,16 @@ export interface EligibilityLabel {
   actionLabel: string | null;
 }
 
-const ACTION_LABELS: Record<Exclude<EligibilityAction, 'none'>, string> = {
-  link_set: 'Lier un jeu d\'évaluation',
-  run_eval: 'Lancer une évaluation',
-  mark_low_risk: 'Marquer le workflow à faible risque',
-};
+function actionLabelOf(action: Exclude<EligibilityAction, 'none'>, t: TFunction): string {
+  switch (action) {
+    case 'link_set':
+      return t("Lier un jeu d'évaluation");
+    case 'run_eval':
+      return t('Lancer une évaluation');
+    case 'mark_low_risk':
+      return t('Marquer le workflow à faible risque');
+  }
+}
 
 /** Minuscules, sans accents, apostrophes typographiques ramenées à l'apostrophe droite. */
 export function foldText(s: string): string {
@@ -474,18 +577,18 @@ function actionFromReason(reason: string): EligibilityAction {
 }
 
 /** Étiquette d'éligibilité d'une étape ; la raison de l'API (en français) est reprise telle quelle. */
-export function eligibilityLabel(step: { eligible: boolean; reason?: string | null }): EligibilityLabel {
+export function eligibilityLabel(step: { eligible: boolean; reason?: string | null }, t: TFunction = FR_T): EligibilityLabel {
   if (step.eligible === true) {
-    return { label: 'Éligible à l\'autonomie', tone: 'success', nextAction: 'none', actionLabel: null };
+    return { label: t("Éligible à l'autonomie"), tone: 'success', nextAction: 'none', actionLabel: null };
   }
   const reason = typeof step.reason === 'string' && step.reason.trim() !== '' ? step.reason.trim() : null;
-  if (reason === null) return { label: 'Non éligible à l\'autonomie', tone: 'warning', nextAction: 'none', actionLabel: null };
+  if (reason === null) return { label: t("Non éligible à l'autonomie"), tone: 'warning', nextAction: 'none', actionLabel: null };
   const nextAction = actionFromReason(reason);
   return {
     label: reason,
     tone: 'warning',
     nextAction,
-    actionLabel: nextAction === 'none' ? null : ACTION_LABELS[nextAction],
+    actionLabel: nextAction === 'none' ? null : actionLabelOf(nextAction, t),
   };
 }
 
@@ -507,12 +610,12 @@ export function evalChecklist(input: {
   evalSetLinked: boolean;
   activeCases: number;
   hasPassedRun: boolean;
-}): EvalChecklist {
+}, t: TFunction = FR_T): EvalChecklist {
   const items: EvalChecklistItem[] = [
-    { key: 'low_risk', label: 'Faire marquer le workflow « faible risque » par un administrateur', done: input.isLowRisk === true },
-    { key: 'set_linked', label: 'Lier un jeu d\'évaluation à l\'étape agent', done: input.evalSetLinked === true },
-    { key: 'cases', label: 'Ajouter au moins un cas actif au jeu', done: input.activeCases > 0 },
-    { key: 'passed_run', label: 'Lancer une évaluation et obtenir un run réussi', done: input.hasPassedRun === true },
+    { key: 'low_risk', label: t('Faire marquer le workflow « faible risque » par un administrateur'), done: input.isLowRisk === true },
+    { key: 'set_linked', label: t("Lier un jeu d'évaluation à l'étape agent"), done: input.evalSetLinked === true },
+    { key: 'cases', label: t('Ajouter au moins un cas actif au jeu'), done: input.activeCases > 0 },
+    { key: 'passed_run', label: t('Lancer une évaluation et obtenir un run réussi'), done: input.hasPassedRun === true },
   ];
   return { items, complete: items.every((i) => i.done) };
 }

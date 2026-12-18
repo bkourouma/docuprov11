@@ -9,6 +9,7 @@ import { TableSkeleton } from './skeletons';
 import { FormField } from './FieldLabel';
 import { ApiError, exportFile } from '../lib/api';
 import { icons, type IconName } from '../theme/icons';
+import { useT } from '../i18n/LocaleProvider';
 
 /**
  * Patron commun des pages de référentiels : PageHeader + exports (Excel/PDF),
@@ -70,6 +71,7 @@ export function RefLayout({
   /** Fil d'Ariane transmis à l'en-tête de page. */
   breadcrumb?: Crumb[];
 }) {
+  const { t, dir } = useT();
   const { message } = App.useApp();
   const screens = Grid.useBreakpoint();
   const isWide = screens.lg;
@@ -99,9 +101,9 @@ export function RefLayout({
       await exportFile(exportPath, format, exportFilename ?? 'export');
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) {
-        message.error('Export refusé : votre niveau d’accès ne permet pas cet export.');
+        message.error(t('Export refusé : votre niveau d’accès ne permet pas cet export.'));
       } else {
-        message.error('Export impossible — réessayez.');
+        message.error(t('Export impossible — réessayez.'));
       }
     } finally {
       exportLock.current = false;
@@ -122,7 +124,7 @@ export function RefLayout({
       componentName === 'Table' ? (
         <EmptyState
           icon={icon}
-          title="Ce référentiel est vide"
+          title={t('Ce référentiel est vide')}
           action={
             !isWide ? (
               <Button
@@ -130,13 +132,13 @@ export function RefLayout({
                 icon={<icons.add size={16} />}
                 onClick={() => setDrawerOpen(true)}
               >
-                Nouvel élément
+                {t('Nouvel élément')}
               </Button>
             ) : undefined
           }
         />
       ) : undefined,
-    [icon, isWide],
+    [icon, isWide, t],
   );
 
   return (
@@ -176,7 +178,7 @@ export function RefLayout({
                 icon={<icons.add size={16} />}
                 onClick={() => setDrawerOpen(true)}
               >
-                Nouvel élément
+                {t('Nouvel élément')}
               </Button>
             )}
           </>
@@ -197,11 +199,11 @@ export function RefLayout({
               ) : loadFailed ? (
                 <EmptyState
                   icon="alert"
-                  title="Le référentiel n’a pas pu être chargé"
+                  title={t('Le référentiel n’a pas pu être chargé')}
                   action={
                     onRetry ? (
                       <Button loading={retrying} onClick={() => void retry()}>
-                        Réessayer
+                        {t('Réessayer')}
                       </Button>
                     ) : undefined
                   }
@@ -229,7 +231,7 @@ export function RefLayout({
       {!isWide && (
         <Drawer
           title={formTitle}
-          placement="right"
+          placement={dir === 'rtl' ? 'left' : 'right'}
           // Largeur en CSS plutôt qu'en JS : la valeur précédente était lue une seule fois sur
           // `window.innerWidth` au rendu — elle ne suivait donc pas une rotation d'écran, et le
           // repli SSR (380) dépassait la fenêtre d'un téléphone de 360 le temps de l'hydratation.

@@ -101,11 +101,17 @@ export type ShortcutAction = 'previous' | 'next' | 'save' | null;
  * modale ; les flèches valent partout où `shouldIgnoreShortcut` le laisse passer. Une autre
  * boîte de dialogue ouverte par-dessus (confirmation) suspend tout.
  */
-export function shortcutAction(e: ShortcutEvent, opts: { otherDialogOpen?: boolean } = {}): ShortcutAction {
+export function shortcutAction(
+  e: ShortcutEvent,
+  opts: { otherDialogOpen?: boolean; dir?: 'ltr' | 'rtl' } = {},
+): ShortcutAction {
   if (opts.otherDialogOpen) return null;
   if (shouldIgnoreShortcut(e)) return null;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') return 'next';
-  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') return 'previous';
+  // En écriture de droite à gauche, « suivant » est à gauche : les flèches horizontales s'inversent.
+  const forward = opts.dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+  const backward = opts.dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
+  if (e.key === 'ArrowDown' || e.key === forward) return 'next';
+  if (e.key === 'ArrowUp' || e.key === backward) return 'previous';
   if (e.key === 'Enter' && isModalBackground(e.target)) return 'save';
   return null;
 }

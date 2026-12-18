@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import type { IconName } from '../theme/icons';
+import { useT } from '../i18n/LocaleProvider';
 import { AccessDenied } from './AccessDenied';
 import { EmptyState } from './EmptyState';
 import { LoadFailure } from './LoadFailure';
@@ -21,7 +22,7 @@ export function QueryState({
   stale,
   onRetry,
   skeleton,
-  emptyTitle = 'Aucun résultat',
+  emptyTitle,
   emptyIcon,
   emptyAction,
   failureTitle,
@@ -41,6 +42,7 @@ export function QueryState({
   compact?: boolean;
   children?: ReactNode;
 }) {
+  const { t } = useT();
   const kind = resolveQueryState({ loading, error, empty, stale });
   switch (kind) {
     case 'loading':
@@ -58,7 +60,7 @@ export function QueryState({
       );
     case 'empty':
       return (
-        <EmptyState icon={emptyIcon} title={emptyTitle} action={emptyAction} compact={compact} />
+        <EmptyState icon={emptyIcon} title={emptyTitle ?? t('Aucun résultat')} action={emptyAction} compact={compact} />
       );
     default:
       return <>{children}</>;

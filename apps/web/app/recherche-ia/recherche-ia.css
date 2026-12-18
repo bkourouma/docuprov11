@@ -24,6 +24,7 @@
 /* Pointeur grossier (doigt) : zone cliquable de 44 px par un pseudo-élément, sans toucher à la ligne de texte. */
 @media (pointer: coarse) {
   .ria-marker::after {
+    /* RTL: exception centrage (left 50 % + translate -50 %, symétrique, indépendant du sens). */
     content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
     min-width: 44px; min-height: 44px;
   }
@@ -33,7 +34,7 @@
   outline: 2px solid var(--ant-color-primary); outline-offset: 2px;
 }
 .ria-example {
-  text-align: left; padding: var(--ant-padding-xs) var(--ant-padding); cursor: pointer; font: inherit;
+  text-align: start; padding: var(--ant-padding-xs) var(--ant-padding); cursor: pointer; font: inherit;
   color: var(--ant-color-text); background: var(--ant-color-bg-container);
   border: 1px solid var(--ant-color-border-secondary); border-radius: var(--ant-border-radius);
   transition: border-color 0.15s, background-color 0.15s;

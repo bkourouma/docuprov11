@@ -1,5 +1,6 @@
 'use client';
 
+import { useT } from '../i18n/LocaleProvider';
 import { EmptyState } from './EmptyState';
 
 /*
@@ -13,11 +14,18 @@ import { EmptyState } from './EmptyState';
  * @example <AccessDenied title="Réservé aux administrateurs." />
  */
 export function AccessDenied({
-  title = 'Accès refusé. Votre niveau d’accès ne permet pas de consulter cet écran.',
+  title,
   compact = false,
 }: {
   title?: string;
   compact?: boolean;
 }) {
-  return <EmptyState icon="lock" title={title} compact={compact} />;
+  const { t } = useT();
+  return (
+    <EmptyState
+      icon="lock"
+      title={title ?? t('Accès refusé. Votre niveau d’accès ne permet pas de consulter cet écran.')}
+      compact={compact}
+    />
+  );
 }

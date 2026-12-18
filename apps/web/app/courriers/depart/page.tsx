@@ -21,6 +21,7 @@ import { LoadFailure } from '../../components/LoadFailure';
 import { useConfirm, useNotify } from '../../components/feedback';
 import { FormSection } from '../../components/FormSection';
 import { icons } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 import {
   createDepart,
   listExternalEntities,
@@ -30,7 +31,6 @@ import {
   uploadScannedDocument,
   type MailLinkOption,
 } from '../../lib/courriers';
-import { fmt } from '../../components/mail/mailFormat';
 
 /**
  * Largeur maximale de la colonne de saisie : au-delà, la ligne devient trop longue à parcourir
@@ -54,6 +54,7 @@ interface DepartForm {
 }
 
 export default function DepartPage() {
+  const { t, format } = useT();
   const { message } = App.useApp();
   const notify = useNotify();
   const { confirm } = useConfirm();
@@ -120,9 +121,9 @@ export default function DepartPage() {
     () =>
       linkables.map((m) => ({
         value: m.mailId,
-        label: `${m.nReference ?? `#${m.mailId}`} — ${m.title} (${fmt(m.date)})`,
+        label: `${m.nReference ?? `#${m.mailId}`} — ${m.title} (${m.date ? format.date(m.date) : '—'})`,
       })),
-    [linkables],
+    [linkables, format],
   );
 
   /**
@@ -139,7 +140,7 @@ export default function DepartPage() {
       const ref = await nextDepartReference(typeId);
       form.setFields([{ name: 'nReference', value: ref.nReference }]);
     } catch {
-      notify.warning('Le prochain n° n’a pas pu être proposé : il sera généré à la création.');
+      notify.warning(t('Le prochain n° n’a pas pu être proposé : il sera généré à la création.'));
     }
   };
 
@@ -171,7 +172,9 @@ export default function DepartPage() {
     // `createDepart` ne type pas sa réponse (le serveur renvoie le courrier créé) : lecture prudente.
     const nReference = (created as { nReference?: string | null } | null)?.nReference;
     notify.success(
-      nReference ? `Courrier de départ n° ${nReference} créé.` : 'Courrier de départ créé.',
+      nReference
+        ? t('Courrier de départ n° {numero} créé.', { numero: nReference })
+        : t('Courrier de départ créé.'),
     );
     form.resetFields();
     setFile(null);
@@ -184,7 +187,7 @@ export default function DepartPage() {
     try {
       await createFrom(v);
     } catch (e) {
-      notify.error(e, 'Création impossible');
+      notify.error(e, t('Création impossible'));
     } finally {
       setSaving(false);
     }
@@ -203,11 +206,13 @@ export default function DepartPage() {
       ? `${linked.nReference ?? `#${linked.mailId}`} — ${linked.title}`
       : null;
     confirm({
-      title: 'Créer le départ et archiver le courrier lié ?',
+      title: t('Créer le départ et archiver le courrier lié ?'),
       content: linkedLabel
-        ? `Le courrier lié (${linkedLabel}) sera archivé, donc clos, à la création du départ.`
-        : 'Le courrier lié sera archivé, donc clos, à la création du départ.',
-      okText: 'Créer le départ',
+        ? t('Le courrier lié ({courrier}) sera archivé, donc clos, à la création du départ.', {
+            courrier: linkedLabel,
+          })
+        : t('Le courrier lié sera archivé, donc clos, à la création du départ.'),
+      okText: t('Créer le départ'),
       onOk: async () => {
         setSaving(true);
         try {
@@ -221,50 +226,50 @@ export default function DepartPage() {
 
   return (
     <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-      <PageHeader title="Courrier de départ" />
+      <PageHeader title={t('Courrier de départ')} />
 
       <Card>
         {lookupsFailed && (
           <LoadFailure
             variant="inline"
-            title="Les listes de choix (types de départ, destinataires) n’ont pas pu être chargées."
+            title={t('Les listes de choix (types de départ, destinataires) n’ont pas pu être chargées.')}
             onRetry={loadLookups}
           />
         )}
         <Form<DepartForm> form={form} layout="vertical" onFinish={onFinish}>
-          <FormSection first title="Identification">
+          <FormSection first title={t('Identification')}>
             <Row gutter={16}>
               <Col xs={24} md={12}>
                 <Form.Item
                   name="title"
-                  label="Objet du courrier"
-                  rules={[{ required: true, message: "L'objet est obligatoire" }]}
+                  label={t('Objet du courrier')}
+                  rules={[{ required: true, message: t("L'objet est obligatoire") }]}
                 >
-                  <Input autoFocus placeholder="Ex. Réponse à la demande de subvention" />
+                  <Input autoFocus placeholder={t('Ex. Réponse à la demande de subvention')} />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
                 <Form.Item
                   name="date"
-                  label="Date du courrier"
-                  rules={[{ required: true, message: 'La date est obligatoire' }]}
+                  label={t('Date du courrier')}
+                  rules={[{ required: true, message: t('La date est obligatoire') }]}
                 >
                   <DatePicker
                     style={{ width: '100%' }}
                     format="DD/MM/YYYY"
-                    placeholder="JJ/MM/AAAA"
+                    placeholder={t('JJ/MM/AAAA')}
                   />
                 </Form.Item>
               </Col>
 
               <Col xs={24} md={12}>
-                <Form.Item name="mailDepartTypeId" label="Type de courrier départ">
+                <Form.Item name="mailDepartTypeId" label={t('Type de courrier départ')}>
                   <Select
                     allowClear
                     showSearch
                     optionFilterProp="label"
-                    placeholder="Sélectionnez un type…"
-                    notFoundContent="Aucun type de courrier départ paramétré"
+                    placeholder={t('Sélectionnez un type…')}
+                    notFoundContent={t('Aucun type de courrier départ paramétré')}
                     onChange={(v) => void onTypeChange(v as number | undefined)}
                     options={departTypes.map((t) => ({
                       value: t.mailDepartTypeId,
@@ -276,25 +281,25 @@ export default function DepartPage() {
               <Col xs={24} md={12}>
                 <Form.Item
                   name="nReference"
-                  label="N° de référence"
-                  extra="Proposé automatiquement selon le type (numérotation par type)."
+                  label={t('N° de référence')}
+                  extra={t('Proposé automatiquement selon le type (numérotation par type).')}
                 >
-                  <Input className="da-mono" placeholder="Généré si vide" />
+                  <Input className="da-mono" placeholder={t('Généré si vide')} />
                 </Form.Item>
               </Col>
             </Row>
           </FormSection>
 
-          <FormSection title="Destinataire et courrier lié">
+          <FormSection title={t('Destinataire et courrier lié')}>
             <Row gutter={16}>
               <Col xs={24} md={12}>
-                <Form.Item name="externalEntityId" label="Destinataire externe">
+                <Form.Item name="externalEntityId" label={t('Destinataire externe')}>
                   <Select
                     allowClear
                     showSearch
                     optionFilterProp="label"
-                    placeholder="Sélectionnez un correspondant…"
-                    notFoundContent="Aucune entité externe enregistrée"
+                    placeholder={t('Sélectionnez un correspondant…')}
+                    notFoundContent={t('Aucune entité externe enregistrée')}
                     // Le courrier lié appartient au correspondant : changer de correspondant
                     // invalide la sélection précédente, qui pointerait sur le courrier d'un tiers.
                     // `setFields` et non `setFieldValue` — cf. onTypeChange (faux positif antd).
@@ -307,15 +312,16 @@ export default function DepartPage() {
               <Col xs={24} md={12}>
                 <Form.Item
                   name="parentMailId"
-                  label="Lié au courrier"
+                  label={t('Lié au courrier')}
                   extra={
                     <>
-                      Courriers du destinataire externe sélectionné. Le courrier lié est archivé à
-                      la création du départ.
+                      {t(
+                        'Courriers du destinataire externe sélectionné. Le courrier lié est archivé à la création du départ.',
+                      )}
                       {linkablesFailed && (
                         <LoadFailure
                           variant="inline"
-                          title="Les courriers de ce destinataire n’ont pas pu être chargés."
+                          title={t('Les courriers de ce destinataire n’ont pas pu être chargés.')}
                           onRetry={() => setLinkablesReload((n) => n + 1)}
                         />
                       )}
@@ -329,12 +335,14 @@ export default function DepartPage() {
                     loading={linkablesLoading}
                     disabled={externalEntityId == null}
                     placeholder={
-                      externalEntityId == null ? 'Choisissez d’abord un destinataire externe…' : '—'
+                      externalEntityId == null
+                        ? t('Choisissez d’abord un destinataire externe…')
+                        : '—'
                     }
                     notFoundContent={
                       linkablesLoading
-                        ? 'Chargement…'
-                        : 'Aucun courrier enregistré pour ce correspondant'
+                        ? t('Chargement…')
+                        : t('Aucun courrier enregistré pour ce correspondant')
                     }
                     options={linkableOptions}
                   />
@@ -343,10 +351,10 @@ export default function DepartPage() {
             </Row>
           </FormSection>
 
-          <FormSection title="Pièce jointe">
+          <FormSection title={t('Pièce jointe')}>
             <Row gutter={16}>
               <Col xs={24} md={12}>
-                <Form.Item label="Courrier à envoyer (PDF, facultatif)">
+                <Form.Item label={t('Courrier à envoyer (PDF, facultatif)')}>
                   {/* AntD ne gère aucune liste (`LIST_IGNORE` systématique) : le fichier retenu est
                       notre seul état, et un nouveau dépôt remplace simplement le précédent. Le File
                       reste hors du store du Form, que rc-field-form clone en profondeur. */}
@@ -355,13 +363,13 @@ export default function DepartPage() {
                     showUploadList={false}
                     beforeUpload={(f) => {
                       if (f.name.toLowerCase().endsWith('.pdf')) setFile(f);
-                      else message.error('Seuls les fichiers PDF sont acceptés.');
+                      else message.error(t('Seuls les fichiers PDF sont acceptés.'));
                       return Upload.LIST_IGNORE;
                     }}
                   >
                     <Space>
-                      <Button icon={<icons.upload size={16} />}>Parcourir</Button>
-                      <span>ou déposez le fichier ici</span>
+                      <Button icon={<icons.upload size={16} />}>{t('Parcourir')}</Button>
+                      <span>{t('ou déposez le fichier ici')}</span>
                     </Space>
                   </Upload.Dragger>
                   {file && (
@@ -369,7 +377,7 @@ export default function DepartPage() {
                       <icons.document size={14} />
                       <span>{file.name}</span>
                       <Button type="link" onClick={() => setFile(null)}>
-                        Retirer
+                        {t('Retirer')}
                       </Button>
                     </Space>
                   )}
@@ -386,7 +394,7 @@ export default function DepartPage() {
               loading={saving}
               icon={<icons.add size={16} />}
             >
-              Créer le courrier de départ
+              {t('Créer le courrier de départ')}
             </Button>
             <Button
               onClick={() => {
@@ -394,7 +402,7 @@ export default function DepartPage() {
                 setFile(null);
               }}
             >
-              Réinitialiser
+              {t('Réinitialiser')}
             </Button>
           </Space>
         </Form>

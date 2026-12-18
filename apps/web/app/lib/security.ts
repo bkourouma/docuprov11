@@ -1,4 +1,9 @@
+import { getTranslator } from '../i18n/translate';
+import type { TFunction, TnFunction } from '../i18n/types';
 import { apiJson } from './api';
+
+/** Traducteur français : valeur par défaut des paramètres `t` / `tn` facultatifs ci-dessous. */
+const frTr = getTranslator('fr');
 
 /**
  * Sécurité Documentaire — types + clients typés, sur le patron de `archives.ts`.
@@ -85,6 +90,26 @@ export const confidentialitesArchivesApi = {
 export const pluralFr = (n: number, one: string, many: string = `${one}s`): string =>
   `${n} ${n > 1 ? many : one}`;
 
-/** Total de la pagination par bénéficiaire (rôles ou utilisateurs) et nombre de droits. */
-export const actorTotalLabel = (actors: number, actorLabel: string, rights: number): string =>
-  `${pluralFr(actors, actorLabel.toLowerCase())} — ${pluralFr(rights, 'droit')}`;
+/**
+ * Total de la pagination par bénéficiaire (rôles ou utilisateurs, selon `scope`) et nombre de droits.
+ * `t` et `tn` : traducteurs facultatifs (défaut : français), à passer depuis `useT()`. Chaque
+ * bénéficiaire a ses propres formes plurielles (pas de pluriel par suffixe : l'arabe en a six).
+ */
+export const actorTotalLabel = (
+  actors: number,
+  scope: 'role' | 'user',
+  rights: number,
+  t: TFunction = frTr.t,
+  tn: TnFunction = frTr.tn,
+): string =>
+  t('{actors} — {rights}', {
+    actors:
+      scope === 'role'
+        ? tn(actors, '{count} rôle', '{count} rôles')
+        : tn(actors, '{count} utilisateur', '{count} utilisateurs'),
+    rights: rightsCountLabel(rights, tn),
+  });
+
+/** « 1 droit », « 0 droit », « 2 droits » dans la langue du traducteur `tn` (défaut : français). */
+export const rightsCountLabel = (n: number, tn: TnFunction = frTr.tn): string =>
+  tn(n, '{count} droit', '{count} droits');

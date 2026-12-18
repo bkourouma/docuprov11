@@ -4,9 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Button, Card, Select, Tag } from 'antd';
 import {
-  GOVERNANCE_KIND_LABELS,
   GOVERNANCE_KINDS,
-  GOVERNANCE_STATUS_LABELS,
   GOVERNANCE_STATUSES,
   GovernanceKind,
   type GovernanceDashboard,
@@ -19,33 +17,37 @@ import { InfoTooltip } from '../components/InfoTooltip';
 import { LoadFailure } from '../components/LoadFailure';
 import { useConfirm, useNotify } from '../components/feedback';
 import { TableSkeleton } from '../components/skeletons';
+import { useT } from '../i18n/LocaleProvider';
+import type { TFunction } from '../i18n/types';
 import { getMe } from '../lib/auth';
 import { icons, iconDefaults } from '../theme/icons';
 import { GovernanceApiError, errorMessage, governanceApi } from './gouvernance-api';
-import { count } from './gouvernance-text';
 import { buildProposalsSearch, parseProposalsUrl, type StatusFilter } from './proposals-url';
 import { AnalyzeModal } from './_components/AnalyzeModal';
 import { ForbiddenState } from './_components/ForbiddenState';
 import { LoweringConfirmModal } from './_components/LoweringConfirmModal';
 import { ProposalDrawer } from './_components/ProposalDrawer';
 import { ProposalsTable } from './_components/ProposalsTable';
-import { docName } from './_components/labels';
+import { docName, kindLabel, statusLabel } from './_components/labels';
 import { SummaryCards } from './_components/SummaryCards';
 import './gouvernance.css';
 
-const CONFIDENCE_OPTIONS = [
-  { value: 0, label: 'Toutes' },
-  { value: 0.5, label: '50 % et plus' },
-  { value: 0.7, label: '70 % et plus' },
-  { value: 0.9, label: '90 % et plus' },
-];
+/** Seuils de confiance proposés (valeurs envoyées à l'API : ne changent pas d'une langue à l'autre). */
+function confidenceOptions(t: TFunction) {
+  return [
+    { value: 0, label: t('Toutes') },
+    { value: 0.5, label: t('50 % et plus') },
+    { value: 0.7, label: t('70 % et plus') },
+    { value: 0.9, label: t('90 % et plus') },
+  ];
+}
 
 const toError = (e: unknown) => (e instanceof GovernanceApiError ? e : new GovernanceApiError('generic'));
 
 /** « dup:123 » -> « original n° 123 » (affichage du filtre de groupe). */
-function groupLabel(groupKey: string): string {
+function groupLabel(groupKey: string, t: TFunction): string {
   const m = /^dup:(\d+)$/.exec(groupKey);
-  return m ? `Groupe de doublons (original n° ${m[1]})` : 'Groupe de doublons';
+  return m ? t('Groupe de doublons (original n° {id})', { id: m[1]! }) : t('Groupe de doublons');
 }
 
 /**
@@ -56,6 +58,7 @@ function groupLabel(groupKey: string): string {
  * (403 = accès refusé). Tout texte reçu (extraits, libellés) est rendu comme texte brut.
  */
 export default function GouvernancePage() {
+  const { t, tn } = useT();
   const notify = useNotify();
   const { confirm } = useConfirm();
   const router = useRouter();
@@ -116,11 +119,11 @@ export default function GouvernancePage() {
       if (seq !== listSeq.current) return;
       const err = toError(e);
       if (err.kind === 'forbidden') setForbidden(true);
-      else setLoadError(errorMessage(err));
+      else setLoadError(errorMessage(err, 'load', t));
     } finally {
       if (seq === listSeq.current) setLoading(false);
     }
-  }, [kind, status, groupKey, minConfidence, page, pageSize]);
+  }, [kind, status, groupKey, minConfidence, page, pageSize, t]);
 
   useEffect(() => {
     if (ready) void loadList();
@@ -164,17 +167,17 @@ export default function GouvernancePage() {
 
   const review = useCallback(
     async (view: GovernanceProposalView, action: 'validate' | 'reject', confirmLowering = false) => {
-      const name = `« ${docName(view.documentId, view.documentLabel)} »`;
+      const name = `« ${docName(view.documentId, view.documentLabel, t)} »`;
       setBusy({ id: view.id, action });
       try {
         if (action === 'reject') {
           await governanceApi.reject(view.id);
-          notify.success(`Proposition rejetée pour ${name}. Le document n’est pas modifié.`);
+          notify.success(t('Proposition rejetée pour {name}. Le document n’est pas modifié.', { name }));
         } else {
           await governanceApi.validate(view.id, confirmLowering);
-          if (view.kind === GovernanceKind.Sensibilite) notify.success(`Niveau de confidentialité appliqué à ${name}.`);
-          else if (view.kind === GovernanceKind.DonneesPersonnelles) notify.success(`Prise d’acte enregistrée pour ${name}.`);
-          else notify.success(`Doublon ${name} archivé. Archivage logique : le document n’est pas supprimé.`);
+          if (view.kind === GovernanceKind.Sensibilite) notify.success(t('Niveau de confidentialité appliqué à {name}.', { name }));
+          else if (view.kind === GovernanceKind.DonneesPersonnelles) notify.success(t('Prise d’acte enregistrée pour {name}.', { name }));
+          else notify.success(t('Doublon {name} archivé. Archivage logique : le document n’est pas supprimé.', { name }));
         }
         setOpened(null);
         setLoweringTarget(null);
@@ -185,18 +188,18 @@ export default function GouvernancePage() {
           // L'API exige une confirmation explicite : on la demande, on ne l'envoie jamais d'office.
           setLoweringTarget(view);
         } else if (err.kind === 'conflict' || err.kind === 'not_found') {
-          notify.warning(errorMessage(err, 'review'));
+          notify.warning(errorMessage(err, 'review', t));
           setOpened(null);
           setLoweringTarget(null);
           refresh();
         } else {
-          notify.error(errorMessage(err, 'review'), 'La décision n’a pas pu être enregistrée.');
+          notify.error(errorMessage(err, 'review', t), t('La décision n’a pas pu être enregistrée.'));
         }
       } finally {
         setBusy(null);
       }
     },
-    [notify, refresh],
+    [notify, refresh, t],
   );
 
   const onValidate = (v: GovernanceProposalView) => void review(v, 'validate');
@@ -204,9 +207,12 @@ export default function GouvernancePage() {
   // il est confirmé, contrairement à la validation qui a déjà sa propre confirmation.
   const onReject = (v: GovernanceProposalView) =>
     confirm({
-      title: 'Rejeter cette proposition ?',
-      content: `Le document « ${docName(v.documentId, v.documentLabel)} » n’est pas modifié. Une proposition rejetée ne peut pas être rétablie depuis cet écran.`,
-      okText: 'Rejeter',
+      title: t('Rejeter cette proposition ?'),
+      content: t(
+        'Le document « {name} » n’est pas modifié. Une proposition rejetée ne peut pas être rétablie depuis cet écran.',
+        { name: docName(v.documentId, v.documentLabel, t) },
+      ),
+      okText: t('Rejeter'),
       onOk: () => review(v, 'reject'),
     });
 
@@ -230,17 +236,17 @@ export default function GouvernancePage() {
   const actions = forbidden ? undefined : (
     <>
       <Button icon={<Refresh size={iconDefaults.size} />} onClick={refresh}>
-        Actualiser
+        {t('Actualiser')}
       </Button>
       <Button type="primary" icon={<Analyze size={iconDefaults.size} />} onClick={() => setAnalyzeOpen(true)}>
-        Analyser un document
+        {t('Analyser un document')}
       </Button>
     </>
   );
 
   return (
     <div>
-      <PageHeader title="Gouvernance" actions={actions} />
+      <PageHeader title={t('Gouvernance')} actions={actions} />
 
       {forbidden ? (
         <ForbiddenState />
@@ -249,18 +255,22 @@ export default function GouvernancePage() {
           <div className="gov-infos">
             {dashboard && dashboard.aiEnabled === false && (
               <p className="gov-info">
-                IA désactivée : seules les détections par règles sont actives.{' '}
+                {t('IA désactivée : seules les détections par règles sont actives.')}{' '}
                 <InfoTooltip
-                  title={dashboard.aiMessage ?? 'IA désactivée : seules les détections par règles sont actives.'}
+                  title={dashboard.aiMessage ?? t('IA désactivée : seules les détections par règles sont actives.')}
                 >
-                  <span className="gov-info-more">Précisions</span>
+                  <span className="gov-info-more">{t('Précisions')}</span>
                 </InfoTooltip>
               </p>
             )}
             <p className="gov-info">
-              Les noms de personnes ne sont repérés que par un modèle installé sur place.{' '}
-              <InfoTooltip title="Les noms de personnes ne sont repérés que par un modèle installé sur place (modèle local). Si l’IA est utilisée en ligne (mode cloud), cette détection est désactivée : aucun nom n’est envoyé hors de l’installation. Les motifs (e-mail, téléphone, IBAN, etc.) restent détectés par des règles.">
-                <span className="gov-info-more">Précisions</span>
+              {t('Les noms de personnes ne sont repérés que par un modèle installé sur place.')}{' '}
+              <InfoTooltip
+                title={t(
+                  'Les noms de personnes ne sont repérés que par un modèle installé sur place (modèle local). Si l’IA est utilisée en ligne (mode cloud), cette détection est désactivée : aucun nom n’est envoyé hors de l’installation. Les motifs (e-mail, téléphone, IBAN, etc.) restent détectés par des règles.',
+                )}
+              >
+                <span className="gov-info-more">{t('Précisions')}</span>
               </InfoTooltip>
             </p>
           </div>
@@ -273,15 +283,14 @@ export default function GouvernancePage() {
             onToggleKind={toggleKind}
           />
 
-          <Card title="Propositions" className="da-flush-card" styles={{ body: { padding: 0 } }}>
+          <Card title={t('Propositions')} className="da-flush-card" styles={{ body: { padding: 0 } }}>
             <p className="gov-note">
-              Ces propositions viennent de règles et, si elle est active, de l’IA. Vous décidez de chacune :
-              aucun document n’est jamais supprimé automatiquement.
+              {t('Ces propositions viennent de règles et, si elle est active, de l’IA. Vous décidez de chacune : aucun document n’est jamais supprimé automatiquement.')}
             </p>
 
-            <div className="gov-filters" role="group" aria-label="Filtres de la liste">
+            <div className="gov-filters" role="group" aria-label={t('Filtres de la liste')}>
               <div className="gov-filter">
-                <label htmlFor="gov-f-kind">Nature</label>
+                <label htmlFor="gov-f-kind">{t('Nature')}</label>
                 <Select<GovernanceKind | 'all'>
                   id="gov-f-kind"
                   value={kind ?? 'all'}
@@ -290,13 +299,13 @@ export default function GouvernancePage() {
                     setPage(1);
                   }}
                   options={[
-                    { value: 'all', label: 'Toutes les natures' },
-                    ...GOVERNANCE_KINDS.map((k) => ({ value: k, label: GOVERNANCE_KIND_LABELS[k] })),
+                    { value: 'all', label: t('Toutes les natures') },
+                    ...GOVERNANCE_KINDS.map((k) => ({ value: k, label: kindLabel(k, t) })),
                   ]}
                 />
               </div>
               <div className="gov-filter">
-                <label htmlFor="gov-f-status">Statut</label>
+                <label htmlFor="gov-f-status">{t('Statut')}</label>
                 <Select<StatusFilter>
                   id="gov-f-status"
                   value={status}
@@ -305,13 +314,13 @@ export default function GouvernancePage() {
                     setPage(1);
                   }}
                   options={[
-                    { value: 'all', label: 'Tous les statuts' },
-                    ...GOVERNANCE_STATUSES.map((s) => ({ value: s, label: GOVERNANCE_STATUS_LABELS[s] })),
+                    { value: 'all', label: t('Tous les statuts') },
+                    ...GOVERNANCE_STATUSES.map((s) => ({ value: s, label: statusLabel(s, t) })),
                   ]}
                 />
               </div>
               <div className="gov-filter">
-                <label htmlFor="gov-f-conf">Confiance minimale</label>
+                <label htmlFor="gov-f-conf">{t('Confiance minimale')}</label>
                 <Select<number>
                   id="gov-f-conf"
                   value={minConfidence}
@@ -319,7 +328,7 @@ export default function GouvernancePage() {
                     setMinConfidence(v);
                     setPage(1);
                   }}
-                  options={CONFIDENCE_OPTIONS}
+                  options={confidenceOptions(t)}
                 />
               </div>
               {groupKey && (
@@ -329,17 +338,17 @@ export default function GouvernancePage() {
                     setGroupKey(undefined);
                     setPage(1);
                   }}
-                  closeIcon={<span aria-label="Retirer le filtre de groupe">×</span>}
+                  closeIcon={<span aria-label={t('Retirer le filtre de groupe')}>×</span>}
                 >
-                  {groupLabel(groupKey)}
+                  {groupLabel(groupKey, t)}
                 </Tag>
               )}
-              {filtered && <Button onClick={resetFilters}>Réinitialiser les filtres</Button>}
+              {filtered && <Button onClick={resetFilters}>{t('Réinitialiser les filtres')}</Button>}
             </div>
 
             {/* Résultat annoncé aux lecteurs d'écran (la liste, elle, n'est plus dans une région vivante : elle est bord à bord). */}
             <p className="da-sr-only" role="status">
-              {data && !loading ? count(data.total, 'proposition') : ''}
+              {data && !loading ? tn(data.total, '{count} proposition', '{count} propositions') : ''}
             </p>
             {loading && !data ? (
               <TableSkeleton rows={5} columns={7} />
@@ -350,14 +359,14 @@ export default function GouvernancePage() {
                   icon="validated"
                   title={
                     filtered
-                      ? 'Aucune proposition ne correspond à ces filtres.'
-                      : 'Aucune proposition en attente. Lancez une analyse pour en générer.'
+                      ? t('Aucune proposition ne correspond à ces filtres.')
+                      : t('Aucune proposition en attente. Lancez une analyse pour en générer.')
                   }
                   action={
                     filtered ? (
-                      <Button onClick={resetFilters}>Réinitialiser les filtres</Button>
+                      <Button onClick={resetFilters}>{t('Réinitialiser les filtres')}</Button>
                     ) : (
-                      <Button onClick={() => setAnalyzeOpen(true)}>Analyser un document</Button>
+                      <Button onClick={() => setAnalyzeOpen(true)}>{t('Analyser un document')}</Button>
                     )
                   }
                 />

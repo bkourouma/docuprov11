@@ -22,9 +22,9 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
 import { useNotify } from '../../components/feedback';
-import { count } from '../../components/archives/wording';
 import { NewItemField } from '../../components/RefLayout';
 import type { TreeOption } from '../../components/editable';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
 import {
@@ -63,6 +63,7 @@ function dossierTree(rows: DossierOption[]): TreeOption[] {
  * proposait tout le dossier, ce qui laissait créer deux prêts concurrents sur la même pièce.
  */
 export default function CommuniquerPage() {
+  const { t, tn, format } = useT();
   const notify = useNotify();
   const router = useRouter();
 
@@ -100,11 +101,11 @@ export default function CommuniquerPage() {
       setLookupsFailed(false);
     } catch (e) {
       setLookupsFailed(true);
-      notify.error(e, 'Chargement des listes de choix impossible.');
+      notify.error(e, t('Chargement des listes de choix impossible.'));
     } finally {
       setLookupsLoading(false);
     }
-  }, [notify]);
+  }, [notify, t]);
 
   useEffect(() => {
     void loadLookups();
@@ -119,14 +120,14 @@ export default function CommuniquerPage() {
         setDocuments(await lendingsApi.lendableDocuments(id));
         setDocsFailed(false);
       } catch (e) {
-        notify.error(e, 'Chargement des documents du dossier impossible.');
+        notify.error(e, t('Chargement des documents du dossier impossible.'));
         setDocsFailed(true);
         setDocuments([]);
       } finally {
         setLoadingDocs(false);
       }
     },
-    [notify],
+    [notify, t],
   );
 
   const onDossierChange = (v: number | null) => {
@@ -160,16 +161,20 @@ export default function CommuniquerPage() {
   /** Toutes les conditions du formulaire, énoncées une fois — le bouton et le message les partagent. */
   const problems = useMemo(() => {
     const list: string[] = [];
-    if (dossierId == null) list.push('Choisissez un dossier');
-    if (documentIds.length === 0) list.push('Sélectionnez au moins un document');
-    if (userGroupId == null) list.push('Désignez le bénéficiaire');
-    if (lendingMotiveId == null) list.push('Choisissez un motif');
-    if (startDate.isAfter(dayjs(), 'day')) list.push('La date de début ne peut pas être future');
+    if (dossierId == null) list.push(t('Pour communiquer : choisissez un dossier.'));
+    if (documentIds.length === 0) {
+      list.push(t('Pour communiquer : sélectionnez au moins un document.'));
+    }
+    if (userGroupId == null) list.push(t('Pour communiquer : désignez le bénéficiaire.'));
+    if (lendingMotiveId == null) list.push(t('Pour communiquer : choisissez un motif.'));
+    if (startDate.isAfter(dayjs(), 'day')) {
+      list.push(t('Pour communiquer : la date de début ne peut pas être future.'));
+    }
     if (projectedReturnDate.isBefore(startDate, 'day')) {
-      list.push('La date de retour prévue doit suivre la date de début');
+      list.push(t('Pour communiquer : la date de retour prévue doit suivre la date de début.'));
     }
     return list;
-  }, [dossierId, documentIds, userGroupId, lendingMotiveId, startDate, projectedReturnDate]);
+  }, [dossierId, documentIds, userGroupId, lendingMotiveId, startDate, projectedReturnDate, t]);
 
   const submit = async () => {
     if (problems.length || userGroupId == null || lendingMotiveId == null) return;
@@ -183,14 +188,25 @@ export default function CommuniquerPage() {
         projectedReturnDate: projectedReturnDate.format('YYYY-MM-DD'),
       });
       const beneficiary = actorOptions.find((a) => a.value === userGroupId)?.label;
+      const vars = { beneficiary: beneficiary ?? '', id: created.lendingDocumentId };
       notify.success(
-        `${count(documentIds.length, 'document communiqué', 'documents communiqués')}${
-          beneficiary ? ` à ${beneficiary}` : ''
-        } — communication n° ${created.lendingDocumentId}`,
+        beneficiary
+          ? tn(
+              documentIds.length,
+              '{count} document communiqué à {beneficiary} — communication n° {id}',
+              '{count} documents communiqués à {beneficiary} — communication n° {id}',
+              vars,
+            )
+          : tn(
+              documentIds.length,
+              '{count} document communiqué — communication n° {id}',
+              '{count} documents communiqués — communication n° {id}',
+              vars,
+            ),
       );
       router.push('/archives/documents-communiques');
     } catch (e) {
-      notify.error(e, 'Communication impossible.');
+      notify.error(e, t('Communication impossible.'));
       // Le serveur refuse notamment les documents entre-temps prêtés par quelqu'un d'autre :
       // on rafraîchit la liste pour que l'écran cesse de proposer ce qui n'est plus disponible.
       if (dossierId != null) void loadDocuments(dossierId);
@@ -203,41 +219,41 @@ export default function CommuniquerPage() {
 
   const columns: TableColumnsType<LendableDocument> = [
     {
-      title: 'Document',
+      title: t('Document'),
       key: 'label',
       render: (_, r) => (
         <Space direction="vertical" size={0}>
           <span>{r.label}</span>
           {r.cote && (
             <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              N° pièce {r.cote}
+              {t('N° pièce {cote}', { cote: r.cote })}
             </Typography.Text>
           )}
         </Space>
       ),
     },
     {
-      title: 'Type',
+      title: t('Type'),
       key: 'documentTypeName',
       width: 180,
       render: (_, r) => r.documentTypeName ?? dash,
     },
     {
-      title: 'Date',
+      title: t('Date'),
       key: 'documentDate',
       width: 120,
-      render: (_, r) => (r.documentDate ? dayjs(r.documentDate).format('DD/MM/YYYY') : dash),
+      render: (_, r) => (r.documentDate ? format.date(dayjs(r.documentDate).toDate()) : dash),
     },
   ];
 
   return (
     <div>
-      <PageHeader title="Communiquer un document" />
+      <PageHeader title={t('Communiquer un document')} />
 
       {lookupsFailed && (
         <LoadFailure
           variant="inline"
-          title="Les listes de choix (dossiers, motifs, bénéficiaires) n’ont pas pu être chargées."
+          title={t('Les listes de choix (dossiers, motifs, bénéficiaires) n’ont pas pu être chargées.')}
           onRetry={loadLookups}
         />
       )}
@@ -245,12 +261,12 @@ export default function CommuniquerPage() {
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={15}>
           <Card
-            title="Documents du dossier"
+            title={t('Documents du dossier')}
             className="da-flush-card"
             styles={{ body: { padding: 0 } }}
           >
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-              <NewItemField label="Dossier" required>
+              <NewItemField label={t('Dossier')} required>
                 <TreeSelect
                   style={{ width: '100%' }}
                   value={dossierId ?? undefined}
@@ -260,21 +276,21 @@ export default function CommuniquerPage() {
                   showSearch
                   allowClear
                   treeNodeFilterProp="title"
-                  placeholder="Sélectionner un dossier"
+                  placeholder={t('Sélectionner un dossier')}
                   loading={lookupsLoading}
                   notFoundContent={
-                    lookupsFailed ? 'Liste non chargée — utilisez « Réessayer »' : undefined
+                    lookupsFailed ? t('Liste non chargée — utilisez « Réessayer »') : undefined
                   }
                 />
               </NewItemField>
               {dossierId == null ? (
-                <EmptyState icon="dossier" title="Choisissez un dossier" />
+                <EmptyState icon="dossier" title={t('Choisissez un dossier')} />
               ) : loadingDocs && documents.length === 0 ? (
-                <TableSkeleton columns={3} label="Chargement des documents du dossier…" />
+                <TableSkeleton columns={3} label={t('Chargement des documents du dossier…')} />
               ) : docsFailed ? (
                 <LoadFailure
                   compact
-                  title="Les documents du dossier n’ont pas pu être chargés"
+                  title={t('Les documents du dossier n’ont pas pu être chargés')}
                   onRetry={() => loadDocuments(dossierId)}
                 />
               ) : (
@@ -296,14 +312,15 @@ export default function CommuniquerPage() {
                       <EmptyState
                         compact
                         icon="dossier"
-                        title="Aucun document communicable dans ce dossier"
+                        title={t('Aucun document communicable dans ce dossier')}
                       />
                     ),
                   }}
                   pagination={{
                     pageSize: 10,
                     showSizeChanger: true,
-                    showTotal: (t) => count(t, 'document communicable', 'documents communicables'),
+                    showTotal: (total) =>
+                      tn(total, '{count} document communicable', '{count} documents communicables'),
                   }}
                 />
               )}
@@ -312,9 +329,9 @@ export default function CommuniquerPage() {
         </Col>
 
         <Col xs={24} lg={9}>
-          <Card title="Communication">
+          <Card title={t('Communication')}>
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-              <NewItemField label="Bénéficiaire" required>
+              <NewItemField label={t('Bénéficiaire')} required>
                 <Select
                   style={{ width: '100%' }}
                   value={userGroupId ?? undefined}
@@ -323,10 +340,10 @@ export default function CommuniquerPage() {
                   loading={lookupsLoading}
                   showSearch
                   optionFilterProp="label"
-                  placeholder="À qui le document est-il remis ?"
+                  placeholder={t('À qui le document est-il remis ?')}
                 />
               </NewItemField>
-              <NewItemField label="Motif" required>
+              <NewItemField label={t('Motif')} required>
                 <Select
                   style={{ width: '100%' }}
                   value={lendingMotiveId ?? undefined}
@@ -335,33 +352,31 @@ export default function CommuniquerPage() {
                   loading={lookupsLoading}
                   showSearch
                   optionFilterProp="label"
-                  placeholder="Pourquoi ce document sort-il ?"
+                  placeholder={t('Pourquoi ce document sort-il ?')}
                   notFoundContent={
                     lookupsFailed
-                      ? 'Liste non chargée — utilisez « Réessayer »'
-                      : 'Aucun motif — paramétrez-en dans « Motifs de prêt »'
+                      ? t('Liste non chargée — utilisez « Réessayer »')
+                      : t('Aucun motif — paramétrez-en dans « Motifs de prêt »')
                   }
                 />
               </NewItemField>
-              <NewItemField label="Date de début" required>
+              <NewItemField label={t('Date de début')} required>
                 <DatePicker
                   // Une date tient en 10 caractères : l'étirer sur toute la colonne
                   // désignait une saisie plus longue qu'elle ne l'est.
                   style={{ width: '100%', maxWidth: 320 }}
                   value={startDate}
                   onChange={(v) => v && setStartDate(v)}
-                  format="DD/MM/YYYY"
                   allowClear={false}
                   // La sortie est constatée, pas planifiée : une date future n'aurait pas de sens.
                   disabledDate={(d) => d.isAfter(dayjs(), 'day')}
                 />
               </NewItemField>
-              <NewItemField label="Retour prévu" required>
+              <NewItemField label={t('Retour prévu')} required>
                 <DatePicker
                   style={{ width: '100%', maxWidth: 320 }}
                   value={projectedReturnDate}
                   onChange={(v) => v && setProjectedReturnDate(v)}
-                  format="DD/MM/YYYY"
                   allowClear={false}
                   disabledDate={(d) => d.isBefore(startDate, 'day')}
                 />
@@ -374,7 +389,11 @@ export default function CommuniquerPage() {
                 <Alert
                   type="success"
                   showIcon
-                  message={`Prêt à communiquer — ${count(documentIds.length, 'document sélectionné', 'documents sélectionnés')}`}
+                  message={tn(
+                    documentIds.length,
+                    'Prêt à communiquer — {count} document sélectionné',
+                    'Prêt à communiquer — {count} documents sélectionnés',
+                  )}
                 />
               )}
 
@@ -387,7 +406,7 @@ export default function CommuniquerPage() {
                 icon={<icons.send size={16} />}
                 onClick={() => void submit()}
               >
-                Communiquer
+                {t('Communiquer')}
               </Button>
               {/* Pourquoi le bouton est grisé : le premier élément manquant, dit en toutes lettres
                   (un bouton désactivé ne reçoit ni survol ni focus, une infobulle n'y serait pas lue). */}
@@ -397,8 +416,7 @@ export default function CommuniquerPage() {
                   type="secondary"
                   style={{ fontSize: fontSize.xs }}
                 >
-                  Pour communiquer : {problems[0]!.charAt(0).toLowerCase()}
-                  {problems[0]!.slice(1)}.
+                  {problems[0]}
                 </Typography.Text>
               )}
             </Space>

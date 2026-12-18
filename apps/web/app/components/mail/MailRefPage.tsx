@@ -10,6 +10,7 @@ import { LoadFailure } from '../LoadFailure';
 import { useNotify } from '../feedback';
 import { ApiError } from '../../lib/api';
 import { icons, type IconName } from '../../theme/icons';
+import { useT } from '../../i18n/LocaleProvider';
 
 export interface RefApi<T> {
   list: () => Promise<T[]>;
@@ -50,6 +51,7 @@ export function MailRefPage<T extends { label: string }>({
   breadcrumb?: Crumb[];
 }) {
   const notify = useNotify();
+  const { t, tn, dir } = useT();
   const [rows, setRows] = useState<T[]>([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,10 +94,10 @@ export function MailRefPage<T extends { label: string }>({
         setHighlightId(createdId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      notify.success('Élément créé');
+      notify.success(t('Élément créé'));
       close();
     } catch (e) {
-      notify.error(e, 'Création impossible.');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -105,9 +107,9 @@ export function MailRefPage<T extends { label: string }>({
     try {
       await api.update(id, { label: next });
       await load();
-      notify.success('Modifié');
+      notify.success(t('Modifié'));
     } catch (e) {
-      notify.error(e, 'Modification impossible.');
+      notify.error(e, t('Modification impossible.'));
       await load();
     }
   };
@@ -116,15 +118,15 @@ export function MailRefPage<T extends { label: string }>({
     try {
       await api.remove(id);
       await load();
-      notify.success('Élément désactivé');
+      notify.success(t('Élément désactivé'));
     } catch (e) {
-      notify.error(e, 'Désactivation impossible.');
+      notify.error(e, t('Désactivation impossible.'));
     }
   };
 
   const columns: TableColumnsType<T> = [
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) =>
@@ -141,17 +143,17 @@ export function MailRefPage<T extends { label: string }>({
       align: 'center',
       // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
       // fallait faire défiler toute la ligne pour atteindre l'action.
-      fixed: 'right',
+      fixed: dir === 'rtl' ? 'left' : 'right',
       // La cible tactile (44 px depuis le chantier mobile-first) porterait la ligne bien plus
       // haut avec le padding de la densité consultation : la cellule d'action rend son padding
       // vertical au bouton.
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) => (
         <Popconfirm
-          title={`Désactiver ${confirmLabel} ?`}
-          description="L'élément ne sera plus proposé ; les courriers existants le conservent."
-          okText="Désactiver"
-          cancelText="Annuler"
+          title={t('Désactiver {label} ?', { label: confirmLabel })}
+          description={t("L'élément ne sera plus proposé ; les courriers existants le conservent.")}
+          okText={t('Désactiver')}
+          cancelText={t('Annuler')}
           okButtonProps={{ danger: true }}
           onConfirm={() => void remove(idOf(r))}
         >
@@ -159,7 +161,7 @@ export function MailRefPage<T extends { label: string }>({
             type="text"
             danger
             size="small"
-            aria-label={`Désactiver ${confirmLabel}`}
+            aria-label={t('Désactiver {label}', { label: confirmLabel })}
             // Cible portée par la boîte du bouton, pas par la taille de l'icône.
             style={{ height: 40, minWidth: 40 }}
             icon={<icons.delete size={16} />}
@@ -198,14 +200,14 @@ export function MailRefPage<T extends { label: string }>({
               pageSize: 20,
               showSizeChanger: true,
               pageSizeOptions: ['10', '20', '50', '100'],
-              showTotal: (total) => `${total} ${total > 1 ? 'éléments' : 'élément'}`,
+              showTotal: (total) => tn(total, '{count} élément', '{count} éléments'),
             }}
           />
         </>
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label="Libellé" required>
+          <NewItemField label={t('Libellé')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -220,7 +222,7 @@ export function MailRefPage<T extends { label: string }>({
             disabled={!label.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button, Checkbox, Input } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import { validateFieldKey, type ConfigListItem } from '../../../_lib/step-config';
 
 export interface ConfigListEditorProps {
@@ -17,6 +18,7 @@ export interface ConfigListEditorProps {
 
 /** Éditeur de liste {clé, libellé, obligatoire} : ajout, suppression, déplacement, clés uniques. */
 export function ConfigListEditor({ title, keyPrefix, addLabel, items, readOnly, onChange }: ConfigListEditorProps) {
+  const { t } = useT();
   const replace = (index: number, patch: Partial<ConfigListItem>) =>
     onChange(items.map((it, i) => (i === index ? { ...it, ...patch } : it)));
 
@@ -39,7 +41,7 @@ export function ConfigListEditor({ title, keyPrefix, addLabel, items, readOnly, 
   return (
     <fieldset className="wfp-section" disabled={readOnly} aria-disabled={readOnly || undefined}>
       <legend className="wfp-legend">{title}</legend>
-      {items.length === 0 ? <div className="wfp-hint">Aucun élément pour le moment.</div> : null}
+      {items.length === 0 ? <div className="wfp-hint">{t('Aucun élément pour le moment.')}</div> : null}
       <ol className="wfp-list">
         {items.map((item, index) => (
           <ListRow
@@ -74,6 +76,7 @@ interface RowProps {
 }
 
 function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemove }: RowProps) {
+  const { t } = useT();
   // Saisie de la clé en cours : validée à la sortie du champ, jamais écrite tant qu'elle est refusée.
   const [draftKey, setDraftKey] = useState(item.key);
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +88,7 @@ function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemo
 
   const commitKey = () => {
     if (draftKey === item.key) return setError(null);
-    const message = validateFieldKey(draftKey, others);
+    const message = validateFieldKey(draftKey, others, t);
     setError(message);
     if (message === null) onPatch({ key: draftKey });
   };
@@ -96,7 +99,7 @@ function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemo
     <li className="wfp-row">
       <div className="wfp-row-fields">
         <Input
-          aria-label={`Clé de l’élément ${num}`}
+          aria-label={t('Clé de l’élément {n}', { n: num })}
           aria-invalid={error !== null || undefined}
           aria-describedby={error ? errId : undefined}
           status={error ? 'error' : undefined}
@@ -108,8 +111,8 @@ function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemo
           onPressEnter={commitKey}
         />
         <Input
-          aria-label={`Libellé de l’élément ${num}`}
-          placeholder="Libellé affiché"
+          aria-label={t('Libellé de l’élément {n}', { n: num })}
+          placeholder={t('Libellé affiché')}
           value={item.label ?? ''}
           maxLength={200}
           disabled={readOnly}
@@ -120,23 +123,23 @@ function ListRow({ item, index, count, others, readOnly, onPatch, onMove, onRemo
           disabled={readOnly}
           onChange={(e) => onPatch({ required: e.target.checked })}
         >
-          Obligatoire
+          {t('Obligatoire')}
         </Checkbox>
       </div>
       <div className="wfp-row-actions">
-        <Button size="small" aria-label={`Monter l’élément ${num}`} disabled={readOnly || index === 0} onClick={() => onMove(-1)}>
-          Monter
+        <Button size="small" aria-label={t('Monter l’élément {n}', { n: num })} disabled={readOnly || index === 0} onClick={() => onMove(-1)}>
+          {t('Monter')}
         </Button>
         <Button
           size="small"
-          aria-label={`Descendre l’élément ${num}`}
+          aria-label={t('Descendre l’élément {n}', { n: num })}
           disabled={readOnly || index === count - 1}
           onClick={() => onMove(1)}
         >
-          Descendre
+          {t('Descendre')}
         </Button>
-        <Button size="small" danger aria-label={`Supprimer l’élément ${num}`} disabled={readOnly} onClick={onRemove}>
-          Supprimer
+        <Button size="small" danger aria-label={t('Supprimer l’élément {n}', { n: num })} disabled={readOnly} onClick={onRemove}>
+          {t('Supprimer')}
         </Button>
       </div>
       {error ? (

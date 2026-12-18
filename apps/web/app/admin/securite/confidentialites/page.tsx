@@ -10,11 +10,8 @@ import { useNotify } from '../../../components/feedback';
 import { TableSkeleton } from '../../../components/skeletons';
 import { icons } from '../../../theme/icons';
 import { colors, fontSize } from '../../../theme/tokens';
-import {
-  confidentialitesArchivesApi,
-  pluralFr,
-  type ConfidentialiteArchiveRow,
-} from '../../../lib/security';
+import { confidentialitesArchivesApi, type ConfidentialiteArchiveRow } from '../../../lib/security';
+import { useT } from '../../../i18n/LocaleProvider';
 
 /**
  * Rang d'un niveau : pastille numérotée + jauge de gradation. C'est l'ORDRE qui porte la règle
@@ -81,6 +78,7 @@ function RankCell({ rank, max }: { rank: number; max: number }) {
  */
 export default function SecuriteConfidentialitesPage() {
   const notify = useNotify();
+  const { t, tn } = useT();
   const [rows, setRows] = useState<ConfidentialiteArchiveRow[]>([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
@@ -122,10 +120,10 @@ export default function SecuriteConfidentialitesPage() {
         setHighlightId(created.confidentialiteId);
         setTimeout(() => setHighlightId(null), 1400);
       }
-      notify.success('Élément créé');
+      notify.success(t('Élément créé'));
       close();
     } catch (e) {
-      notify.error(e, 'Création impossible.');
+      notify.error(e, t('Création impossible.'));
     } finally {
       setBusy(false);
     }
@@ -135,9 +133,9 @@ export default function SecuriteConfidentialitesPage() {
     try {
       await confidentialitesArchivesApi.update(id, { label: next });
       await load();
-      notify.success('Modifié');
+      notify.success(t('Modifié'));
     } catch (e) {
-      notify.error(e, 'Modification impossible.');
+      notify.error(e, t('Modification impossible.'));
       await load();
     }
   };
@@ -146,22 +144,22 @@ export default function SecuriteConfidentialitesPage() {
     try {
       await confidentialitesArchivesApi.remove(id);
       await load();
-      notify.success('Élément désactivé');
+      notify.success(t('Élément désactivé'));
     } catch (e) {
-      notify.error(e, 'Désactivation impossible.');
+      notify.error(e, t('Désactivation impossible.'));
     }
   };
 
   const columns: TableColumnsType<ConfidentialiteArchiveRow> = [
     {
-      title: 'Rang',
+      title: t('Rang'),
       dataIndex: 'rank',
       key: 'rank',
       width: 160,
       render: (v: number) => <RankCell rank={v} max={maxRank} />,
     },
     {
-      title: 'Libellé',
+      title: t('Libellé'),
       dataIndex: 'label',
       key: 'label',
       render: (_, r) => (
@@ -178,10 +176,12 @@ export default function SecuriteConfidentialitesPage() {
       onCell: () => ({ style: { paddingBlock: 0, verticalAlign: 'middle' } }),
       render: (_, r) => (
         <Popconfirm
-          title="Désactiver ce niveau de confidentialité ?"
-          description="Il ne sera plus proposé ; les documents et les utilisateurs qui le portent le conservent, et l’ordre des autres niveaux est inchangé."
-          okText="Désactiver"
-          cancelText="Annuler"
+          title={t('Désactiver ce niveau de confidentialité ?')}
+          description={t(
+            'Il ne sera plus proposé ; les documents et les utilisateurs qui le portent le conservent, et l’ordre des autres niveaux est inchangé.',
+          )}
+          okText={t('Désactiver')}
+          cancelText={t('Annuler')}
           okButtonProps={{ danger: true }}
           onConfirm={() => void remove(r.confidentialiteId)}
         >
@@ -189,7 +189,7 @@ export default function SecuriteConfidentialitesPage() {
             type="text"
             danger
             size="small"
-            aria-label="Désactiver ce niveau de confidentialité"
+            aria-label={t('Désactiver ce niveau de confidentialité')}
             // Cible portée par la boîte du bouton, pas par la taille de l'icône.
             style={{ height: 40, minWidth: 40 }}
             icon={<icons.delete size={16} />}
@@ -204,16 +204,16 @@ export default function SecuriteConfidentialitesPage() {
       loadFailed={loadFailed && rows.length === 0}
       onRetry={load}
       icon="lock"
-      title="Confidentialités"
-      tableTitle="Confidentialités"
-      formTitle="Nouveau niveau"
+      title={t('Confidentialités')}
+      tableTitle={t('Confidentialités')}
+      formTitle={t('Nouveau niveau')}
       table={
         // Sans état de chargement, la table affichait « Aucune donnée » le temps du premier
         // appel : squelette au premier chargement, voile de la table aux suivants.
         firstLoad && loading ? (
           <TableSkeleton rows={6} columns={3} />
         ) : rows.length === 0 ? (
-          <EmptyState icon="lock" title="Aucun niveau" />
+          <EmptyState icon="lock" title={t('Aucun niveau')} />
         ) : (
           <Table<ConfidentialiteArchiveRow>
             rowKey="confidentialiteId"
@@ -227,19 +227,19 @@ export default function SecuriteConfidentialitesPage() {
               pageSize: 10,
               showSizeChanger: true,
               pageSizeOptions: ['10', '20', '50', '100'],
-              showTotal: (total) => pluralFr(total, 'niveau', 'niveaux'),
+              showTotal: (total) => tn(total, '{count} niveau', '{count} niveaux'),
             }}
           />
         )
       }
       renderForm={(close) => (
         <NewItemForm>
-          <NewItemField label="Libellé" required>
+          <NewItemField label={t('Libellé')} required>
             <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onPressEnter={() => label.trim() && void create(close)}
-              placeholder="Ex. Confidentiel"
+              placeholder={t('Ex. Confidentiel')}
             />
           </NewItemField>
           <Button
@@ -249,7 +249,7 @@ export default function SecuriteConfidentialitesPage() {
             disabled={!label.trim()}
             onClick={() => void create(close)}
           >
-            Ajouter
+            {t('Ajouter')}
           </Button>
         </NewItemForm>
       )}

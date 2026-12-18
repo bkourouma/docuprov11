@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button } from 'antd';
 import { fontSize } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 
 /**
  * Corps d'une tuile de chiffre dont la lecture a échoué : à la place du chiffre, « Non chargé »
@@ -24,6 +25,7 @@ export function TileFailure({
   onRetry?: () => void | Promise<void>;
   compact?: boolean;
 }) {
+  const { t } = useT();
   const [retrying, setRetrying] = useState(false);
   const retry = async () => {
     if (!onRetry || retrying) return;
@@ -52,17 +54,17 @@ export function TileFailure({
           fontWeight: 600,
         }}
       >
-        Non chargé
+        {t('Non chargé')}
       </span>
       {onRetry && (
         <Button
           type="link"
           loading={retrying}
           onClick={() => void retry()}
-          aria-label={`Réessayer : ${label}`}
+          aria-label={t('Réessayer : {label}', { label })}
           style={{ padding: 0, height: 'auto', fontSize: fontSize.sm }}
         >
-          Réessayer
+          {t('Réessayer')}
         </Button>
       )}
     </div>

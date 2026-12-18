@@ -6,6 +6,7 @@
 import type { Ref } from 'react';
 import { AsstMessageRole } from '@archivage/types';
 import type { AsstMessageDto, AsstPageContext } from '@archivage/types';
+import { useT } from '../../i18n/LocaleProvider';
 import { ClarificationChoices } from './ClarificationChoices';
 import { ConfirmationCard } from './ConfirmationCard';
 import { formatTimeFr, readClarification } from './_lib/conversation-logic';
@@ -29,12 +30,6 @@ export interface MessageThreadProps {
   endRef?: Ref<HTMLDivElement>;
 }
 
-const EXAMPLES = [
-  'Impute ce courrier à la DAF sous 3 jours',
-  'Relance le service concerné pour ce courrier en retard',
-  'Prépare un brouillon de réponse à ce courrier',
-];
-
 export function MessageThread({
   messages,
   pageContext,
@@ -50,19 +45,26 @@ export function MessageThread({
   onChoose,
   endRef,
 }: MessageThreadProps) {
-  const ctx = describePageContext(pageContext);
+  const tr = useT();
+  const { t } = tr;
+  const examples = [
+    t('Impute ce courrier à la DAF sous 3 jours'),
+    t('Relance le service concerné pour ce courrier en retard'),
+    t('Prépare un brouillon de réponse à ce courrier'),
+  ];
+  const ctx = describePageContext(pageContext, tr);
   const empty = messages.length === 0 && pendingText === null;
   const lastIndex = messages.length - 1;
   return (
-    <div className="asst-thread" role="group" aria-label="Fil de la conversation" tabIndex={0}>
-      {ctx && <p className="asst-thread-context">Contexte : {ctx}</p>}
+    <div className="asst-thread" role="group" aria-label={t('Fil de la conversation')} tabIndex={0}>
+      {ctx && <p className="asst-thread-context">{t('Contexte : {contexte}', { contexte: ctx })}</p>}
 
       {empty && (
         <div className="asst-empty">
-          <p className="asst-empty-title">Que souhaitez-vous faire ?</p>
-          <p className="asst-empty-text">Posez une question ou demandez une action. Par exemple :</p>
+          <p className="asst-empty-title">{t('Que souhaitez-vous faire ?')}</p>
+          <p className="asst-empty-text">{t('Posez une question ou demandez une action. Par exemple :')}</p>
           <ul className="asst-examples">
-            {EXAMPLES.map((e) => (
+            {examples.map((e) => (
               <li key={e} className="asst-example">
                 {e}
               </li>
@@ -78,11 +80,11 @@ export function MessageThread({
           <div key={m.messageId} className="asst-msg-wrap">
             <article
               className={`asst-msg ${isUser ? 'asst-msg--user' : 'asst-msg--assistant'}`}
-              aria-label={isUser ? 'Vous' : 'Assistant'}
+              aria-label={isUser ? t('Vous') : t('Assistant')}
             >
               <header className="asst-msg-head">
-                <span className="asst-msg-who">{isUser ? 'Vous' : 'Assistant'}</span>
-                <span className="asst-msg-time">{formatTimeFr(m.createdAt)}</span>
+                <span className="asst-msg-who">{isUser ? t('Vous') : t('Assistant')}</span>
+                <span className="asst-msg-time">{formatTimeFr(m.createdAt, tr)}</span>
               </header>
               <p className="asst-msg-text">{m.content}</p>
             </article>
@@ -112,10 +114,10 @@ export function MessageThread({
       })}
 
       {pendingText !== null && sending && (
-        <article className="asst-msg asst-msg--user asst-msg--pending" aria-label="Vous" aria-busy="true">
+        <article className="asst-msg asst-msg--user asst-msg--pending" aria-label={t('Vous')} aria-busy="true">
           <header className="asst-msg-head">
-            <span className="asst-msg-who">Vous</span>
-            <span className="asst-msg-time">Envoi…</span>
+            <span className="asst-msg-who">{t('Vous')}</span>
+            <span className="asst-msg-time">{t('Envoi…')}</span>
           </header>
           <p className="asst-msg-text">{pendingText}</p>
         </article>
@@ -123,7 +125,7 @@ export function MessageThread({
 
       {sending && (
         <p className="asst-thinking" role="status">
-          L’assistant réfléchit…
+          {t('L’assistant réfléchit…')}
         </p>
       )}
 

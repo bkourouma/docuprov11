@@ -2,6 +2,7 @@
 
 import { useId, useState } from 'react';
 import { Button, Checkbox, Typography } from 'antd';
+import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 import {
@@ -35,6 +36,7 @@ export function PermissionMatrix({
   /** Rôle système : consultation seule. */
   locked: boolean;
 }) {
+  const { t } = useT();
   const baseId = useId();
   // Sections repliées par l’utilisateur : vide au départ, donc tout est ouvert dès le rendu.
   const [closed, setClosed] = useState<string[]>([]);
@@ -48,7 +50,8 @@ export function PermissionMatrix({
         const sel = sectionSelection(sectionKeys, selected);
         const isOpen = !closed.includes(section);
         const panelId = `${baseId}-panel-${index}`;
-        const toggle = sectionToggleLabel(sel.state);
+        const toggle = sectionToggleLabel(sel.state, t);
+        const sectionLabel = t(section);
         return (
           <div
             key={section}
@@ -60,19 +63,19 @@ export function PermissionMatrix({
                 aria-expanded={isOpen}
                 aria-controls={panelId}
                 onClick={() => toggleOpen(section)}
-                icon={isOpen ? <icons.chevronDown size={16} /> : <icons.chevronRight size={16} />}
+                icon={isOpen ? <icons.chevronDown size={16} /> : <icons.chevronRight size={16} className="rtl:-scale-x-100" />}
                 style={{ fontWeight: 600, fontSize: fontSize.base, paddingInline: space.sm }}
               >
-                {section}
+                {sectionLabel}
               </Button>
               <Typography.Text type="secondary" style={{ fontSize: fontSize.sm, flex: 1 }}>
-                {sectionStatusText(sel)}
-                {!isOpen && ' · section repliée'}
+                {sectionStatusText(sel, t)}
+                {!isOpen && ` · ${t('section repliée')}`}
               </Typography.Text>
               {!locked && (
                 <Button
                   type="link"
-                  aria-label={`${toggle} : ${section}`}
+                  aria-label={t('{action} : {section}', { action: toggle, section: sectionLabel })}
                   onClick={() => onChange(setSectionAll(selected, sectionKeys, sel.state !== 'all'))}
                 >
                   {toggle}
@@ -86,7 +89,7 @@ export function PermissionMatrix({
             >
               <Checkbox.Group
                 style={{ display: 'flex', flexDirection: 'column', gap: space.sm }}
-                options={items.map((i) => ({ label: i.label, value: i.key }))}
+                options={items.map((i) => ({ label: t(i.label), value: i.key }))}
                 value={selected.filter((k) => sectionKeys.includes(k))}
                 disabled={locked}
                 onChange={(vals) => onChange(setSectionValues(selected, sectionKeys, vals as string[]))}

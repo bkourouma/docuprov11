@@ -5,10 +5,15 @@ import {
   WfDefinitionVersionStatus,
   type WfGraph,
 } from '@archivage/types';
+import { DEFAULT_LOCALE } from '../../i18n/config';
+import { createTranslator } from '../../i18n/translate';
+import type { TFunction } from '../../i18n/types';
 import type { EditorSelection } from '../conception/_components/canvas/types';
 import type { WfDefinitionIssue } from '../../lib/workflows-api';
 import { explainIssue, validateLive } from './graph-issues';
 import { graphsEqual, mergePositions, type PositionMap } from './graph-model';
+
+const FR_T: TFunction = createTranslator(DEFAULT_LOCALE).t;
 
 export type EditorViewMode = 'graph' | 'list';
 
@@ -208,12 +213,13 @@ export function canPublish(
 export function publishBlockedReason(
   state: EditorState,
   ctx: { versionStatus: number; definitionStatus: number },
+  t: TFunction = FR_T,
 ): string | null {
-  if (ctx.definitionStatus === WfDefinitionStatus.Archived) return 'Ce workflow est archivé.';
-  if (ctx.versionStatus !== WfDefinitionVersionStatus.Draft) return 'Seul un brouillon peut être publié.';
-  if (state.name.trim() === '') return 'Le nom du workflow est obligatoire.';
-  if (isDirty(state)) return 'Enregistrez le brouillon avant de publier.';
-  if (state.liveIssues.length > 0) return 'Corrigez les problèmes signalés avant de publier.';
+  if (ctx.definitionStatus === WfDefinitionStatus.Archived) return t('Ce workflow est archivé.');
+  if (ctx.versionStatus !== WfDefinitionVersionStatus.Draft) return t('Seul un brouillon peut être publié.');
+  if (state.name.trim() === '') return t('Le nom du workflow est obligatoire.');
+  if (isDirty(state)) return t('Enregistrez le brouillon avant de publier.');
+  if (state.liveIssues.length > 0) return t('Corrigez les problèmes signalés avant de publier.');
   return null;
 }
 
@@ -328,18 +334,24 @@ export interface SaveBlocker {
  * et on explique en français ce qui manque. Les problèmes de SÉMANTIQUE (étape inatteignable, etc.) n'empêchent pas
  * l'enregistrement d'un brouillon incomplet : ils bloquent seulement la publication.
  */
-export function saveBlockers(graph: WfGraph, isLowRisk: boolean): SaveBlocker[] {
-  return validateLive(graph, { isLowRisk })
+export function saveBlockers(graph: WfGraph, isLowRisk: boolean, t: TFunction = FR_T): SaveBlocker[] {
+  return validateLive(graph, { isLowRisk, t })
     .issues.filter((i) => i.code === 'SCHEMA_INVALID')
     .map((i) => {
-      const e = explainIssue(i, graph);
+      const e = explainIssue(i, graph, { t });
       return { title: e.title, explain: e.explain, fix: e.fix, stepKey: e.stepKey };
     });
 }
 
-/** Texte unique (français) listant ce qui empêche l'enregistrement. */
-export function describeSaveBlockers(blockers: SaveBlocker[]): string {
-  const shown = blockers.slice(0, 3).map((b) => `${b.title} : ${b.explain}`);
-  const more = blockers.length > 3 ? ` (et ${blockers.length - 3} autre${blockers.length - 3 > 1 ? 's' : ''})` : '';
-  return `Enregistrement impossible, complétez d’abord : ${shown.join(' ; ')}${more}`;
+/** Texte unique listant ce qui empêche l'enregistrement. */
+export function describeSaveBlockers(blockers: SaveBlocker[], t: TFunction = FR_T): string {
+  const list = blockers
+    .slice(0, 3)
+    .map((b) => t('{title} : {explain}', { title: b.title, explain: b.explain }))
+    .join(t(' ; '));
+  const rest = blockers.length - 3;
+  if (rest <= 0) return t('Enregistrement impossible, complétez d’abord : {list}', { list });
+  return rest === 1
+    ? t('Enregistrement impossible, complétez d’abord : {list} (et {n} autre)', { list, n: rest })
+    : t('Enregistrement impossible, complétez d’abord : {list} (et {n} autres)', { list, n: rest });
 }

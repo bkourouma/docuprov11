@@ -20,6 +20,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useFeedback, useNotify } from '../components/feedback';
 import { icons } from '../theme/icons';
 import { fontSize, radii, space } from '../theme/tokens';
+import { useT } from '../i18n/LocaleProvider';
 import { shortcutAction, toShortcutEvent } from './shortcuts';
 
 const { Text } = Typography;
@@ -117,6 +118,7 @@ export function IndexationModal({
   dossierPath,
 }: IndexationModalProps) {
   const notify = useNotify();
+  const { t, tn, dir } = useT();
   const { confirm } = useFeedback();
   const screens = Grid.useBreakpoint();
   const isWide = !!screens.lg;
@@ -173,7 +175,7 @@ export function IndexationModal({
       const fields = await metaDataDocumentTypesApi.fields(typeId);
       fieldsRef.current = { ...fieldsRef.current, [typeId]: fields };
       setFieldsByType(fieldsRef.current);
-      setFailedFieldTypes((prev) => prev.filter((t) => t !== typeId));
+      setFailedFieldTypes((prev) => prev.filter((x) => x !== typeId));
       return fields;
     } catch {
       // L'indexation reste possible sur les champs standard ; l'écran dit que les champs manquent.
@@ -195,7 +197,7 @@ export function IndexationModal({
     }));
     // Charge les champs de tous les types présents dans le lot (types hérités des intercalaires
     // compris), pour que le formulaire dynamique soit prêt quelle que soit la ligne sélectionnée.
-    [...new Set(copy.map((d) => d.documentTypeId))].forEach((t) => void loadFields(t));
+    [...new Set(copy.map((d) => d.documentTypeId))].forEach((x) => void loadFields(x));
     setDraftDocs(copy);
     setDirty(false);
     setCmType(commonValue(copy, (d) => d.documentTypeId));
@@ -276,16 +278,16 @@ export function IndexationModal({
   const attemptClose = useCallback(() => {
     if (dirty) {
       confirm({
-        title: 'Modifications non enregistrées',
-        content: 'Vous avez des modifications non enregistrées. Fermer quand même ?',
-        okText: 'Fermer sans enregistrer',
+        title: t('Modifications non enregistrées'),
+        content: t('Vous avez des modifications non enregistrées. Fermer quand même ?'),
+        okText: t('Fermer sans enregistrer'),
         danger: true,
         onOk: onClose,
       });
     } else {
       onClose();
     }
-  }, [dirty, confirm, onClose]);
+  }, [dirty, confirm, onClose, t]);
 
   /** Saisie d'un champ de métadonnée sur un document. */
   const updateRowMeta = (index: number, metaDataId: number, value: MetaDataValue) => {
@@ -308,7 +310,7 @@ export function IndexationModal({
   const applyCommonToAll = () => {
     const filledMeta = Object.values(cmMeta).filter(isFilled);
     if (filledMeta.length === 0) {
-      notify.info('Renseignez au moins un champ commun à appliquer.');
+      notify.info(t('Renseignez au moins un champ commun à appliquer.'));
       return;
     }
     setDirty(true);
@@ -326,7 +328,7 @@ export function IndexationModal({
         return { ...d, metaValues };
       }),
     );
-    notify.success('Champs communs appliqués à tous les documents.');
+    notify.success(t('Champs communs appliqués à tous les documents.'));
   };
 
   /** Persiste l'indexation de chaque document ; avec `validate`, archive tout le lot. */
@@ -371,9 +373,9 @@ export function IndexationModal({
           metadataValues: Object.values(metaValues),
         })),
       );
-      if (!validate) notify.success('Indexation enregistrée.');
+      if (!validate) notify.success(t('Indexation enregistrée.'));
     } catch (e) {
-      notify.error(e, 'Enregistrement impossible.');
+      notify.error(e, t('Enregistrement impossible.'));
     } finally {
       savingRef.current = false;
       setSavingAll(false);
@@ -396,11 +398,11 @@ export function IndexationModal({
 
   const confirmValidateAll = () =>
     confirm({
-      title: isSingle ? 'Valider le document' : 'Valider tout le lot',
+      title: isSingle ? t('Valider le document') : t('Valider tout le lot'),
       content: isSingle
-        ? 'Le document sera archivé. Continuer ?'
-        : 'Tous les documents seront archivés. Cette action finalise le lot. Continuer ?',
-      okText: isSingle ? 'Valider le document' : 'Valider le lot',
+        ? t('Le document sera archivé. Continuer ?')
+        : t('Tous les documents seront archivés. Cette action finalise le lot. Continuer ?'),
+      okText: isSingle ? t('Valider le document') : t('Valider le lot'),
       onOk: () => saveAll(true),
     });
 
@@ -415,6 +417,7 @@ export function IndexationModal({
     const handler = (e: KeyboardEvent) => {
       const action = shortcutAction(toShortcutEvent(e), {
         otherDialogOpen: !!document.querySelector('.ant-modal-confirm'),
+        dir,
       });
       if (!action) return;
       e.preventDefault();
@@ -424,7 +427,7 @@ export function IndexationModal({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [open]);
+  }, [open, dir]);
 
   /**
    * Liste des documents du lot pendant l'indexation. Uniquement de la lecture : le classement est
@@ -449,7 +452,7 @@ export function IndexationModal({
       ),
     },
     {
-      title: 'Document',
+      title: t('Document'),
       key: 'label',
       // Un vrai bouton : atteignable au clavier (Tab, Entrée, Espace) comme la ligne l'est à la souris.
       render: (_, r, i) => (
@@ -457,20 +460,20 @@ export function IndexationModal({
           type="link"
           aria-current={i === idx ? 'true' : undefined}
           onClick={() => setIdx(i)}
-          style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left' }}
+          style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'start' }}
         >
           {r.label}
         </Button>
       ),
     },
     {
-      title: 'Type de document',
+      title: t('Type de document'),
       key: 'type',
       width: 190,
       render: (_, r) => (r.documentTypeId != null ? (typeLabel.get(r.documentTypeId) ?? '—') : '—'),
     },
     {
-      title: 'Statut',
+      title: t('Statut'),
       key: 'status',
       width: 120,
       render: (_, r) => <StatusBadge status={r.isArchived ? 'validated' : 'pending'} />,
@@ -482,7 +485,7 @@ export function IndexationModal({
     typeId != null && failedFieldTypes.includes(typeId) ? (
       <LoadFailure
         compact
-        title="Les champs de ce type n’ont pas pu être chargés."
+        title={t('Les champs de ce type n’ont pas pu être chargés.')}
         onRetry={() => void retryFields(typeId)}
       />
     ) : null;
@@ -518,22 +521,22 @@ export function IndexationModal({
           }}
         >
           <Button
-            icon={<icons.arrowLeft size={16} />}
+            icon={<icons.arrowLeft size={16} className="rtl:-scale-x-100" />}
             disabled={idx <= 0}
             onClick={() => go(-1)}
           >
-            Précédent
+            {t('Précédent')}
           </Button>
           <Text strong aria-live="polite">
-            Document {idx + 1} sur {draftDocs.length}
+            {t('Document {current} sur {total}', { current: idx + 1, total: draftDocs.length })}
           </Text>
           <Button
-            icon={<icons.arrowRight size={16} />}
+            icon={<icons.arrowRight size={16} className="rtl:-scale-x-100" />}
             iconPosition="end"
             disabled={idx >= draftDocs.length - 1}
             onClick={() => go(1)}
           >
-            Suivant
+            {t('Suivant')}
           </Button>
         </div>
       )}
@@ -549,25 +552,28 @@ export function IndexationModal({
         <Text type="secondary">
           {isSingle
             ? validatedCount === 1
-              ? 'Document validé'
-              : 'Document à valider'
-            : `${validatedCount}/${draftDocs.length} ${validatedCount > 1 ? 'validés' : 'validé'}`}
+              ? t('Document validé')
+              : t('Document à valider')
+            : tn(validatedCount, '{done}/{total} validé', '{done}/{total} validés', {
+                done: validatedCount,
+                total: draftDocs.length,
+              })}
           {dirty && (
-            <Text type="warning" style={{ marginLeft: 10 }}>
-              • modifications non enregistrées
+            <Text type="warning" style={{ marginInlineStart: 10 }}>
+              {t('• modifications non enregistrées')}
             </Text>
           )}
         </Text>
         <Space wrap>
-          <Tooltip title={dirty ? '' : 'Aucune modification à enregistrer.'}>
+          <Tooltip title={dirty ? '' : t('Aucune modification à enregistrer.')}>
             <span style={{ display: 'inline-block' }}>
               <Button loading={savingAll} disabled={!dirty} onClick={saveDraft}>
-                Enregistrer
+                {t('Enregistrer')}
               </Button>
             </span>
           </Tooltip>
           <Button type="primary" loading={savingAll} onClick={confirmValidateAll}>
-            {isSingle ? 'Valider le document' : 'Valider tout le lot'}
+            {isSingle ? t('Valider le document') : t('Valider tout le lot')}
           </Button>
         </Space>
       </div>
@@ -587,8 +593,18 @@ export function IndexationModal({
       style={{ top: 16 }}
       title={
         <span className="da-display">
-          Indexation du lot{batchId != null ? ` #${batchId}` : ''} — {draftDocs.length}{' '}
-          {draftDocs.length > 1 ? 'documents' : 'document'}
+          {batchId != null
+            ? tn(
+                draftDocs.length,
+                'Indexation du lot #{id} — {count} document',
+                'Indexation du lot #{id} — {count} documents',
+                { id: batchId },
+              )
+            : tn(
+                draftDocs.length,
+                'Indexation du lot — {count} document',
+                'Indexation du lot — {count} documents',
+              )}
         </span>
       }
       destroyOnHidden
@@ -608,11 +624,11 @@ export function IndexationModal({
               viewerError ? (
                 <LoadFailure
                   compact
-                  title="L’aperçu du document n’a pas pu être chargé."
+                  title={t('L’aperçu du document n’a pas pu être chargé.')}
                   onRetry={() => setViewerReload((n) => n + 1)}
                 />
               ) : (
-                <EmptyState compact icon="document" title="Aucun aperçu" />
+                <EmptyState compact icon="document" title={t('Aucun aperçu')} />
               )
             }
           />
@@ -644,8 +660,8 @@ export function IndexationModal({
                 size="small"
                 title={
                   isSingle
-                    ? 'Indexation du document'
-                    : 'Indexation commune (appliquée à tous les documents)'
+                    ? t('Indexation du document')
+                    : t('Indexation commune (appliquée à tous les documents)')
                 }
               >
                 {/* Classement : décidé à l'étape « Destination » par le type du lot (ou, en mode
@@ -653,16 +669,16 @@ export function IndexationModal({
                 <ClassementLu
                   items={[
                     {
-                      label: 'Type de document',
+                      label: t('Type de document'),
                       value:
                         cmType != null ? (
                           (typeLabel.get(cmType) ?? '—')
                         ) : (
-                          <Text type="secondary">Plusieurs types dans ce lot</Text>
+                          <Text type="secondary">{t('Plusieurs types dans ce lot')}</Text>
                         ),
                     },
                     {
-                      label: 'Plan de classement',
+                      label: t('Plan de classement'),
                       value:
                         cmPlan != null ? (
                           (planLabel.get(cmPlan) ?? '—')
@@ -671,7 +687,7 @@ export function IndexationModal({
                         ),
                     },
                     {
-                      label: 'Dossier',
+                      label: t('Dossier'),
                       value:
                         cmDossier != null ? (
                           dossierPath(cmDossier)
@@ -680,7 +696,7 @@ export function IndexationModal({
                         ),
                     },
                     {
-                      label: 'Confidentialité',
+                      label: t('Confidentialité'),
                       value:
                         cmConfidentialite != null ? (
                           (confidentialiteLabel.get(cmConfidentialite) ?? '—')
@@ -703,10 +719,10 @@ export function IndexationModal({
                       }}
                     >
                       <Text strong style={{ fontSize: fontSize.sm }}>
-                        Champs du type « {typeLabel.get(cmType!) ?? ''} »
+                        {t('Champs du type « {type} »', { type: typeLabel.get(cmType!) ?? '' })}
                       </Text>
                       <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                        {commonFields.length} champ{commonFields.length > 1 ? 's' : ''}
+                        {tn(commonFields.length, '{count} champ', '{count} champs')}
                       </Text>
                     </div>
                     <MetaDataFields
@@ -728,10 +744,10 @@ export function IndexationModal({
                         }}
                       >
                         <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-                          Un champ laissé vide n’est pas modifié.
+                          {t('Un champ laissé vide n’est pas modifié.')}
                         </Text>
                         <Button icon={<icons.check size={16} />} onClick={applyCommonToAll}>
-                          Appliquer à tous
+                          {t('Appliquer à tous')}
                         </Button>
                       </div>
                     )}
@@ -744,14 +760,14 @@ export function IndexationModal({
                         type="secondary"
                         style={{ fontSize: fontSize.xs, display: 'block', marginTop: space.md }}
                       >
-                        Ce type de document n’attend aucun champ supplémentaire.
+                        {t('Ce type de document n’attend aucun champ supplémentaire.')}
                       </Text>
                     )))
                 )}
               </Card>
 
               {!isSingle && (
-                <Card size="small" title="Documents du lot" styles={{ body: { padding: 0 } }}>
+                <Card size="small" title={t('Documents du lot')} styles={{ body: { padding: 0 } }}>
                   <Table<DraftDoc>
                     rowKey="documentId"
                     dataSource={draftDocs}
@@ -775,8 +791,11 @@ export function IndexationModal({
                   size="small"
                   title={
                     <span>
-                      Champs du document {idx + 1}/{draftDocs.length}
-                      <Text type="secondary" style={{ fontWeight: 400, marginLeft: 6 }}>
+                      {t('Champs du document {current}/{total}', {
+                        current: idx + 1,
+                        total: draftDocs.length,
+                      })}
+                      <Text type="secondary" style={{ fontWeight: 400, marginInlineStart: 6 }}>
                         — {typeLabel.get(currentDoc!.documentTypeId!) ?? ''}
                       </Text>
                     </span>

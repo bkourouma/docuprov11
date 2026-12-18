@@ -5,6 +5,7 @@ import type { Dayjs } from 'dayjs';
 import { ApiError } from '../../lib/api';
 import { getMe } from '../../lib/auth';
 import { useConfirm, useNotify } from '../feedback';
+import { useT } from '../../i18n/LocaleProvider';
 import { personName } from './mailFormat';
 import {
   archiver,
@@ -69,6 +70,7 @@ export function useMailWorkflow({
 }) {
   const notify = useNotify();
   const confirm = useConfirm();
+  const { t } = useT();
   const [mail, setMail] = useState<MailDetail | null>(null);
   // Vrai d'emblée quand un courrier est attendu : évite qu'une page pleine affiche « introuvable »
   // le temps que l'effet de chargement démarre (le popup, lui, monte toujours avec mailId=null).
@@ -105,7 +107,7 @@ export function useMailWorkflow({
   const reloadLookups = useCallback(async () => {
     setLookupsFailed(false);
     let failed = false;
-    const [a, r, t, me] = await Promise.all([
+    const [a, r, ty, me] = await Promise.all([
       listActors().catch(() => ((failed = true), [] as Actor[])),
       listDestinataireRoles().catch(() => ((failed = true), [] as DestinataireRole[])),
       listInputationTypes().catch(() => ((failed = true), [] as InputationType[])),
@@ -113,7 +115,7 @@ export function useMailWorkflow({
     ]);
     setActors(a);
     setRoles(r);
-    setTypes(t);
+    setTypes(ty);
     setCurrentUserGroupId(me?.userGroupId ?? null);
     setLookupsFailed(failed);
   }, []);
@@ -218,7 +220,7 @@ export function useMailWorkflow({
       try {
         await fn();
       } catch (e) {
-        notify.error(e, 'Action impossible.');
+        notify.error(e, t('Action impossible.'));
         setBusy(null);
         return false;
       }
@@ -231,7 +233,7 @@ export function useMailWorkflow({
       }
       return true;
     },
-    [mailId, load, notify, onChanged],
+    [mailId, load, notify, onChanged, t],
   );
 
   const submitInputation = async () => {
@@ -250,7 +252,7 @@ export function useMailWorkflow({
             }),
           ),
         ),
-      impActors.length > 1 ? 'Imputations créées.' : 'Imputation créée.',
+      impActors.length > 1 ? t('Imputations créées.') : t('Imputation créée.'),
     );
     // Échec : la saisie est conservée (rôle, imputés, type, instructions, échéance) pour réessayer.
     if (!ok) return;
@@ -285,7 +287,7 @@ export function useMailWorkflow({
     act(
       `supprimer-${mailInputationId}`,
       () => removeInputation(mailInputationId),
-      'Imputation supprimée.',
+      t('Imputation supprimée.'),
     );
 
   /**
@@ -294,7 +296,7 @@ export function useMailWorkflow({
    * qu'à lever l'ambiguïté dans les listes de SÉLECTION. En affichage il n'apporte que du bruit.
    */
   const actorLabel = (userGroupId: number) =>
-    personName(actors.find((a) => a.userGroupId === userGroupId)?.label ?? `Acteur ${userGroupId}`);
+    personName(actors.find((a) => a.userGroupId === userGroupId)?.label ?? t('Acteur {id}', { id: userGroupId }));
 
   // Actions contextuelles (§03.2) : dépendent des drapeaux/dates du courrier. Le contrôle (§06)
   // n'y figure pas — il est automatique à la première imputation du destinataire.
@@ -304,48 +306,48 @@ export function useMailWorkflow({
           mail.valider &&
             mail.dateTraited == null && {
               key: 'traiter',
-              label: 'Marquer traité',
+              label: t('Marquer traité'),
               type: 'primary' as const,
               run: () => markTreated(mail.mailId),
-              ok: 'Courrier traité.',
+              ok: t('Courrier traité.'),
             },
           mail.valider &&
             !mail.validationDG && {
               key: 'dg',
-              label: 'Validation DG',
+              label: t('Validation DG'),
               run: () => validationDG(mail.mailId),
-              ok: 'Validation DG enregistrée.',
+              ok: t('Validation DG enregistrée.'),
               // Acte formel de la direction générale : aucun geste de l'interface ne l'annule.
               confirm: {
-                title: 'Enregistrer la validation DG ?',
-                content: 'Cette validation ne pourra plus être retirée depuis l’application.',
-                okText: 'Valider',
+                title: t('Enregistrer la validation DG ?'),
+                content: t('Cette validation ne pourra plus être retirée depuis l’application.'),
+                okText: t('Valider'),
               },
             },
           mail.valider &&
             !mail.decharge && {
               key: 'decharge',
-              label: 'Décharger',
+              label: t('Décharger'),
               run: () => dechargeCourrier(mail.mailId),
-              ok: 'Courrier déchargé.',
+              ok: t('Courrier déchargé.'),
             },
           mail.valider &&
             !mail.enregistrementReponse && {
               key: 'reponse',
-              label: 'Enregistrer la réponse',
+              label: t('Enregistrer la réponse'),
               run: () => enregistrementReponse(mail.mailId),
-              ok: 'Réponse enregistrée.',
+              ok: t('Réponse enregistrée.'),
             },
           allowArchive &&
             mail.dateTraited == null && {
               key: 'archiver',
-              label: 'Archiver',
+              label: t('Archiver'),
               run: () => archiver(mail.mailId),
-              ok: 'Courrier archivé.',
+              ok: t('Courrier archivé.'),
               confirm: {
-                title: 'Archiver ce courrier ?',
-                content: 'L’archivage clôt le courrier : il ne pourra plus être rouvert depuis l’application.',
-                okText: 'Archiver',
+                title: t('Archiver ce courrier ?'),
+                content: t('L’archivage clôt le courrier : il ne pourra plus être rouvert depuis l’application.'),
+                okText: t('Archiver'),
               },
             },
         ] as Array<MailAction | false>

@@ -1,6 +1,7 @@
 'use client';
 
 import { Input } from 'antd';
+import { useT } from '../../../../i18n/LocaleProvider';
 import type { WfDefinitionVersionSummary } from '../../../../lib/workflows-api';
 import { LowRiskToggle } from '../panels/LowRiskToggle';
 import { TriggersSlot } from '../panels/TriggersSlot';
@@ -31,13 +32,14 @@ export interface WorkflowInfoPanelProps {
 
 /** Fiche du workflow : affichée quand ni étape ni transition n'est sélectionnée. */
 export function WorkflowInfoPanel(props: WorkflowInfoPanelProps) {
+  const { t } = useT();
   const nameEmpty = props.name.trim() === '';
   return (
     <div className="wfe-info">
-      <h2 className="wfe-panel-title">Fiche du workflow</h2>
+      <h2 className="wfe-panel-title">{t('Fiche du workflow')}</h2>
 
       <div className="wfe-field">
-        <label htmlFor="wfe-name">Nom du workflow</label>
+        <label htmlFor="wfe-name">{t('Nom du workflow')}</label>
         <Input
           id="wfe-name"
           value={props.name}
@@ -50,13 +52,13 @@ export function WorkflowInfoPanel(props: WorkflowInfoPanelProps) {
         />
         {nameEmpty && (
           <span id="wfe-name-error" className="wfe-error" role="alert">
-            Le nom est obligatoire.
+            {t('Le nom est obligatoire.')}
           </span>
         )}
       </div>
 
       <div className="wfe-field">
-        <label htmlFor="wfe-description">Description (facultative)</label>
+        <label htmlFor="wfe-description">{t('Description (facultative)')}</label>
         <Input.TextArea
           id="wfe-description"
           value={props.description}

@@ -10,7 +10,9 @@ import { apiJson } from '../lib/api';
 import type { Me } from '../lib/auth';
 import { loginUrlForCurrentPage, postLoginPath } from '../lib/session';
 import { icons } from '../theme/icons';
-import { MODULES, activeItem, moduleOfPath, type NavItem, type NavModule } from './nav';
+import { getModules, activeItem, moduleOfPath, type NavItem, type NavModule } from './nav';
+import { useT } from '../i18n/LocaleProvider';
+import type { TFunction } from '../i18n/types';
 import { Logo, LogoIcon } from './BrandMark';
 import { TopBar } from './TopBar';
 import { UserMenu } from './UserMenu';
@@ -68,10 +70,10 @@ function countOf(item: NavItem, badges: BadgeCounts | null): number {
  * Le tableau de bord (« /dashboards ») reste toujours visible. Même règle qu'avant le passage
  * en modules : une permission de périmètre restreint (`altKeys`) ouvre le même écran.
  */
-function useVisibleModules(allowed: Set<string> | null): NavModule[] {
+function useVisibleModules(allowed: Set<string> | null, t: TFunction): NavModule[] {
   return useMemo(
     () =>
-      MODULES.map((module) => ({
+      getModules(t).map((module) => ({
         ...module,
         groups: module.groups
           .map((group) => ({
@@ -86,7 +88,7 @@ function useVisibleModules(allowed: Set<string> | null): NavModule[] {
           }))
           .filter((group) => group.items.length > 0),
       })).filter((module) => module.groups.length > 0),
-    [allowed],
+    [allowed, t],
   );
 }
 
@@ -96,7 +98,11 @@ function useVisibleModules(allowed: Set<string> | null): NavModule[] {
  * Le libellé reste une CHAÎNE, compteur ou pas ; le compteur passe par `extra`, le mécanisme
  * prévu par AntD pour l'aligner à droite. Un compteur nul n'affiche rien.
  */
-function usePanelItems(module: NavModule | undefined, badges: BadgeCounts | null): MenuProps['items'] {
+function usePanelItems(
+  module: NavModule | undefined,
+  badges: BadgeCounts | null,
+  t: TFunction,
+): MenuProps['items'] {
   return useMemo(
     () =>
       (module?.groups ?? []).map((group) => ({
@@ -110,14 +116,14 @@ function usePanelItems(module: NavModule | undefined, badges: BadgeCounts | null
             label: item.label,
             extra:
               count > 0 ? (
-                <span className="da-count" aria-label={`${count} à traiter`}>
+                <span className="da-count" aria-label={t('{n} à traiter', { n: count })}>
                   {count > 99 ? '99+' : count}
                 </span>
               ) : undefined,
           };
         }),
       })),
-    [module, badges],
+    [module, badges, t],
   );
 }
 
@@ -178,8 +184,9 @@ function ModuleRail({
   onPick: (id: string) => void;
   footer?: ReactNode;
 }) {
+  const { t } = useT();
   return (
-    <nav className="da-rail" aria-label="Modules">
+    <nav className="da-rail" aria-label={t('Modules')}>
       {modules.map((module) => {
         const Glyph = icons[module.icon];
         const total = module.groups.reduce(
@@ -193,7 +200,9 @@ function ModuleRail({
             type="button"
             className="da-rail-btn"
             aria-current={current ? 'true' : undefined}
-            aria-label={total > 0 ? `${module.label}, ${total} à traiter` : module.label}
+            aria-label={
+              total > 0 ? t('{label}, {n} à traiter', { label: module.label, n: total }) : module.label
+            }
             title={module.label}
             onClick={() => onPick(module.id)}
           >
@@ -214,6 +223,7 @@ function ModuleRail({
 
 /** Auth guard + chrome applicatif responsive. Rend la route /login nue. */
 export function AuthShell({ children }: { children: ReactNode }) {
+  const { t, dir } = useT();
   const pathname = usePathname();
   const router = useRouter();
   const screens = Grid.useBreakpoint();
@@ -234,13 +244,13 @@ export function AuthShell({ children }: { children: ReactNode }) {
   // backend ne renvoie pas encore menuKeys => on n'applique aucun filtre).
   const allowed = useMemo(() => (me?.menuKeys ? new Set(me.menuKeys) : null), [me]);
   const [badges, setBadges] = useState<BadgeCounts | null>(null);
-  const modules = useVisibleModules(allowed);
+  const modules = useVisibleModules(allowed, t);
 
   // Module affiché dans le panneau. Initialisé sur celui de la route courante — sinon on
   // arriverait sur un panneau qui ne montre pas où l'on est. Cliquer un autre module du rail
   // FEUILLETTE ses écrans sans naviguer : on ne quitte l'écran courant qu'en choisissant le
   // suivant.
-  const routeModuleId = moduleOfPath(pathname)?.id;
+  const routeModuleId = moduleOfPath(pathname, t)?.id;
   const [browsedId, setBrowsedId] = useState<string | undefined>(routeModuleId);
 
   // Navigation vers un autre module (lien direct, palette de commandes…) : le panneau suit.
@@ -251,8 +261,8 @@ export function AuthShell({ children }: { children: ReactNode }) {
   // Module effectivement affiché : celui qu'on feuillette s'il est visible pour l'utilisateur,
   // sinon le premier auquel il a droit (écran hors menu, droits réduits).
   const panelModule = modules.find((m) => m.id === browsedId) ?? modules[0];
-  const panelItems = usePanelItems(panelModule, badges);
-  const selectedKey = activeItem(pathname)?.key ?? pathname;
+  const panelItems = usePanelItems(panelModule, badges, t);
+  const selectedKey = activeItem(pathname, t)?.key ?? pathname;
 
   // Restaure l'état replié du panneau (desktop). Sans préférence enregistrée, un écran
   // étroit (< 1300 px) démarre panneau replié : les listes y tiennent alors sans défilement
@@ -502,7 +512,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
           background: 'var(--ant-color-bg-layout)',
         }}
       >
-        <LoadFailure title="Votre session n’a pas pu être chargée" onRetry={retryMe} />
+        <LoadFailure title={t('Votre session n’a pas pu être chargée')} onRetry={retryMe} />
       </div>
     );
   }
@@ -521,7 +531,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       >
         <LogoIcon size={46} />
         <Spin aria-hidden />
-        <span className="da-sr-only">Chargement…</span>
+        <span className="da-sr-only">{t('Chargement…')}</span>
       </div>
     );
   }
@@ -534,13 +544,13 @@ export function AuthShell({ children }: { children: ReactNode }) {
         <Link
           href="/dashboards"
           onClick={() => setDrawerOpen(false)}
-          aria-label="Accueil"
+          aria-label={t('Accueil')}
           style={{ display: 'inline-flex' }}
         >
           <Logo height={26} />
         </Link>
       </div>
-      <nav className="da-panel-scroll" aria-label={panelModule?.label ?? 'Écrans'}>
+      <nav className="da-panel-scroll" aria-label={panelModule?.label ?? t('Écrans')}>
         <Menu
           mode="inline"
           selectedKeys={[selectedKey]}
@@ -587,7 +597,8 @@ export function AuthShell({ children }: { children: ReactNode }) {
         </Layout>
 
         <Drawer
-          placement="left"
+          // Le tiroir se place côté début : AntD ne retourne pas `left`/`right` en RTL.
+          placement={dir === 'rtl' ? 'right' : 'left'}
           open={isMobile && drawerOpen}
           onClose={() => setDrawerOpen(false)}
           // Rail (80) + panneau (216) : la même navigation qu'au bureau, rangée dans le tiroir.
