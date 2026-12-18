@@ -1,14 +1,30 @@
 import type { Prisma } from '@prisma/client';
+import { runAsTenant } from '@archivage/db';
 import {
-  findEmbeddingNeighbours,
-  findExactDuplicates,
-  findTitleCandidates,
+  findEmbeddingNeighbours as findEmbeddingNeighboursInTenant,
+  findExactDuplicates as findExactDuplicatesInTenant,
+  findTitleCandidates as findTitleCandidatesInTenant,
   listActiveConfidentialiteLevels,
   listAnalyzableDocumentIds,
   listExistingProposals,
   loadGovernanceDocument,
 } from './governance-store';
 import { createGovernanceEngineDeps } from './governance.processor';
+
+// Les requêtes brutes exigent un contexte tenant : ces fabriques les appellent dans le tenant A
+// (contexte ouvert par l'enveloppe du worker en production).
+const TENANT_A = 701;
+const TENANT_B = 702;
+const findExactDuplicates = (p: never, id: number, tenantId = TENANT_A) =>
+  runAsTenant(tenantId, () => findExactDuplicatesInTenant(p, id));
+const findEmbeddingNeighbours = (p: never, id: number, tenantId = TENANT_A) =>
+  runAsTenant(tenantId, () => findEmbeddingNeighboursInTenant(p, id));
+const findTitleCandidates = (
+  p: never,
+  id: number,
+  criteria: { documentTypeId: number; documentDate: string; limit: number },
+  tenantId = TENANT_A,
+) => runAsTenant(tenantId, () => findTitleCandidatesInTenant(p, id, criteria));
 
 // Faux Prisma : on vérifie la FORME des requêtes (paramètres liés, pas de concaténation, tables visées).
 // Leur exécution réelle (pgvector, array_agg, LATERAL) exige PostgreSQL : non vérifiable ici.
@@ -23,7 +39,7 @@ function fakePrisma(rowsByCall: unknown[][] = []) {
     document: { findUnique: jest.fn(), findMany: jest.fn() },
     confidentialite: { findMany: jest.fn() },
     gedAiDecision: { findMany: jest.fn() },
-    gedAiSetting: { findFirst: jest.fn().mockResolvedValue(null) },
+    gedAiSetting: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) },
     gedAiMaskingRule: { findMany: jest.fn().mockResolvedValue([]) },
   };
   return { prisma, sqls };
@@ -247,9 +263,80 @@ describe('mode IA coupé de bout en bout', () => {
     });
     const { analyzeDocument } = await import('./governance-engine');
     const deps = createGovernanceEngineDeps(prisma as never, {});
-    const res = await analyzeDocument(3, deps, {});
+    const res = await runAsTenant(TENANT_A, () => analyzeDocument(3, deps, {}));
     expect(res.aiDisabled).toBe(true);
     expect(sqls.length).toBeGreaterThan(0);
     for (const q of sqls) expect(q.text).not.toContain('ged_document_chunk');
+  });
+});
+
+// Cloisonnement par tenant (FR-021) : la requête construite porte le filtre tenant sur CHAQUE table
+// tenant et lie le tenant courant. Testé par doublure (texte SQL et paramètres), sans PostgreSQL.
+describe('cloisonnement par tenant du SQL brut', () => {
+  const countOf = (text: string, needle: string) => text.split(needle).length - 1;
+  const tenantParams = (values: unknown[], tenantId: number) => values.filter((v) => v === tenantId).length;
+
+  it('doublons exacts : chaque table (version, fichier, élément de source, document) est filtrée', async () => {
+    const { prisma, sqls } = fakePrisma([[], []]);
+    await findExactDuplicates(prisma as never, 42, TENANT_B);
+    const [files, sources] = sqls;
+    for (const alias of ['v', 'f']) expect(countOf(files!.text, `"${alias}"."tenant_id" = $`)).toBeGreaterThanOrEqual(3);
+    expect(files!.text).toContain('"d"."tenant_id" = $');
+    expect(countOf(sources!.text, '"i"."tenant_id" = $')).toBe(3);
+    expect(sources!.text).toContain('"d"."tenant_id" = $');
+    // Autant de paramètres tenant que de conditions, tous au tenant courant, jamais l'autre.
+    for (const q of sqls) {
+      expect(tenantParams(q.values, TENANT_B)).toBe(countOf(q.text, '"tenant_id" = $'));
+      expect(q.values).not.toContain(TENANT_A);
+    }
+  });
+
+  it('voisins sémantiques : échantillon, voisinage LATERAL, centroïdes et document sont filtrés', async () => {
+    const { prisma, events } = fakeTxPrisma({
+      rowsByCall: [
+        [{ chunkId: 1n, model: 'm' }],
+        [{ documentId: 8 }],
+        [{ documentId: 8, createdAt: new Date(), similarity: 0.97 }],
+      ],
+      hnsw: null,
+    });
+    await findEmbeddingNeighbours(prisma as never, 42, TENANT_B);
+    const chunkQueries = events.filter((e) => e.kind === 'query' && e.text.includes('ged_document_chunk'));
+    expect(chunkQueries).toHaveLength(3);
+    const [sample, neighbours, centroids] = chunkQueries;
+    expect(sample!.text).toContain('"tenant_id" = $');
+    expect(neighbours!.text).toContain('"s"."tenant_id" = $');
+    expect(neighbours!.text).toContain('"c"."tenant_id" = $');
+    expect(centroids!.text).toContain('"tenant_id" = $');
+    expect(centroids!.text).toContain('"c"."tenant_id" = $');
+    expect(centroids!.text).toContain('"d"."tenant_id" = $');
+    for (const q of chunkQueries) {
+      expect(tenantParams(q.values, TENANT_B)).toBe(countOf(q.text, '"tenant_id" = $'));
+      expect(q.values).not.toContain(TENANT_A);
+    }
+  });
+
+  it('titre + métadonnées : le document candidat est filtré par tenant', async () => {
+    const { prisma, sqls } = fakePrisma([[]]);
+    await findTitleCandidates(prisma as never, 42, { documentTypeId: 2, documentDate: '2026-03-15', limit: 10 }, TENANT_B);
+    expect(sqls[0]!.text).toContain('"d"."tenant_id" = $');
+    expect(sqls[0]!.values).toContain(TENANT_B);
+    expect(sqls[0]!.values).not.toContain(TENANT_A);
+  });
+
+  it('même empreinte dans deux tenants : chaque requête ne lie que son propre tenant', async () => {
+    const a = fakePrisma([[], []]);
+    const b = fakePrisma([[], []]);
+    await findExactDuplicates(a.prisma as never, 42, TENANT_A);
+    await findExactDuplicates(b.prisma as never, 42, TENANT_B);
+    for (const q of a.sqls) expect(q.values).not.toContain(TENANT_B);
+    for (const q of b.sqls) expect(q.values).not.toContain(TENANT_A);
+  });
+
+  it('hors contexte tenant : aucune requête n’est émise', async () => {
+    const { prisma, sqls } = fakePrisma();
+    await expect(findExactDuplicatesInTenant(prisma as never, 42)).rejects.toThrow();
+    await expect(findTitleCandidatesInTenant(prisma as never, 42, { documentTypeId: 1, documentDate: '2026-01-01', limit: 1 })).rejects.toThrow();
+    expect(sqls).toHaveLength(0);
   });
 });

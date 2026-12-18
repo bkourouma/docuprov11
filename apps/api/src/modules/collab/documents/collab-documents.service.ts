@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { currentTenantId, sqlTenantFilter } from '@archivage/db';
 import { Prisma } from '@prisma/client';
 import {
   DocumentState,
@@ -238,7 +239,7 @@ export class CollabDocumentsService {
   ): Promise<GedCollabSaveVersionResult> {
     const id = await this.requireTextDocument(documentId, user);
     await this.persistence.assertCanModify(id, user);
-    const result = await this.documentLocks.run(id, async () => {
+    const result = await this.documentLocks.run(this.lockKey(id), async () => {
       const state = await this.currentState(id);
       return this.persistence.createVersion(id, state, user, {
         reason: 'manual',
@@ -266,7 +267,7 @@ export class CollabDocumentsService {
       throw new ConflictException("Cette version n'est pas une version texte");
     }
 
-    return this.documentLocks.run(id, async () => {
+    return this.documentLocks.run(this.lockKey(id), async () => {
       // Garde-fou : les modifications non encore versionnées (salle vivante, état de travail) sont
       // figées dans une version avant d'être écartées. Sans effet si le contenu est identique.
       // NON BLOQUANT : un état illisible/invalide (document empoisonné) ne doit pas empêcher de
@@ -347,7 +348,7 @@ export class CollabDocumentsService {
     const upload = this.validateDocx(file);
     // Conversion AVANT toute écriture : un fichier illisible ne laisse aucune trace.
     const { html, warnings } = await this.convertDocx(upload.buffer);
-    await this.documentLocks.run(id, () => this.applyImport(id, html, user));
+    await this.documentLocks.run(this.lockKey(id), () => this.applyImport(id, html, user));
     return { warnings };
   }
 
@@ -426,7 +427,9 @@ export class CollabDocumentsService {
              u.is_admin       AS "isAdmin"
         FROM app_user_group ug
         JOIN app_user u ON u.user_id = ug.user_id
-       WHERE u.is_disabled = false
+       WHERE ${sqlTenantFilter('ug')}
+         AND ${sqlTenantFilter('u')}
+         AND u.is_disabled = false
          AND u.user_id <> ${user.userId}
          AND (u.full_name ILIKE ${pattern} ESCAPE '\\' OR u.username ILIKE ${pattern} ESCAPE '\\')
        ORDER BY COALESCE(u.full_name, u.username), ug.user_group_id
@@ -446,6 +449,8 @@ export class CollabDocumentsService {
             isAdmin: r.isAdmin,
             userGroupId: r.userGroupId,
             fullName: r.fullName,
+            tenantId: user.tenantId,
+            tokenType: 'tenant',
           }),
         ),
       );
@@ -459,6 +464,11 @@ export class CollabDocumentsService {
   }
 
   // ------------------------------------------------------------------------------- internes
+
+  /** Verrou propre au tenant courant : deux tenants dont les documents ont le même identifiant ne se bloquent pas. */
+  private lockKey(documentId: number): string {
+    return `${currentTenantId()}:${documentId}`;
+  }
 
   private notFound(): NotFoundException {
     return new NotFoundException('Document introuvable');

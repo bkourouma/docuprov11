@@ -1,14 +1,30 @@
 import { Prisma } from '@prisma/client';
+import { runAsTenant } from '@archivage/db';
 import { GovernanceKind } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 import { buildSemanticAccessFilter } from '../semantic-search/semantic-access-filter';
 import {
-  buildGovernanceAccessFilter,
-  buildProposalVisibilityFilter,
+  buildGovernanceAccessFilter as buildAccessFilterInTenant,
+  buildProposalVisibilityFilter as buildVisibilityFilterInTenant,
   ORIGINAL_ID_PATTERN,
   VISIBILITY_DOCUMENT_ALIAS,
   VISIBILITY_ORIGINAL_ALIAS,
 } from './governance-access-filter';
+
+// Les filtres exigent un contexte tenant : les fabriques ci-dessous les appellent dans le tenant A.
+const TENANT_A = 987654;
+const TENANT_B = 123456;
+const buildGovernanceAccessFilter = (user: AuthUser, alias?: string) =>
+  runAsTenant(TENANT_A, () => buildAccessFilterInTenant(user, alias));
+const buildProposalVisibilityFilter = (user: AuthUser, alias?: string) =>
+  runAsTenant(TENANT_A, () => buildVisibilityFilterInTenant(user, alias));
+
+/** Retire les conditions de cloisonnement par tenant (`"alias"."tenant_id" = ?`) d'un texte SQL compacté. */
+const stripTenant = (sql: string) =>
+  sql
+    .replace(/(?:"\w+"\.)?"tenant_id" = \? AND /g, '')
+    .replace(/ AND (?:"\w+"\.)?"tenant_id" = \?/g, '');
+const withoutTenantValues = (values: unknown[]) => values.filter((v) => v !== TENANT_A);
 
 // Ces tests inspectent le TEXTE SQL et les paramètres liés, sans base de données. Ils prouvent
 // l'identité des droits avec le lot 3 et la structure de la visibilité ; ils ne prouvent PAS
@@ -85,14 +101,15 @@ const INVALID_ALIASES: Array<[string, unknown]> = [
 
 describe('buildGovernanceAccessFilter — synchronisé avec le filtre du lot 3', () => {
   it('utilisateur ordinaire : SQL IDENTIQUE au lot 3 sans les trois conditions d’état', () => {
-    const semantic = buildSemanticAccessFilter(ORDINARY);
+    const semantic = runAsTenant(TENANT_A, () => buildSemanticAccessFilter(ORDINARY));
     const governance = buildGovernanceAccessFilter(ORDINARY, 'd');
 
-    const semanticSql = compact(semantic.sql);
+    // Comparaison faite hors conditions de cloisonnement par tenant (propres à chaque côté).
+    const semanticSql = stripTenant(compact(semantic.sql));
     expect(semanticSql).toContain(STATE_PREFIX);
-    expect(compact(governance.sql)).toBe(semanticSql.replace(STATE_PREFIX, ''));
+    expect(stripTenant(compact(governance.sql))).toBe(semanticSql.replace(STATE_PREFIX, ''));
     // Paramètres : ceux du lot 3, moins l'état « Épuré » lié en tête.
-    expect(governance.values).toEqual(semantic.values.slice(1));
+    expect(withoutTenantValues(governance.values)).toEqual(withoutTenantValues(semantic.values).slice(1));
   });
 
   it('alias par défaut = `d`', () => {
@@ -118,7 +135,7 @@ describe('buildGovernanceAccessFilter — synchronisé avec le filtre du lot 3',
   });
 
   it('utilisateur ordinaire : refus explicite, confidentialité, droits par document et par type', () => {
-    const sql = compact(buildGovernanceAccessFilter(ORDINARY).sql);
+    const sql = stripTenant(compact(buildGovernanceAccessFilter(ORDINARY).sql));
     expect(sql).toContain('d.confidentialite_id IS NULL');
     expect(sql).toContain('uc.rank >= dc.rank');
     expect(sql).toContain('dn.permission_level_id = 1');
@@ -247,15 +264,18 @@ describe('buildProposalVisibilityFilter — aucun trou', () => {
   it('paramètres : deux fois le filtre de droits + 2 natures + le motif, tout lié', () => {
     const f = buildProposalVisibilityFilter(user({ userId: 31337 }));
     const rights = buildGovernanceAccessFilter(user({ userId: 31337 }));
-    expect(f.values.length).toBe(rights.values.length * 2 + 3);
-    expect(f.values.filter((v) => v === 31337).length).toBe(rights.values.length * 2);
+    // + les deux filtres tenant des documents (document concerné et original).
+    expect(f.values.length).toBe(rights.values.length * 2 + 3 + 2);
+    expect(f.values.filter((v) => v === 31337).length).toBe(
+      rights.values.filter((v) => v === 31337).length * 2,
+    );
     expect(f.sql).not.toContain('31337');
     expect(f.text.match(/\$\d+/g)?.length).toBe(f.values.length);
   });
 
   it('administrateur : document_id NULL toujours exclu, les deux EXISTS restent (existence exigée)', () => {
     for (const u of [ADMIN, SCAN_AGENT]) {
-      const sql = compact(buildProposalVisibilityFilter(u).sql);
+      const sql = stripTenant(compact(buildProposalVisibilityFilter(u).sql));
       expect(sql).toContain('a.document_id IS NOT NULL AND');
       expect(count(sql, 'EXISTS (SELECT 1 FROM document ')).toBe(2);
       const { doc, orig } = segments(sql);
@@ -304,5 +324,56 @@ describe('buildProposalVisibilityFilter — aucun trou', () => {
     expect(q.values[0]).toBe(0);
     expect(q.values.slice(1)).toEqual(f.values);
     expect(q.text.match(/\$\d+/g)?.length).toBe(q.values.length);
+  });
+});
+
+// ===========================================================================
+// 3. Cloisonnement par tenant
+// ===========================================================================
+
+describe('cloisonnement par tenant du SQL de droits', () => {
+  const TENANT_FILTERED = [
+    'document_permission dg',
+    'document_permission dn',
+    'document_permission dp',
+    'document_type_permission tp',
+  ];
+
+  it('exige un contexte tenant', () => {
+    expect(() => buildAccessFilterInTenant(ORDINARY)).toThrow();
+    expect(() => buildVisibilityFilterInTenant(ORDINARY)).toThrow();
+  });
+
+  it('chaque table tenant du filtre de droits porte son filtre tenant lié au tenant courant', () => {
+    const f = buildGovernanceAccessFilter(ORDINARY);
+    const sql = compact(f.sql);
+    for (const table of TENANT_FILTERED) expect(sql).toContain(table);
+    for (const alias of ['dg', 'dn', 'dp', 'tp', 'u', 'uc', 'dc']) {
+      expect(sql).toContain(`"${alias}"."tenant_id" = ?`);
+    }
+    // Sous-requêtes sur comptes-groupes et utilisateurs : une condition tenant chacune.
+    expect(count(sql, 'FROM app_user_group WHERE user_id = ? AND "tenant_id" = ?')).toBe(
+      count(sql, 'FROM app_user_group'),
+    );
+    expect(sql).toContain('FROM app_user WHERE user_id = ? AND "tenant_id" = ?');
+    // Autant de conditions que de tables tenant lues, toutes liées au tenant courant.
+    expect(count(sql, '"tenant_id" = ?')).toBe(f.values.filter((v) => v === TENANT_A).length);
+    expect(f.values).not.toContain(TENANT_B);
+  });
+
+  it('visibilité : les deux documents (concerné et original) sont filtrés par tenant', () => {
+    const sql = compact(buildProposalVisibilityFilter(ORDINARY).sql);
+    expect(sql).toContain(`"${VISIBILITY_DOCUMENT_ALIAS}"."tenant_id" = ?`);
+    expect(sql).toContain(`"${VISIBILITY_ORIGINAL_ALIAS}"."tenant_id" = ?`);
+    // Même pour l'administrateur : l'existence du document se vérifie dans le tenant.
+    const admin = compact(buildProposalVisibilityFilter(ADMIN).sql);
+    expect(admin).toContain(`"${VISIBILITY_DOCUMENT_ALIAS}"."tenant_id" = ?`);
+    expect(admin).toContain(`"${VISIBILITY_ORIGINAL_ALIAS}"."tenant_id" = ?`);
+  });
+
+  it('le paramètre suit le tenant du contexte', () => {
+    const f = runAsTenant(TENANT_B, () => buildAccessFilterInTenant(ORDINARY));
+    expect(f.values).toContain(TENANT_B);
+    expect(f.values).not.toContain(TENANT_A);
   });
 });

@@ -11,6 +11,7 @@ import {
   GedAiDecisionStatus,
   GedAiTask,
 } from '@archivage/types';
+import { runAsTenant } from '@archivage/db';
 import { AiProviderError } from '../ai/ai.types';
 import type { AuthUser } from '../auth/auth.types';
 import { SemanticSearchService } from './semantic-search.service';
@@ -49,7 +50,19 @@ function row(over: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-function setup(opts: { enabled?: boolean; rows?: unknown[]; hnsw?: string | null } = {}) {
+const TENANT_A = 1;
+const TENANT_B = 2;
+
+function setup(
+  opts: {
+    enabled?: boolean;
+    rows?: unknown[];
+    hnsw?: string | null;
+    tenantId?: number;
+    /** Documents visibles du tenant simulé (relecture R1). */
+    knownDocuments?: number[];
+  } = {},
+) {
   const enabled = opts.enabled ?? true;
   const tx = {
     $queryRaw: jest.fn(async (sql: { sql: string }) =>
@@ -57,7 +70,15 @@ function setup(opts: { enabled?: boolean; rows?: unknown[]; hnsw?: string | null
     ),
     $executeRaw: jest.fn(async () => 1),
   };
-  const prisma = { $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)) };
+  const known = opts.knownDocuments ?? [1, 42];
+  const prisma = {
+    $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
+    document: {
+      findFirst: jest.fn(async ({ where }: { where: { documentId: number } }) =>
+        known.includes(where.documentId) ? { documentId: where.documentId } : null,
+      ),
+    },
+  };
   const ai = {
     status: jest.fn().mockResolvedValue({ enabled, mode: enabled ? 1 : 0 }),
     embed: jest.fn().mockResolvedValue({ disabled: false, vectors: [vector], model: 'bge-m3', dimension: 1024 }),
@@ -83,6 +104,13 @@ function setup(opts: { enabled?: boolean; rows?: unknown[]; hnsw?: string | null
     fulltext as never,
     queue as never,
   );
+  // Les méthodes publiques s'exécutent dans le contexte du tenant simulé (comme en requête).
+  const tenantId = opts.tenantId ?? TENANT_A;
+  for (const name of ['search', 'ask', 'reindexAll', 'reindexDocument'] as const) {
+    const original = (service[name] as (...a: unknown[]) => unknown).bind(service);
+    (service as unknown as Record<string, unknown>)[name] = (...args: unknown[]) =>
+      runAsTenant(tenantId, () => original(...args));
+  }
   return { service, prisma, tx, ai, decisions, fulltext, queue };
 }
 
@@ -340,7 +368,7 @@ describe('SemanticSearchService.reindex', () => {
     const { service, queue } = setup();
     await service.reindexAll(admin);
     expect(queue.add.mock.calls[0][0]).toBe(GED_EMBEDDING_JOBS.reindexAll);
-    expect(queue.add.mock.calls[0][2].jobId).toBe('reindex-all');
+    expect(queue.add.mock.calls[0][2].jobId).toBe('reindex-all-1');
   });
 
   it('IA désactivée : { disabled, message } sans mise en file', async () => {
@@ -355,5 +383,57 @@ describe('SemanticSearchService.reindex', () => {
     await expect(service.reindexAll(user)).rejects.toThrow();
     await expect(service.reindexDocument(1, user)).rejects.toThrow();
     expect(queue.add).not.toHaveBeenCalled();
+  });
+});
+
+describe('SemanticSearchService : cloisonnement par tenant', () => {
+  const lastVectorQuery = (tx: { $queryRaw: jest.Mock }) =>
+    tx.$queryRaw.mock.calls
+      .map((c) => c[0] as { sql: string; values: unknown[] })
+      .find((q) => q.sql.includes('<=>')) as { sql: string; values: unknown[] };
+
+  it.each([TENANT_A, TENANT_B])('la requête vectorielle filtre le tenant %i sur chaque table', async (tenantId) => {
+    const { service, tx } = setup({ tenantId, rows: [row()] });
+    await service.search({ query: 'contrat', limit: 5 }, user);
+    const q = lastVectorQuery(tx);
+    for (const alias of ['c', 'd', 'dv']) expect(q.sql).toContain(`"${alias}"."tenant_id" = `);
+    expect(q.values.filter((v) => v === tenantId)).toHaveLength(3);
+    // Le filtre d'accès reste combiné au filtre tenant.
+    expect(q.sql).toContain('d.is_archived = true');
+  });
+
+  it('les questions-réponses utilisent la même requête cloisonnée', async () => {
+    const { service, tx } = setup({ tenantId: TENANT_B, rows: [row()] });
+    await service.ask({ question: 'Que dit le contrat ?' }, user).catch(() => undefined);
+    const q = lastVectorQuery(tx);
+    expect(q.values.filter((v) => v === TENANT_B)).toHaveLength(3);
+    expect(q.values).not.toContain(TENANT_A);
+  });
+
+  it('le repli plein texte est délégué au service de recherche (qui cloisonne lui-même)', async () => {
+    const { service, fulltext } = setup({ enabled: false, tenantId: TENANT_B });
+    await service.search({ query: 'terme', limit: 5 }, user);
+    expect(fulltext.search).toHaveBeenCalledTimes(1);
+  });
+
+  it('réindexer un document d un autre tenant : introuvable, rien en file', async () => {
+    // Le tenant A ne voit pas le document 77 (celui du tenant B).
+    const a = setup({ tenantId: TENANT_A, knownDocuments: [42] });
+    await expect(a.service.reindexDocument(77, admin)).rejects.toThrow('Document introuvable');
+    expect(a.queue.add).not.toHaveBeenCalled();
+    // Même réponse pour un document inexistant.
+    await expect(a.service.reindexDocument(999999, admin)).rejects.toThrow('Document introuvable');
+    // Le tenant B, qui le voit, peut le réindexer.
+    const b = setup({ tenantId: TENANT_B, knownDocuments: [77] });
+    await expect(b.service.reindexDocument(77, admin)).resolves.toEqual({ queued: true });
+    expect(b.queue.add.mock.calls[0][2].jobId).toBe('reindex-document-77');
+  });
+
+  it('les demandes de réindexation globale de deux tenants ont des jobId distincts', async () => {
+    const a = setup({ tenantId: TENANT_A });
+    const b = setup({ tenantId: TENANT_B });
+    await a.service.reindexAll(admin);
+    await b.service.reindexAll(admin);
+    expect(a.queue.add.mock.calls[0][2].jobId).not.toBe(b.queue.add.mock.calls[0][2].jobId);
   });
 });

@@ -1,6 +1,7 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma, type GedAiDecision } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { currentTenantId, runAsTenant } from '@archivage/db';
 import {
   GED_AI_INPUT_EXCERPT_MAX_CHARS,
   GED_GOVERNANCE_PROMPT_VERSION,
@@ -46,7 +47,7 @@ function setup(initial: GedAiDecision | null) {
   let current = initial;
   const prisma: Record<string, unknown> & {
     gedAiDecision: Record<'create' | 'findUnique' | 'findMany' | 'count' | 'updateMany', jest.Mock>;
-    document: { updateMany: jest.Mock };
+    document: { updateMany: jest.Mock; findUnique: jest.Mock };
   } = {
     gedAiDecision: {
       create: jest.fn(({ data }: { data: Record<string, unknown> }) =>
@@ -63,7 +64,12 @@ function setup(initial: GedAiDecision | null) {
         },
       ),
     },
-    document: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    document: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUnique: jest.fn(({ where }: { where: { documentId: number } }) =>
+        Promise.resolve({ documentId: where.documentId }),
+      ),
+    },
     $transaction: jest.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prisma)),
   };
   return { prisma, service: new AiDecisionService(prisma as never) };
@@ -82,6 +88,20 @@ const baseInput = {
 
 describe('AiDecisionService', () => {
   describe('record()', () => {
+    it('relit le document dans le contexte du tenant ; introuvable => 404 générique, rien d’écrit', async () => {
+      const { prisma, service } = setup(null);
+      prisma.document.findUnique.mockResolvedValueOnce(null);
+      await expect(service.record({ ...baseInput, inputText: 't', documentId: 777 })).rejects.toThrow(
+        new NotFoundException('Document introuvable'),
+      );
+      expect(prisma.gedAiDecision.create).not.toHaveBeenCalled();
+
+      await expect(service.record({ ...baseInput, inputText: 't', documentId: 10 })).resolves.toBe(99n);
+      expect(prisma.document.findUnique).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { documentId: 10 } }),
+      );
+    });
+
     it('écrit un extrait tronqué, le SHA-256 du texte complet, jamais le texte entier', async () => {
       const { prisma, service } = setup(null);
       const inputText = 'x'.repeat(GED_AI_INPUT_EXCERPT_MAX_CHARS + 500);
@@ -275,5 +295,76 @@ describe('AiDecisionService', () => {
       await expect(service.validate(42, actor)).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.document.updateMany).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * Isolation à deux tenants : le faux Prisma applique le filtre tenant comme l'extension du socle
+ * (une décision d'un autre tenant est indiscernable d'une décision inexistante).
+ */
+describe('AiDecisionService — isolation entre deux tenants', () => {
+  const TENANT_A = 11;
+  const TENANT_B = 22;
+
+  function twoTenants() {
+    const rows = [
+      decision({ gedAiDecisionId: 1n, tenantId: TENANT_A, documentId: null }),
+      decision({ gedAiDecisionId: 2n, tenantId: TENANT_B, documentId: null }),
+    ];
+    const visible = () => rows.filter((r) => r.tenantId === currentTenantId());
+    const prisma: Record<string, unknown> = {
+      gedAiDecision: {
+        findUnique: jest.fn(({ where }: { where: { gedAiDecisionId: bigint } }) =>
+          Promise.resolve(visible().find((r) => r.gedAiDecisionId === where.gedAiDecisionId) ?? null),
+        ),
+        findMany: jest.fn(() => Promise.resolve(visible())),
+        count: jest.fn(() => Promise.resolve(visible().length)),
+        updateMany: jest.fn(
+          ({ where, data }: { where: { gedAiDecisionId: bigint; status: number }; data: Partial<GedAiDecision> }) => {
+            const hit = visible().filter(
+              (r) => r.gedAiDecisionId === where.gedAiDecisionId && r.status === where.status,
+            );
+            hit.forEach((r) => Object.assign(r, data));
+            return Promise.resolve({ count: hit.length });
+          },
+        ),
+      },
+      document: { updateMany: jest.fn(), findUnique: jest.fn() },
+      $transaction: jest.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prisma)),
+    };
+    return { rows, service: new AiDecisionService(prisma as never) };
+  }
+
+  it('list : chaque tenant ne voit que ses décisions', async () => {
+    const { service } = twoTenants();
+    const a = await runAsTenant(TENANT_A, () => service.list({}));
+    const b = await runAsTenant(TENANT_B, () => service.list({}));
+    expect(a.items.map((i) => i.id)).toEqual(['1']);
+    expect(b.items.map((i) => i.id)).toEqual(['2']);
+  });
+
+  it('get / validate / reject d’une décision d’un autre tenant : même 404 que pour une décision inexistante', async () => {
+    const { rows, service } = twoTenants();
+    const inexistante = await runAsTenant(TENANT_A, () => service.get(999)).catch((e: unknown) => e);
+    expect(inexistante).toBeInstanceOf(NotFoundException);
+
+    for (const call of [
+      () => service.get(2),
+      () => service.validate(2, actor),
+      () => service.reject(2, actor),
+    ]) {
+      const err = await runAsTenant(TENANT_A, call).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect((err as NotFoundException).message).toBe((inexistante as NotFoundException).message);
+    }
+    // La décision de B n'a pas bougé.
+    expect(rows[1].status).toBe(GedAiDecisionStatus.Proposee);
+  });
+
+  it('la revue dans A ne change pas la décision de B', async () => {
+    const { rows, service } = twoTenants();
+    await runAsTenant(TENANT_A, () => service.reject(1, actor));
+    expect(rows[0].status).toBe(GedAiDecisionStatus.Rejetee);
+    expect(rows[1].status).toBe(GedAiDecisionStatus.Proposee);
   });
 });

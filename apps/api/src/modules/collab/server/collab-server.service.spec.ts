@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { currentTenantId, getTenantContext, runAsTenant } from '@archivage/db';
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import {
@@ -15,7 +16,7 @@ import {
 import { validateYDocStructure } from '@archivage/editor/server';
 import { DocumentState } from '@archivage/types';
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { sign } from 'jsonwebtoken';
+import { decode as decodeJwt, sign } from 'jsonwebtoken';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import { WebSocket } from 'ws';
@@ -23,6 +24,8 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import type { AuditService } from '../../audit/audit.service';
+import type { AuthAccessService } from '../../auth/auth-access.service';
+import type { TenantAccessState } from '../../auth/tenant-access';
 import type { AuthUser } from '../../auth/auth.types';
 import type { DocumentsService } from '../../documents/documents.service';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -61,6 +64,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface TestUser {
   sub: number;
+  /** Tenant du jeton (1 par défaut). */
+  tenantId?: number;
   username: string;
   userGroupId: number;
   fullName: string;
@@ -71,7 +76,21 @@ const CARL: TestUser = { sub: 3, username: 'carl', userGroupId: 33, fullName: 'C
 
 function jwtFor(u: TestUser, expiresIn: number | string = '1h', secret = SECRET): string {
   return sign(
-    { sub: u.sub, username: u.username, isAdmin: false, userGroupId: u.userGroupId, fullName: u.fullName },
+    {
+      sub: u.sub,
+      userId: u.sub,
+      accountId: 100 + u.sub,
+      tenantId: u.tenantId ?? 1,
+      isOperator: false,
+      username: u.username,
+      isAdmin: false,
+      userGroupId: u.userGroupId,
+      fullName: u.fullName,
+      ep: 0,
+      tep: 0,
+      aep: 0,
+      typ: 'tenant',
+    },
     secret,
     { expiresIn: expiresIn as never },
   );
@@ -270,14 +289,20 @@ interface FakeDocRow {
 
 class FakePersistence implements CollabPersistencePort {
   working = new Map<number, Uint8Array>();
-  saves: Array<{ documentId: number; state: Uint8Array; baseVersionId: number }> = [];
+  saves: Array<{ documentId: number; tenantId: number; state: Uint8Array; baseVersionId: number }> = [];
   versions: Array<{
     documentId: number;
+    tenantId: number;
     state: Uint8Array;
     user: AuthUser | null;
     reason: CollabVersionReason;
   }> = [];
-  mentions: Array<{ documentId: number; actor: AuthUser; mentionIds?: readonly number[] }> = [];
+  mentions: Array<{
+    documentId: number;
+    tenantId: number;
+    actor: AuthUser;
+    mentionIds?: readonly number[];
+  }> = [];
   loadCalls = 0;
   failSave = false;
   /** Sauvegarde bloquée tant que cette promesse n'est pas résolue (sauvegarde « en cours »). */
@@ -285,31 +310,43 @@ class FakePersistence implements CollabPersistencePort {
   savesStarted = 0;
   events: string[] = [];
 
-  constructor(private readonly rows: Map<number, FakeDocRow>) {}
+  /** Tenants vus par chaque appel (la doublure refuse tout appel hors contexte tenant). */
+  tenants: number[] = [];
+
+  constructor(private readonly rowsOf: (tenantId: number) => Map<number, FakeDocRow>) {}
+
+  /** Clé de l'état de travail : l'identifiant seul pour le tenant 1, sinon décalé par tenant. */
+  private wk(documentId: number): number {
+    const tenantId = currentTenantId();
+    return tenantId === 1 ? documentId : tenantId * 1_000_000 + documentId;
+  }
 
   async loadDocument(documentId: number): Promise<CollabLoadResult | null> {
     this.loadCalls += 1;
-    const row = this.rows.get(documentId);
+    this.tenants.push(currentTenantId());
+    const row = this.rowsOf(currentTenantId()).get(documentId);
     if (!row || !row.text) return null;
     return {
       documentId,
       label: `Document ${documentId}`,
-      state: this.working.get(documentId) ?? row.state,
+      state: this.working.get(this.wk(documentId)) ?? row.state,
       baseVersionId: row.baseVersionId,
     };
   }
 
   async saveWorkingState(documentId: number, state: Uint8Array, baseVersionId: number): Promise<void> {
     this.savesStarted += 1;
+    const tenantId = currentTenantId();
+    this.tenants.push(tenantId);
     if (this.saveGate) await this.saveGate;
     if (this.failSave) throw new Error('disque indisponible');
-    this.working.set(documentId, state.slice());
-    this.saves.push({ documentId, state: state.slice(), baseVersionId });
+    this.working.set(this.wk(documentId), state.slice());
+    this.saves.push({ documentId, tenantId, state: state.slice(), baseVersionId });
     this.events.push('save');
   }
 
   async discardWorkingState(documentId: number): Promise<void> {
-    this.working.delete(documentId);
+    this.working.delete(this.wk(documentId));
   }
 
   async createVersion(
@@ -318,7 +355,14 @@ class FakePersistence implements CollabPersistencePort {
     user: AuthUser | null,
     opts: { reason: CollabVersionReason },
   ): Promise<CollabVersionResult | null> {
-    this.versions.push({ documentId, state: state.slice(), user, reason: opts.reason });
+    this.tenants.push(currentTenantId());
+    this.versions.push({
+      documentId,
+      tenantId: currentTenantId(),
+      state: state.slice(),
+      user,
+      reason: opts.reason,
+    });
     this.events.push(`version:${opts.reason}`);
     return { documentVersionId: 1000 + this.versions.length, versionNumber: this.versions.length + 1 };
   }
@@ -329,7 +373,8 @@ class FakePersistence implements CollabPersistencePort {
     actor: AuthUser,
     opts?: { mentionIds?: readonly number[] },
   ): Promise<void> {
-    this.mentions.push({ documentId, actor, mentionIds: opts?.mentionIds });
+    this.tenants.push(currentTenantId());
+    this.mentions.push({ documentId, tenantId: currentTenantId(), actor, mentionIds: opts?.mentionIds });
   }
 }
 
@@ -337,9 +382,18 @@ interface Harness {
   service: CollabServerService;
   http: HttpServer;
   url: string;
+  /** Documents du tenant 1 (les tests historiques n'en connaissent qu'un). */
   rows: Map<number, FakeDocRow>;
+  /** Documents par tenant (deux tenants peuvent avoir le même identifiant de document). */
+  rowsOf: (tenantId: number) => Map<number, FakeDocRow>;
   persistence: FakePersistence;
   audit: { dataChange: jest.Mock };
+  /** `getLiveState` sans contexte tenant ouvert (l'appel réel d'un appelant hors requête). */
+  getLiveStateWithoutContext: (documentId: number) => Uint8Array | null;
+  /** Tenants vus par l'audit à chaque écriture. */
+  auditTenants: number[];
+  /** État d'accès renvoyé par la doublure d'`AuthAccessService` (modifiable par les tests). */
+  accessState: (tenantId: number, userId: number) => TenantAccessState;
   documents: { canAccess: jest.Mock; getEffectivePermissionLevel: jest.Mock };
   clients: TestClient[];
   client(name?: string, headers?: Record<string, string>, path?: string): TestClient;
@@ -362,22 +416,48 @@ async function setup(
   overrides: Partial<CollabServerOptions> = {},
   env: Record<string, string> = {},
 ): Promise<Harness> {
-  const rows = new Map<number, FakeDocRow>();
-  const persistence = new FakePersistence(rows);
+  const tenantRows = new Map<number, Map<number, FakeDocRow>>();
+  const rowsOf = (tenantId: number): Map<number, FakeDocRow> => {
+    let rows = tenantRows.get(tenantId);
+    if (!rows) {
+      rows = new Map();
+      tenantRows.set(tenantId, rows);
+    }
+    return rows;
+  };
+  const rows = rowsOf(1);
+  const persistence = new FakePersistence(rowsOf);
+  // Les doublures ci-dessous lisent par le tenant du CONTEXTE (elles jettent hors contexte tenant).
   const documents = {
-    canAccess: jest.fn(async (id: number, user: AuthUser) => rows.get(id)?.levels[user.userId] !== undefined),
+    canAccess: jest.fn(
+      async (id: number, user: AuthUser) =>
+        rowsOf(currentTenantId()).get(id)?.levels[user.userId] !== undefined,
+    ),
     getEffectivePermissionLevel: jest.fn(async (id: number, user: AuthUser) => {
-      const row = rows.get(id);
+      const row = rowsOf(currentTenantId()).get(id);
       return row ? (row.levels[user.userId] ?? 2) : null;
     }),
   };
   const prisma = {
     document: {
       findUnique: jest.fn(async ({ where }: { where: { documentId: number } }) => {
-        const row = rows.get(where.documentId);
+        const row = rowsOf(currentTenantId()).get(where.documentId);
         return row ? { isFrozen: row.isFrozen, documentState: row.documentState } : null;
       }),
     },
+  };
+  let accessState: Harness['accessState'] = () => 'ok';
+  const authAccess = {
+    resolveBearer: jest.fn(async (rawToken: string) => {
+      const claims = decodeJwt(rawToken) as { tenantId: number; userId: number } | null;
+      return {
+        state: claims ? accessState(claims.tenantId, claims.userId) : 'none',
+        source: 'jwt' as const,
+        tokenType: 'tenant' as const,
+        tenantId: claims?.tenantId,
+        userId: claims?.userId,
+      };
+    }),
   };
   const config = {
     getOrThrow: () => SECRET,
@@ -387,8 +467,14 @@ async function setup(
     documents as unknown as DocumentsService,
     prisma as unknown as PrismaService,
     config,
+    authAccess as unknown as AuthAccessService,
   );
-  const audit = { dataChange: jest.fn(async () => undefined) };
+  const auditTenants: number[] = [];
+  const audit = {
+    dataChange: jest.fn(async () => {
+      auditTenants.push(currentTenantId());
+    }),
+  };
   const service = new CollabServerService(
     persistence,
     access,
@@ -397,6 +483,14 @@ async function setup(
     config,
     { ...TEST_OPTIONS, ...overrides },
   );
+  // Les appels du port côté REST (`getLiveState`, `mutateDocument`, `resetRoom`) s'exécutent dans le
+  // contexte de la requête : les tests historiques les font dans le tenant 1 (sauf contexte déjà ouvert).
+  const getLiveStateWithoutContext = service.getLiveState.bind(service);
+  for (const method of ['getLiveState', 'mutateDocument', 'resetRoom'] as const) {
+    const original = service[method].bind(service) as (...args: unknown[]) => unknown;
+    (service as unknown as Record<string, unknown>)[method] = (...args: unknown[]) =>
+      getTenantContext() ? original(...args) : runAsTenant(1, () => original(...args));
+  }
   const http = createServer((_req, res) => {
     res.writeHead(404);
     res.end();
@@ -411,8 +505,17 @@ async function setup(
     http,
     url,
     rows,
+    rowsOf,
     persistence,
     audit,
+    auditTenants,
+    getLiveStateWithoutContext,
+    get accessState() {
+      return accessState;
+    },
+    set accessState(next: Harness['accessState']) {
+      accessState = next;
+    },
     documents,
     clients,
     client(name = '1', headers = {}, path = COLLAB_WS_PATH) {
@@ -423,7 +526,7 @@ async function setup(
   };
 }
 
-function addDoc(id: number, row: Partial<FakeDocRow> = {}): FakeDocRow {
+function addDoc(id: number, row: Partial<FakeDocRow> = {}, tenantId = 1): FakeDocRow {
   const full: FakeDocRow = {
     levels: { [ALICE.sub]: 3, [BOB.sub]: 3 },
     isFrozen: false,
@@ -433,7 +536,7 @@ function addDoc(id: number, row: Partial<FakeDocRow> = {}): FakeDocRow {
     baseVersionId: 500 + id,
     ...row,
   };
-  h.rows.set(id, full);
+  h.rowsOf(tenantId).set(id, full);
   return full;
 }
 
@@ -1074,7 +1177,7 @@ describe('(f) mises à jour à dépendances manquantes', () => {
 
       await waitFor(() => alice.close !== null, 'fermeture du client fautif');
       expect(alice.close).toEqual({ code: CollabCloseCode.PolicyViolation, reason: 'structure' });
-      const doc = h.service.hocuspocus.documents.get('1')!;
+      const doc = h.service.hocuspocus.documents.get('t1:1')!;
       expect(doc.store.pendingStructs).toBeNull();
       expect(doc.store.pendingDs).toBeNull();
       expect(hasPending(h.service.getLiveState(1))).toBe(false);
@@ -1141,7 +1244,7 @@ describe('(f) mises à jour à dépendances manquantes', () => {
     gap.getText('autre').insert(0, 'a');
     gap.getText('autre').insert(1, 'b');
     // Injection directe (hors protocole) dans la salle vivante : contourne la garde de beforeSync.
-    const doc = h.service.hocuspocus.documents.get('1')!;
+    const doc = h.service.hocuspocus.documents.get('t1:1')!;
     Y.applyUpdate(doc, updates[1]);
     expect(doc.store.pendingStructs).not.toBeNull();
     expect(hasPending(h.service.getLiveState(1))).toBe(false);
@@ -1190,7 +1293,7 @@ describe('(g) attribution des mentions', () => {
     insertMention(alice.doc, 51);
     await waitFor(() => h.persistence.mentions.length > 0, 'notification');
     expect(h.persistence.mentions).toEqual([
-      { documentId: 5, actor: expect.objectContaining({ userId: ALICE.sub }), mentionIds: [51] },
+      { documentId: 5, tenantId: 1, actor: expect.objectContaining({ userId: ALICE.sub }), mentionIds: [51] },
     ]);
   });
 
@@ -1748,7 +1851,7 @@ describe('(l) structure du contenu validée avant application', () => {
     await waitFor(() => h.persistence.saves.some((s) => contentOf(s.state).includes('sauvé')), 'autosave valide');
     const savesBefore = h.persistence.saves.length;
     // Injection directe dans la salle vivante (contourne beforeSync : voie « impossible »).
-    const doc = h.service.hocuspocus.documents.get('1')!;
+    const doc = h.service.hocuspocus.documents.get('t1:1')!;
     fragmentOf(doc).insert(0, [new Y.XmlText('poison')]);
     await waitFor(() => alice.close !== null && bob.close !== null, 'rechargement des clients');
     expect(alice.close).toEqual({ code: CollabCloseCode.Reload, reason: 'reload' });
@@ -1819,5 +1922,190 @@ describe('(e) compatibilité @hocuspocus/provider', () => {
     });
     await waitFor(() => reason !== null, 'échec d’authentification');
     expect(reason).toBe('permission-denied');
+  });
+});
+
+// =========================================================================================
+
+describe('(m) cloisonnement par tenant', () => {
+  // Même identifiant d'utilisateur (`sub`) que Bob, mais dans le tenant 2.
+  const DAVE: TestUser = { sub: 2, tenantId: 2, username: 'dave', userGroupId: 44, fullName: 'Dave Camara' };
+  const rawJwt = (claims: Record<string, unknown>): string =>
+    sign(claims, SECRET, { expiresIn: '1h' });
+  const TENANT_CLAIMS = {
+    sub: 1,
+    userId: 1,
+    accountId: 101,
+    tenantId: 1,
+    isOperator: false,
+    username: 'alice',
+    isAdmin: false,
+    userGroupId: 11,
+    fullName: 'Alice Martin',
+    ep: 0,
+    tep: 0,
+    aep: 0,
+    typ: 'tenant',
+  };
+
+  it.each([
+    ['de sélection', { sub: 0, accountId: 101, aep: 0, typ: 'select' }],
+    ['de plateforme', { ...TENANT_CLAIMS, sub: 0, userId: null, tenantId: null, isOperator: true, typ: 'platform' }],
+    ['sans tenant', { ...TENANT_CLAIMS, tenantId: null }],
+    ['sans nature', { ...TENANT_CLAIMS, typ: undefined }],
+  ])('jeton %s : refus uniforme, aucune lecture ni audit', async (_label, claims) => {
+    addDoc(1);
+    const c = await h.client('1').connect(rawJwt(claims));
+    await waitFor(() => c.close !== null, 'fermeture');
+    expectUniformRefusal(c);
+    expect(h.persistence.loadCalls).toBe(0);
+    expect(h.audit.dataChange).not.toHaveBeenCalled();
+  });
+
+  it('le même identifiant de document donne deux salons distincts, sans partage d’état', async () => {
+    addDoc(1, { levels: { [ALICE.sub]: 3 }, state: stateWithText('chez A') }, 1);
+    addDoc(1, { levels: { [DAVE.sub]: 3 }, state: stateWithText('chez B') }, 2);
+    const a = await h.client('1').connect(jwtFor(ALICE));
+    const b = await h.client('1').connect(jwtFor(DAVE));
+    expect(a.scope).toBe('read-write');
+    expect(b.scope).toBe('read-write');
+    expect(a.text).toBe('chez A');
+    expect(b.text).toBe('chez B');
+    expect([...h.service.hocuspocus.documents.keys()].sort()).toEqual(['t1:1', 't2:1']);
+
+    a.doc.getText(FIELD).insert(6, ' (modifié)');
+    await waitFor(() => textOf(runAsTenant(1, () => h.service.getLiveState(1))) === 'chez A (modifié)', 'écriture A');
+    await sleep(100);
+    expect(b.text).toBe('chez B');
+    expect(textOf(runAsTenant(2, () => h.service.getLiveState(1)))).toBe('chez B');
+  });
+
+  it('la présence (awareness) ne traverse pas les tenants', async () => {
+    addDoc(1, { levels: { [ALICE.sub]: 3 } }, 1);
+    addDoc(1, { levels: { [DAVE.sub]: 3 } }, 2);
+    const a = await h.client('1').connect(jwtFor(ALICE));
+    const b = await h.client('1').connect(jwtFor(DAVE));
+    a.awareness.setLocalState({ user: { name: 'x' }, curseur: 'A' });
+    b.awareness.setLocalState({ user: { name: 'y' }, curseur: 'B' });
+    await sleep(200);
+    const seenByA = [...a.awareness.getStates().entries()]
+      .filter(([id]) => id !== a.doc.clientID)
+      .map(([, st]) => (st as { curseur?: string }).curseur);
+    const seenByB = [...b.awareness.getStates().entries()]
+      .filter(([id]) => id !== b.doc.clientID)
+      .map(([, st]) => (st as { curseur?: string }).curseur);
+    expect(seenByA).not.toContain('B');
+    expect(seenByB).not.toContain('A');
+  });
+
+  it('un document d’un autre tenant est introuvable : même refus que l’inexistant', async () => {
+    addDoc(77, { levels: { [DAVE.sub]: 3 } }, 2); // n'existe que chez B
+    const fromA = await h.client('77').connect(jwtFor(ALICE));
+    const unknown = await h.client('78').connect(jwtFor(ALICE));
+    for (const c of [fromA, unknown]) {
+      await waitFor(() => c.close !== null, 'fermeture');
+      expectUniformRefusal(c);
+    }
+    expect(h.service.hocuspocus.documents.size).toBe(0);
+  });
+
+  it('un client ne peut pas choisir un salon interne d’un autre tenant', async () => {
+    addDoc(1, { levels: { [DAVE.sub]: 3 } }, 2);
+    const c = await h.client('t2:1').connect(jwtFor(DAVE));
+    await waitFor(() => c.close !== null, 'fermeture');
+    expect(c.close?.code).toBe(CollabCloseCode.Unauthorized);
+    expect(h.service.hocuspocus.documents.size).toBe(0);
+  });
+
+  it('persistance, version de fermeture, audit et mentions s’exécutent dans le tenant de la connexion', async () => {
+    addDoc(1, { levels: { [ALICE.sub]: 3 }, state: stateWithText('A') }, 1);
+    addDoc(1, { levels: { [DAVE.sub]: 3 }, state: stateWithText('B') }, 2);
+    const a = await h.client('1').connect(jwtFor(ALICE));
+    const b = await h.client('1').connect(jwtFor(DAVE));
+    insertMention(b.doc, 90);
+    b.doc.getText(FIELD).insert(1, '!');
+    await waitFor(() => h.persistence.saves.some((s) => s.tenantId === 2), 'autosave du tenant 2');
+    await waitFor(() => h.persistence.mentions.length > 0, 'notification de mention');
+    a.doc.getText(FIELD).insert(1, '?');
+    await waitFor(() => h.persistence.saves.some((s) => s.tenantId === 1), 'autosave du tenant 1');
+    await a.closeAndWait();
+    await b.closeAndWait();
+    await waitFor(() => h.persistence.versions.length === 2, 'versions de fermeture');
+
+    // Chaque écriture porte le tenant de SA salle ; la doublure refuse tout appel hors contexte.
+    for (const save of h.persistence.saves) {
+      expect(save.state.byteLength).toBeGreaterThan(0);
+      expect(textOf(save.state)).toBe(save.tenantId === 1 ? 'A?' : 'B!');
+    }
+    expect(h.persistence.versions.map((v) => v.tenantId).sort()).toEqual([1, 2]);
+    expect(h.persistence.mentions.map((m) => m.tenantId)).toEqual([2]);
+    expect(h.auditTenants.sort()).toEqual([1, 2]);
+    expect(new Set(h.persistence.tenants)).toEqual(new Set([1, 2]));
+  });
+
+  it('REST : mutation serveur et réinitialisation visent le salon du tenant courant', async () => {
+    addDoc(1, { levels: { [ALICE.sub]: 3 }, state: stateWithText('A') }, 1);
+    addDoc(1, { levels: { [DAVE.sub]: 3 }, state: stateWithText('B') }, 2);
+    const a = await h.client('1').connect(jwtFor(ALICE));
+    const b = await h.client('1').connect(jwtFor(DAVE));
+    const actorB: AuthUser = { ...authUser(DAVE), tenantId: 2 };
+    await runAsTenant(2, () =>
+      h.service.mutateDocument(1, (doc) => doc.getText(FIELD).insert(1, '+'), actorB),
+    );
+    await waitFor(() => b.text === 'B+', 'mutation diffusée au tenant 2');
+    expect(a.text).toBe('A');
+
+    await runAsTenant(1, () => h.service.resetRoom(1));
+    await waitFor(() => a.close !== null, 'salle A réinitialisée');
+    expect(a.close?.code).toBe(CollabCloseCode.Reload);
+    expect(b.close).toBeNull();
+  });
+
+  it('mutation serveur au nom d’un acteur d’un autre tenant : refusée', async () => {
+    addDoc(1, { levels: { [ALICE.sub]: 3 }, state: stateWithText('A') }, 1);
+    const stranger: AuthUser = { ...authUser(DAVE), tenantId: 2 };
+    await expect(
+      runAsTenant(1, () => h.service.mutateDocument(1, () => undefined, stranger)),
+    ).rejects.toThrow();
+  });
+
+  it('REST hors contexte tenant : refus, aucune salle ouverte', () => {
+    expect(() => h.getLiveStateWithoutContext(1)).toThrow();
+  });
+
+  it('tenant suspendu, appartenance désactivée ou session révoquée à l’ouverture : refus uniforme', async () => {
+    addDoc(1);
+    for (const state of ['tenant_suspended', 'membership_disabled', 'account_disabled', 'session_revoked'] as const) {
+      h.accessState = () => state;
+      const c = await h.client('1').connect(jwtFor(ALICE));
+      await waitFor(() => c.close !== null, 'fermeture');
+      expectUniformRefusal(c);
+    }
+    expect(h.persistence.loadCalls).toBe(0);
+  });
+
+  it.each(['tenant_suspended', 'membership_disabled', 'session_revoked'] as const)(
+    'connexion ouverte : %s détecté au contrôle périodique => fermeture 4401, l’autre tenant reste connecté',
+    async (state) => {
+      addDoc(1, { levels: { [ALICE.sub]: 3 } }, 1);
+      addDoc(1, { levels: { [DAVE.sub]: 3 } }, 2);
+      const a = await h.client('1').connect(jwtFor(ALICE));
+      const b = await h.client('1').connect(jwtFor(DAVE));
+      h.accessState = (tenantId) => (tenantId === 1 ? state : 'ok');
+      await h.service.revalidateAccess();
+      await waitFor(() => a.close !== null, 'fermeture de la connexion du tenant concerné');
+      expect(a.close).toEqual({ code: CollabCloseCode.Unauthorized, reason: 'unauthorized' });
+      expect(b.close).toBeNull();
+    },
+  );
+
+  it('panne de la base pendant le contrôle d’accès périodique : connexion conservée', async () => {
+    addDoc(1, { levels: { [ALICE.sub]: 3 } });
+    const a = await h.client('1').connect(jwtFor(ALICE));
+    h.accessState = () => {
+      throw new Error('base indisponible');
+    };
+    await h.service.revalidateAccess();
+    expect(a.close).toBeNull();
   });
 });

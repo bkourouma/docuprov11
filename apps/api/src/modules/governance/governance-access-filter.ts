@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { GovernanceKind } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 
@@ -33,6 +34,10 @@ import type { AuthUser } from '../auth/auth.types';
  * Écart connu avec `canAccess` (hérité, conservé volontairement) : une confidentialité référencée
  * mais introuvable laisse passer `canAccess` alors que la SQL exclut le document. On garde la
  * variante SQL, qui exclut en cas de doute.
+ *
+ * CLOISONNEMENT PAR TENANT : chaque table tenant lue (documents, droits, comptes-groupes, utilisateurs,
+ * confidentialités), sous-requêtes comprises, porte `sqlTenantFilter` ; ces fonctions exigent donc un
+ * contexte tenant ouvert. Le spec compare au lot 3 après retrait de ces seules conditions.
  *
  * Toutes les VALEURS passent en paramètres liés (`Prisma.sql`). Les seuls fragments insérés tels
  * quels (`Prisma.raw`) sont des constantes écrites ici et les alias, validés par une expression
@@ -186,6 +191,7 @@ export function buildProposalVisibilityFilter(user: AuthUser, decisionAlias = 'a
     AND EXISTS (
       SELECT 1 FROM document ${docAlias}
       WHERE ${docAlias}.document_id = ${a}.document_id
+        AND ${sqlTenantFilter(VISIBILITY_DOCUMENT_ALIAS)}
         AND ${documentRights}
     )
     AND (
@@ -198,6 +204,7 @@ export function buildProposalVisibilityFilter(user: AuthUser, decisionAlias = 'a
         WHERE ${origAlias}.document_id = (
             CASE WHEN ${originalId} ~ ${ORIGINAL_ID_PATTERN} THEN (${originalId})::int END
           )
+          AND ${sqlTenantFilter(VISIBILITY_ORIGINAL_ALIAS)}
           AND ${originalRights}
       )
     )
@@ -209,11 +216,11 @@ export function buildProposalVisibilityFilter(user: AuthUser, decisionAlias = 'a
 
 /** Comptes-groupes de la PERSONNE — un utilisateur peut en avoir plusieurs, le jeton n'en porte qu'un. */
 const actorGroups = (userId: number) =>
-  Prisma.sql`SELECT user_group_id FROM app_user_group WHERE user_id = ${userId}`;
+  Prisma.sql`SELECT user_group_id FROM app_user_group WHERE user_id = ${userId} AND ${sqlTenantFilter()}`;
 
 /** Profils de la personne (`app_group`), bénéficiaire collectif des droits sur UN document. */
 const actorProfiles = (userId: number) =>
-  Prisma.sql`SELECT group_id FROM app_user_group WHERE user_id = ${userId}`;
+  Prisma.sql`SELECT group_id FROM app_user_group WHERE user_id = ${userId} AND ${sqlTenantFilter()}`;
 
 /** Un droit n'est effectif que dans sa fenêtre de validité (`null` d'un côté = pas de borne). */
 const inForce = (t: 'dg' | 'dn' | 'dp' | 'tp') =>
@@ -225,6 +232,7 @@ const inForce = (t: 'dg' | 'dn' | 'dp' | 'tp') =>
 const ownDocumentGrant = (d: Prisma.Sql, userId: number) => Prisma.sql`EXISTS (
   SELECT 1 FROM document_permission dg
   WHERE dg.document_id = ${d}.document_id AND dg.permission_level_id >= 2 AND ${inForce('dg')}
+    AND ${sqlTenantFilter('dg')}
     AND (dg.user_group_id IN (${actorGroups(userId)})
          OR dg.group_id IN (${actorProfiles(userId)}))
 )`;
@@ -240,6 +248,7 @@ function confidentialityCondition(d: Prisma.Sql, userId: number): Prisma.Sql {
           JOIN confidentialite uc ON uc.confidentialite_id = u.confidentialite_id
           JOIN confidentialite dc ON dc.confidentialite_id = ${d}.confidentialite_id
           WHERE u.user_id = ${userId} AND uc.rank >= dc.rank
+            AND ${sqlTenantFilter('u')} AND ${sqlTenantFilter('uc')} AND ${sqlTenantFilter('dc')}
         )
       )`;
 }
@@ -250,6 +259,7 @@ function permissionCondition(d: Prisma.Sql, userId: number): Prisma.Sql {
     NOT EXISTS (
       SELECT 1 FROM document_permission dn
       WHERE dn.document_id = ${d}.document_id AND dn.permission_level_id = 1 AND ${inForce('dn')}
+        AND ${sqlTenantFilter('dn')}
         AND (dn.user_group_id IN (${actorGroups(userId)})
              OR dn.group_id IN (${actorProfiles(userId)}))
     )
@@ -259,20 +269,21 @@ function permissionCondition(d: Prisma.Sql, userId: number): Prisma.Sql {
         NOT EXISTS (
           SELECT 1 FROM document_permission dp
           WHERE dp.document_id = ${d}.document_id AND dp.permission_level_id >= 2 AND ${inForce('dp')}
+          AND ${sqlTenantFilter('dp')}
         )
         AND NOT EXISTS (
           SELECT 1 FROM document_type_permission tp
           WHERE tp.document_type_id = ${d}.document_type_id AND tp.permission_level_id >= 2
-            AND ${inForce('tp')}
+            AND ${inForce('tp')} AND ${sqlTenantFilter('tp')}
         )
       )
       OR ${ownDocumentGrant(d, userId)}
       OR EXISTS (
         SELECT 1 FROM document_type_permission tp
         WHERE tp.document_type_id = ${d}.document_type_id AND tp.permission_level_id >= 2
-          AND ${inForce('tp')}
+          AND ${inForce('tp')} AND ${sqlTenantFilter('tp')}
           AND (tp.user_group_id IN (${actorGroups(userId)})
-               OR tp.role_id = (SELECT role_id FROM app_user WHERE user_id = ${userId}))
+               OR tp.role_id = (SELECT role_id FROM app_user WHERE user_id = ${userId} AND ${sqlTenantFilter()}))
       )
     )
   )`;
