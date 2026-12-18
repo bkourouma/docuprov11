@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { GedAiSetting } from '@prisma/client';
 import { currentTenantId } from '@archivage/db';
@@ -10,13 +10,10 @@ import {
   GedAiMode,
 } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
-import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AiEffectiveConfig } from './ai.types';
 import type { AiSettingsView, UpdateAiSettingsDto } from './ai-settings.dto';
-
-const MIN_TIMEOUT_SECONDS = 1;
-const MAX_TIMEOUT_SECONDS = 600;
+import { validateTenantAdminMode } from './ai-tenant-policy';
 
 /**
  * Part « exploitant » du paramétrage IA (FR-057) : fournisseur, modèles, adresse du service et
@@ -34,9 +31,9 @@ export interface OperatorAiConfig {
 /**
  * Paramétrage du socle IA : une ligne `ged_ai_setting` PAR TENANT (clé = `tenantId`).
  *
- * Part tenant (écrite par l'administrateur du tenant) : mode, masquage, seuil d'application
- * automatique, délai d'expiration. Part exploitant (fournisseur, modèles, endpoint, référence de
- * clé) : lue par `readOperatorAiConfig`, seul point de lecture, jamais écrite ici.
+ * Part tenant (écrite par l'administrateur du tenant) : mode et masquage SEULEMENT. Part exploitant
+ * (fournisseur, modèles, endpoint, référence de clé, seuil d'application automatique, délai
+ * d'expiration) : lue ici, jamais écrite par le tenant.
  *
  * Les règles vérifiées ici sont le MIROIR des CHECK SQL, mais avec un message explicite : on refuse
  * avant l'écriture plutôt que de laisser remonter une erreur de contrainte opaque. La base reste le
@@ -79,7 +76,13 @@ export class AiSettingsService {
   async getEffective(): Promise<AiEffectiveConfig> {
     const row = await this.getRow();
     const operator = await this.readOperatorAiConfig(currentTenantId());
-    const mode = (row?.mode ?? GedAiMode.Desactivee) as GedAiMode;
+    const requested = (row?.mode ?? GedAiMode.Desactivee) as GedAiMode;
+    // Mode cloud sans fournisseur fixé par l'exploitant, ou mode local sans point d'accès fixé :
+    // IA désactivée, sans repli sur une valeur par défaut.
+    const incomplete =
+      (requested === GedAiMode.Cloud && !operator.provider) ||
+      (requested === GedAiMode.Locale && !operator.endpoint);
+    const mode = incomplete ? GedAiMode.Desactivee : requested;
 
     return {
       mode,
@@ -87,8 +90,7 @@ export class AiSettingsService {
       model: operator.model,
       embeddingModel: operator.embeddingModel,
       embeddingDimension: operator.embeddingDimension,
-      endpoint:
-        operator.endpoint ?? (mode === GedAiMode.Locale ? this.envValue('GED_AI_LOCAL_ENDPOINT') : null),
+      endpoint: operator.endpoint,
       apiKeyRef: operator.apiKeyRef,
       maskingEnabled: row?.maskingEnabled ?? true,
       autoApplyThreshold: this.thresholdOf(row, mode),
@@ -163,14 +165,14 @@ export class AiSettingsService {
   }
 
   /**
-   * Mise à jour partielle de la part tenant, validée sur l'état résultant, puis écrite en upsert sur
-   * la ligne du tenant. Les champs de la part exploitant ne sont jamais écrits.
+   * Mise à jour partielle de la part tenant (mode, masquage), validée sur l'état résultant au vu de
+   * ce que l'exploitant a fixé, puis écrite en upsert sur la ligne du tenant. Le refus des champs
+   * réservés (403) et inconnus (400) se fait en amont (`assertTenantAdminAiUpdate`).
    */
   async update(dto: UpdateAiSettingsDto, actor: AuthUser): Promise<AiSettingsView> {
     const tenantId = currentTenantId();
     const current = await this.getRow();
-    const operator = await this.readOperatorAiConfig(tenantId);
-    const data = this.buildData(dto, current, operator);
+    const data = this.buildData(dto, current);
     await this.prisma.gedAiSetting.upsert({
       where: { tenantId },
       create: { tenantId, ...data, updatedBy: actor.userGroupId },
@@ -180,51 +182,23 @@ export class AiSettingsService {
   }
 
   /**
-   * Valide la requête contre l'état résultant et renvoie les seuls champs à écrire (part tenant).
-   * Lève 400 sur la première règle violée.
+   * Valide la requête contre l'état résultant (fournisseur et point d'accès de la ligne du tenant,
+   * fixés par l'exploitant) et renvoie les seuls champs à écrire. Lève 400 sur la première règle violée.
    */
-  private buildData(dto: UpdateAiSettingsDto, current: GedAiSetting | null, operator: OperatorAiConfig) {
-    const data: Partial<Pick<GedAiSetting, 'mode' | 'maskingEnabled' | 'timeoutSeconds'>> & {
-      autoApplyThreshold?: number | null;
-    } = {};
+  private buildData(dto: UpdateAiSettingsDto, current: GedAiSetting | null) {
+    const data: Partial<Pick<GedAiSetting, 'mode' | 'maskingEnabled'>> = {};
 
     const mode = dto.mode ?? current?.mode ?? GedAiMode.Desactivee;
     const maskingEnabled = dto.maskingEnabled ?? current?.maskingEnabled ?? true;
 
-    if (dto.mode !== undefined) data.mode = dto.mode;
+    if (dto.mode !== undefined) {
+      validateTenantAdminMode(dto.mode, current, maskingEnabled);
+      data.mode = dto.mode;
+    } else if (mode === GedAiMode.Cloud && !maskingEnabled) {
+      // Miroir de ck_ged_ai_setting_cloud_masking : le masquage est inamovible en cloud.
+      validateTenantAdminMode(mode, current, maskingEnabled);
+    }
     if (dto.maskingEnabled !== undefined) data.maskingEnabled = dto.maskingEnabled;
-
-    // Miroir de ck_ged_ai_setting_cloud_masking : le masquage est inamovible en cloud.
-    if (mode === GedAiMode.Cloud && !maskingEnabled) {
-      throw new BadRequestException(
-        'Le masquage des données est obligatoire en mode cloud : désactivez-le seulement hors cloud.',
-      );
-    }
-
-    // Le mode local s'appuie sur l'adresse du modèle fixée par l'exploitant (ou l'adresse locale par défaut).
-    if (dto.mode === GedAiMode.Locale && !operator.endpoint && !this.envValue('GED_AI_LOCAL_ENDPOINT')) {
-      throw new BadRequestException('Le mode local exige l\'endpoint du modèle (URL http ou https).');
-    }
-
-    if (dto.autoApplyThreshold !== undefined) {
-      const threshold = dto.autoApplyThreshold;
-      if (threshold !== null && (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)) {
-        throw new BadRequestException('Le seuil d\'application automatique doit être entre 0 et 1.');
-      }
-      data.autoApplyThreshold = threshold;
-    }
-
-    if (dto.timeoutSeconds !== undefined) {
-      if (dto.timeoutSeconds < MIN_TIMEOUT_SECONDS || dto.timeoutSeconds > MAX_TIMEOUT_SECONDS) {
-        throw new BadRequestException(
-          t("Le délai d'expiration doit être compris entre {min} et {max} secondes.", {
-            min: MIN_TIMEOUT_SECONDS,
-            max: MAX_TIMEOUT_SECONDS,
-          }),
-        );
-      }
-      data.timeoutSeconds = dto.timeoutSeconds;
-    }
 
     return data;
   }

@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import type { AuthUser } from '../auth/auth.types';
@@ -6,7 +6,7 @@ import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { REQUIRE_ADMIN_KEY } from '../auth/require-menu.decorator';
 import { AiController } from './ai.controller';
 import { listAiDecisionsQuerySchema } from './ai-decision.dto';
-import { updateAiSettingsSchema } from './ai-settings.dto';
+import { TenantAdminAiBodyPipe } from './ai-settings.dto';
 
 const user: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 5 };
 
@@ -133,8 +133,9 @@ describe('AiController', () => {
 
   describe('schémas de requête', () => {
     it('le pipe de paramétrage refuse un champ inconnu (400)', () => {
-      const pipe = new ZodValidationPipe(updateAiSettingsSchema);
+      const pipe = new TenantAdminAiBodyPipe();
       expect(() => pipe.transform({ mode: 1, inconnu: true })).toThrow(BadRequestException);
+      expect(() => pipe.transform({ mode: 1, endpoint: 'x' })).toThrow(ForbiddenException);
     });
 
     it('un filtre de liste vide est refusé (400)', () => {

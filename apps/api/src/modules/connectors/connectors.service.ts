@@ -68,7 +68,6 @@ import {
 import { GED_CONNECTOR_QUEUE_TOKEN } from './connectors-queue.provider';
 import {
   buildTenantConnectorEnv,
-  createTenantImapFactory,
   FOLDER_NOT_ALLOWED_MESSAGE,
   overlapsForeignFolderRoot,
   assertTenantHostAllowed,
@@ -719,14 +718,8 @@ export class ConnectorsService {
    */
   private async connectorDeps(): Promise<ConnectorDeps> {
     const env = await buildTenantConnectorEnv(this.prisma, this.env);
-    return {
-      ...this.runtimeDeps,
-      env,
-      imap: createTenantImapFactory(tenantAllowedHosts(env), {
-        resolveHost: this.runtimeDeps.resolveHost,
-        inner: this.runtimeDeps.imap,
-      }),
-    };
+    // Le paquet connecteurs lit la liste d'hôtes internes dans cet env (jamais dans process.env).
+    return { ...this.runtimeDeps, env };
   }
 
   /**

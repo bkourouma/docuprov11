@@ -15,9 +15,6 @@ import {
 /** Variables d'environnement lisibles par la résolution de clé (typiquement `process.env`). */
 export type AiEnvSource = Readonly<Record<string, string | undefined>>;
 
-/** Point d'entrée Ollama compatible OpenAI — repli du mode local sans endpoint configuré. */
-export const GED_AI_FALLBACK_LOCAL_ENDPOINT = 'http://localhost:11434/v1';
-
 const DEFAULT_TIMEOUT_SECONDS = 60;
 
 /** Ligne `ged_ai_setting` telle que lue (seuil Decimal accepté sous toute forme convertible). */
@@ -117,8 +114,31 @@ function parseThreshold(raw: AiSettingRow['autoApplyThreshold'] | undefined): nu
 }
 
 /**
+ * La clé commune de la plateforme (GED_AI_API_KEY, OPENAI_API_KEY implicite ou variable désignée par
+ * la ligne) n'est utilisable que si l'exploitant a fixé le fournisseur ET le point d'accès de ce
+ * tenant. Même règle que la politique de l'API (`resolveCommonKeyAllowed`).
+ */
+function commonKeyAllowed(row: AiSettingRow): boolean {
+  return nonEmpty(row.provider) !== null && nonEmpty(row.endpoint) !== null;
+}
+
+const DISABLED_CONFIG = (timeoutSeconds: number): EffectiveAiConfig => ({
+  mode: GedAiMode.Desactivee,
+  provider: null,
+  model: '',
+  endpoint: '',
+  apiKey: null,
+  maskingEnabled: true,
+  threshold: null,
+  timeoutSeconds,
+});
+
+/**
  * Configuration effective. Ligne absente, mode 0 ou mode inconnu => IA DÉSACTIVÉE (seuil `null`),
- * même si `OPENAI_API_KEY` est définie : plus aucun repli hérité. Peut lever `AiConfigurationError`.
+ * même si `OPENAI_API_KEY` est définie : plus aucun repli hérité. Un mode cloud sans fournisseur
+ * fixé par l'exploitant, ou un mode local sans point d'accès fixé, est aussi traité comme IA
+ * désactivée : aucun appel sortant, aucun fournisseur ni adresse par défaut. Peut lever
+ * `AiConfigurationError`.
  */
 export function resolveEffectiveConfig(
   row: AiSettingRow | null,
@@ -128,18 +148,17 @@ export function resolveEffectiveConfig(
     row && row.timeoutSeconds > 0 ? row.timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
 
   if (row && row.mode === GedAiMode.Cloud) {
-    const provider = row.provider ?? GED_AI_DEFAULT_CLOUD_PROVIDER;
+    const provider = nonEmpty(row.provider);
+    if (provider === null) return DISABLED_CONFIG(timeoutSeconds);
     const endpoint = nonEmpty(row.endpoint) ?? GED_AI_DEFAULT_CLOUD_ENDPOINT;
     return {
       mode: GedAiMode.Cloud,
       provider,
       model: nonEmpty(row.model) ?? GED_AI_DEFAULT_CLOUD_MODEL,
       endpoint,
-      apiKey: resolveAiApiKey(
-        row.apiKeyRef,
-        env,
-        isOpenAiCloud(GedAiMode.Cloud, provider, endpoint),
-      ),
+      apiKey: commonKeyAllowed(row)
+        ? resolveAiApiKey(row.apiKeyRef, env, isOpenAiCloud(GedAiMode.Cloud, provider, endpoint))
+        : null,
       maskingEnabled: row.maskingEnabled,
       threshold: parseThreshold(row.autoApplyThreshold),
       timeoutSeconds,
@@ -147,31 +166,21 @@ export function resolveEffectiveConfig(
   }
 
   if (row && row.mode === GedAiMode.Locale) {
+    const endpoint = nonEmpty(row.endpoint);
+    if (endpoint === null) return DISABLED_CONFIG(timeoutSeconds);
     return {
       mode: GedAiMode.Locale,
       provider: row.provider,
       model: nonEmpty(row.model) ?? '',
-      endpoint:
-        nonEmpty(row.endpoint) ??
-        nonEmpty(env.GED_AI_LOCAL_ENDPOINT) ??
-        GED_AI_FALLBACK_LOCAL_ENDPOINT,
-      apiKey: resolveAiApiKey(row.apiKeyRef, env, false),
+      endpoint,
+      apiKey: commonKeyAllowed(row) ? resolveAiApiKey(row.apiKeyRef, env, false) : null,
       maskingEnabled: row.maskingEnabled,
       threshold: parseThreshold(row.autoApplyThreshold),
       timeoutSeconds,
     };
   }
 
-  return {
-    mode: GedAiMode.Desactivee,
-    provider: null,
-    model: '',
-    endpoint: '',
-    apiKey: null,
-    maskingEnabled: true,
-    threshold: null,
-    timeoutSeconds,
-  };
+  return DISABLED_CONFIG(timeoutSeconds);
 }
 
 /**

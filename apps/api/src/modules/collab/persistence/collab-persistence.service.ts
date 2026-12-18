@@ -12,7 +12,7 @@ import {
 import { currentTenantId } from '@archivage/db';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
-import { DiskFileStore, type FileStore } from '@archivage/storage';
+import { TenantFileStore, type FileStore } from '@archivage/storage';
 import { join } from 'node:path';
 import {
   DocumentState,
@@ -48,7 +48,7 @@ import { WorkflowEventBus, documentDepositedEvent } from '../../workflow-trigger
 
 /**
  * Jeton d'injection (facultatif) de la fabrique de coffre : `(tenantId) => FileStore`. Défaut :
- * `DiskFileStore` sur `ARCHIVES_PATH/<tenantId>` (convention de stockage par tenant).
+ * `TenantFileStore` : binaires sous `ARCHIVES_PATH/<tenantId>/<fileId><ext>`.
  */
 export const COLLAB_CREATE_FILE_STORE = 'COLLAB_CREATE_FILE_STORE';
 export type CollabFileStoreFactory = (tenantId: number) => FileStore;
@@ -211,7 +211,7 @@ export class CollabPersistenceService implements CollabPersistencePort {
     if (!store) {
       store = this.createFileStore
         ? this.createFileStore(tenantId)
-        : new DiskFileStore(this.tenantRoot(tenantId));
+        : new TenantFileStore(this.config.getOrThrow<string>('ARCHIVES_PATH'), tenantId);
       this.fileStores.set(tenantId, store);
     }
     return store;

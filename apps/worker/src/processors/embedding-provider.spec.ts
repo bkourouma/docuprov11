@@ -222,13 +222,14 @@ describe('loadEmbeddingSetup', () => {
     expect(cloud.model).toBe('text-embedding-3-large');
     const custom = await inTenant(() => loadEmbeddingSetup(mk({ ...base, mode: 2, embeddingModel: ' text-embedding-3-small ', embeddingDimension: 1024 }) as never, { GED_AI_API_KEY: 'k' }));
     expect(custom.model).toBe('text-embedding-3-small');
-    const local = await inTenant(() => loadEmbeddingSetup(mk({ ...base, provider: 'ollama', mode: 1, embeddingModel: null, embeddingDimension: 1024 }) as never, {}));
+    const local = await inTenant(() => loadEmbeddingSetup(mk({ ...base, provider: 'ollama', endpoint: 'http://ollama.example/v1', mode: 1, embeddingModel: null, embeddingDimension: 1024 }) as never, {}));
     expect(local.model).toBe('bge-m3');
     expect(local.dimension).toBe(1024);
   });
 
   it('réglage lu pour le tenant courant, sans cache partagé entre deux tenants', async () => {
-    const base = { provider: 'ollama', model: null, endpoint: null, apiKeyRef: null, maskingEnabled: true, autoApplyThreshold: null, timeoutSeconds: 30, mode: 1, embeddingDimension: 1024 };
+    // Mode local : le point d'accès est fixé par l'exploitant (sans lui, l'IA est désactivée).
+    const base = { provider: 'ollama', model: null, endpoint: 'http://ollama.example/v1', apiKeyRef: null, maskingEnabled: true, autoApplyThreshold: null, timeoutSeconds: 30, mode: 1, embeddingDimension: 1024 };
     const rowA = { ...base, embeddingModel: 'modele-a' };
     const rowB = { ...base, embeddingModel: 'modele-b' };
     const a = mk(rowA);

@@ -1,16 +1,10 @@
-import { updateAiSettingsSchema } from './ai-settings.dto';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { TenantAdminAiBodyPipe, updateAiSettingsSchema } from './ai-settings.dto';
 
 describe('updateAiSettingsSchema (part tenant, FR-057)', () => {
   it('accepte un corps partiel valide et un corps vide', () => {
     expect(updateAiSettingsSchema.safeParse({}).success).toBe(true);
-    expect(
-      updateAiSettingsSchema.safeParse({
-        mode: 2,
-        maskingEnabled: true,
-        autoApplyThreshold: 0.8,
-        timeoutSeconds: 30,
-      }).success,
-    ).toBe(true);
+    expect(updateAiSettingsSchema.safeParse({ mode: 2, maskingEnabled: true }).success).toBe(true);
   });
 
   it('refuse un champ inconnu (liste blanche stricte)', () => {
@@ -24,28 +18,27 @@ describe('updateAiSettingsSchema (part tenant, FR-057)', () => {
     ['embeddingDimension', 1024],
     ['endpoint', 'https://exemple.invalid/v1'],
     ['apiKeyRef', 'GED_AI_API_KEY'],
-  ])('le champ réservé à l’exploitant « %s » est refusé', (field, value) => {
+    ['autoApplyThreshold', 0.8],
+    ['timeoutSeconds', 30],
+  ])('le champ réservé à l’exploitant « %s » : schéma 400, pipe 403', (field, value) => {
     expect(updateAiSettingsSchema.safeParse({ mode: 1, [field]: value }).success).toBe(false);
     expect(updateAiSettingsSchema.safeParse({ [field]: value }).success).toBe(false);
+    const pipe = new TenantAdminAiBodyPipe();
+    expect(() => pipe.transform({ mode: 1, [field]: value })).toThrow(ForbiddenException);
   });
 
-  it.each([-0.01, 1.01])('autoApplyThreshold %p hors 0..1 refusé', (v) => {
-    expect(updateAiSettingsSchema.safeParse({ autoApplyThreshold: v }).success).toBe(false);
-  });
+  describe('TenantAdminAiBodyPipe', () => {
+    const pipe = new TenantAdminAiBodyPipe();
 
-  it('autoApplyThreshold : bornes 0 et 1 et null acceptés', () => {
-    for (const v of [0, 1, null]) {
-      expect(updateAiSettingsSchema.safeParse({ autoApplyThreshold: v }).success).toBe(true);
-    }
-  });
+    it('champ inconnu : 400 ; corps non objet : 400', () => {
+      expect(() => pipe.transform({ mode: 1, inconnu: true })).toThrow(BadRequestException);
+      for (const bad of [null, [], 'x', 3]) expect(() => pipe.transform(bad)).toThrow(BadRequestException);
+    });
 
-  it.each([0, 601, 1.5, -1])('timeoutSeconds %p refusé', (v) => {
-    expect(updateAiSettingsSchema.safeParse({ timeoutSeconds: v }).success).toBe(false);
-  });
-
-  it('timeoutSeconds : 1 et 600 acceptés', () => {
-    expect(updateAiSettingsSchema.safeParse({ timeoutSeconds: 1 }).success).toBe(true);
-    expect(updateAiSettingsSchema.safeParse({ timeoutSeconds: 600 }).success).toBe(true);
+    it('valeur invalide d’un champ autorisé : 400 ; corps valide renvoyé tel quel', () => {
+      expect(() => pipe.transform({ mode: 3 })).toThrow(BadRequestException);
+      expect(pipe.transform({ mode: 2, maskingEnabled: true })).toEqual({ mode: 2, maskingEnabled: true });
+    });
   });
 
   it.each([3, -1, '1'])('mode %p refusé', (v) => {

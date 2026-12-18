@@ -47,7 +47,7 @@ import type { AuthUser } from '../auth/auth.types';
  * le document (la jointure échoue). On garde la variante SQL, qui exclut en cas de doute.
  *
  * CLOISONNEMENT PAR TENANT : le filtre exige un contexte tenant ouvert (TenantContextMissingError
- * sinon). `d` est restreint au tenant courant en PREMIÈRE condition, et chaque table tenant des
+ * sinon). `d` est restreint au tenant courant (après les conditions d'état), et chaque table tenant des
  * sous-requêtes de droits porte `sqlTenantFilter`, posé comme dans `SearchService` (après les
  * conditions existantes) pour que la comparaison reste possible en les retirant.
  *
@@ -65,11 +65,14 @@ export function buildSemanticAccessFilter(user: AuthUser): Prisma.Sql {
     throw new Error('Filtre d’accès sémantique : identifiant utilisateur invalide.');
   }
 
+  // Le cloisonnement du document (`d`) vient APRÈS les conditions d'état, comme les conditions tenant
+  // des sous-requêtes de droits : ainsi la comparaison avec `SearchService` reste possible en retirant
+  // les seules conditions tenant (voir `withoutTenantConditions`).
   const state: Prisma.Sql[] = [
-    sqlTenantFilter('d'),
     Prisma.sql`d.is_archived = true`,
     Prisma.sql`d.document_state <> ${DocumentState.Epure}`,
     Prisma.sql`d.is_frozen = false`,
+    sqlTenantFilter('d'),
   ];
 
   // Comparaison stricte : seul le booléen `true` ouvre le passe-droit (une valeur inattendue

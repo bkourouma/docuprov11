@@ -4,11 +4,11 @@
 // contexte tenant, toutes les lignes en contexte plateforme).
 import path from 'node:path';
 import { currentTenantId, isPlatformContext, runAsTenant } from '@archivage/db';
-import { SsrfError, type ImapClientFactory } from '@archivage/connectors';
+import { SsrfError } from '@archivage/connectors';
 import {
   ALLOWED_INTERNAL_HOSTS_ENV,
+  assertTenantHostAllowed,
   buildTenantConnectorEnv,
-  createTenantImapFactory,
   legacyConnectorRoots,
   overlapsForeignFolderRoot,
   readTenantConnectorRoots,
@@ -209,26 +209,12 @@ describe('overlapsForeignFolderRoot', () => {
 });
 
 describe('garde SSRF par tenant (IMAP)', () => {
-  const session = { close: jest.fn() } as never;
-
-  function innerFactory() {
-    const connect = jest.fn(async () => session);
-    return { factory: { connect } as unknown as ImapClientFactory, connect };
-  }
-  const params = (host: string) => ({
-    host,
-    port: 993,
-    secure: true,
-    user: 'u',
-    password: 'p',
-    mailbox: 'INBOX',
-  });
+  const resolveInternal = async (): Promise<string[]> => ['10.20.0.5'];
 
   it('hôte interne refusé pour un tenant sans autorisation', async () => {
-    const { factory, connect } = innerFactory();
-    const guarded = createTenantImapFactory([], { inner: factory });
-    await expect(guarded.connect(params('10.20.0.5'))).rejects.toBeInstanceOf(SsrfError);
-    expect(connect).not.toHaveBeenCalled();
+    await expect(
+      assertTenantHostAllowed('imap.interne.example', [], resolveInternal),
+    ).rejects.toBeInstanceOf(SsrfError);
   });
 
   it('autorisé uniquement pour le tenant qui le déclare, jamais pour un autre', async () => {
@@ -236,35 +222,23 @@ describe('garde SSRF par tenant (IMAP)', () => {
     const envA = await runAsTenant(2, () => buildTenantConnectorEnv(client, {}));
     const envB = await runAsTenant(3, () => buildTenantConnectorEnv(client, {}));
 
-    const a = innerFactory();
-    await createTenantImapFactory(tenantAllowedHosts(envA), { inner: a.factory }).connect(
-      params('10.20.0.5'),
-    );
-    expect(a.connect).toHaveBeenCalledTimes(1);
-
-    const b = innerFactory();
     await expect(
-      createTenantImapFactory(tenantAllowedHosts(envB), { inner: b.factory }).connect(
-        params('10.20.0.5'),
-      ),
+      assertTenantHostAllowed('10.20.0.5', tenantAllowedHosts(envA), async () => ['10.20.0.5']),
+    ).resolves.toEqual(['10.20.0.5']);
+    await expect(
+      assertTenantHostAllowed('10.20.0.5', tenantAllowedHosts(envB), async () => ['10.20.0.5']),
     ).rejects.toBeInstanceOf(SsrfError);
-    expect(b.connect).not.toHaveBeenCalled();
   });
 
   it('hôte historique : tenant 1 seulement', async () => {
     const { client } = rootsClient([]);
     const env1 = await runAsTenant(1, () => buildTenantConnectorEnv(client, BASE_ENV));
     const env2 = await runAsTenant(2, () => buildTenantConnectorEnv(client, BASE_ENV));
-    const ok = innerFactory();
-    await createTenantImapFactory(tenantAllowedHosts(env1), { inner: ok.factory }).connect(
-      params('10.99.0.1'),
-    );
-    expect(ok.connect).toHaveBeenCalledTimes(1);
-    const ko = innerFactory();
     await expect(
-      createTenantImapFactory(tenantAllowedHosts(env2), { inner: ko.factory }).connect(
-        params('10.99.0.1'),
-      ),
+      assertTenantHostAllowed('10.99.0.1', tenantAllowedHosts(env1), async () => ['10.99.0.1']),
+    ).resolves.toEqual(['10.99.0.1']);
+    await expect(
+      assertTenantHostAllowed('10.99.0.1', tenantAllowedHosts(env2), async () => ['10.99.0.1']),
     ).rejects.toBeInstanceOf(SsrfError);
   });
 });

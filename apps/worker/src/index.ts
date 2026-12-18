@@ -6,7 +6,6 @@ import { logger } from './logger';
 import { prisma } from './db';
 import {
   enqueueForActiveTenants,
-  forEachActiveTenant,
   readJobTenantId,
   tenantProcessor,
   withTenantStamp,
@@ -99,19 +98,19 @@ async function startReminders(
     REMINDERS_QUEUE,
     async (job: Job) => {
       const now = new Date();
-      // Un tour par tenant actif (non suspendu, FR-062) : le contexte, les destinataires et l'identité
-      // des e-mails sont ceux du tenant ; l'échec de l'un n'interrompt pas les autres (FR-018).
-      const perTenant = await forEachActiveTenant(async (tenantId) => {
-        const res =
-          job.name === REMINDER_JOBS.dateButoire
-            ? await runDateButoireReminders(prisma, now, mailer)
-            : await runInputationReminders(prisma, now, reminderEnv, mailer);
-        // Un tick qui ne notifie personne est le cas nominal : on ne le loggue qu'en debug.
-        if (res.notified > 0) logger.info({ job: job.name, tenantId, ...res }, 'rappels envoyés');
-        else logger.debug({ job: job.name, tenantId, ...res }, 'tick sans rappel');
-        return res;
-      });
-      return { tenants: perTenant.length, failed: perTenant.filter((r) => !r.ok).length };
+      // Un seul appel : les fonctions de rappel balaient elles-mêmes les tenants actifs (non
+      // suspendus, FR-062), chacun dans son contexte ; les itérer ici écrirait les rappels N fois.
+      // Le canal d'envoi reste le mailer brut : l'identité (nom, logo) de chaque e-mail est fournie par
+      // le traitement des rappels, propre au tenant — ne jamais y substituer une identité globale en
+      // cache, qui mélangerait les marques de deux tenants.
+      const res =
+        job.name === REMINDER_JOBS.dateButoire
+          ? await runDateButoireReminders(prisma, now, mailer)
+          : await runInputationReminders(prisma, now, reminderEnv, mailer);
+      // Un tick qui ne notifie personne est le cas nominal : on ne le loggue qu'en debug.
+      if (res.notified > 0) logger.info({ job: job.name, ...res }, 'rappels envoyés');
+      else logger.debug({ job: job.name, ...res }, 'tick sans rappel');
+      return res;
     },
     { connection },
   );
@@ -374,11 +373,6 @@ function main(): void {
       ? `Canal e-mail des rappels actif via ${env.SMTP_HOST}:${env.SMTP_PORT}`
       : 'SMTP_HOST absent : rappels en notification in-app seule.',
   );
-
-  // L'identité des e-mails (nom, coordonnées, logo embarqué) est PROPRE À CHAQUE TENANT (FR-016) :
-  // elle est fournie par le traitement des rappels, tour par tour, depuis les réglages du tenant et
-  // son logo sous `ARCHIVES_PATH/<tenantId>/_branding`. Le canal d'envoi ne la remplace donc jamais
-  // par une identité globale (un cache commun mélangerait les marques de deux tenants).
 
   const worker = new Worker<AcquisitionJobData>(
     ACQUISITION_QUEUE,

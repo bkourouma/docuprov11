@@ -1,8 +1,9 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma, type GedAiSetting } from '@prisma/client';
 import { runAsTenant } from '@archivage/db';
 import { AiSettingsService } from './ai-settings.service';
 import type { AuthUser } from '../auth/auth.types';
+import { assertTenantAdminAiUpdate } from './ai-tenant-policy';
 
 const actor: AuthUser = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 7 };
 const TENANT_A = 11;
@@ -83,7 +84,7 @@ function setup(
 describe('AiSettingsService', () => {
   describe('update() — règles métier (miroir des CHECK SQL)', () => {
     it('refuse le cloud avec masquage coupé EXPLICITE', async () => {
-      const { service, prisma, as } = setup(row());
+      const { service, prisma, as } = setup(row({ provider: 'openai' }));
       await expect(
         as(TENANT_A, () => service.update({ mode: 2, maskingEnabled: false }, actor)),
       ).rejects.toBeInstanceOf(BadRequestException);
@@ -91,7 +92,7 @@ describe('AiSettingsService', () => {
     });
 
     it('refuse le cloud quand le masquage est coupé dans la ligne EXISTANTE', async () => {
-      const { service, prisma, as } = setup(row({ mode: 1, endpoint: 'http://ollama:11434', maskingEnabled: false }));
+      const { service, prisma, as } = setup(row({ mode: 1, provider: 'openai', endpoint: 'http://ollama:11434', maskingEnabled: false }));
       await expect(as(TENANT_A, () => service.update({ mode: 2 }, actor))).rejects.toBeInstanceOf(
         BadRequestException,
       );
@@ -105,49 +106,72 @@ describe('AiSettingsService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it.each([-0.1, 1.5, Number.NaN])('refuse le seuil %s hors de 0..1', async (autoApplyThreshold) => {
-      const { service, as } = setup(row());
-      await expect(
-        as(TENANT_A, () => service.update({ autoApplyThreshold }, actor)),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('accepte un seuil null, 0 et 1', async () => {
-      const { service, as } = setup(row());
-      for (const autoApplyThreshold of [null, 0, 1, 0.85]) {
-        await expect(
-          as(TENANT_A, () => service.update({ autoApplyThreshold }, actor)),
-        ).resolves.toBeDefined();
-      }
-    });
-
-    it.each([0, 601])('refuse un délai de %s secondes', async (timeoutSeconds) => {
-      const { service, as } = setup(row());
-      await expect(
-        as(TENANT_A, () => service.update({ timeoutSeconds }, actor)),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('le mode local exige une adresse fixée par l’exploitant (ligne ou variable locale)', async () => {
+    it('le mode local exige un point d’accès fixé par l’exploitant dans la ligne du tenant (pas de repli)', async () => {
       const sans = setup(row());
       await expect(sans.as(TENANT_A, () => sans.service.update({ mode: 1 }, actor))).rejects.toBeInstanceOf(
         BadRequestException,
       );
+      const avecEnv = setup(row(), { GED_AI_LOCAL_ENDPOINT: 'http://ollama:11434' });
+      await expect(
+        avecEnv.as(TENANT_A, () => avecEnv.service.update({ mode: 1 }, actor)),
+      ).rejects.toBeInstanceOf(BadRequestException);
       const avecLigne = setup(row({ endpoint: 'http://ollama:11434', model: 'llama3' }));
       await expect(
         avecLigne.as(TENANT_A, () => avecLigne.service.update({ mode: 1 }, actor)),
       ).resolves.toMatchObject({ mode: 1 });
-      const avecEnv = setup(row(), { GED_AI_LOCAL_ENDPOINT: 'http://ollama:11434' });
+    });
+
+    it('le mode cloud exige un fournisseur fixé par l’exploitant dans la ligne du tenant', async () => {
+      const sans = setup(row());
+      await expect(sans.as(TENANT_A, () => sans.service.update({ mode: 2 }, actor))).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(sans.prisma.gedAiSetting.upsert).not.toHaveBeenCalled();
+      const sansLigne = setup(null);
       await expect(
-        avecEnv.as(TENANT_A, () => avecEnv.service.update({ mode: 1 }, actor)),
-      ).resolves.toMatchObject({ mode: 1 });
+        sansLigne.as(TENANT_A, () => sansLigne.service.update({ mode: 2 }, actor)),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      const avec = setup(row({ provider: 'openai' }));
+      await expect(avec.as(TENANT_A, () => avec.service.update({ mode: 2 }, actor))).resolves.toMatchObject({
+        mode: 2,
+      });
+    });
+
+    it('le mode 0 reste toujours permis', async () => {
+      const { service, as } = setup(row({ mode: 2, provider: 'openai' }));
+      await expect(as(TENANT_A, () => service.update({ mode: 0 }, actor))).resolves.toMatchObject({ mode: 0 });
+    });
+  });
+
+  describe('politique des champs (administrateur du tenant)', () => {
+    it.each(['provider', 'model', 'embeddingModel', 'embeddingDimension', 'endpoint', 'apiKeyRef', 'autoApplyThreshold', 'timeoutSeconds'])(
+      'le champ réservé « %s » est refusé en 403 (AI_FIELD_OPERATOR_ONLY)',
+      (field) => {
+        expect(() => assertTenantAdminAiUpdate({ mode: 1, [field]: 1 })).toThrow(ForbiddenException);
+        try {
+          assertTenantAdminAiUpdate({ [field]: 1 });
+        } catch (err) {
+          expect((err as ForbiddenException).getResponse()).toMatchObject({ code: 'AI_FIELD_OPERATOR_ONLY' });
+        }
+      },
+    );
+
+    it('un champ inconnu est refusé en 400 (AI_FIELD_UNKNOWN)', () => {
+      expect(() => assertTenantAdminAiUpdate({ mode: 1, inconnu: true })).toThrow(BadRequestException);
+      expect(() => assertTenantAdminAiUpdate({ mode: 1, maskingEnabled: true })).not.toThrow();
+    });
+
+    it('le service n’écrit jamais seuil ni délai : ils restent ceux de la ligne', async () => {
+      const { service, store, as } = setup(row({ provider: 'openai', timeoutSeconds: 45 }));
+      await as(TENANT_A, () => service.update({ mode: 2, ...({ timeoutSeconds: 1, autoApplyThreshold: 0.1 } as object) }, actor));
+      expect(store.get(TENANT_A)).toMatchObject({ mode: 2, timeoutSeconds: 45, autoApplyThreshold: null });
     });
   });
 
   describe('update() — écriture (part tenant seulement)', () => {
     it('upsert par tenantId ; ne contient jamais de champ de la part exploitant', async () => {
-      const { service, prisma, as } = setup(row());
-      await as(TENANT_A, () => service.update({ mode: 2, timeoutSeconds: 90 }, actor));
+      const { service, prisma, as } = setup(row({ provider: 'openai' }));
+      await as(TENANT_A, () => service.update({ mode: 2, maskingEnabled: true }, actor));
 
       const call = prisma.gedAiSetting.upsert.mock.calls[0][0] as unknown as {
         where: unknown;
@@ -155,8 +179,8 @@ describe('AiSettingsService', () => {
         update: Record<string, unknown>;
       };
       expect(call.where).toEqual({ tenantId: TENANT_A });
-      expect(call.create).toMatchObject({ tenantId: TENANT_A, mode: 2, timeoutSeconds: 90, updatedBy: 7 });
-      expect(call.update).toMatchObject({ mode: 2, timeoutSeconds: 90, updatedBy: 7 });
+      expect(call.create).toMatchObject({ tenantId: TENANT_A, mode: 2, maskingEnabled: true, updatedBy: 7 });
+      expect(call.update).toMatchObject({ mode: 2, maskingEnabled: true, updatedBy: 7 });
       for (const part of [call.create, call.update]) {
         for (const reserved of ['provider', 'model', 'embeddingModel', 'embeddingDimension', 'endpoint', 'apiKeyRef']) {
           expect(part).not.toHaveProperty(reserved);
@@ -173,14 +197,14 @@ describe('AiSettingsService', () => {
 
     it('un champ absent ne touche pas la valeur enregistrée', async () => {
       const { service, as } = setup(row({ mode: 1, endpoint: 'http://ollama:11434', model: 'llama3' }));
-      const kept = await as(TENANT_A, () => service.update({ timeoutSeconds: 120 }, actor));
-      expect(kept).toMatchObject({ mode: 1, model: 'llama3', timeoutSeconds: 120 });
+      const kept = await as(TENANT_A, () => service.update({ maskingEnabled: false }, actor));
+      expect(kept).toMatchObject({ mode: 1, model: 'llama3', maskingEnabled: false });
     });
 
     it('première écriture d’un tenant sans ligne : création pour ce tenant', async () => {
       const { service, store, as } = setup(null);
-      await as(TENANT_B, () => service.update({ mode: 0, timeoutSeconds: 30 }, actor));
-      expect(store.get(TENANT_B)).toMatchObject({ tenantId: TENANT_B, timeoutSeconds: 30 });
+      await as(TENANT_B, () => service.update({ mode: 0, maskingEnabled: false }, actor));
+      expect(store.get(TENANT_B)).toMatchObject({ tenantId: TENANT_B, maskingEnabled: false });
       expect(store.has(TENANT_A)).toBe(false);
     });
   });
@@ -193,9 +217,9 @@ describe('AiSettingsService', () => {
 
     it('la modification dans A ne change pas B (lecture, vue, configuration effective)', async () => {
       const { service, store, as } = setup(initial());
-      await as(TENANT_A, () => service.update({ mode: 2, timeoutSeconds: 200, autoApplyThreshold: 0.7 }, actor));
+      await as(TENANT_A, () => service.update({ mode: 2, maskingEnabled: true }, actor));
 
-      expect(store.get(TENANT_A)).toMatchObject({ mode: 2, timeoutSeconds: 200 });
+      expect(store.get(TENANT_A)).toMatchObject({ mode: 2 });
       expect(store.get(TENANT_B)).toMatchObject({ mode: 0, timeoutSeconds: 45, provider: 'mistral' });
 
       await expect(as(TENANT_B, () => service.getView())).resolves.toMatchObject({
@@ -208,11 +232,17 @@ describe('AiSettingsService', () => {
         timeoutSeconds: 45,
         autoApplyThreshold: null,
       });
-      await expect(as(TENANT_A, () => service.getView())).resolves.toMatchObject({
-        mode: 2,
-        timeoutSeconds: 200,
-        autoApplyThreshold: 0.7,
+      await expect(as(TENANT_A, () => service.getView())).resolves.toMatchObject({ mode: 2, timeoutSeconds: 60 });
+    });
+
+    it('la politique se juge sur la ligne du tenant courant : le fournisseur de A ne rend pas le cloud disponible pour B', async () => {
+      const { service, store, as } = setup({
+        [TENANT_A]: row({ tenantId: TENANT_A, provider: 'openai' }),
+        [TENANT_B]: row({ tenantId: TENANT_B, gedAiSettingId: 2 }),
       });
+      await expect(as(TENANT_B, () => service.update({ mode: 2 }, actor))).rejects.toBeInstanceOf(BadRequestException);
+      expect(store.get(TENANT_B)).toMatchObject({ mode: 0 });
+      await expect(as(TENANT_A, () => service.update({ mode: 2 }, actor))).resolves.toMatchObject({ mode: 2 });
     });
 
     it('toute lecture se fait par le tenant courant, jamais par identifiant 1', async () => {
@@ -364,11 +394,25 @@ describe('AiSettingsService', () => {
       expect(typeof eff.autoApplyThreshold).toBe('number');
     });
 
-    it('endpoint local : repli sur GED_AI_LOCAL_ENDPOINT quand la base n’en porte pas', async () => {
-      const { service, as } = setup(row({ mode: 1 }), { GED_AI_LOCAL_ENDPOINT: 'http://ollama:11434' });
-      await expect(as(TENANT_A, () => service.getEffective())).resolves.toMatchObject({
-        endpoint: 'http://ollama:11434',
+    it('cloud sans fournisseur ou local sans point d’accès (ligne du tenant) : IA désactivée, sans repli', async () => {
+      const env = { GED_AI_LOCAL_ENDPOINT: 'http://ollama:11434', GED_AI_API_KEY: 'k' };
+      for (const r of [row({ mode: 2 }), row({ mode: 1 })]) {
+        const { service, as } = setup(r, env);
+        await expect(as(TENANT_A, () => service.getEffective())).resolves.toMatchObject({
+          mode: 0,
+          endpoint: null,
+          autoApplyThreshold: null,
+        });
+      }
+    });
+
+    it('deux tenants indépendants : l’un désactivé faute de réglage exploitant, l’autre actif', async () => {
+      const { service, as } = setup({
+        [TENANT_A]: row({ tenantId: TENANT_A, mode: 1, endpoint: 'http://a.invalid' }),
+        [TENANT_B]: row({ tenantId: TENANT_B, gedAiSettingId: 2, mode: 1 }),
       });
+      await expect(as(TENANT_A, () => service.getEffective())).resolves.toMatchObject({ mode: 1, endpoint: 'http://a.invalid' });
+      await expect(as(TENANT_B, () => service.getEffective())).resolves.toMatchObject({ mode: 0, endpoint: null });
     });
   });
 });

@@ -121,8 +121,8 @@ describe('resolveEffectiveConfig', () => {
     });
     // Repli implicite (référence vide) autorisé dans ce seul cas.
     expect(resolveEffectiveConfig(cloudRow({ apiKeyRef: null }), ENV).apiKey).toBe('sk-test');
-    // Endpoint vide => défaut OpenAI.
-    expect(resolveEffectiveConfig(cloudRow({ endpoint: null }), ENV).apiKey).toBe('sk-test');
+    // Endpoint non fixé par l'exploitant : adresse OpenAI par défaut, mais la clé commune n'est pas utilisée.
+    expect(resolveEffectiveConfig(cloudRow({ endpoint: null }), ENV).apiKey).toBeNull();
   });
 
   it('références GED_AI_* valables en local, cloud tiers et OpenAI', () => {
@@ -152,15 +152,42 @@ describe('resolveEffectiveConfig', () => {
     expect(resolveEffectiveConfig(row(), {}).threshold).toBeNull();
   });
 
-  it('local : endpoint de la ligne, sinon variable, sinon Ollama', () => {
-    expect(
-      resolveEffectiveConfig(row({ endpoint: null }), {
+  it('local : endpoint de la ligne uniquement', () => {
+    expect(resolveEffectiveConfig(row(), {}).endpoint).toBe('http://ia.local/v1');
+  });
+
+  it('mode cloud sans fournisseur fixé par l\'exploitant => IA désactivée, aucun repli', () => {
+    for (const provider of [null, '', '  ']) {
+      const cfg = resolveEffectiveConfig(cloudRow({ provider }), { ...ENV, GED_AI_API_KEY: 'k' });
+      expect(cfg).toMatchObject({
+        mode: GedAiMode.Desactivee,
+        provider: null,
+        endpoint: '',
+        apiKey: null,
+        threshold: null,
+      });
+    }
+  });
+
+  it('mode local sans point d\'accès fixé par l\'exploitant => IA désactivée, aucun repli', () => {
+    for (const endpoint of [null, '']) {
+      const cfg = resolveEffectiveConfig(row({ endpoint }), {
         GED_AI_LOCAL_ENDPOINT: 'http://gpu:8000/v1',
-      }).endpoint,
-    ).toBe('http://gpu:8000/v1');
-    expect(resolveEffectiveConfig(row({ endpoint: null }), {}).endpoint).toBe(
-      'http://localhost:11434/v1',
-    );
+        GED_AI_API_KEY: 'k',
+      });
+      expect(cfg).toMatchObject({ mode: GedAiMode.Desactivee, endpoint: '', apiKey: null });
+    }
+  });
+
+  it('la clé commune exige fournisseur ET point d\'accès fixés', () => {
+    const env = { GED_AI_API_KEY: 'commune' };
+    expect(resolveEffectiveConfig(row(), env).apiKey).toBe('commune');
+    expect(resolveEffectiveConfig(row({ provider: null }), env).apiKey).toBeNull();
+    expect(
+      resolveEffectiveConfig(cloudRow({ endpoint: null, apiKeyRef: 'GED_AI_PERSO' }), {
+        GED_AI_PERSO: 'k',
+      }).apiKey,
+    ).toBeNull();
   });
 });
 
@@ -248,6 +275,18 @@ describe('loadAiConfig', () => {
       for (const [arg] of findUnique.mock.calls) {
         expect([{ tenantId: 1 }, { tenantId: 2 }]).toContainEqual(arg.where);
       }
+    });
+
+    it('la configuration exploitante d\'un tenant ne sert jamais à un autre (cloud sans fournisseur, local sans adresse)', async () => {
+      const { prisma } = prismaWith({
+        1: row({ mode: 2, provider: 'openai', endpoint: 'https://api.openai.com/v1', apiKeyRef: 'OPENAI_API_KEY' }),
+        2: row({ mode: 2, provider: null }),
+        3: row({ mode: 1, endpoint: null }),
+      });
+      const env = { OPENAI_API_KEY: 'sk-1', GED_AI_LOCAL_ENDPOINT: 'http://gpu:8000/v1' };
+      expect(await runAsTenant(1, () => loadAiConfig(prisma, env))).toMatchObject({ mode: GedAiMode.Cloud, apiKey: 'sk-1' });
+      expect(await runAsTenant(2, () => loadAiConfig(prisma, env))).toMatchObject({ mode: GedAiMode.Desactivee, apiKey: null });
+      expect(await runAsTenant(3, () => loadAiConfig(prisma, env))).toMatchObject({ mode: GedAiMode.Desactivee, endpoint: '' });
     });
 
     it('pas de cache : une modification de la ligne est vue au job suivant', async () => {

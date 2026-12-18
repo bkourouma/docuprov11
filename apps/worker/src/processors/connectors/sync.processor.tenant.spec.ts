@@ -2,11 +2,12 @@
 // `runAsTenant` (rôle de l'enveloppe `tenantProcessor` de index.ts). Doublure de Prisma : chaque
 // lecture imite l'extension du socle (filtre sur le tenant courant, toutes les lignes en contexte
 // plateforme pour `connectorRoot`, refus hors contexte).
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import {
   ConnectorRegistry,
-  SsrfError,
   type ConnectorDefinition,
   type SourceConnector,
 } from '@archivage/connectors';
@@ -21,7 +22,12 @@ jest.mock('../../db', () => ({ prisma: {} }));
 jest.mock('../seal-document', () => ({ sealFreshDocument: jest.fn() }));
 
 import { FOLDER_NOT_ALLOWED_MESSAGE } from './connector-roots';
-import { runConnectorTick, runSyncJob, type ConnectorSyncProcessorDeps } from './sync.processor';
+import {
+  defaultTenantFileStore,
+  runConnectorTick,
+  runSyncJob,
+  type ConnectorSyncProcessorDeps,
+} from './sync.processor';
 import { runWhatsappInbound, runWhatsappRefuse } from './whatsapp.processor';
 
 const A = 2;
@@ -197,11 +203,24 @@ describe('sync : connecteur, fichiers et racines du tenant du job', () => {
     expect(seen.built).toBeUndefined();
   });
 
+  it('coffre par défaut : le tenant 1 et le tenant 2 écrivent dans des dossiers distincts', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'coffre-tenants-'));
+    try {
+      const one = await defaultTenantFileStore(root, 1).write(10, '.pdf', Buffer.from('a'));
+      const two = await defaultTenantFileStore(root, 2).write(10, '.pdf', Buffer.from('b'));
+      expect(one).toBe(path.join(root, '1', '10.pdf'));
+      expect(two).toBe(path.join(root, '2', '10.pdf'));
+      expect((await readdir(root)).sort()).toEqual(['1', '2']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('coffre du tenant : ARCHIVES_PATH/<tenantId>', async () => {
     const { prisma } = world();
     const d = deps(prisma, registryFor('fake'));
     await runAsTenant(B, () => runSyncJob({ connectorId: 2, trigger: 'manual' }, d));
-    expect(d.createFileStore).toHaveBeenCalledWith(path.join(abs('/coffre'), String(B)));
+    expect(d.createFileStore).toHaveBeenCalledWith(abs('/coffre'), B);
   });
 
   it('env du connecteur : racines et hôtes du tenant, jamais la liste du processus (hors tenant 1)', async () => {
@@ -232,14 +251,21 @@ describe('sync : connecteur, fichiers et racines du tenant du job', () => {
     expect(seenB.ctx.deps.env.GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS).toBe('');
   });
 
-  it('IMAP : hôte interne joint seulement s’il est autorisé pour le tenant du job', async () => {
+  it('IMAP : la liste d’hôtes internes transmise au paquet est celle du tenant du job', async () => {
     const { prisma } = world({ roots: [{ tenantId: A, kind: 'host', value: '10.20.0.5' }] });
-    const params = { host: '10.20.0.5', port: 993, secure: true, user: 'u', password: 'p', mailbox: 'INBOX' };
+    const seenA: { ctx?: any } = {};
+    await runAsTenant(A, () =>
+      runSyncJob({ connectorId: 1, trigger: 'manual' }, deps(prisma, registryFor('fake', seenA))),
+    );
     const seenB: { ctx?: any } = {};
     await runAsTenant(B, () =>
       runSyncJob({ connectorId: 2, trigger: 'manual' }, deps(prisma, registryFor('fake', seenB))),
     );
-    await expect(seenB.ctx.deps.imap.connect(params)).rejects.toBeInstanceOf(SsrfError);
+    // Plus de fabrique IMAP injectée : le paquet lit la liste dans l'env du tenant.
+    expect(seenA.ctx.deps.imap).toBeUndefined();
+    expect(seenB.ctx.deps.imap).toBeUndefined();
+    expect(seenA.ctx.deps.env.GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS).toBe('10.20.0.5');
+    expect(seenB.ctx.deps.env.GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS).toBe('');
   });
 
   it('dossier partagé qui recouvre la racine d’un autre tenant : refusé au démarrage, message neutre', async () => {

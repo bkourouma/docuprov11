@@ -22,14 +22,13 @@ import {
   type ConnectorCredentials,
   type ConnectorRegistry,
 } from '@archivage/connectors';
-import { DiskFileStore } from '@archivage/storage';
+import { TenantFileStore, type FileStore } from '@archivage/storage';
 import {
   GED_CONNECTOR_JOB,
   GedSourceConnectorStatus,
   type GedConnectorSyncJobData,
 } from '@archivage/types';
 import { logger } from '../../logger';
-import { tenantArchivesPath } from '../../tenant-jobs';
 import {
   addVersionFromSource,
   extractTextFromBytes,
@@ -39,10 +38,8 @@ import {
 import { createAiEnqueuer, type AiQueueLike } from './ai-trigger';
 import {
   buildTenantConnectorEnv,
-  createTenantImapFactory,
   FOLDER_NOT_ALLOWED_MESSAGE,
   overlapsForeignFolderRoot,
-  tenantAllowedHosts,
 } from './connector-roots';
 import { createPrismaSyncStore } from './prisma-store';
 import { findMissingTenantReference } from './tenant-references';
@@ -70,10 +67,14 @@ type SyncPrisma = Pick<
 >;
 
 /** Coffre d'un tenant : écriture des fichiers ingérés sous sa racine. */
-export type TenantFileStoreFactory = (tenantRoot: string) => Pick<DiskFileStore, 'write'>;
+export type TenantFileStoreFactory = (
+  archivesPath: string,
+  tenantId: number,
+) => Pick<FileStore, 'write'>;
 
-/** Défaut : un `DiskFileStore` ouvert sur `ARCHIVES_PATH/<tenantId>`. */
-export const defaultTenantFileStore: TenantFileStoreFactory = (root) => new DiskFileStore(root);
+/** Défaut : un `TenantFileStore` : écriture sous `ARCHIVES_PATH/<tenantId>/<fileId><ext>`. */
+export const defaultTenantFileStore: TenantFileStoreFactory = (archivesPath, tenantId) =>
+  new TenantFileStore(archivesPath, tenantId);
 
 /** Le strict nécessaire d'une `Queue` BullMQ pour enfiler des `sync`. */
 export interface SyncQueueLike {
@@ -88,7 +89,7 @@ export interface ConnectorSyncProcessorDeps {
   prisma: SyncPrisma;
   /**
    * Ouvre le coffre du tenant du job, appelé à chaque job avec
-   * `tenantArchivesPath(archivesPath, currentTenantId())`. Défaut : `DiskFileStore`.
+   * `(archivesPath, currentTenantId())`. Défaut : `TenantFileStore`.
    */
   createFileStore?: TenantFileStoreFactory;
   /** Racine du coffre (`ARCHIVES_PATH`) : cachet, et exclusion du coffre comme source. */
@@ -238,8 +239,6 @@ export async function runSyncJob(
       credentials,
       deps: {
         env: connectorEnv,
-        // Serveurs IMAP : un hôte interne n'est joint que s'il est autorisé pour ce tenant.
-        imap: createTenantImapFactory(tenantAllowedHosts(connectorEnv)),
         now,
         // Lot 2b — Microsoft fait tourner le jeton de rafraîchissement : le nouveau est chiffré et
         // enregistré (garde optimiste : on n'écrase pas un chiffré modifié entre-temps).
@@ -290,7 +289,8 @@ export async function runSyncJob(
     prisma: deps.prisma,
     // Fichiers du tenant : `ARCHIVES_PATH/<tenantId>/<fileId><ext>`.
     fileStore: (deps.createFileStore ?? defaultTenantFileStore)(
-      tenantArchivesPath(deps.archivesPath, tenantId),
+      deps.archivesPath,
+      tenantId,
     ),
     // Racine du coffre : clé de scellement et dossiers techniques.
     archivesPath: deps.archivesPath,

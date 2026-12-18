@@ -319,7 +319,7 @@ describe('runWhatsappInbound : ingestion', () => {
     });
     expect(w.fileStore.write).toHaveBeenCalledTimes(1);
     // Coffre du tenant du job (ici 1) : ARCHIVES_PATH/<tenantId>.
-    expect(w.createFileStore).toHaveBeenCalledWith(join('/coffre', '1'));
+    expect(w.createFileStore).toHaveBeenCalledWith('/coffre', 1);
 
     expect(item(w)).toMatchObject({
       state: 1,

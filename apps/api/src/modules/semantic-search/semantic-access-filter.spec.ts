@@ -400,7 +400,7 @@ describe('buildSemanticAccessFilter — cloisonnement par tenant', () => {
   });
 
   it('lie le tenant du contexte, pas celui d’un autre contexte', () => {
-    expect(buildSemanticAccessFilter(ADMIN).values[0]).toBe(TENANT);
-    expect(runAsTenant(9, () => buildFilterInContext(ADMIN)).values[0]).toBe(9);
+    expect(buildSemanticAccessFilter(ADMIN).values).toEqual([DocumentState.Epure, TENANT]);
+    expect(runAsTenant(9, () => buildFilterInContext(ADMIN)).values).toEqual([DocumentState.Epure, 9]);
   });
 });

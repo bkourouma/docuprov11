@@ -144,7 +144,7 @@ export interface EnqueueTarget {
 
 /**
  * Éclate un balayage : un job par tenant actif (`{ ...extra, tenantId }`), pour qu'un gros traitement
- * chez l'un ne retarde pas le tour des autres. Le `jobId` (`<prefix>:<tenantId>`) évite d'empiler des
+ * chez l'un ne retarde pas le tour des autres. Le `jobId` (`<prefix>-t<tenantId>`, sans deux-points : interdit par BullMQ) évite d'empiler des
  * balayages quand le précédent du même tenant n'est pas fini.
  */
 export async function enqueueForActiveTenants(
@@ -159,7 +159,7 @@ export async function enqueueForActiveTenants(
     await queue.add(
       name,
       { ...(opts.extra ?? {}), tenantId },
-      { jobId: `${opts.jobIdPrefix}:${tenantId}`, removeOnComplete: true, removeOnFail: 100 },
+      { jobId: `${opts.jobIdPrefix}-t${tenantId}`, removeOnComplete: true, removeOnFail: 100 },
     );
   }
   return ids;

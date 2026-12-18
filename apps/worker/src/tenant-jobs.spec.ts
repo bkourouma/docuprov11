@@ -1,5 +1,5 @@
 import { currentTenantId, runAsTenant, TenantContextMissingError, TenantViolationError } from '@archivage/db';
-import type { Job } from 'bullmq';
+import { Job } from 'bullmq';
 import {
   enqueueForActiveTenants,
   forEachActiveTenant,
@@ -129,9 +129,21 @@ describe('enqueueForActiveTenants', () => {
     const ids = await enqueueForActiveTenants({ add }, 'sweep', { jobIdPrefix: 'p', client });
     expect(ids).toEqual([1, 3]);
     expect(add.mock.calls.map((c) => [c[1], (c[2] as { jobId: string }).jobId])).toEqual([
-      [{ tenantId: 1 }, 'p:1'],
-      [{ tenantId: 3 }, 'p:3'],
+      [{ tenantId: 1 }, 'p-t1'],
+      [{ tenantId: 3 }, 'p-t3'],
     ]);
+  });
+
+  it('produit des jobId acceptés par la validation d’options de BullMQ (pas de deux-points)', async () => {
+    const client = fakeClient([{ tenantId: 12, status: 'active' }]);
+    const add = jest.fn(async (..._a: unknown[]) => undefined);
+    await enqueueForActiveTenants({ add }, 'sweep', { jobIdPrefix: 'ged-embedding-sweep', client });
+    const opts = add.mock.calls[0]?.[2] as { jobId: string };
+    expect(opts.jobId).toBe('ged-embedding-sweep-t12');
+    // Validation réelle de BullMQ (celle que `Queue.add` applique avant d'écrire dans Redis).
+    const validate = (Job.prototype as unknown as { validateOptions(d: unknown): void }).validateOptions;
+    expect(() => validate.call({ name: 'sweep', opts }, {})).not.toThrow();
+    expect(() => validate.call({ name: 'sweep', opts: { jobId: 'p:1' } }, {})).toThrow(/cannot contain/);
   });
 });
 

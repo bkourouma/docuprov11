@@ -19,11 +19,9 @@ import type { PrismaClient } from '@prisma/client';
 import {
   assertPublicHost,
   createDefaultFsProvider,
-  createDefaultImapClientFactory,
   FS_ROOTS_ENV,
   parseAllowList,
   type FsProvider,
-  type ImapClientFactory,
 } from '@archivage/connectors';
 
 /** Variable des hôtes internes autorisés (séparateur virgule), lue par le paquet connecteurs. */
@@ -236,22 +234,4 @@ export async function assertTenantHostAllowed(
   resolveHost?: (host: string) => Promise<string[]>,
 ): Promise<string[]> {
   return assertPublicHost(host, { allowInternal: [...allowInternal], resolve: resolveHost });
-}
-
-/**
- * Fabrique IMAP du tenant : chaque connexion passe d'abord par la garde SSRF avec les hôtes du
- * tenant, puis par la fabrique d'origine (qui refait sa propre garde). Un serveur interne n'est
- * donc joint que s'il est autorisé pour CE tenant.
- */
-export function createTenantImapFactory(
-  allowInternal: readonly string[],
-  opts: { resolveHost?: (host: string) => Promise<string[]>; inner?: ImapClientFactory } = {},
-): ImapClientFactory {
-  const inner = opts.inner ?? createDefaultImapClientFactory({ resolveHost: opts.resolveHost });
-  return {
-    async connect(params) {
-      await assertTenantHostAllowed(params.host, allowInternal, opts.resolveHost);
-      return inner.connect(params);
-    },
-  };
 }

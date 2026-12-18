@@ -19,13 +19,10 @@ import path from 'node:path';
 import { currentTenantId, runAsPlatform } from '@archivage/db';
 import type { PrismaClient } from '@prisma/client';
 import {
-  assertPublicHost,
   createDefaultFsProvider,
-  createDefaultImapClientFactory,
   FS_ROOTS_ENV,
   parseAllowList,
   type FsProvider,
-  type ImapClientFactory,
 } from '@archivage/connectors';
 
 /** Variable des hôtes internes autorisés (séparateur virgule), lue par le paquet connecteurs. */
@@ -139,11 +136,6 @@ export async function buildTenantConnectorEnv(
   };
 }
 
-/** Hôtes internes autorisés d'un env construit par `buildTenantConnectorEnv`. */
-export function tenantAllowedHosts(env: NodeJS.ProcessEnv): string[] {
-  return parseAllowList(env[ALLOWED_INTERNAL_HOSTS_ENV]);
-}
-
 /** `child` est-il `parent` ou un descendant ? (`path.relative` : insensible à la casse sous Windows). */
 function isInside(child: string, parent: string): boolean {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
@@ -226,34 +218,4 @@ export async function overlapsForeignFolderRoot(
     if (candidates.some((c) => overlaps(realRoot, c))) return true;
   }
   return false;
-}
-
-/**
- * Garde SSRF d'un hôte pour le tenant courant : un hôte interne n'est admis que s'il figure parmi
- * les hôtes du tenant (`allowInternal`). Lève `SsrfError` sinon.
- */
-export async function assertTenantHostAllowed(
-  host: string,
-  allowInternal: readonly string[],
-  resolveHost?: (host: string) => Promise<string[]>,
-): Promise<string[]> {
-  return assertPublicHost(host, { allowInternal: [...allowInternal], resolve: resolveHost });
-}
-
-/**
- * Fabrique IMAP du tenant : chaque connexion passe d'abord par la garde SSRF avec les hôtes du
- * tenant, puis par la fabrique d'origine (qui refait sa propre garde). Un serveur interne n'est
- * donc joint que s'il est autorisé pour CE tenant.
- */
-export function createTenantImapFactory(
-  allowInternal: readonly string[],
-  opts: { resolveHost?: (host: string) => Promise<string[]>; inner?: ImapClientFactory } = {},
-): ImapClientFactory {
-  const inner = opts.inner ?? createDefaultImapClientFactory({ resolveHost: opts.resolveHost });
-  return {
-    async connect(params) {
-      await assertTenantHostAllowed(params.host, allowInternal, opts.resolveHost);
-      return inner.connect(params);
-    },
-  };
 }

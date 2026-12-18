@@ -25,7 +25,7 @@ import { AiService } from './ai.service';
 import { listAiDecisionsQuerySchema, type ListAiDecisionsQuery } from './ai-decision.dto';
 import { AiDecisionService } from './ai-decision.service';
 import { GED_AI_QUEUE_TOKEN } from './ai-queue.provider';
-import { updateAiSettingsSchema, type UpdateAiSettingsDto } from './ai-settings.dto';
+import { TenantAdminAiBodyPipe, type UpdateAiSettingsDto } from './ai-settings.dto';
 import { AiSettingsService } from './ai-settings.service';
 
 /** Id de document : entier strictement positif tenant dans un int4 (colonne `Int` de Prisma). */
@@ -63,7 +63,7 @@ export class AiController {
 
   @Put('settings')
   updateSettings(
-    @Body(new ZodValidationPipe(updateAiSettingsSchema)) body: UpdateAiSettingsDto,
+    @Body(new TenantAdminAiBodyPipe()) body: UpdateAiSettingsDto,
     @CurrentUser() user: AuthUser,
   ) {
     return this.settings.update(body, user);

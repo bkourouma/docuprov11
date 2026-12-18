@@ -1101,7 +1101,7 @@ describe('CollabPersistenceService : cloisonnement par tenant', () => {
   });
 
   it('les binaires d’un document sont écrits sous ARCHIVES_PATH/<tenantId>, via la fabrique de coffre', async () => {
-    const factory = jest.fn((tenantId: number) => new (jest.requireActual('@archivage/storage').DiskFileStore)(join(workDir, String(tenantId))) as FileStore);
+    const factory = jest.fn((tenantId: number) => new (jest.requireActual('@archivage/storage').TenantFileStore)(workDir, tenantId) as FileStore);
     const { service } = realStoresService(factory);
     mockTenant = 5;
     const created = await service.createDocument({
@@ -1124,6 +1124,21 @@ describe('CollabPersistenceService : cloisonnement par tenant', () => {
     expect((await readdir(join(workDir, '6'))).length).toBe(2);
     const root = await readdir(workDir);
     expect(root).toEqual(['6']);
+  });
+
+  it('coffre par défaut : le tenant 1 et le tenant 2 écrivent dans des dossiers distincts', async () => {
+    const { service } = realStoresService();
+    mockTenant = 1;
+    await service.createDocument({ label: 'A', spaceId: 3, state: stateOf('<p>a</p>'), user: author });
+    mockTenant = 2;
+    await service.createDocument({ label: 'B', spaceId: 3, state: stateOf('<p>b</p>'), user: author });
+    const filesOf = async (t: string) => (await readdir(join(workDir, t))).filter((n) => n !== 'collab');
+    const one = await filesOf('1');
+    const two = await filesOf('2');
+    expect(one.length).toBe(2);
+    expect(two.length).toBe(2);
+    expect(one.filter((n) => two.includes(n))).toEqual([]);
+    expect((await readdir(workDir)).sort()).toEqual(['1', '2']);
   });
 
   it('un type de fichier connu pour un tenant n’est pas réutilisé pour un autre', async () => {

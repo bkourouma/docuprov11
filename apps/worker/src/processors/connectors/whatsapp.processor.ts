@@ -68,7 +68,6 @@ import {
   type GedWhatsappRefuseJobData,
 } from '@archivage/types';
 import { logger } from '../../logger';
-import { tenantArchivesPath } from '../../tenant-jobs';
 import { ingestExternalFile } from '../ingestion';
 import { createAiEnqueuer, type AiQueueLike } from './ai-trigger';
 import { createPrismaSyncStore } from './prisma-store';
@@ -100,7 +99,7 @@ export interface WhatsappProcessorDeps {
   prisma: WhatsappPrisma;
   /**
    * Ouvre le coffre du tenant du job, appelé à chaque job avec
-   * `tenantArchivesPath(archivesPath, currentTenantId())`. Défaut : `DiskFileStore`.
+   * `(archivesPath, currentTenantId())`. Défaut : `TenantFileStore`.
    */
   createFileStore?: TenantFileStoreFactory;
   /** Racine du coffre (`ARCHIVES_PATH`) : cachet. */
@@ -543,7 +542,8 @@ export async function runWhatsappInbound(
         prisma: deps.prisma,
         // Fichiers du tenant : `ARCHIVES_PATH/<tenantId>/<fileId><ext>`.
         fileStore: (deps.createFileStore ?? defaultTenantFileStore)(
-          tenantArchivesPath(deps.archivesPath, tenantId),
+          deps.archivesPath,
+          tenantId,
         ),
         archivesPath: deps.archivesPath,
         now,
