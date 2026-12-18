@@ -3,7 +3,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException, Optional } 
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DiskFileStore } from '@archivage/storage';
 import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,7 +42,10 @@ const CONTENT_TYPES: Record<string, string> = {
   '.bmp': 'image/bmp',
 };
 
-/** Sous-dossier des dépôts bruts sous ARCHIVES (miroir du `_incoming` de l'acquisition). */
+/**
+ * Sous-dossier des dépôts bruts, rangé par tenant : `<ARCHIVES_PATH>/<tenantId>/_courriers-scans`
+ * (miroir du `_incoming` de l'acquisition).
+ */
 const SCANS_DIR = '_courriers-scans';
 
 export interface ScannedDocumentRow {
@@ -82,7 +85,7 @@ const SELECT = {
  * Deux portes d'entrée : l'écran §07 (dépôt manuel) et `@archivage/scan-agent`, l'agent installé
  * sur le poste de scan qui surveille un dossier et poste ici (équivalent V6 du service Windows du
  * source, §01.5.1 — voir `docs/agent-scan-poste.md`). Le binaire brut vit sous
- * `ARCHIVES/_courriers-scans` (chemin en base, comme `DocumentScanne.FilePath` du source) et n'entre
+ * `ARCHIVES/<tenantId>/_courriers-scans` (chemin en base, comme `DocumentScanne.FilePath` du source) et n'entre
  * dans la GED qu'à l'enregistrement, via `promoteToDocument` (le source crée aussi le `Document`
  * depuis l'écran cible, cf. §07 « les écrans cibles créent Mail et Document »).
  */
@@ -108,6 +111,24 @@ export class MailScannedDocumentsService {
 
   private get archivesPath(): string {
     return this.config.getOrThrow<string>('ARCHIVES_PATH');
+  }
+
+  /** Dossier des scans du tenant courant (lève si aucun contexte tenant n'est ouvert). */
+  private tenantScansDir(): string {
+    return join(this.archivesPath, String(currentTenantId()), SCANS_DIR);
+  }
+
+  /**
+   * Chemin disque d'un scan, accepté seulement s'il se trouve sous le dossier des scans du tenant
+   * courant. Un chemin hors de ce dossier (ou non normalisé) est traité comme un fichier absent.
+   */
+  private scanPathInTenantDir(filePath: string | null): string | null {
+    if (!filePath) return null;
+    const base = resolve(this.tenantScansDir());
+    const target = resolve(filePath);
+    const rel = relative(base, target);
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
+    return target;
   }
 
   /** File d'attente : scans non encore enregistrés (les plus récents d'abord). */
@@ -158,7 +179,7 @@ export class MailScannedDocumentsService {
       );
     }
 
-    const dir = join(this.archivesPath, SCANS_DIR);
+    const dir = this.tenantScansDir();
     await mkdir(dir, { recursive: true });
     const filePath = join(dir, `${randomUUID()}${ext}`);
     await writeFile(filePath, file.buffer);
@@ -188,10 +209,11 @@ export class MailScannedDocumentsService {
     mailScannedDocumentId: number,
   ): Promise<{ filePath: string; fileName: string; contentType: string }> {
     const row = await this.getById(mailScannedDocumentId);
-    if (!row.filePath) throw new NotFoundException('Aucun fichier associé à ce document scanné');
-    const ext = extname(row.filePath).toLowerCase();
+    const filePath = this.scanPathInTenantDir(row.filePath);
+    if (!filePath) throw new NotFoundException('Aucun fichier associé à ce document scanné');
+    const ext = extname(filePath).toLowerCase();
     return {
-      filePath: row.filePath,
+      filePath,
       fileName: row.fileName ?? `scan-${mailScannedDocumentId}${ext}`,
       contentType: CONTENT_TYPES[ext] ?? 'application/octet-stream',
     };
@@ -208,14 +230,15 @@ export class MailScannedDocumentsService {
     user: AuthUser,
   ): Promise<number> {
     const scan = await this.getById(mailScannedDocumentId);
-    if (!scan.filePath) throw new BadRequestException('Ce document scanné n’a aucun fichier');
+    const scanPath = this.scanPathInTenantDir(scan.filePath);
+    if (!scanPath) throw new BadRequestException('Ce document scanné n’a aucun fichier');
 
-    const rawExt = extname(scan.filePath).toLowerCase();
+    const rawExt = extname(scanPath).toLowerCase();
     const ext = ACCEPTED_EXTENSIONS[rawExt] ?? rawExt;
     const fileType = await this.prisma.fileType.findUnique({ where: { tenantId_extension: { tenantId: currentTenantId(), extension: ext } } });
     if (!fileType) throw new BadRequestException(t('Type de fichier inconnu pour l’extension {ext}', { ext }));
 
-    const buffer = await readFile(scan.filePath);
+    const buffer = await readFile(scanPath);
 
     // Le fichier GED est nommé d'après son fileId : la ligne doit exister avant l'écriture disque.
     const documentId = await this.prisma.$transaction(async (tx) => {
@@ -251,7 +274,10 @@ export class MailScannedDocumentsService {
       where: { version: { documentId } },
       select: { fileId: true },
     });
-    const store = new DiskFileStore(this.archivesPath);
+    // Adaptateur PROVISOIRE (le lot C fournit TenantFileStore dans @archivage/storage) : même rangement
+    // ARCHIVES_PATH/<tenantId>/{fileId}{ext}, sans relecture de l'ancien rangement à plat.
+    // À remplacer par `tenantFileStore(this.config)` (modules/archives) après fusion du lot C.
+    const store = new DiskFileStore(join(this.archivesPath, String(currentTenantId())));
     await store.write(created.fileId, ext, buffer);
     this.emitDocumentDeposited(documentId, user.userGroupId);
     return documentId;

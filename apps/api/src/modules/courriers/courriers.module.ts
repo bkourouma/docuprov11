@@ -20,6 +20,7 @@ import { MailScannedDocumentsService } from './mail-scanned.service';
 import { MailFicheService } from './mail-fiche.service';
 import { MailAiExtractionService } from './mail-ai-extraction.service';
 import { MailTextExtractor } from './mail-text-extractor';
+import { MailInputationSystemTypes } from './system-inputation-types';
 
 /**
  * Module Docu-Courriers. AuthModule fournit MenuPermissionGuard (@RequireMenu). PrismaService
@@ -51,6 +52,7 @@ import { MailTextExtractor } from './mail-text-extractor';
     MailFicheService,
     MailAiExtractionService,
     MailTextExtractor,
+    MailInputationSystemTypes,
   ],
   exports: [
     DashboardService,
@@ -63,6 +65,7 @@ import { MailTextExtractor } from './mail-text-extractor';
     MailSearchService,
     MailScannedDocumentsService,
     MailFicheService,
+    MailInputationSystemTypes,
   ],
 })
 export class CourriersModule {}

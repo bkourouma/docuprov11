@@ -70,6 +70,13 @@ export interface SendMailInput extends EmailContent {
    * dans le message. Quand il est présent, le gabarit référence l'image par `cid:` au lieu d'une URL.
    */
   inlineLogo?: InlineLogo;
+  /**
+   * Nom d'affichage de l'expéditeur (ex. nom de l'organisation du tenant). Seul le nom change :
+   * l'adresse d'envoi reste celle de la configuration (`from` ou `user`).
+   */
+  fromName?: string;
+  /** Adresse de réponse (Reply-To) ; ignorée si elle n'a pas la forme d'une adresse e-mail. */
+  replyTo?: string;
 }
 
 export interface Mailer {
@@ -78,6 +85,32 @@ export interface Mailer {
   /** Envoie un e-mail. Ne rejette JAMAIS : `false` en cas d'échec ou de canal désactivé. */
   send(input: SendMailInput): Promise<boolean>;
   close(): Promise<void>;
+}
+
+/** Longueur maximale du nom d'expéditeur affiché. */
+const FROM_NAME_MAX = 100;
+const SIMPLE_EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
+
+/** Assainit un nom d'affichage : sans saut de ligne, guillemet ni chevron, tronqué. */
+export function sanitizeFromName(name: string | undefined | null): string {
+  return (name ?? '')
+    .replace(/[\r\n\u2028\u2029"<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, FROM_NAME_MAX)
+    .trim();
+}
+
+/** Ne retient que l'adresse d'un expéditeur de forme `Nom <adresse>` ou `adresse`. */
+function bareAddress(from: string): string {
+  const m = /<([^<>]+)>\s*$/.exec(from);
+  return (m?.[1] ?? from).trim();
+}
+
+/** Adresse de réponse valide (une seule adresse, sans saut de ligne), sinon `undefined`. */
+export function validReplyTo(value: string | undefined | null): string | undefined {
+  const v = value?.trim();
+  return v && SIMPLE_EMAIL.test(v) ? v : undefined;
 }
 
 /** Version texte, pour les clients qui refusent le HTML (et pour l'anti-spam, qui l'attend). */
@@ -163,9 +196,15 @@ export function createMailer(
         : undefined;
       if (input.inlineLogo) brand.logoUrl = `cid:${LOGO_CID}`;
 
+      const baseFrom = config.from || config.user || 'no-reply';
+      const fromName = sanitizeFromName(input.fromName);
+      const from = fromName ? `"${fromName}" <${bareAddress(baseFrom)}>` : baseFrom;
+      const replyTo = validReplyTo(input.replyTo);
+
       try {
         await t.sendMail({
-          from: config.from || config.user || 'no-reply',
+          from,
+          ...(replyTo ? { replyTo } : {}),
           to: input.to,
           subject: input.subject ?? input.title,
           html: renderNotificationEmail({ ...input, actionUrl }, brand),

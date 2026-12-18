@@ -137,6 +137,10 @@ export class DraftingContextService {
     room: number,
     user: AuthUser,
   ): Promise<number[]> {
+    // Identifiant externe : le dossier est relu dans le tenant courant (même 404 qu'un inexistant).
+    const dossier = await this.prisma.dossier.findFirst({ where: { dossierId }, select: { dossierId: true } });
+    if (!dossier) throw this.notFound();
+
     const candidates = await this.prisma.document.findMany({
       where: { dossierId, documentState: { not: DocumentState.Epure } },
       select: { documentId: true },

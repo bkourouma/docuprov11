@@ -1,6 +1,13 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { MailActionCode, MailInputationTypeId, MailStatus, MailType } from '@archivage/types';
+import { withTenantId } from '@archivage/db';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth.types';
 import { effectiveMenuKeys } from '../auth/menu-access';
@@ -11,6 +18,7 @@ import {
 } from '../notifications/notifications.service';
 import type { MailSeverity } from '../notifications/email.service';
 import { MailScannedDocumentsService } from './mail-scanned.service';
+import { MailInputationSystemTypes } from './system-inputation-types';
 import { WorkflowEventBus, mailArrivedEvent } from '../workflow-triggers/bus';
 import {
   archiveEffect,
@@ -26,6 +34,8 @@ import {
 const POUR_SUIVI_DEADLINE_HOURS = 48;
 
 // Clés de verrou consultatif (pg_advisory_xact_lock) pour sérialiser la numérotation NReference.
+// La clé finale est une chaîne hachée qui inclut le tenant : deux tenants ne se bloquent pas et
+// chacun numérote de son côté.
 const NREF_ARRIVEE_LOCK = 918470001;
 const NREF_DEPART_NAMESPACE = 918470002;
 
@@ -102,16 +112,43 @@ export class MailsService {
     private readonly scanned: MailScannedDocumentsService,
     // Docu-Flow W3 : bus d'événements métier (facultatif : absent hors application complète).
     @Optional() private readonly wfEvents?: WorkflowEventBus,
-  ) {}
+    @Optional() systemTypes?: MailInputationSystemTypes,
+  ) {
+    this.systemTypes = systemTypes ?? new MailInputationSystemTypes(prisma);
+  }
+
+  /** Résolution par code des types d'imputation système dans le tenant courant. */
+  private readonly systemTypes: MailInputationSystemTypes;
+
+  /**
+   * Filtre « imputation actionnable » : tout type sauf En Copie (code système 17, résolu dans le
+   * tenant courant). Type absent (tenant non amorcé) : aucun filtre de type.
+   */
+  private async actionableTypeFilter(): Promise<{ mailInputationTypeId?: { not: number } }> {
+    const enCopieId = await this.systemTypes.idOf(MailInputationTypeId.EnCopie);
+    return enCopieId == null ? {} : { mailInputationTypeId: { not: enCopieId } };
+  }
+
+  /** Identifiant du type système `code` dans le tenant courant, ou « Type d'imputation introuvable ». */
+  private async requireSystemTypeId(code: MailInputationTypeId): Promise<number> {
+    const id = await this.systemTypes.idOf(code);
+    if (id == null) throw new NotFoundException("Type d'imputation introuvable");
+    return id;
+  }
 
   private readonly wfLogger = new Logger('MailsService');
 
   /** Docu-Flow W3 : construction ET émission protégées ; ne remonte jamais (le courrier est déjà enregistré). */
-  private emitMailArrived(mail: Parameters<typeof mailArrivedEvent>[0], hasDocument: boolean): void {
+  private emitMailArrived(
+    mail: Parameters<typeof mailArrivedEvent>[0],
+    hasDocument: boolean,
+  ): void {
     try {
       this.wfEvents?.emit(mailArrivedEvent(mail, { hasDocument }));
     } catch (err) {
-      this.wfLogger.warn(`émission « courrier arrivé » ignorée : ${err instanceof Error ? err.message : String(err)}`);
+      this.wfLogger.warn(
+        `émission « courrier arrivé » ignorée : ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -163,7 +200,8 @@ export class MailsService {
    * un même destinataire peut être à la fois en copie ET réellement imputé, auquel cas le courrier
    * doit bien figurer dans son parapheur.
    */
-  listParapheur(user: AuthUser, opts?: { page?: number; pageSize?: number }) {
+  async listParapheur(user: AuthUser, opts?: { page?: number; pageSize?: number }) {
+    const actionable = await this.actionableTypeFilter();
     return this.paginate(
       {
         isDeleted: false,
@@ -172,7 +210,7 @@ export class MailsService {
           some: {
             userId: user.userGroupId ?? -1,
             dateTreated: null,
-            mailInputationTypeId: { not: MailInputationTypeId.EnCopie },
+            ...actionable,
           },
         },
       },
@@ -366,6 +404,7 @@ export class MailsService {
       ...(scope === 'imputed' ? { inputations: { some: { userId: user.userGroupId ?? -1 } } } : {}),
     };
 
+    const actionable = await this.actionableTypeFilter();
     const [controle, validation, suivi, parapheur, decharge, scans] = await Promise.all([
       this.prisma.mail.count({ where: await this.controleWhere(user) }),
       this.prisma.mail.count({ where: { isDeleted: false, valider: true, dateTraited: null } }),
@@ -380,7 +419,7 @@ export class MailsService {
             some: {
               userId: user.userGroupId ?? -1,
               dateTreated: null,
-              mailInputationTypeId: { not: MailInputationTypeId.EnCopie },
+              ...actionable,
             },
           },
         },
@@ -530,6 +569,21 @@ export class MailsService {
     const now = new Date();
     const organigrammeId = await this.deriveOrganigramme(input.destinataireRoleId);
     const actor = user.userGroupId;
+    // Identifiants externes relus dans le tenant courant avant toute écriture.
+    await this.assertExternalRefs({
+      mailNatureId: input.mailNatureId,
+      confidentialiteId: input.confidentialiteId,
+      externalEntityId: input.externalEntityId,
+      mailObjetId: input.mailObjetId,
+      documentId: input.documentId,
+      scannedDocumentId: input.scannedDocumentId,
+      userGroupIds: input.enCopieUserGroupIds,
+    });
+    // Type « En Copie » (code système 17) résolu dans le tenant courant, avant toute écriture.
+    const enCopieTypeId =
+      (input.enCopieUserGroupIds?.length ?? 0) > 0
+        ? await this.requireSystemTypeId(MailInputationTypeId.EnCopie)
+        : null;
 
     // §07 : l'écran d'enregistrement est ce qui transforme le scan en document GED. Hors
     // transaction — la promotion lit et écrit des binaires, à ne pas tenir dans une transaction SQL.
@@ -587,7 +641,7 @@ export class MailsService {
           data: enCopie.map((userId) => ({
             mailId: created.mailId,
             userId,
-            mailInputationTypeId: MailInputationTypeId.EnCopie,
+            mailInputationTypeId: enCopieTypeId as number,
             createdBy: actor,
           })),
         });
@@ -633,6 +687,16 @@ export class MailsService {
     if (emetteur == null) {
       throw new BadRequestException("Aucun acteur effectif : impossible de déterminer l'émetteur");
     }
+    // Identifiants externes relus dans le tenant courant avant toute écriture.
+    await this.assertExternalRefs({
+      mailDepartTypeId: input.mailDepartTypeId,
+      confidentialiteId: input.confidentialiteId,
+      externalEntityId: input.externalEntityId,
+      documentId: input.documentId,
+      scannedDocumentId: input.scannedDocumentId,
+      parentMailId: input.parentMailId,
+      userGroupIds: input.destinataireUserGroupId != null ? [input.destinataireUserGroupId] : [],
+    });
 
     // Promotion du scan HORS transaction, comme à l'enregistrement (§05) : elle écrit le binaire
     // sur disque, une opération non annulable par un rollback.
@@ -741,9 +805,13 @@ export class MailsService {
   /** Contrôle / validation bureau d'ordre (§06) : Valider=true + notification destinataire. */
   async valider(mailId: number, user: AuthUser) {
     const mail = await this.setFlags(mailId, { valider: true }, user);
-    await this.notifyDestinataires(mail, { key: 'Courrier à imputer : {titre}', vars: { titre: mail.title } }, {
-      subject: 'Courrier à imputer',
-    });
+    await this.notifyDestinataires(
+      mail,
+      { key: 'Courrier à imputer : {titre}', vars: { titre: mail.title } },
+      {
+        subject: 'Courrier à imputer',
+      },
+    );
     await this.log(mailId, MailActionCode.Controle, user.userGroupId, 'Contrôle courrier');
     return mail;
   }
@@ -790,10 +858,14 @@ export class MailsService {
   async dechargeCourrier(mailId: number, user: AuthUser) {
     const mail = await this.setFlags(mailId, { decharge: true }, user);
     // Archivage définitif : la source le signale en rouge — c'est une action sans retour.
-    await this.notifyDestinataires(mail, { key: 'Courrier déchargé : {titre}', vars: { titre: mail.title } }, {
-      subject: 'Archivage définitif',
-      severity: 'warn',
-    });
+    await this.notifyDestinataires(
+      mail,
+      { key: 'Courrier déchargé : {titre}', vars: { titre: mail.title } },
+      {
+        subject: 'Archivage définitif',
+        severity: 'warn',
+      },
+    );
     await this.log(mailId, MailActionCode.Decharge, user.userGroupId, 'Décharge courrier');
     return mail;
   }
@@ -801,9 +873,13 @@ export class MailsService {
   /** Transfert Guichet Unique / enregistrement réponse (§08). */
   async enregistrementReponse(mailId: number, user: AuthUser) {
     const mail = await this.setFlags(mailId, { enregistrementReponse: true }, user);
-    await this.notifyDestinataires(mail, { key: 'Réponse enregistrée : {titre}', vars: { titre: mail.title } }, {
-      subject: 'Transfert vers Guichet Unique',
-    });
+    await this.notifyDestinataires(
+      mail,
+      { key: 'Réponse enregistrée : {titre}', vars: { titre: mail.title } },
+      {
+        subject: 'Transfert vers Guichet Unique',
+      },
+    );
     await this.log(
       mailId,
       MailActionCode.EnregistrementReponse,
@@ -825,6 +901,8 @@ export class MailsService {
     // Le destinataire pouvant être un rôle, « l'imputation du destinataire » en devient une par
     // porteur : le suivi doit incomber à quelqu'un, et rien ne désigne un porteur plutôt qu'un autre.
     const suivis = await this.destinataireRecipients(current);
+    // Type « Pour Suivi » (code système 10) résolu dans le tenant courant.
+    const pourSuiviTypeId = await this.requireSystemTypeId(MailInputationTypeId.PourSuivi);
     const mail = await this.prisma.$transaction(async (tx) => {
       const m = await tx.mail.update({
         where: { mailId },
@@ -835,7 +913,7 @@ export class MailsService {
           data: suivis.map((userId) => ({
             mailId,
             userId,
-            mailInputationTypeId: MailInputationTypeId.PourSuivi,
+            mailInputationTypeId: pourSuiviTypeId,
             deadline,
             createdBy: user.userGroupId,
           })),
@@ -845,10 +923,14 @@ export class MailsService {
     });
     // UNE seule notification : la source en envoie deux à la même personne (branche if/else morte,
     // les deux variables étant toujours égales) — bug relevé à l'audit, non reproduit.
-    await this.notifyDestinataires(mail, { key: 'Validation DG : {titre}', vars: { titre: mail.title } }, {
-      subject: 'Validation DG',
-      severity: 'success',
-    });
+    await this.notifyDestinataires(
+      mail,
+      { key: 'Validation DG : {titre}', vars: { titre: mail.title } },
+      {
+        subject: 'Validation DG',
+        severity: 'success',
+      },
+    );
     await this.log(mailId, MailActionCode.ValidationDG, user.userGroupId, 'Validation DG');
     return mail;
   }
@@ -915,8 +997,9 @@ export class MailsService {
     now: Date,
   ): Promise<void> {
     const destinataires = await this.destinataireRecipients(mail);
+    const enCopieTypeId = await this.systemTypes.idOf(MailInputationTypeId.EnCopie);
     const enCopie = mail.inputations
-      .filter((i) => i.mailInputationTypeId === MailInputationTypeId.EnCopie)
+      .filter((i) => enCopieTypeId != null && i.mailInputationTypeId === enCopieTypeId)
       .map((i) => i.userId);
     const imputes = mail.inputations.map((i) => i.userId);
 
@@ -998,9 +1081,13 @@ export class MailsService {
       modifiedBy: user.userGroupId,
       modifiedAt: now,
     });
-    await this.notifyDestinataires(mail, { key: 'Courrier archivé : {titre}', vars: { titre: mail.title } }, {
-      subject: 'Courrier archivé',
-    });
+    await this.notifyDestinataires(
+      mail,
+      { key: 'Courrier archivé : {titre}', vars: { titre: mail.title } },
+      {
+        subject: 'Courrier archivé',
+      },
+    );
     return mail;
   }
 
@@ -1016,6 +1103,10 @@ export class MailsService {
     const now = new Date();
     const actor = user.userGroupId;
     const target = await this.assertMailActive(mailId);
+    await this.assertExternalRefs({
+      documentId: input.documentId,
+      scannedDocumentId: input.scannedDocumentId,
+    });
     // Le PDF de décharge entre par la file §07 comme tout binaire du flux courrier : on le promeut
     // en document GED avant de le rattacher (même chemin qu'à la création d'un Départ, §12).
     const documentId =
@@ -1060,10 +1151,14 @@ export class MailsService {
       }
       return m;
     });
-    await this.notifyDestinataires(mail, { key: 'Décharge intégrée : {titre}', vars: { titre: mail.title } }, {
-      subject: 'Décharge intégrée',
-      severity: 'success',
-    });
+    await this.notifyDestinataires(
+      mail,
+      { key: 'Décharge intégrée : {titre}', vars: { titre: mail.title } },
+      {
+        subject: 'Décharge intégrée',
+        severity: 'success',
+      },
+    );
 
     // §13 : la décharge clôt l'échange. Si ce Départ répondait à un courrier, ses acteurs
     // (destinataire + imputés) doivent savoir que la remise est prouvée — sans quoi ils resteraient
@@ -1151,10 +1246,84 @@ export class MailsService {
     return resolveOrganigrammeId(role.organigrammeId);
   }
 
+  /**
+   * Relit dans le tenant courant (l'extension Prisma borne chaque lecture) les identifiants fournis
+   * par l'appelant avant de les écrire comme clés étrangères. Un identifiant absent du tenant
+   * donne la même réponse qu'un identifiant inexistant (400 « introuvable », message générique).
+   */
+  private async assertExternalRefs(refs: {
+    mailNatureId?: number | null;
+    confidentialiteId?: number | null;
+    externalEntityId?: number | null;
+    mailObjetId?: number | null;
+    mailDepartTypeId?: number | null;
+    documentId?: number | null;
+    scannedDocumentId?: number | null;
+    parentMailId?: number | null;
+    userGroupIds?: number[];
+  }): Promise<void> {
+    const p = this.prisma;
+    const checks: Array<[number | null | undefined, (id: number) => Promise<number>, string]> = [
+      [
+        refs.mailNatureId,
+        (id) => p.mailNature.count({ where: { mailNatureId: id } }),
+        'Nature de courrier introuvable',
+      ],
+      [
+        refs.confidentialiteId,
+        (id) => p.mailConfidentialite.count({ where: { mailConfidentialiteId: id } }),
+        'Confidentialité introuvable',
+      ],
+      [
+        refs.externalEntityId,
+        (id) => p.externalEntity.count({ where: { externalEntityId: id } }),
+        'Correspondant introuvable',
+      ],
+      [
+        refs.mailObjetId,
+        (id) => p.mailObjet.count({ where: { mailObjetId: id } }),
+        'Objet de courrier introuvable',
+      ],
+      [
+        refs.mailDepartTypeId,
+        (id) => p.mailDepartType.count({ where: { mailDepartTypeId: id } }),
+        'Type de départ introuvable',
+      ],
+      [
+        refs.documentId,
+        (id) => p.document.count({ where: { documentId: id } }),
+        'Document introuvable',
+      ],
+      [
+        refs.scannedDocumentId,
+        (id) => p.mailScannedDocument.count({ where: { mailScannedDocumentId: id } }),
+        'Document scanné introuvable',
+      ],
+      [
+        refs.parentMailId,
+        (id) => p.mail.count({ where: { mailId: id } }),
+        'Courrier parent introuvable',
+      ],
+    ];
+    for (const [id, count, message] of checks) {
+      if (id == null) continue;
+      if ((await count(id)) === 0) throw new BadRequestException(message);
+    }
+    const groups = [...new Set(refs.userGroupIds ?? [])];
+    if (groups.length > 0) {
+      const found = await p.appUserGroup.count({ where: { userGroupId: { in: groups } } });
+      if (found !== groups.length) throw new BadRequestException('Acteur introuvable');
+    }
+  }
+
   private async lockedArriveeRef(tx: Prisma.TransactionClient): Promise<string> {
     // $executeRaw (et NON $queryRaw) : pg_advisory_xact_lock() renvoie `void`, que $queryRaw
     // tente de désérialiser → « Failed to deserialize column of type 'void' ».
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${NREF_ARRIVEE_LOCK}::bigint)`;
+    // La clé de verrou inclut le tenant : la numérotation d'un tenant ne bloque pas celle d'un autre.
+    await withTenantId(
+      (tenantId) =>
+        tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`nref:${NREF_ARRIVEE_LOCK}:${tenantId}`}::text, 0))`,
+    );
     const rows = await tx.mail.findMany({
       where: { mailType: { not: MailType.Depart }, nReference: { not: null } },
       select: { nReference: true },
@@ -1167,7 +1336,10 @@ export class MailsService {
     mailDepartTypeId: number,
   ): Promise<string> {
     // $executeRaw : idem, la fonction de verrou renvoie `void` (cf. lockedArriveeRef).
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${NREF_DEPART_NAMESPACE}::int, ${mailDepartTypeId}::int)`;
+    await withTenantId(
+      (tenantId) =>
+        tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`nref:${NREF_DEPART_NAMESPACE}:${tenantId}:${mailDepartTypeId}`}::text, 0))`,
+    );
     const rows = await tx.mail.findMany({
       where: { mailType: MailType.Depart, mailDepartTypeId, nReference: { not: null } },
       select: { nReference: true },

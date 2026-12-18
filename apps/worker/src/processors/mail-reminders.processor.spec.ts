@@ -1,5 +1,11 @@
 import { runDateButoireReminders, runInputationReminders } from './mail-reminders.processor';
 
+/** Tenant actif unique des specs historiques + ligne de paramétrage e-mail absente. */
+const oneTenant = () => ({
+  tenant: { findMany: jest.fn().mockResolvedValue([{ tenantId: 1 }]) },
+  emailTemplateSetting: { findFirst: jest.fn().mockResolvedValue(null) },
+});
+
 const now = new Date('2026-07-16T13:10:00.000Z');
 const env = { delaisAlerteHours: 48, delaisAlerteIntervalHours: 6 };
 
@@ -12,6 +18,8 @@ const fakeMailer = (enabled = true) => ({
 
 describe('runDateButoireReminders (§03.5)', () => {
   let prisma: {
+    tenant: { findMany: jest.Mock };
+    emailTemplateSetting: { findFirst: jest.Mock };
     mail: { findMany: jest.Mock };
     notification: { createMany: jest.Mock };
     appUserGroup: { findMany: jest.Mock };
@@ -19,6 +27,7 @@ describe('runDateButoireReminders (§03.5)', () => {
 
   beforeEach(() => {
     prisma = {
+      ...oneTenant(),
       mail: { findMany: jest.fn() },
       notification: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
       appUserGroup: { findMany: jest.fn().mockResolvedValue([]) },
@@ -156,6 +165,8 @@ describe('runDateButoireReminders (§03.5)', () => {
 
 describe('runInputationReminders (§03.5)', () => {
   let prisma: {
+    tenant: { findMany: jest.Mock };
+    emailTemplateSetting: { findFirst: jest.Mock };
     mailInputation: { findMany: jest.Mock; updateMany: jest.Mock };
     notification: { createMany: jest.Mock };
     $transaction: jest.Mock;
@@ -163,6 +174,7 @@ describe('runInputationReminders (§03.5)', () => {
 
   beforeEach(() => {
     prisma = {
+      ...oneTenant(),
       mailInputation: { findMany: jest.fn(), updateMany: jest.fn().mockReturnValue('upd') },
       notification: { createMany: jest.fn().mockReturnValue('notif') },
       $transaction: jest.fn().mockResolvedValue([]),
@@ -244,6 +256,7 @@ describe('langue du destinataire (app_user.locale)', () => {
   });
 
   const makePrisma = (mails: unknown[], actors: unknown[]) => ({
+    ...oneTenant(),
     mail: {
       findMany: jest.fn().mockImplementation(async (args: { select: Record<string, unknown> }) =>
         // Premier appel : sélection des échéances ; second : détails du courrier.
@@ -344,6 +357,7 @@ describe('langue du destinataire (app_user.locale)', () => {
 
   it('imputation : notifications et objet dans la langue de chacun (agent en, créateur ar)', async () => {
     const prisma = {
+      ...oneTenant(),
       mailInputation: {
         findMany: jest.fn().mockResolvedValue([
           {

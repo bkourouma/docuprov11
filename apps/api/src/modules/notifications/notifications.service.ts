@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { currentTenantId } from '@archivage/db';
 import { MAIL_INTL_TAGS, createMailTranslator } from '@archivage/mailer';
 import { localeOfUserRecord, tFor, type Locale } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
@@ -138,14 +139,19 @@ export class NotificationsService {
     private readonly email: EmailService,
   ) {}
 
-  /** Crée une notification pour un acteur (app_user_group). Silencieux si recipient est null. */
+  /**
+   * Crée une notification pour un acteur (app_user_group) DU TENANT COURANT. Le destinataire est
+   * relu dans le tenant avant toute écriture : absent ou hors tenant, la notification est ignorée
+   * (avertissement de journal, retour `null`) sans jamais faire échouer l'action métier appelante.
+   */
   async create(input: CreateNotificationInput) {
     // Le message in-app est écrit dans la langue du destinataire.
-    const locales = await this.localesOf([input.recipientUserGroupId]);
+    const known = await this.recipientsInTenant([input.recipientUserGroupId]);
+    if (!known.has(input.recipientUserGroupId)) return null;
     const row = await this.prisma.notification.create({
       data: {
         recipientUserGroupId: input.recipientUserGroupId,
-        message: resolveNotifyText(locales.get(input.recipientUserGroupId) ?? 'fr', input.message),
+        message: resolveNotifyText(known.get(input.recipientUserGroupId) ?? 'fr', input.message),
         targetType: input.targetType ?? null,
         targetId: input.targetId ?? null,
       },
@@ -154,7 +160,10 @@ export class NotificationsService {
     return row;
   }
 
-  /** Crée la même notification pour plusieurs destinataires (dédoublonnés, non nuls). */
+  /**
+   * Crée la même notification pour plusieurs destinataires (dédoublonnés, non nuls). Seuls les
+   * destinataires relus dans le tenant courant reçoivent une ligne ; les autres sont ignorés.
+   */
   async createMany(
     recipientUserGroupIds: readonly (number | null | undefined)[],
     message: NotifyText,
@@ -166,14 +175,16 @@ export class NotificationsService {
       emailBody?: NotifyText;
     },
   ) {
-    const ids = [...new Set(recipientUserGroupIds.filter((id): id is number => id != null))];
+    const requested = [...new Set(recipientUserGroupIds.filter((id): id is number => id != null))];
+    if (requested.length === 0) return { count: 0 };
+    // Une ligne par destinataire du tenant, chacune dans sa langue (repli français).
+    const known = await this.recipientsInTenant(requested);
+    const ids = requested.filter((id) => known.has(id));
     if (ids.length === 0) return { count: 0 };
-    // Une ligne par destinataire, chacune dans sa langue (repli français).
-    const locales = await this.localesOf(ids);
     const res = await this.prisma.notification.createMany({
       data: ids.map((recipientUserGroupId) => ({
         recipientUserGroupId,
-        message: resolveNotifyText(locales.get(recipientUserGroupId) ?? 'fr', message),
+        message: resolveNotifyText(known.get(recipientUserGroupId) ?? 'fr', message),
         targetType: target?.type ?? null,
         targetId: target?.id ?? null,
       })),
@@ -188,15 +199,19 @@ export class NotificationsService {
   }
 
   /**
-   * Langue de chaque destinataire (`app_user.locale`). Ne rejette jamais : en cas d'échec de
-   * lecture, la map est vide et tout le monde reçoit le français — une notification ne doit pas
-   * échouer pour une question de langue.
+   * Destinataires relus dans le TENANT COURANT (`app_user_group`), avec leur langue
+   * (`app_user.locale`). Un identifiant absent de la map est introuvable dans le tenant : il est
+   * signalé par un avertissement (sans nommer d'autre tenant) et ne doit recevoir aucune
+   * notification. Ne rejette jamais : si la relecture échoue, la map est vide et rien n'est écrit —
+   * une notification ne doit pas faire échouer l'action métier.
    */
-  private async localesOf(recipientUserGroupIds: readonly number[]): Promise<Map<number, Locale>> {
+  private async recipientsInTenant(
+    recipientUserGroupIds: readonly number[],
+  ): Promise<Map<number, Locale>> {
     const out = new Map<number, Locale>();
     try {
       const rows = await this.prisma.appUserGroup.findMany({
-        where: { userGroupId: { in: [...recipientUserGroupIds] } },
+        where: { tenantId: currentTenantId(), userGroupId: { in: [...recipientUserGroupIds] } },
         select: { userGroupId: true, user: { select: { locale: true } } },
       });
       for (const r of rows ?? []) {
@@ -204,8 +219,17 @@ export class NotificationsService {
           out.set(r.userGroupId, localeOfUserRecord(r.user));
         }
       }
-    } catch {
-      /* repli français */
+    } catch (e) {
+      this.logger.warn(
+        `Destinataires de notification illisibles, notification ignorée : ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return out;
+    }
+    const missing = recipientUserGroupIds.filter((id) => !out.has(id));
+    if (missing.length > 0) {
+      this.logger.warn(
+        `Notification ignorée : ${missing.length} destinataire(s) introuvable(s) dans le tenant courant.`,
+      );
     }
     return out;
   }
@@ -236,7 +260,11 @@ export class NotificationsService {
     // la civilité de l'e-mail (« À l'attention de … ») et la LANGUE de l'utilisateur décide de celle
     // de son message.
     const rows = await this.prisma.appUserGroup.findMany({
-      where: { userGroupId: { in: [...recipientUserGroupIds] }, user: { isDisabled: false } },
+      where: {
+        tenantId: currentTenantId(),
+        userGroupId: { in: [...recipientUserGroupIds] },
+        user: { isDisabled: false },
+      },
       select: { user: { select: { email: true, fullName: true, username: true, locale: true } } },
     });
     const byAddress = new Map<string, { name: string; locale: Locale }>();
@@ -305,8 +333,8 @@ export class NotificationsService {
 
   private async loadMailForDetails(mailId: number): Promise<MailForDetails | null> {
     const mail = await this.prisma.mail
-      .findUnique({
-        where: { mailId },
+      .findFirst({
+        where: { mailId, tenantId: currentTenantId() },
         select: {
           title: true,
           nReference: true,
@@ -357,7 +385,7 @@ export class NotificationsService {
   /** Nombre de notifications non lues d'un acteur — badge. */
   async unreadCount(userGroupId: number): Promise<number> {
     return this.prisma.notification.count({
-      where: { recipientUserGroupId: userGroupId, isRead: false },
+      where: { tenantId: currentTenantId(), recipientUserGroupId: userGroupId, isRead: false },
     });
   }
 
@@ -369,6 +397,7 @@ export class NotificationsService {
     const page = Math.max(1, opts.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 20));
     const where = {
+      tenantId: currentTenantId(),
       recipientUserGroupId: userGroupId,
       ...(opts.unreadOnly ? { isRead: false } : {}),
     };
@@ -401,7 +430,12 @@ export class NotificationsService {
     now: Date,
   ): Promise<{ updated: number }> {
     const res = await this.prisma.notification.updateMany({
-      where: { notificationId, recipientUserGroupId: userGroupId, isRead: false },
+      where: {
+        tenantId: currentTenantId(),
+        notificationId,
+        recipientUserGroupId: userGroupId,
+        isRead: false,
+      },
       data: { isRead: true, readAt: now },
     });
     return { updated: res.count };
@@ -410,7 +444,7 @@ export class NotificationsService {
   /** Marque toutes les notifications de l'acteur comme lues. */
   async markAllRead(userGroupId: number, now: Date): Promise<{ updated: number }> {
     const res = await this.prisma.notification.updateMany({
-      where: { recipientUserGroupId: userGroupId, isRead: false },
+      where: { tenantId: currentTenantId(), recipientUserGroupId: userGroupId, isRead: false },
       data: { isRead: true, readAt: now },
     });
     return { updated: res.count };
