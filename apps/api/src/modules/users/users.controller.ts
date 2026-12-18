@@ -3,12 +3,15 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   ParseIntPipe,
   Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { AuthUser } from '../auth/auth.types';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { SECURITY_MENUS } from '../access-inquiries/security.menus';
@@ -30,7 +33,7 @@ import {
 } from './users.dto';
 
 /**
- * Gestion des utilisateurs : accessible au menu « /admin/users » (ou admin) — lecture ET écriture.
+ * Gestion des collaborateurs : accessible au menu « /admin/users » (ou admin) — lecture ET écriture.
  *
  * Quelques handlers élargissent ce défaut aux menus « Sécurité Documentaire » qui en dépendent :
  * la règle « accès au menu ⟹ accès aux données » vaut aussi pour les données d'un AUTRE écran dont
@@ -38,6 +41,9 @@ import {
  * handler par handler et en LECTURE, plus la seule écriture que ces écrans pratiquent
  * (`PATCH /users/confidentialite`) : création, suppression, mot de passe, `isAdmin` et `roleId`
  * restent réservés au menu « Utilisateurs ».
+ *
+ * Le service reçoit l'acteur : agir sur un administrateur ou changer la qualité d'administrateur
+ * exige d'être soi-même administrateur, et nul ne se désactive ni ne se retire cette qualité.
  */
 @UseGuards(MenuPermissionGuard)
 @RequireMenu('/admin/users')
@@ -53,8 +59,11 @@ export class UsersController {
   }
 
   @Post()
-  create(@Body(new ZodValidationPipe(createUserSchema)) body: CreateUserDto) {
-    return this.service.createUser(body);
+  create(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(createUserSchema)) body: CreateUserDto,
+  ) {
+    return this.service.createUser(user, body);
   }
 
   /**
@@ -72,23 +81,43 @@ export class UsersController {
 
   @Patch(':id')
   update(
+    @CurrentUser() user: AuthUser,
     @Param('id', ParseIntPipe) id: number,
     @Body(new ZodValidationPipe(updateUserSchema)) body: UpdateUserDto,
   ) {
-    return this.service.updateUser(id, body);
+    return this.service.updateUser(user, id, body);
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.deleteUser(id);
+  remove(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.service.deleteUser(user, id);
+  }
+
+  @Post(':id/disable')
+  @HttpCode(200)
+  disable(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.service.disableUser(user, id);
+  }
+
+  @Post(':id/enable')
+  @HttpCode(200)
+  enable(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.service.enableUser(user, id);
+  }
+
+  @Post(':id/close-sessions')
+  @HttpCode(200)
+  closeSessions(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.service.closeSessions(user, id);
   }
 
   @Post(':id/reset-password')
   resetPassword(
+    @CurrentUser() user: AuthUser,
     @Param('id', ParseIntPipe) id: number,
     @Body(new ZodValidationPipe(resetPasswordSchema)) body: ResetPasswordDto,
   ) {
-    return this.service.resetPassword(id, body.newPassword);
+    return this.service.resetPassword(user, id, body.newPassword);
   }
 
   @Post(':id/groups')
