@@ -11,7 +11,14 @@ import { LanguageSwitcher } from '../../i18n/LanguageSwitcher';
 import { useT } from '../../i18n/LocaleProvider';
 import { openPlatformSession } from '../../lib/platform-api';
 import { readSessionToken } from '../../lib/session';
-import { canOpenPlatform, closeSession, openSession, reloadInto } from '../../lib/tenant-session';
+import {
+  canOpenPlatform,
+  closeSession,
+  openSession,
+  operatorMustChangePwd,
+  reloadInto,
+} from '../../lib/tenant-session';
+import { OperatorPasswordGate } from './OperatorPasswordGate';
 import { CONSOLE_NAV, consoleAccess, isNavActive, type ConsoleAccess } from './platform-logic';
 
 /**
@@ -27,12 +34,15 @@ export function PlatformShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   // `null` : jeton pas encore lu (rendu serveur et première passe client identiques).
   const [access, setAccess] = useState<ConsoleAccess | null>(null);
+  // Mot de passe à changer : bloque toute la console tant qu'il ne l'est pas (indicateur de session, hors cache tenant).
+  const [mustChangePwd, setMustChangePwd] = useState<boolean | null>(null);
 
   useEffect(() => {
     setAccess(consoleAccess(readSessionToken(), canOpenPlatform()));
+    setMustChangePwd(operatorMustChangePwd());
   }, [pathname]);
 
-  if (access === null || access.kind === 'anonymous') {
+  if (access === null || mustChangePwd === null || access.kind === 'anonymous') {
     return (
       <div style={{ display: 'grid', placeItems: 'center', minHeight: '60vh' }}>
         <Spin size="large" aria-label={t('Chargement…')} />
@@ -46,6 +56,10 @@ export function PlatformShell({ children }: { children: ReactNode }) {
     closeSession();
     reloadInto('/login');
   };
+
+  if (mustChangePwd && access.kind === 'operator') {
+    return <OperatorPasswordGate onDone={() => setMustChangePwd(false)} onSignOut={signOut} />;
+  }
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--ant-color-bg-layout)' }}>
@@ -107,8 +121,8 @@ function ConsoleDenied({ canOpen }: { canOpen: boolean }) {
   const open = async () => {
     setBusy(true);
     try {
-      const { accessToken } = await openPlatformSession();
-      openSession(accessToken, { canOpenPlatform: true });
+      const { accessToken, mustChangePwd } = await openPlatformSession();
+      openSession(accessToken, { canOpenPlatform: true, operatorMustChangePwd: mustChangePwd === true });
       reloadInto('/platform');
     } catch (e) {
       notify.error(e, 'Ouverture de la console impossible.');

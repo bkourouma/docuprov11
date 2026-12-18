@@ -497,4 +497,28 @@ export default {
     es: 'Este nombre no está disponible.',
     ar: 'هذا الاسم غير متاح.',
   },
+  'Changez votre mot de passe': { en: 'Change your password', es: 'Cambie su contraseña', ar: 'غيّر كلمة المرور' },
+  'Votre mot de passe doit être changé avant d’utiliser la console exploitant.': {
+    en: 'Your password must be changed before you can use the operator console.',
+    es: 'Debe cambiar su contraseña antes de usar la consola de operador.',
+    ar: 'يجب تغيير كلمة المرور قبل استخدام وحدة تحكم المشغّل.',
+  },
+  'Saisissez votre mot de passe actuel.': { en: 'Enter your current password.', es: 'Introduzca su contraseña actual.', ar: 'أدخل كلمة المرور الحالية.' },
+  'Le nouveau mot de passe doit comporter de {min} à {max} caractères.': {
+    en: 'The new password must be {min} to {max} characters long.',
+    es: 'La nueva contraseña debe tener entre {min} y {max} caracteres.',
+    ar: 'يجب أن تتكون كلمة المرور الجديدة من {min} إلى {max} حرفًا.',
+  },
+  'Le nouveau mot de passe doit être différent de l’actuel.': {
+    en: 'The new password must be different from the current one.',
+    es: 'La nueva contraseña debe ser distinta de la actual.',
+    ar: 'يجب أن تختلف كلمة المرور الجديدة عن الحالية.',
+  },
+  'La confirmation ne correspond pas.': { en: 'The confirmation does not match.', es: 'La confirmación no coincide.', ar: 'التأكيد غير مطابق.' },
+  'Le mot de passe actuel est incorrect ou le nouveau mot de passe est refusé.': {
+    en: 'The current password is incorrect or the new password is refused.',
+    es: 'La contraseña actual es incorrecta o la nueva contraseña ha sido rechazada.',
+    ar: 'كلمة المرور الحالية غير صحيحة أو أن كلمة المرور الجديدة مرفوضة.',
+  },
+  'Changement du mot de passe impossible.': { en: 'The password could not be changed.', es: 'No se pudo cambiar la contraseña.', ar: 'تعذّر تغيير كلمة المرور.' },
 } satisfies Messages;

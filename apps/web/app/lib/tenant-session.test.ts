@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
+  clearOperatorMustChangePwd,
+  operatorMustChangePwd,
   handleForeignTokenChange,
   CAN_OPEN_PLATFORM_KEY,
   canOpenPlatform,
@@ -137,4 +139,16 @@ test('autre clé ou valeur inchangée : rien n’est purgé ni rechargé', () =>
   assert.equal(handleForeignTokenChange({ key: 'token', oldValue: 'a', newValue: 'a' }, reload), false);
   assert.equal(reloads, 0);
   assert.equal(w().sessionStorage.getItem('filtres'), 'x');
+});
+
+test('exploitant : l’obligation de changer le mot de passe suit la session et est purgée avec elle', () => {
+  openSession('plateforme', { operatorMustChangePwd: true });
+  assert.equal(operatorMustChangePwd(), true);
+  clearOperatorMustChangePwd();
+  assert.equal(operatorMustChangePwd(), false);
+  openSession('plateforme', { operatorMustChangePwd: true });
+  closeSession();
+  assert.equal(operatorMustChangePwd(), false);
+  openSession('tenant');
+  assert.equal(operatorMustChangePwd(), false);
 });
