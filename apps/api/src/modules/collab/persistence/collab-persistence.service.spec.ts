@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FileStore } from '@archivage/storage';
@@ -24,6 +24,17 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import { MAX_REGISTRY_IDS, MentionRegistryStore } from './collab-mentions-registry';
 import { WorkingStateStore } from './collab-working-state';
 import { CollabPersistenceService, InvalidCollabStateException } from './collab-persistence.service';
+
+// Les types de fichier, verrous et coffres sont propres au tenant courant : ces tests unitaires
+// n'ouvrent pas de contexte tenant, ils fixent le tenant « courant » ici (1 par défaut).
+let mockTenant = 1;
+jest.mock('@archivage/db', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
+  currentTenantId: () => mockTenant,
+}));
+afterEach(() => {
+  mockTenant = 1;
+});
 
 jest.mock('@archivage/editor/server', () => jest.requireActual('./editor-server.fake'));
 
@@ -64,6 +75,8 @@ interface FDoc {
   modifiedAt: Date | null;
 }
 interface FGroup {
+  /** Tenant du compte (1 par défaut) : l'extension Prisma ne relit que les comptes du tenant courant. */
+  tenantId?: number;
   userGroupId: number;
   userId: number;
   user: { username: string; fullName: string | null; isAdmin: boolean; isDisabled: boolean } | null;
@@ -270,24 +283,31 @@ class FakeDb {
         ),
       },
       fileType: {
-        upsert: jest.fn(async (args: { where: { extension: string } }) => {
-          let id = self.fileTypes.get(args.where.extension);
+        upsert: jest.fn(async (args: { where: { tenantId_extension: { tenantId: number; extension: string } } }) => {
+          const key = `${args.where.tenantId_extension.tenantId}:${args.where.tenantId_extension.extension}`;
+          let id = self.fileTypes.get(key);
           if (id == null) {
             id = self.nextFileTypeId++;
-            self.fileTypes.set(args.where.extension, id);
+            self.fileTypes.set(key, id);
           }
           return { fileTypeId: id };
         }),
-        findUniqueOrThrow: jest.fn(async (args: { where: { extension: string } }) => ({
-          fileTypeId: self.fileTypes.get(args.where.extension)!,
+        findUniqueOrThrow: jest.fn(async (args: { where: { tenantId_extension: { tenantId: number; extension: string } } }) => ({
+          fileTypeId: self.fileTypes.get(
+            `${args.where.tenantId_extension.tenantId}:${args.where.tenantId_extension.extension}`,
+          )!,
         })),
       },
       appUserGroup: {
         findMany: jest.fn(async (args: { where: { userId: number } }) =>
-          self.groups.filter((g) => g.userId === args.where.userId).map((g) => ({ userGroupId: g.userGroupId })),
+          self.groups
+            .filter((g) => (g.tenantId ?? 1) === mockTenant && g.userId === args.where.userId)
+            .map((g) => ({ userGroupId: g.userGroupId })),
         ),
         findUnique: jest.fn(async (args: { where: { userGroupId: number } }) => {
-          const g = self.groups.find((x) => x.userGroupId === args.where.userGroupId);
+          const g = self.groups.find(
+            (x) => (x.tenantId ?? 1) === mockTenant && x.userGroupId === args.where.userGroupId,
+          );
           return g ? { userId: g.userId, user: g.user } : null;
         }),
       },
@@ -481,7 +501,7 @@ describe('CollabPersistenceService.createDocument', () => {
     const { service, db, prisma } = setup();
     await seedDocument(service);
     await service.createVersion(1, stateOf('<p>Autre</p>'), author, { reason: 'manual' });
-    expect([...db.fileTypes.keys()].sort()).toEqual(['.html', '.ydoc']);
+    expect([...db.fileTypes.keys()].sort()).toEqual(['1:.html', '1:.ydoc']);
     const upsert = (prisma.fileType as { upsert: jest.Mock }).upsert;
     expect(upsert).toHaveBeenCalledTimes(2);
   });
@@ -1015,5 +1035,184 @@ describe('CollabPersistenceService.notifyMentions', () => {
     );
     await full.service.notifyMentions(1, full.ydoc, author);
     expect(full.notifications.createMany).not.toHaveBeenCalled();
+  });
+});
+
+// --- Cloisonnement par tenant ---------------------------------------------------------------------
+
+describe('CollabPersistenceService : cloisonnement par tenant', () => {
+  /** Service SANS surcharge des coffres : chemins réels sous ARCHIVES_PATH/<tenantId>. */
+  function realStoresService(factory?: (tenantId: number) => FileStore) {
+    const db = new FakeDb();
+    const prisma = db.prisma();
+    const documents = {
+      canAccess: jest.fn(async (_id: number, user: AuthUser) => user.userId !== 300),
+      getEffectivePermissionLevel: jest.fn(async () => 3),
+    };
+    const notifications = { createMany: jest.fn(async () => ({ count: 1 })) };
+    const config = { getOrThrow: () => workDir } as unknown as ConfigService;
+    const service = new CollabPersistenceService(
+      prisma as unknown as PrismaService,
+      { dataChange: jest.fn(async () => undefined) } as unknown as AuditService,
+      config,
+      documents as unknown as DocumentsService,
+      notifications as unknown as NotificationsService,
+      undefined,
+      factory,
+    );
+    return { db, prisma, service, notifications, documents };
+  }
+
+  const exists = async (path: string): Promise<boolean> =>
+    readFile(path).then(
+      () => true,
+      () => false,
+    );
+
+  it('l’état de travail de deux tenants au même identifiant de document est rangé et relu séparément', async () => {
+    const { service, db } = realStoresService();
+    db.docs.set(1, {
+      documentId: 1,
+      label: 'Note',
+      isFrozen: false,
+      documentState: DocumentState.Archive,
+      createdBy: 11,
+      modifiedBy: null,
+      modifiedAt: null,
+    });
+    const stateA = stateOf('<p>Chez A</p>');
+    const stateB = stateOf('<p>Chez B</p>');
+    mockTenant = 1;
+    await service.saveWorkingState(1, stateA, 7);
+    mockTenant = 2;
+    await service.saveWorkingState(1, stateB, 7);
+
+    expect(await exists(join(workDir, '1', 'collab', '1.bin'))).toBe(true);
+    expect(await exists(join(workDir, '2', 'collab', '1.bin'))).toBe(true);
+    expect(await exists(join(workDir, 'collab', '1.bin'))).toBe(false); // plus de dossier partagé
+    expect(await readFile(join(workDir, '1', 'collab', '1.bin'))).toEqual(Buffer.from(stateA));
+    expect(await readFile(join(workDir, '2', 'collab', '1.bin'))).toEqual(Buffer.from(stateB));
+
+    // Supprimer l'état d'un tenant n'efface pas celui de l'autre.
+    mockTenant = 1;
+    await service.discardWorkingState(1);
+    expect(await exists(join(workDir, '1', 'collab', '1.bin'))).toBe(false);
+    expect(await exists(join(workDir, '2', 'collab', '1.bin'))).toBe(true);
+  });
+
+  it('les binaires d’un document sont écrits sous ARCHIVES_PATH/<tenantId>, via la fabrique de coffre', async () => {
+    const factory = jest.fn((tenantId: number) => new (jest.requireActual('@archivage/storage').TenantFileStore)(workDir, tenantId) as FileStore);
+    const { service } = realStoresService(factory);
+    mockTenant = 5;
+    const created = await service.createDocument({
+      label: 'Note',
+      spaceId: 3,
+      state: stateOf('<p>Bonjour</p>'),
+      user: author,
+    });
+    expect(factory).toHaveBeenCalledWith(5);
+    expect(created.documentId).toBeGreaterThan(0);
+    const files = await readdir(join(workDir, '5'));
+    expect(files.length).toBe(2); // .ydoc et .html
+    expect(await exists(join(workDir, files[0]))).toBe(false);
+  });
+
+  it('coffre par défaut : dossier du tenant, jamais la racine', async () => {
+    const { service } = realStoresService();
+    mockTenant = 6;
+    await service.createDocument({ label: 'Note', spaceId: 3, state: stateOf('<p>x</p>'), user: author });
+    expect((await readdir(join(workDir, '6'))).length).toBe(2);
+    const root = await readdir(workDir);
+    expect(root).toEqual(['6']);
+  });
+
+  it('coffre par défaut : le tenant 1 et le tenant 2 écrivent dans des dossiers distincts', async () => {
+    const { service } = realStoresService();
+    mockTenant = 1;
+    await service.createDocument({ label: 'A', spaceId: 3, state: stateOf('<p>a</p>'), user: author });
+    mockTenant = 2;
+    await service.createDocument({ label: 'B', spaceId: 3, state: stateOf('<p>b</p>'), user: author });
+    const filesOf = async (t: string) => (await readdir(join(workDir, t))).filter((n) => n !== 'collab');
+    const one = await filesOf('1');
+    const two = await filesOf('2');
+    expect(one.length).toBe(2);
+    expect(two.length).toBe(2);
+    expect(one.filter((n) => two.includes(n))).toEqual([]);
+    expect((await readdir(workDir)).sort()).toEqual(['1', '2']);
+  });
+
+  it('un type de fichier connu pour un tenant n’est pas réutilisé pour un autre', async () => {
+    const { service, prisma } = realStoresService();
+    mockTenant = 1;
+    await service.createDocument({ label: 'A', spaceId: 3, state: stateOf('<p>a</p>'), user: author });
+    mockTenant = 2;
+    await service.createDocument({ label: 'B', spaceId: 3, state: stateOf('<p>b</p>'), user: author });
+    const upserts = (prisma as unknown as { fileType: { upsert: jest.Mock } }).fileType.upsert.mock.calls.map(
+      (c) => (c[0] as { where: { tenantId_extension: { tenantId: number } } }).where.tenantId_extension.tenantId,
+    );
+    expect(new Set(upserts)).toEqual(new Set([1, 2]));
+  });
+
+  describe('mentions', () => {
+    const own: FGroup = {
+      userGroupId: 20,
+      userId: 200,
+      user: { username: 'alice', fullName: 'Alice', isAdmin: false, isDisabled: false },
+    };
+    const other: FGroup = {
+      tenantId: 2,
+      userGroupId: 40,
+      userId: 400,
+      user: { username: 'zoe', fullName: 'Zoé', isAdmin: false, isDisabled: false },
+    };
+
+    function mentionSetup(mentions: number[]) {
+      const h = realStoresService();
+      h.db.groups = [{ userGroupId: 11, userId: 1, user: { username: 'agent', fullName: 'Agent', isAdmin: false, isDisabled: false } }, own, other];
+      h.db.docs.set(1, {
+        documentId: 1,
+        label: 'Contrat',
+        isFrozen: false,
+        documentState: DocumentState.Archive,
+        createdBy: 11,
+        modifiedBy: null,
+        modifiedAt: null,
+      });
+      const ydoc = htmlToYDoc('<p>Texte</p>');
+      addComment(ydoc, {
+        id: '33333333-3333-4333-8333-333333333333',
+        authorUserGroupId: 11,
+        authorName: 'Agent Test',
+        body: 'Avis',
+        anchorText: 'Texte',
+        mentions,
+      });
+      return { ...h, ydoc };
+    }
+
+    it('une mention vers un utilisateur d’un autre tenant est ignorée', async () => {
+      const { service, notifications, ydoc } = mentionSetup([20, 40]);
+      await service.notifyMentions(1, ydoc, author);
+      expect(notifications.createMany).toHaveBeenCalledTimes(1);
+      expect(notifications.createMany).toHaveBeenCalledWith([20], expect.anything(), { type: 'document', id: 1 });
+    });
+
+    it('mentionner seulement un utilisateur d’un autre tenant : aucune notification', async () => {
+      const { service, notifications, ydoc } = mentionSetup([40]);
+      await service.notifyMentions(1, ydoc, author);
+      expect(notifications.createMany).not.toHaveBeenCalled();
+    });
+
+    it('le registre des mentions notifiées est propre au tenant', async () => {
+      const { service, notifications, ydoc } = mentionSetup([20]);
+      await service.notifyMentions(1, ydoc, author);
+      expect(await exists(join(workDir, '1', 'collab', '1.mentions.json'))).toBe(true);
+      // Même document (identifiant 1) et même mention dans le tenant 2 : registre distinct, rien n'est
+      // déjà « notifié » ; le compte 20 n'existe pas dans ce tenant, donc aucune notification.
+      mockTenant = 2;
+      await service.notifyMentions(1, ydoc, author);
+      expect(notifications.createMany).toHaveBeenCalledTimes(1);
+      expect(await exists(join(workDir, '2', 'collab', '1.mentions.json'))).toBe(false);
+    });
   });
 });

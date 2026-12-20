@@ -1,6 +1,8 @@
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
+import { createPrismaClient, runAsTenant, type ExtendedPrismaClient } from '@archivage/db';
 import { WorkflowEngine } from './engine';
 import type { WfPrincipal } from './engine.types';
+import { assertDisposableDatabase, createItMembers, createItTenant } from './wf-it-fixtures.fake';
 // Le processor du worker n'importe que @prisma/client et @archivage/types : on le rejoue ici contre la même base
 // que le moteur pour vérifier le contrat entre les deux (minuteries créées par l'api, consommées par le worker).
 // Chargé par `require` : le code du worker est hors du `rootDir` de ce projet TypeScript (tsc le refuserait en import).
@@ -14,7 +16,8 @@ const { runDueTimers } = require('../../../../../worker/src/processors/workflow-
 };
 
 // Intégration CROISÉE moteur (api) + minuteries (worker) sur une base PostgreSQL JETABLE. Ne tourne que si
-// WF_TEST_DATABASE_URL est définie ; refuse la base de développement (DATABASE_URL).
+// WF_TEST_DATABASE_URL est définie ; refuse la base de développement (DATABASE_URL). Client ÉTENDU (cloisonnement
+// actif), tenant NEUF, test exécuté dans son contexte : le processeur de minuteries travaille dans le tenant courant.
 
 const url = process.env.WF_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -23,22 +26,26 @@ const title = url
   : 'Moteur + worker — expiration puis reprise (IGNORÉ : définir WF_TEST_DATABASE_URL vers une base jetable)';
 
 const HOUR = 3_600_000;
-const RUN = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
 const user = (id: number): WfPrincipal => ({ userGroupId: id, userId: id, groupIds: [], roleId: null });
 const noNotify = (): Promise<void> => Promise.resolve();
 
 suite(title, () => {
-  let prisma: PrismaClient;
+  let prisma: ExtendedPrismaClient;
   let engine: WorkflowEngine;
   let seq = 0;
+  let T = 0;
+  let assignee = 0;
+  let starter = 0;
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error('WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.');
-    }
-    prisma = new PrismaClient({ datasourceUrl: url });
+    assertDisposableDatabase(url);
+    prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
-    engine = new WorkflowEngine(prisma);
+    T = await createItTenant(prisma, 'minuteries');
+    const members = await createItMembers(prisma, T, 'minuteries', [null, null]);
+    assignee = members[0]!.userGroupId;
+    starter = members[1]!.userGroupId;
+    engine = new WorkflowEngine(prisma as never);
   });
 
   afterAll(async () => {
@@ -62,9 +69,7 @@ suite(title, () => {
     return def.wfDefinitionId;
   }
 
-  it('relance puis échéance par le worker, suspension, reprise par le moteur : étape rouverte au passage 2', async () => {
-    const assignee = RUN + 5;
-    const starter = RUN + 9;
+  it('relance puis échéance par le worker, suspension, reprise par le moteur : étape rouverte au passage 2', () => runAsTenant(T, async () => {
     const definitionId = await publish({
       schemaVersion: 1,
       start: 'saisie',
@@ -92,8 +97,8 @@ suite(title, () => {
     expect(created.every((t) => t.taskId !== null)).toBe(true);
 
     // Relance (T+1,2 h) puis échéance (T+2,5 h), jouées par le worker.
-    await runDueTimers(prisma, { now: new Date(Date.now() + 1.2 * HOUR), workerId: 'cross:1', notify: noNotify });
-    await runDueTimers(prisma, { now: new Date(Date.now() + 2.5 * HOUR), workerId: 'cross:1', notify: noNotify });
+    await runDueTimers(prisma as unknown as PrismaClient, { now: new Date(Date.now() + 1.2 * HOUR), workerId: 'cross:1', notify: noNotify });
+    await runDueTimers(prisma as unknown as PrismaClient, { now: new Date(Date.now() + 2.5 * HOUR), workerId: 'cross:1', notify: noNotify });
 
     const suspended = await prisma.wfInstance.findUniqueOrThrow({ where: { wfInstanceId: id } });
     expect(suspended.status).toBe(5);
@@ -134,5 +139,5 @@ suite(title, () => {
     expect(events).toEqual(
       expect.arrayContaining(['timer.fired', 'task.expired', 'instance.suspended', 'instance.resumed', 'task.completed']),
     );
-  });
+  }));
 });

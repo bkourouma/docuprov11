@@ -1,5 +1,5 @@
 import { AsstActionTool, AsstMessageRole } from '@archivage/types';
-import { MAIL_INPUTATION_TYPE_IDS } from '../../workflow-agent-catalog/catalog.contracts';
+import { PLANNER_TEST_TYPE_IDS } from './planner-fake-model';
 import {
   CLARIFICATION_INFO_SUFFIX,
   INTENT_CONFIRM_NO,
@@ -19,6 +19,7 @@ import {
   decideDelay,
   decideInputationType,
   detectTypeMentions,
+  tenantTypeId,
   directForm,
   distinctlyDesignated,
   extractDelayCandidates,
@@ -54,10 +55,10 @@ const REL = AsstActionTool.Relance;
 const BRO = AsstActionTool.BrouillonReponse;
 
 const TYPES: PlannerInputationTypeView[] = [
-  { id: MAIL_INPUTATION_TYPE_IDS.validationDG, label: 'Validation DG', suivi: false },
-  { id: MAIL_INPUTATION_TYPE_IDS.pourSuivi, label: 'Pour Suivi', suivi: true },
-  { id: MAIL_INPUTATION_TYPE_IDS.validationDirection, label: 'Validation Direction', suivi: false },
-  { id: MAIL_INPUTATION_TYPE_IDS.enCopie, label: 'En copie', suivi: false },
+  { id: PLANNER_TEST_TYPE_IDS.validationDG, label: 'Validation DG', suivi: false, systemCode: 5 },
+  { id: PLANNER_TEST_TYPE_IDS.pourSuivi, label: 'Pour Suivi', suivi: true, systemCode: 10 },
+  { id: PLANNER_TEST_TYPE_IDS.validationDirection, label: 'Validation Direction', suivi: false, systemCode: 14 },
+  { id: PLANNER_TEST_TYPE_IDS.enCopie, label: 'En copie', suivi: false, systemCode: 17 },
 ];
 
 describe('normalisation', () => {
@@ -247,27 +248,62 @@ describe('mentionedMailIds', () => {
 
 describe('type d’imputation', () => {
   it('reconnaît les libellés actifs et les alias, la phrase la plus longue d’abord', () => {
-    expect(detectTypeMentions('impute pour suivi', TYPES)).toEqual({ strong: [10], weak: [] });
-    expect(detectTypeMentions('pour validation de la direction générale', TYPES)).toEqual({ strong: [5], weak: [] });
-    expect(detectTypeMentions('validation direction', TYPES)).toEqual({ strong: [14], weak: [] });
-    expect(detectTypeMentions('mets la DRH en copie', TYPES)).toEqual({ strong: [17], weak: [] });
-    expect(detectTypeMentions('pour validation', TYPES)).toEqual({ strong: [], weak: [5, 14] });
-    expect(detectTypeMentions('impute au DG', TYPES)).toEqual({ strong: [], weak: [5] });
+    expect(detectTypeMentions('impute pour suivi', TYPES)).toEqual({ strong: [110], weak: [] });
+    expect(detectTypeMentions('pour validation de la direction générale', TYPES)).toEqual({ strong: [105], weak: [] });
+    expect(detectTypeMentions('validation direction', TYPES)).toEqual({ strong: [114], weak: [] });
+    expect(detectTypeMentions('mets la DRH en copie', TYPES)).toEqual({ strong: [117], weak: [] });
+    expect(detectTypeMentions('pour validation', TYPES)).toEqual({ strong: [], weak: [105, 114] });
+    expect(detectTypeMentions('impute au DG', TYPES)).toEqual({ strong: [], weak: [105] });
+  });
+
+  it('tenant aux identifiants 301..304 : alias et défaut résolus par le code système du tenant', () => {
+    const other: typeof TYPES = [
+      { id: 301, label: 'Validation DG', suivi: false, systemCode: 5 },
+      { id: 302, label: 'Pour Suivi', suivi: true, systemCode: 10 },
+      { id: 303, label: 'Validation Direction', suivi: false, systemCode: 14 },
+      { id: 304, label: 'En Copie', suivi: false, systemCode: 17 },
+    ];
+    expect(detectTypeMentions('impute en suivi', other)).toEqual({ strong: [302], weak: [] });
+    expect(detectTypeMentions('mets la DRH en copie', other)).toEqual({ strong: [304], weak: [] });
+    expect(detectTypeMentions('pour validation', other)).toEqual({ strong: [], weak: [301, 303] });
+    expect(decideInputationType('impute à la DAF', [], other)).toEqual({ status: 'default', typeId: 302 });
+    expect(decideInputationType('impute à la DAF en copie', [], other)).toEqual({ status: 'explicit', typeId: 304 });
+  });
+
+  it('résolution par code : un libellé renommé reste reconnu, un tenant non amorcé ignore les alias, sans repli sur un id figé', () => {
+    const renamed: typeof TYPES = [
+      { id: 301, label: 'Visa DG interne', suivi: false, systemCode: 5 },
+      { id: 302, label: 'Suivi rapproché', suivi: true, systemCode: 10 },
+      { id: 304, label: 'Information', suivi: false, systemCode: 17 },
+    ];
+    expect(tenantTypeId(10, renamed)).toBe(302);
+    expect(tenantTypeId(14, renamed)).toBeNull();
+    expect(decideInputationType('impute à la DAF', [], renamed)).toEqual({ status: 'default', typeId: 302 });
+    expect(decideInputationType('impute à la DAF en copie', [], renamed)).toEqual({ status: 'explicit', typeId: 304 });
+    // Tenant non amorcé : types propres sans code, dont les identifiants valent 5/10/14/17 par hasard.
+    const unseeded: typeof TYPES = [
+      { id: 10, label: 'Instruction', suivi: false, systemCode: null },
+      { id: 17, label: 'Archivage', suivi: false, systemCode: null },
+    ];
+    expect(tenantTypeId(10, unseeded)).toBeNull();
+    expect(detectTypeMentions('impute pour suivi en copie', unseeded)).toEqual({ strong: [], weak: [] });
+    expect(decideInputationType('impute à la DAF', [], unseeded)).toEqual({ status: 'unavailable' });
   });
 
   it('décide : explicite, défaut « Pour suivi », ambigu, indisponible', () => {
-    expect(decideInputationType('impute à la DAF en copie', [], TYPES)).toEqual({ status: 'explicit', typeId: 17 });
-    expect(decideInputationType('impute à la DAF', [], TYPES)).toEqual({ status: 'default', typeId: 10 });
-    expect(decideInputationType('pour suivi et en copie', [], TYPES)).toEqual({ status: 'ambiguous', candidates: [10, 17] });
+    expect(decideInputationType('impute à la DAF en copie', [], TYPES)).toEqual({ status: 'explicit', typeId: 117 });
+    expect(decideInputationType('impute à la DAF', [], TYPES)).toEqual({ status: 'default', typeId: 110 });
+    expect(decideInputationType('pour suivi et en copie', [], TYPES)).toEqual({ status: 'ambiguous', candidates: [110, 117] });
     expect(decideInputationType('impute au DG', [], TYPES).status).toBe('ambiguous');
-    expect(decideInputationType('impute au DG pour suivi', [], TYPES)).toEqual({ status: 'explicit', typeId: 10 });
-    const noSuivi = TYPES.filter((t) => t.id !== 10);
+    expect(decideInputationType('impute au DG pour suivi', [], TYPES)).toEqual({ status: 'explicit', typeId: 110 });
+    const noSuivi = TYPES.filter((t) => t.id !== 110);
     expect(decideInputationType('impute à la DAF', [], noSuivi)).toEqual({ status: 'unavailable' });
-    expect(decideInputationType('impute pour suivi', [], noSuivi).status).toBe('ambiguous');
+    // Type système absent du tenant : l'alias est ignoré (aucun repli sur un identifiant figé), le défaut est absent.
+    expect(decideInputationType('impute pour suivi', [], noSuivi)).toEqual({ status: 'unavailable' });
   });
 
   it('à défaut de mention dans le message courant, lit l’historique', () => {
-    expect(decideInputationType('Awa Diallo', ['impute à la DAF en copie'], TYPES)).toEqual({ status: 'explicit', typeId: 17 });
+    expect(decideInputationType('Awa Diallo', ['impute à la DAF en copie'], TYPES)).toEqual({ status: 'explicit', typeId: 117 });
   });
 });
 
@@ -384,7 +420,7 @@ describe('splitPolarity : ce qui est désigné, exclu ou supposé', () => {
     expect(decideDelay('impute à la DAF, pas sous 5 jours', [])).toEqual({ status: 'ambiguous' });
     expect(decideDelay('impute à la DAF sous 3 jours, pas de délai plus long', [])).toEqual({ status: 'ok', days: 3 });
     expect(decideInputationType('impute à la DAF, pas en copie', [], TYPES).status).toBe('ambiguous');
-    expect(decideInputationType('impute à la DAF en copie, pas besoin de délai', [], TYPES)).toEqual({ status: 'explicit', typeId: 17 });
+    expect(decideInputationType('impute à la DAF en copie, pas besoin de délai', [], TYPES)).toEqual({ status: 'explicit', typeId: 117 });
   });
 });
 

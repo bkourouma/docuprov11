@@ -1,3 +1,4 @@
+import { currentTenantId } from '@archivage/db';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
@@ -9,7 +10,7 @@ import {
   loadPdfForRender,
   type PdfDocument,
 } from '@archivage/pdf';
-import type { DiskFileStore } from '@archivage/storage';
+import type { FileStore } from '@archivage/storage';
 import { prisma } from '../db';
 import type { DocumentPlan } from './segment';
 import { pageKey } from './page-source';
@@ -38,7 +39,7 @@ async function resolveFileTypeWith(
   extension: string,
 ): Promise<{ fileTypeId: number }> {
   return db.fileType.upsert({
-    where: { extension },
+    where: { tenantId_extension: { tenantId: currentTenantId(), extension } },
     update: {},
     create: { extension, friendlyName: extension.replace('.', '').toUpperCase() || 'FILE' },
     select: { fileTypeId: true },
@@ -47,7 +48,7 @@ async function resolveFileTypeWith(
 
 async function resolveFileType(extension: string): Promise<{ fileTypeId: number }> {
   return prisma.fileType.upsert({
-    where: { extension },
+    where: { tenantId_extension: { tenantId: currentTenantId(), extension } },
     update: {},
     create: { extension, friendlyName: extension.replace('.', '').toUpperCase() || 'FILE' },
     select: { fileTypeId: true },
@@ -72,7 +73,7 @@ export interface PersistOptions {
   createdBy: number | null;
   sources: PDFDocument[];
   pageText: Map<string, string>;
-  fileStore: DiskFileStore;
+  fileStore: FileStore;
   /** Racine du coffre — le cachet y trouve la clé de l'installation (`<racine>/.keys/…`). */
   archivesPath: string;
   /**
@@ -179,7 +180,7 @@ export interface PersistMergedOptions {
   planId: number | null;
   /** Confidentialité par défaut du type retenu (`document_type_setting.confidentialite_id`). */
   confidentialiteId: number | null;
-  fileStore: DiskFileStore;
+  fileStore: FileStore;
   /** Racine du coffre — le cachet y trouve la clé de l'installation (`<racine>/.keys/…`). */
   archivesPath: string;
   onFileMerged?: (filesDone: number) => void | Promise<void>;
@@ -259,7 +260,7 @@ export async function persistMergedDocument(opts: PersistMergedOptions): Promise
 export interface ExternalIngestDeps {
   /** Défaut : le client Prisma du worker. */
   prisma?: Pick<PrismaClient, 'fileType' | 'document' | 'documentVersion' | '$transaction'>;
-  fileStore: Pick<DiskFileStore, 'write'>;
+  fileStore: Pick<FileStore, 'write'>;
   /** Racine du coffre — le cachet y trouve la clé de l'installation. */
   archivesPath: string;
   /** Défaut : `sealFreshDocument`. Le scellement n'est jamais bloquant (cf. seal-document.ts). */

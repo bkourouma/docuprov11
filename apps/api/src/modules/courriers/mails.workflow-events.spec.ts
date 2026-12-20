@@ -1,6 +1,7 @@
 import type { AuthUser } from '../auth/auth.types';
 import { WorkflowEventBus } from '../workflow-triggers/bus';
 import { MailsService } from './mails.service';
+import { fakeSystemTypes } from './system-inputation-types.fake';
 
 // `@archivage/mailer` n'est pas compilé ici : le service de notifications est remplacé par un double.
 jest.mock('../notifications/notifications.service', () => ({ NotificationsService: class {} }));
@@ -35,6 +36,10 @@ describe('MailsService.createArrivee : événement workflow', () => {
     const order: string[] = [];
     const prisma = {
       role: { findFirst: jest.fn().mockResolvedValue({ organigrammeId: 2 }) },
+      // Relectures des identifiants externes (R1) : présents dans le tenant courant.
+      mailNature: { count: jest.fn().mockResolvedValue(1) },
+      externalEntity: { count: jest.fn().mockResolvedValue(1) },
+      document: { count: jest.fn().mockResolvedValue(1) },
       appUserGroup: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => {
         const r = await fn(tx);
@@ -43,7 +48,13 @@ describe('MailsService.createArrivee : événement workflow', () => {
       }),
     };
     const notifications = { createMany: jest.fn().mockResolvedValue({ count: 0 }) };
-    const service = new MailsService(prisma as never, notifications as never, {} as never, wfEvents as never);
+    const service = new MailsService(
+      prisma as never,
+      notifications as never,
+      {} as never,
+      wfEvents as never,
+      fakeSystemTypes(),
+    );
     return { service, order, notifications };
   }
 

@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import {
   DocumentState,
   GED_GOVERNANCE_PROMPT_VERSION,
@@ -338,7 +339,7 @@ export class GovernanceReviewService {
     if (claimed.count === 0) throw new ConflictException(CONCURRENT_REVIEW_MESSAGE);
   }
 
-  /** Verrouille les documents (ordre croissant des identifiants : pas d'interblocage entre revues). */
+  /** Verrouille les documents DU TENANT COURANT (ordre croissant des identifiants : pas d'interblocage entre revues). */
   private async lockDocuments(
     tx: Prisma.TransactionClient,
     documentIds: number[],
@@ -347,7 +348,7 @@ export class GovernanceReviewService {
     const rows = await tx.$queryRaw<LockedDocumentRow[]>(Prisma.sql`
       SELECT document_id, confidentialite_id, is_frozen, document_state
       FROM document
-      WHERE document_id IN (${Prisma.join(ids)})
+      WHERE ${sqlTenantFilter()} AND document_id IN (${Prisma.join(ids)})
       ORDER BY document_id
       FOR UPDATE`);
     return new Map(rows.map((r) => [Number(r.document_id), r]));

@@ -503,6 +503,8 @@ export interface MailInputationTypeRow {
   mailInputationTypeId: number;
   label: string;
   suivi: boolean;
+  /** Non nul pour un type système (référencé par le domaine) : ni renommé ni désactivé. */
+  systemCode: number | null;
 }
 export interface MailDepartTypeRow {
   mailDepartTypeId: number;

@@ -1,9 +1,16 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MailScannedDocumentsService } from './mail-scanned.service';
 import type { AuthUser } from '../auth/auth.types';
+
+// Les types de fichier sont lus par (tenant, extension) : ces tests unitaires n'ouvrent pas de contexte tenant.
+jest.mock('@archivage/db', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
+  currentTenantId: () => 1,
+  requireTenantContext: () => ({ tenantId: 1, userId: null, accountId: null, isOperator: false }),
+}));
 
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };
 
@@ -26,10 +33,14 @@ describe('MailScannedDocumentsService', () => {
   };
   let config: { getOrThrow: jest.Mock };
   let archives: string;
+  /** Dossier des scans du tenant 1 : `<ARCHIVES>/1/_courriers-scans`. */
+  let scansDir: string;
   let service: MailScannedDocumentsService;
 
   beforeEach(async () => {
     archives = await mkdtemp(join(tmpdir(), 'archives-test-'));
+    scansDir = join(archives, '1', '_courriers-scans');
+    await mkdir(scansDir, { recursive: true });
     tx = {
       document: { create: jest.fn().mockResolvedValue({ documentId: 55 }) },
       documentVersion: { create: jest.fn().mockResolvedValue({ documentVersionId: 66 }) },
@@ -85,7 +96,7 @@ describe('MailScannedDocumentsService', () => {
         createdBy: 9,
       });
       // Le binaire est réellement sur le disque, sous un nom opaque (pas le nom fourni).
-      expect(row.filePath).toContain('_courriers-scans');
+      expect(row.filePath).toContain(join('1', '_courriers-scans'));
       expect(row.filePath).not.toContain('courrier.pdf');
       await expect(readFile(row.filePath as string, 'utf8')).resolves.toBe('%PDF-1.4');
     });
@@ -105,7 +116,7 @@ describe('MailScannedDocumentsService', () => {
 
   describe('promoteToDocument (§05/§07)', () => {
     it('crée Document + version 1 + fichier et copie le binaire dans le coffre', async () => {
-      const src = join(archives, 'scan-src.pdf');
+      const src = join(scansDir, 'scan-src.pdf');
       await writeFile(src, '%PDF-scan');
       prisma.mailScannedDocument.findUnique.mockResolvedValue({
         mailScannedDocumentId: 3,
@@ -133,11 +144,11 @@ describe('MailScannedDocumentsService', () => {
         }),
       });
       // Le coffre nomme le binaire d'après son fileId (convention DiskFileStore).
-      await expect(readFile(join(archives, '77.pdf'), 'utf8')).resolves.toBe('%PDF-scan');
+      await expect(readFile(join(archives, '1', '77.pdf'), 'utf8')).resolves.toBe('%PDF-scan');
     });
 
     it('émet document.deposited (origine scan) après l’écriture, sans texte libre ; un bus qui lève ne casse rien', async () => {
-      const src = join(archives, 'scan-evt.pdf');
+      const src = join(scansDir, 'scan-evt.pdf');
       await writeFile(src, '%PDF-scan');
       prisma.mailScannedDocument.findUnique.mockResolvedValue({
         mailScannedDocumentId: 6,
@@ -164,7 +175,7 @@ describe('MailScannedDocumentsService', () => {
     });
 
     it('normalise .jpeg en .jpg pour retrouver le file_type', async () => {
-      const src = join(archives, 'scan.jpeg');
+      const src = join(scansDir, 'scan.jpeg');
       await writeFile(src, 'JPEG');
       prisma.mailScannedDocument.findUnique.mockResolvedValue({
         mailScannedDocumentId: 4,
@@ -175,7 +186,9 @@ describe('MailScannedDocumentsService', () => {
 
       await service.promoteToDocument(4, 'Photo', user);
 
-      expect(prisma.fileType.findUnique).toHaveBeenCalledWith({ where: { extension: '.jpg' } });
+      expect(prisma.fileType.findUnique).toHaveBeenCalledWith({
+        where: { tenantId_extension: { tenantId: 1, extension: '.jpg' } },
+      });
     });
 
     it('refuse si le scan n’a aucun fichier', async () => {

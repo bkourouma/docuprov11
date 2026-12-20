@@ -34,3 +34,10 @@ export type ChangePasswordDto = z.infer<typeof changePasswordSchema>;
 export const updateLocaleSchema = z.object({ locale: z.enum(LOCALES) });
 
 export type UpdateLocaleDto = z.infer<typeof updateLocaleSchema>;
+
+/** Changement de tenant : identifiant du tenant demandé (entier strictement positif). */
+export const switchTenantSchema = z.object({
+  tenantId: z.coerce.number().int().positive(),
+});
+
+export type SwitchTenantDto = z.infer<typeof switchTenantSchema>;

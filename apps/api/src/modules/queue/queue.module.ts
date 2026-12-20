@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { type ConnectionOptions, Queue } from 'bullmq';
 import IORedis from 'ioredis';
+import { withTenantStamp } from './tenant-queue';
 import { ACQUISITION_QUEUE, ACQUISITION_QUEUE_TOKEN } from './queue.constants';
 
 @Global()
@@ -14,9 +15,11 @@ import { ACQUISITION_QUEUE, ACQUISITION_QUEUE_TOKEN } from './queue.constants';
         const connection = new IORedis(config.getOrThrow<string>('REDIS_URL'), {
           maxRetriesPerRequest: null,
         });
-        return new Queue(ACQUISITION_QUEUE, {
-          connection: connection as unknown as ConnectionOptions,
-        });
+        return withTenantStamp(
+          new Queue(ACQUISITION_QUEUE, {
+            connection: connection as unknown as ConnectionOptions,
+          }),
+        );
       },
     },
   ],

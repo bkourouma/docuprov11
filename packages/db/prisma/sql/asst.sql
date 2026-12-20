@@ -10,6 +10,12 @@
 -- Convention de nommage du repo : CHECK ck_*, index ix_*, déclencheurs asst_*.
 -- Aucune instruction destructive : fonctions et déclencheurs sont CREATE OR REPLACE (PostgreSQL >= 14).
 -- Vérification rejouable : prisma/sql/asst.checks.sql (BEGIN ... ROLLBACK).
+--
+-- SOCLE MULTI-TENANT (2026-12-18) : ce fichier décrit l'état COURANT. Les unicités, les lignes par
+-- défaut et les garde-fous qui comparent des lignes entre elles sont désormais propres à chaque
+-- tenant ; la migration 20261218120000_multi_tenant a fait la conversion d'une base existante (la
+-- migration 20261122120000_add_assistant_foundations garde l'ancien texte, mono-tenant). À exécuter APRÈS
+-- prisma/sql/platform.sql.
 -- ============================================================================
 
 -- 1) asst_conversation ------------------------------------------------------
@@ -124,6 +130,7 @@ DECLARE
   v_msg_conversation bigint;
   v_user integer;
   v_group integer;
+  v_tenant integer;
 BEGIN
   IF NEW."status" <> 0 OR NEW."row_version" <> 0
      OR NEW."confirmed_at" IS NOT NULL OR NEW."finished_at" IS NOT NULL
@@ -131,17 +138,18 @@ BEGIN
     RAISE EXCEPTION 'asst_proposal : une proposition naît à l''état proposée (status 0, row_version 0, sans date de confirmation/clôture, résultat ni erreur)'
       USING ERRCODE = 'check_violation';
   END IF;
-  -- Cohérence des rattachements : le message appartient à la conversation, qui appartient à l'acteur.
+  -- Cohérence des rattachements : le message appartient à la conversation, qui appartient à l'acteur,
+  -- et tous trois sont du même tenant.
   -- Un parent inexistant est laissé aux clés étrangères (erreur foreign_key_violation).
-  SELECT "conversation_id" INTO v_msg_conversation FROM "asst_message" WHERE "asst_message_id" = NEW."message_id";
-  IF FOUND AND v_msg_conversation <> NEW."conversation_id" THEN
-    RAISE EXCEPTION 'asst_proposal : le message % n''appartient pas à la conversation %', NEW."message_id", NEW."conversation_id"
+  SELECT "conversation_id", "tenant_id" INTO v_msg_conversation, v_tenant FROM "asst_message" WHERE "asst_message_id" = NEW."message_id";
+  IF FOUND AND (v_msg_conversation <> NEW."conversation_id" OR v_tenant <> NEW."tenant_id") THEN
+    RAISE EXCEPTION 'asst_proposal : le message % n''appartient pas à la conversation % de ce tenant', NEW."message_id", NEW."conversation_id"
       USING ERRCODE = 'check_violation';
   END IF;
-  SELECT "user_id", "user_group_id" INTO v_user, v_group FROM "asst_conversation"
+  SELECT "user_id", "user_group_id", "tenant_id" INTO v_user, v_group, v_tenant FROM "asst_conversation"
     WHERE "asst_conversation_id" = NEW."conversation_id";
-  IF FOUND AND (v_user <> NEW."user_id" OR v_group <> NEW."user_group_id") THEN
-    RAISE EXCEPTION 'asst_proposal : user_id et user_group_id doivent être ceux de la conversation %', NEW."conversation_id"
+  IF FOUND AND (v_user <> NEW."user_id" OR v_group <> NEW."user_group_id" OR v_tenant <> NEW."tenant_id") THEN
+    RAISE EXCEPTION 'asst_proposal : user_id, user_group_id et tenant_id doivent être ceux de la conversation %', NEW."conversation_id"
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;

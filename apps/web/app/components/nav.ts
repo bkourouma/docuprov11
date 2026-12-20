@@ -18,6 +18,11 @@ export interface NavItem {
    * donc visible si l'utilisateur détient `key` OU l'une de ces clés.
    */
   altKeys?: string[];
+  /**
+   * Écran d'administration du tenant : visible pour un administrateur (`me.isAdmin`) même si sa clé
+   * n'est pas dans le catalogue de menus des rôles ; l'API le garde par son contrôle d'administrateur.
+   */
+  adminOnly?: boolean;
 }
 
 export interface NavSection {
@@ -420,6 +425,28 @@ const NAV_SOURCE: NavSection[] = [
         icon: 'download',
         keywords: ['source', 'import', 'synchronisation', 'messagerie', 'dossier partagé', 'ged'],
       },
+      // Administration de l'organisation par son administrateur : l'API garde ces écrans par son contrôle d'administrateur.
+      {
+        key: '/admin/organisation',
+        label: 'Organisation',
+        icon: 'organigramme',
+        keywords: ['profil', 'identité', 'coordonnées', 'contact'],
+        adminOnly: true,
+      },
+      {
+        key: '/admin/organisation/cles-agent',
+        label: 'Clés d’agent de numérisation',
+        icon: 'scan',
+        keywords: ['agent', 'scan', 'scanner', 'clé', 'numérisation', 'renouveler', 'révoquer'],
+        adminOnly: true,
+      },
+      {
+        key: '/admin/organisation/ia',
+        label: 'Réglages IA',
+        icon: 'sparkle',
+        keywords: ['ia', 'intelligence artificielle', 'masquage', 'mode'],
+        adminOnly: true,
+      },
     ],
   },
 ];
@@ -626,6 +653,9 @@ export const NAV: NavSection[] = getNav(FR_T);
 
 /** Tous les items à plat (palette de commandes, résolution de titre/fil d'Ariane), en français. */
 export const NAV_FLAT: NavItem[] = getNavFlat(FR_T);
+
+/** Clés des écrans réservés à l'administrateur du tenant (hors catalogue de menus des rôles). */
+export const ADMIN_ONLY_KEYS: string[] = NAV_FLAT.filter((i) => i.adminOnly === true).map((i) => i.key);
 
 /** Modules du rail, en français. */
 export const MODULES: NavModule[] = getModules(FR_T);

@@ -1,7 +1,15 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { currentTenantId } from '@archivage/db';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ASSIGNABLE_MENU_CATALOG, ASSIGNABLE_MENU_KEYS, sanitizeMenuKeys } from './menu-catalog';
 import type { CreateRoleDto, UpdateRoleDto } from './roles.dto';
+
+/** Violation d'unicité Prisma : un rôle actif du tenant porte déjà ce nom (sans égard à la casse). */
+function isUniqueViolation(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'P2002';
+}
+
+const DUPLICATE_NAME_MESSAGE = 'Un rôle actif porte déjà ce nom.';
 
 interface RoleRow {
   roleId: number;
@@ -27,10 +35,15 @@ function toRoleDto(r: RoleRow) {
   };
 }
 
-const ROLE_INCLUDE = {
-  menus: { select: { menuKey: true } },
-  _count: { select: { users: true } },
-} as const;
+/**
+ * Les relations imbriquées ne sont pas filtrées par l'extension : le compte d'utilisateurs est
+ * restreint explicitement aux membres du tenant courant.
+ */
+const roleInclude = () =>
+  ({
+    menus: { select: { menuKey: true } },
+    _count: { select: { users: { where: { tenantId: currentTenantId() } } } },
+  }) as const;
 
 @Injectable()
 export class RolesService {
@@ -44,28 +57,33 @@ export class RolesService {
   async listRoles() {
     const roles = await this.prisma.role.findMany({
       orderBy: { name: 'asc' },
-      include: ROLE_INCLUDE,
+      include: roleInclude(),
     });
     return roles.map(toRoleDto);
   }
 
   async getRole(roleId: number) {
-    const role = await this.prisma.role.findUnique({ where: { roleId }, include: ROLE_INCLUDE });
+    const role = await this.prisma.role.findUnique({ where: { roleId }, include: roleInclude() });
     if (!role) throw new NotFoundException('Rôle introuvable');
     return toRoleDto(role);
   }
 
   async createRole(input: CreateRoleDto) {
     const keys = sanitizeMenuKeys(input.menuKeys);
-    const role = await this.prisma.role.create({
-      data: {
-        name: input.name.trim(),
-        description: input.description?.trim() || null,
-        menus: { create: keys.map((menuKey) => ({ menuKey })) },
-      },
-      include: ROLE_INCLUDE,
-    });
-    return toRoleDto(role);
+    try {
+      const role = await this.prisma.role.create({
+        data: {
+          name: input.name.trim(),
+          description: input.description?.trim() || null,
+          menus: { create: keys.map((menuKey) => ({ menuKey })) },
+        },
+        include: roleInclude(),
+      });
+      return toRoleDto(role);
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException(DUPLICATE_NAME_MESSAGE);
+      throw e;
+    }
   }
 
   async updateRole(roleId: number, input: UpdateRoleDto) {
@@ -79,6 +97,16 @@ export class RolesService {
       throw new BadRequestException('Le rôle système par défaut ne peut pas être modifié.');
     }
 
+    try {
+      await this.updateRoleTx(roleId, input);
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictException(DUPLICATE_NAME_MESSAGE);
+      throw e;
+    }
+    return this.getRole(roleId);
+  }
+
+  private async updateRoleTx(roleId: number, input: UpdateRoleDto): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await tx.role.update({
         where: { roleId },
@@ -100,7 +128,6 @@ export class RolesService {
         }
       }
     });
-    return this.getRole(roleId);
   }
 
   /** Supprime un rôle. Les utilisateurs liés voient leur role_id remis à NULL (FK SetNull). */

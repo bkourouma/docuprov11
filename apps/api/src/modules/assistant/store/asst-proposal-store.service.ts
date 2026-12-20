@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import {
   ASST_PROPOSAL_TRANSITIONS,
   ASST_PROPOSAL_TTL_MINUTES,
@@ -162,7 +163,7 @@ export class AsstProposalStoreService implements AsstProposalStore {
         await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${this.deleteLockTimeoutMs}ms`}, true)`;
         const locked = await tx.$queryRaw<{ id: bigint }[]>`
           SELECT "asst_conversation_id" AS id FROM "asst_conversation"
-          WHERE "asst_conversation_id" = ${id} AND "user_id" = ${userId} AND "deleted_at" IS NULL
+          WHERE ${sqlTenantFilter()} AND "asst_conversation_id" = ${id} AND "user_id" = ${userId} AND "deleted_at" IS NULL
           FOR UPDATE`;
         if (locked.length === 0) return false;
         const count = await tx.$executeRaw`
@@ -171,11 +172,11 @@ export class AsstProposalStoreService implements AsstProposalStore {
               "updated_at" = ${now},
               "purge_at" = CASE
                 WHEN EXISTS (SELECT 1 FROM "asst_proposal" p
-                             WHERE p."conversation_id" = c."asst_conversation_id" AND p."status" IN (1, 2, 5))
+                             WHERE ${sqlTenantFilter('p')} AND p."conversation_id" = c."asst_conversation_id" AND p."status" IN (1, 2, 5))
                 THEN c."purge_at"
                 ELSE ${now}
               END
-          WHERE c."asst_conversation_id" = ${id} AND c."user_id" = ${userId} AND c."deleted_at" IS NULL`;
+          WHERE ${sqlTenantFilter('c')} AND c."asst_conversation_id" = ${id} AND c."user_id" = ${userId} AND c."deleted_at" IS NULL`;
         return count > 0;
       });
     } catch (error) {
@@ -217,7 +218,7 @@ export class AsstProposalStoreService implements AsstProposalStore {
       // Verrou de ligne : sérialise les ajouts concurrents sur le même échange (positions consécutives).
       const locked = await tx.$queryRaw<{ id: bigint }[]>`
         SELECT "asst_conversation_id" AS id FROM "asst_conversation"
-        WHERE "asst_conversation_id" = ${conversationId} AND "user_id" = ${userId} AND "deleted_at" IS NULL
+        WHERE ${sqlTenantFilter()} AND "asst_conversation_id" = ${conversationId} AND "user_id" = ${userId} AND "deleted_at" IS NULL
         FOR UPDATE`;
       if (locked.length === 0) return null;
       const last = await tx.asstMessage.aggregate({ where: { conversationId }, _max: { position: true } });
@@ -252,12 +253,14 @@ export class AsstProposalStoreService implements AsstProposalStore {
     const count = await this.prisma.$executeRaw`
       DELETE FROM "asst_message" m
       USING "asst_conversation" c
-      WHERE m."asst_message_id" = ${msgId}
+      WHERE ${sqlTenantFilter('m')}
+        AND ${sqlTenantFilter('c')}
+        AND m."asst_message_id" = ${msgId}
         AND m."conversation_id" = ${convId}
         AND c."asst_conversation_id" = m."conversation_id"
         AND c."user_id" = ${userId}
         AND c."deleted_at" IS NULL
-        AND NOT EXISTS (SELECT 1 FROM "asst_proposal" p WHERE p."message_id" = m."asst_message_id")`;
+        AND NOT EXISTS (SELECT 1 FROM "asst_proposal" p WHERE ${sqlTenantFilter('p')} AND p."message_id" = m."asst_message_id")`;
     return count > 0;
   }
 
@@ -283,6 +286,18 @@ export class AsstProposalStoreService implements AsstProposalStore {
     const conversationId = parseAsstId(input.conversationId);
     const messageId = parseAsstId(input.messageId);
     if (conversationId === null || messageId === null) throw new Error('asst_proposal : identifiant invalide');
+
+    // Identifiants relus dans le tenant courant ET pour l'utilisateur : un message ou un échange hors périmètre
+    // se comporte comme un objet inexistant (clés étrangères scalaires non vérifiées en base).
+    const owned = await this.prisma.asstMessage.findFirst({
+      where: {
+        asstMessageId: messageId,
+        conversationId,
+        conversation: { userId: input.userId, deletedAt: null },
+      },
+      select: { asstMessageId: true },
+    });
+    if (!owned) throw new AsstError(AsstErrorCode.NotFound, 'Échange introuvable.');
 
     const row = await this.prisma.asstProposal.create({
       data: {
@@ -373,12 +388,14 @@ export class AsstProposalStoreService implements AsstProposalStore {
         SELECT c."asst_conversation_id" AS id
         FROM "asst_conversation" c
         JOIN "asst_proposal" p ON p."conversation_id" = c."asst_conversation_id"
-        WHERE p."asst_proposal_id" = ${id} AND c."deleted_at" IS NULL
+        WHERE ${sqlTenantFilter('c')} AND ${sqlTenantFilter('p')}
+          AND p."asst_proposal_id" = ${id} AND c."deleted_at" IS NULL
         FOR SHARE OF c
       )
       UPDATE "asst_proposal"
       SET "status" = ${t.to}, "row_version" = "row_version" + 1, "updated_at" = ${t.now}, "confirmed_at" = ${t.now}
-      WHERE "asst_proposal_id" = ${id}
+      WHERE ${sqlTenantFilter('asst_proposal')}
+        AND "asst_proposal_id" = ${id}
         AND "status" = ${t.expectedStatus}
         AND "row_version" = ${t.expectedRowVersion}
         AND "conversation_id" IN (SELECT id FROM conv)`;

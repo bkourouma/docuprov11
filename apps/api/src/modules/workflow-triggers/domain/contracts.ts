@@ -18,6 +18,8 @@ export type WfSubjectKind = 'mail' | 'document';
  * ou le balayage de seuils ; consommé par le répartiteur de déclencheurs.
  */
 export interface WfDomainEvent {
+  /** Tenant propriétaire de l'événement (entier > 0). Posé par le bus à l'émission, jamais déduit plus tard. */
+  tenantId: number;
   type: WfTriggerEventType;
   subjectType: WfSubjectKind;
   /** Identifiant décimal de l'objet (`/^\d{1,18}$/`). */
@@ -33,7 +35,18 @@ export interface WfDomainEvent {
   occurrenceKey?: string;
   /** Si présent, seul ce déclencheur est évalué (balayages par déclencheur du worker). */
   triggerId?: number;
+  /**
+   * `true` : l'échéance est arrivée à terme PENDANT une suspension du tenant (événement produit par le worker).
+   * Le répartiteur ne démarre alors aucune instance automatiquement : décision humaine (FR-062).
+   */
+  duringSuspension?: boolean;
 }
+
+/**
+ * Événement tel que le construisent et l'émettent les modules : `tenantId` facultatif, complété par le bus
+ * depuis le contexte tenant courant à l'émission.
+ */
+export type WfDomainEventInput = Omit<WfDomainEvent, 'tenantId'> & { tenantId?: number };
 
 /** Nom de la file BullMQ qui transporte les événements produits par le worker vers l'api. */
 export const WF_EVENTS_QUEUE = 'wf-events';

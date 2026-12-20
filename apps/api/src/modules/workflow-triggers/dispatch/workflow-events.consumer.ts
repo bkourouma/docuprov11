@@ -1,7 +1,9 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { type ConnectionOptions, Worker } from 'bullmq';
+import { runAsPlatform, runAsTenant } from '@archivage/db';
 import IORedis from 'ioredis';
+import { PrismaService } from '../../prisma/prisma.service';
 import { WorkflowEventBus } from '../bus/workflow-event-bus';
 import { WF_EVENT_BUS_MAX_PENDING, WF_EVENTS_QUEUE } from '../domain/contracts';
 import { parseDomainEvent } from '../domain/events';
@@ -25,13 +27,14 @@ export class WorkflowEventsConsumer implements OnApplicationBootstrap, OnApplica
   constructor(
     private readonly config: ConfigService,
     private readonly bus: WorkflowEventBus,
+    private readonly prisma: PrismaService,
   ) {}
 
   onApplicationBootstrap(): void {
     const url = this.config.get<string>('REDIS_URL');
     if (!url || process.env.NODE_ENV === 'test' || process.env.WF_EVENTS_CONSUMER_DISABLED === 'true') return;
     this.connection = new IORedis(url, { maxRetriesPerRequest: null });
-    this.worker = new Worker(WF_EVENTS_QUEUE, (job) => Promise.resolve(void this.processJob(job.data)), {
+    this.worker = new Worker(WF_EVENTS_QUEUE, async (job) => void (await this.processJob(job.data)), {
       connection: this.connection as unknown as ConnectionOptions,
       concurrency: 1,
     });
@@ -40,25 +43,41 @@ export class WorkflowEventsConsumer implements OnApplicationBootstrap, OnApplica
   }
 
   /**
-   * Valide puis remet un événement au bus. Un événement invalide est journalisé et abandonné SANS lever : le job
-   * est considéré traité, aucune nouvelle tentative ne le rendrait valide. Un type que le worker n'émet pas
-   * (`mail.arrived`) est refusé de la même façon. Si la file du bus est PLEINE, le job lève : BullMQ rejoue
-   * avec backoff.
+   * Valide puis remet un événement au bus, dans le tenant du job. Sont journalisés et abandonnés SANS lever (le job
+   * est considéré traité, aucune nouvelle tentative ne le rendrait valide) : un événement invalide, un job sans
+   * `tenantId` valide, un type que le worker n'émet pas (`mail.arrived`), un tenant inconnu ou NON ACTIF (suspendu :
+   * un événement déjà en file avant la suspension ne déclenche rien). Si la file du bus est PLEINE, ou si l'état du
+   * tenant ne peut pas être lu, le job lève : BullMQ rejoue avec backoff.
+   *
+   * `duringSuspension: true` (échéance arrivée à terme pendant une suspension) est transmis tel quel : le répartiteur
+   * ne démarre alors aucune instance et laisse la décision à un administrateur.
    */
-  processJob(data: unknown): { accepted: boolean } {
+  async processJob(data: unknown): Promise<{ accepted: boolean }> {
     const parsed = parseDomainEvent(data);
     if (!parsed.ok) {
       this.logger.warn(`job ${WF_EVENTS_QUEUE} invalide ignoré : ${parsed.issues.join('; ')}`);
+      return { accepted: false };
+    }
+    const { tenantId } = parsed.value;
+    if (tenantId === undefined) {
+      this.logger.warn(`job ${WF_EVENTS_QUEUE} sans tenant valide ignoré`);
       return { accepted: false };
     }
     if (!QUEUE_EVENT_TYPES.has(parsed.value.type)) {
       this.logger.warn(`job ${WF_EVENTS_QUEUE} : type « ${parsed.value.type} » non admis par la file, ignoré`);
       return { accepted: false };
     }
+    const tenant = await runAsPlatform(() =>
+      this.prisma.tenant.findUnique({ where: { tenantId }, select: { status: true } }),
+    );
+    if (!tenant || tenant.status !== 'active') {
+      this.logger.warn(`job ${WF_EVENTS_QUEUE} ignoré : tenant ${tenantId} inconnu ou non actif`);
+      return { accepted: false };
+    }
     if (this.bus.pendingCount >= WF_EVENT_BUS_MAX_PENDING) {
       throw new Error("file interne du bus d'événements pleine : nouvelle tentative différée");
     }
-    return { accepted: this.bus.emit(parsed.value) };
+    return { accepted: runAsTenant(tenantId, () => this.bus.emit({ ...parsed.value, tenantId })) };
   }
 
   async onApplicationShutdown(): Promise<void> {

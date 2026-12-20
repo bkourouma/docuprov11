@@ -19,9 +19,9 @@
  * l'interface n'en aurait pas — le référentiel deviendrait incohérent. À remplir le jour où
  * l'écran exposera la colonne.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 /**
  * Regroupés par domaine pour la relecture ; l'ordre d'insertion n'a pas d'importance, l'écran

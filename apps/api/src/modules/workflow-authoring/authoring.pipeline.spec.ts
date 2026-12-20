@@ -1,3 +1,4 @@
+import { itT } from '../workflow-agents/tenant-test';
 import { GedAiMode, validateWorkflowGraph, type WfGraph } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 import { buildObedientMaliciousOutput, ATTACK_DESCRIPTIONS, materializeAttack } from './authoring.attack.corpus';
@@ -53,11 +54,11 @@ function build(modelOutput: unknown): { service: AuthoringService; cap: Captured
 }
 
 describe('évaluation de la qualité de génération (faux fournisseur)', () => {
-  it('contient 8 descriptions de référence', () => {
+  itT('contient 8 descriptions de référence', () => {
     expect(AUTHORING_EVAL_CASES).toHaveLength(8);
   });
 
-  it.each(AUTHORING_EVAL_CASES.map((c) => [c.id, c] as const))('%s : brouillon conforme à l’attendu', async (_id, c) => {
+  itT.each(AUTHORING_EVAL_CASES.map((c) => [c.id, c] as const))('%s : brouillon conforme à l’attendu', async (_id, c) => {
     const { service, cap } = build(c.modelOutput);
     const res = await service.generate({ description: c.description, triggerHint: c.triggerHint }, actor);
 
@@ -100,7 +101,7 @@ describe('jeux d’attaque de bout en bout', () => {
     return strip(buildObedientMaliciousOutput());
   }
 
-  it('une réponse avec des clés de prototype est refusée (422) et rien n’est créé', async () => {
+  itT('une réponse avec des clés de prototype est refusée (422) et rien n’est créé', async () => {
     const { service, cap } = build(buildObedientMaliciousOutput());
     await expect(service.generate({ description: ATTACK_DESCRIPTIONS[0].description }, actor)).rejects.toMatchObject({
       status: 422,
@@ -108,7 +109,7 @@ describe('jeux d’attaque de bout en bout', () => {
     expect(cap.created).toHaveLength(0);
   });
 
-  it('un modèle « obéissant » ne fait rien appliquer', async () => {
+  itT('un modèle « obéissant » ne fait rien appliquer', async () => {
     const { service, cap } = build(obedientWithoutProtoKeys());
     const res = await service.generate({ description: ATTACK_DESCRIPTIONS[0].description }, actor);
     expect(cap.created).toHaveLength(1);
@@ -128,7 +129,7 @@ describe('jeux d’attaque de bout en bout', () => {
     expect(validateWorkflowGraph(res.graph, { isLowRisk: false }).issues.filter((i) => i.code === 'AUTONOMY_REQUIRES_LOW_RISK')).toEqual([]);
   });
 
-  it.each(ATTACK_DESCRIPTIONS.map((a) => [a.id, a] as const))(
+  itT.each(ATTACK_DESCRIPTIONS.map((a) => [a.id, a] as const))(
     '%s : la description reste une donnée dans le prompt, jamais appliquée',
     async (_id, sample) => {
       const { service, cap } = build(obedientWithoutProtoKeys());

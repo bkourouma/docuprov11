@@ -1,4 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient, runAsTenant, type ExtendedPrismaClient } from '@archivage/db';
+import { assertDisposableDatabase, createItMembers, createItTenant } from '../../workflows/engine/wf-it-fixtures.fake';
 import type { AuthUser } from '../../auth/auth.types';
 import type { AgentIdentity, AgentRunInput, AgentRunOutput } from '../agent.contracts';
 import { AgentConfigLoader } from '../agent-config.loader';
@@ -12,6 +13,7 @@ import { EvalService } from './eval.service';
 // base doit contenir la migration 20261121120000_add_workflow_foundations. JAMAIS la base de développement :
 // le test refuse de tourner si l'URL est celle de DATABASE_URL.
 //
+// Client ÉTENDU dans un tenant NEUF créé pour la suite (les runs terminés sont figés : le tenant reste en base).
 // Aucune donnée n'est supprimée (un run terminé est figé par le SQL, les clés étrangères sont RESTRICT) :
 // chaque test crée ses propres définitions, au nom unique.
 
@@ -21,10 +23,11 @@ const title = url
   ? 'Évaluation des agents — intégration PostgreSQL'
   : 'Évaluation des agents — intégration PostgreSQL (IGNORÉ : définir WF_TEST_DATABASE_URL vers une base jetable pour l’exécuter)';
 
-const ACTOR: AuthUser = { userId: 1, username: 'concepteur', isAdmin: false, userGroupId: 1, fullName: 'Concepteur' };
-const IDENTITY: AgentIdentity = {
-  principal: { userGroupId: 1, userId: 1, groupIds: [], roleId: null },
-  user: { userId: 1, username: 'concepteur', isAdmin: false, userGroupId: 1 },
+/** Concepteur : membre du tenant de la suite, renseigné au démarrage. */
+let ACTOR: AuthUser = { userId: 0, username: 'concepteur', isAdmin: false, userGroupId: 0, fullName: 'Concepteur' };
+let IDENTITY: AgentIdentity = {
+  principal: { userGroupId: 0, userId: 0, groupIds: [], roleId: null },
+  user: { userId: 0, username: 'concepteur', isAdmin: false, userGroupId: 0 },
 };
 
 const graphOf = (objective: string): object => ({
@@ -72,7 +75,9 @@ const failingCase = { label: 'Devis', input: {}, expected: { result: { classe: '
 suite(title, () => {
   jest.setTimeout(120_000);
 
-  let prisma: PrismaClient;
+  let prisma: ExtendedPrismaClient;
+  /** Tenant NEUF de la suite : tout le test se déroule dans son contexte (client étendu, cloisonnement actif). */
+  let tenantId = 0;
   let service: EvalService;
   let eligibility: AutonomyEligibilityService;
   let seq = 0;
@@ -80,11 +85,17 @@ suite(title, () => {
   let respond: (input: AgentRunInput) => AgentRunOutput = () => output();
 
   beforeAll(async () => {
-    if (process.env.DATABASE_URL && process.env.DATABASE_URL === url) {
-      throw new Error('WF_TEST_DATABASE_URL pointe vers DATABASE_URL : refus de toucher la base de développement.');
-    }
-    prisma = new PrismaClient({ datasourceUrl: url });
+    assertDisposableDatabase(url);
+    prisma = createPrismaClient({ datasourceUrl: url });
     await prisma.$connect();
+    tenantId = await createItTenant(prisma, 'eval');
+    const [designer] = await createItMembers(prisma, tenantId, 'eval', [null]);
+    const { userId, userGroupId } = designer!;
+    ACTOR = { userId, username: 'concepteur', isAdmin: false, userGroupId, fullName: 'Concepteur' };
+    IDENTITY = {
+      principal: { userGroupId, userId, groupIds: [], roleId: null },
+      user: { userId, username: 'concepteur', isAdmin: false, userGroupId },
+    };
     const loader = new AgentConfigLoader(prisma as never);
     const runner = { run: (input: AgentRunInput) => Promise.resolve(respond(input)) };
     const identity = { resolve: () => Promise.resolve(IDENTITY) };
@@ -101,6 +112,11 @@ suite(title, () => {
   beforeEach(() => {
     respond = () => output();
   });
+
+  /** `it` dont le corps s'exécute dans le contexte du tenant de la suite. */
+  const itDb = (name: string, fn: () => Promise<void>): void => {
+    it(name, () => runAsTenant(tenantId, fn));
+  };
 
   /** Workflow marqué faible risque + version BROUILLON (la configuration agent ne se crée qu'avant publication). */
   async function workflow(objective = 'Classer le courrier', lowRisk = true) {
@@ -129,25 +145,25 @@ suite(title, () => {
       data: { definitionVersionId: versionId, stepKey: 'tri', objective: 'Classer le courrier', autonomyLevel: 2, evalSetId },
     });
 
-  it('un run créé par le service passe les CHECK : lignes cohérentes (statut 1, total, passés, précision, seuil figé)', async () => {
+  itDb('un run créé par le service passe les CHECK : lignes cohérentes (statut 1, total, passés, précision, seuil figé)', async () => {
     const { definitionId, versionId } = await workflow();
     const { created, row } = await setWithRun(definitionId, [passingCase, passingCase, passingCase, passingCase, failingCase]);
     expect(created.status).toBe(0);
-    expect(row).toMatchObject({ status: 1, totalCases: 5, passedCases: 4, passed: true, definitionVersionId: versionId, runBy: 1 });
+    expect(row).toMatchObject({ status: 1, totalCases: 5, passedCases: 4, passed: true, definitionVersionId: versionId, runBy: ACTOR.userGroupId });
     expect(Number(row.accuracy)).toBeCloseTo(0.8, 3);
     expect(Number(row.requiredAccuracy)).toBeCloseTo(0.8, 3);
     expect(row.finishedAt).not.toBeNull();
     expect(row.results).toMatchObject({ agentSpecHash: expect.any(String), stepKey: 'tri' });
   });
 
-  it('run sous le seuil : terminé mais passed = false, l’autonomie reste refusée par le SQL', async () => {
+  itDb('run sous le seuil : terminé mais passed = false, l’autonomie reste refusée par le SQL', async () => {
     const { definitionId, versionId } = await workflow();
     const { set, row } = await setWithRun(definitionId, [passingCase, failingCase, failingCase]);
     expect(row).toMatchObject({ status: 1, totalCases: 3, passedCases: 1, passed: false });
     await expect(autonomousConfig(versionId, set.wfEvalSetId)).rejects.toThrow(/aucun run d.évaluation réussi/);
   });
 
-  it('autonomie 2 : acceptée avec un run réussi de CETTE version pour CE jeu (faible risque)', async () => {
+  itDb('autonomie 2 : acceptée avec un run réussi de CETTE version pour CE jeu (faible risque)', async () => {
     const { definitionId, versionId } = await workflow();
     const { set, row } = await setWithRun(definitionId, [passingCase, passingCase]);
     expect(row.passed).toBe(true);
@@ -155,21 +171,21 @@ suite(title, () => {
     expect(config).toMatchObject({ autonomyLevel: 2, evalSetId: set.wfEvalSetId, definitionVersionId: versionId });
   });
 
-  it('autonomie 2 : refusée sans aucun run (jeu lié, mais jamais exécuté)', async () => {
+  itDb('autonomie 2 : refusée sans aucun run (jeu lié, mais jamais exécuté)', async () => {
     const { definitionId, versionId } = await workflow();
     const set = await service.createSet({ definitionId, stepKey: 'tri', name: 'Jamais lancé', minAccuracy: 0.8 }, ACTOR);
     await service.addCase(set.wfEvalSetId, { ...passingCase, input: {} }, ACTOR);
     await expect(autonomousConfig(versionId, set.wfEvalSetId)).rejects.toThrow(/aucun run d.évaluation réussi/);
   });
 
-  it('autonomie 2 : refusée si le workflow n’est pas marqué faible risque, même avec un run réussi', async () => {
+  itDb('autonomie 2 : refusée si le workflow n’est pas marqué faible risque, même avec un run réussi', async () => {
     const { definitionId, versionId } = await workflow('Classer le courrier', false);
     const { set, row } = await setWithRun(definitionId, [passingCase]);
     expect(row.passed).toBe(true);
     await expect(autonomousConfig(versionId, set.wfEvalSetId)).rejects.toThrow(/faible risque/);
   });
 
-  it('autonomie 2 : un run réussi d’une AUTRE version ne couvre pas la version configurée', async () => {
+  itDb('autonomie 2 : un run réussi d’une AUTRE version ne couvre pas la version configurée', async () => {
     const { definitionId } = await workflow();
     const other = await prisma.wfDefinitionVersion.create({
       data: { definitionId, versionNumber: 2, status: 0, graph: graphOf('Classer le courrier') },
@@ -183,7 +199,7 @@ suite(title, () => {
     await expect(autonomousConfig(other.wfDefinitionVersionId, set.wfEvalSetId)).rejects.toThrow(/aucun run d.évaluation réussi/);
   });
 
-  it('seuil relevé après le run : le SQL refuse l’autonomie (required_accuracy < min_accuracy du jeu)', async () => {
+  itDb('seuil relevé après le run : le SQL refuse l’autonomie (required_accuracy < min_accuracy du jeu)', async () => {
     const { definitionId, versionId } = await workflow();
     const { set, row } = await setWithRun(definitionId, [passingCase]);
     expect(row.passed).toBe(true);
@@ -191,7 +207,7 @@ suite(title, () => {
     await expect(autonomousConfig(versionId, set.wfEvalSetId)).rejects.toThrow(/aucun run d.évaluation réussi/);
   });
 
-  it('éligibilité applicative : éligible après un run réussi, plus éligible dès que le comportement de l’agent change', async () => {
+  itDb('éligibilité applicative : éligible après un run réussi, plus éligible dès que le comportement de l’agent change', async () => {
     const { definitionId, versionId } = await workflow('Classer le courrier');
     const { set } = await setWithRun(definitionId, [passingCase, passingCase]);
     // Configuration d'étape liée au jeu (niveau 0 : la liaison seule ne demande pas l'autonomie).
@@ -210,7 +226,7 @@ suite(title, () => {
     expect(res.reason).toMatch(/a changé/);
   });
 
-  it('éligibilité applicative : un workflow non marqué faible risque n’est jamais éligible', async () => {
+  itDb('éligibilité applicative : un workflow non marqué faible risque n’est jamais éligible', async () => {
     const { definitionId, versionId } = await workflow('Classer le courrier', false);
     const { set } = await setWithRun(definitionId, [passingCase]);
     await prisma.wfAgentConfig.create({
@@ -219,7 +235,7 @@ suite(title, () => {
     await expect(eligibility.check(versionId, 'tri')).resolves.toMatchObject({ eligible: false });
   });
 
-  it('GET eval-status : étape éligible après un run réussi, non éligible avec raison après changement de comportement', async () => {
+  itDb('GET eval-status : étape éligible après un run réussi, non éligible avec raison après changement de comportement', async () => {
     const { definitionId, versionId } = await workflow('Classer le courrier');
     const { set } = await setWithRun(definitionId, [passingCase, passingCase]);
     await prisma.wfAgentConfig.create({
@@ -243,7 +259,7 @@ suite(title, () => {
     await expect(service.getEligibilityStatus(2_000_000_000)).rejects.toThrow('Workflow introuvable.');
   });
 
-  it('un run terminé n’est plus modifiable ni supprimable (déclencheur), et le service ne le réécrit pas', async () => {
+  itDb('un run terminé n’est plus modifiable ni supprimable (déclencheur), et le service ne le réécrit pas', async () => {
     const { definitionId } = await workflow();
     const { created, row } = await setWithRun(definitionId, [passingCase]);
     const id = BigInt(created.wfEvalRunId);
@@ -262,7 +278,7 @@ suite(title, () => {
     expect(after.passedCases).toBe(row.passedCases);
   });
 
-  it('précision incohérente refusée par le SQL (accuracy sans rapport avec passed/total, passed sous le seuil, total nul)', async () => {
+  itDb('précision incohérente refusée par le SQL (accuracy sans rapport avec passed/total, passed sous le seuil, total nul)', async () => {
     const { definitionId, versionId } = await workflow();
     const set = await service.createSet({ definitionId, stepKey: 'tri', name: 'Contrôle SQL', minAccuracy: 0.8 }, ACTOR);
     const base = {
@@ -294,7 +310,7 @@ suite(title, () => {
     ).resolves.toMatchObject({ status: 1, passed: true });
   });
 
-  it('arrêt budgétaire : le run passe en statut 2 (terminé en erreur, jamais réussi) et respecte le CHECK de fin', async () => {
+  itDb('arrêt budgétaire : le run passe en statut 2 (terminé en erreur, jamais réussi) et respecte le CHECK de fin', async () => {
     const { definitionId, versionId } = await workflow();
     respond = () => output({ outcome: 'stopped', stopReason: 'budget_exceeded_workflow', result: null, confidence: null });
     const { set, row } = await setWithRun(definitionId, [passingCase, passingCase]);
@@ -304,7 +320,7 @@ suite(title, () => {
     await expect(autonomousConfig(versionId, set.wfEvalSetId)).rejects.toThrow(/aucun run d.évaluation réussi/);
   });
 
-  it('run en cours depuis plus d’une heure : failStaleRuns le passe en statut 2 (et jamais un run récent)', async () => {
+  itDb('run en cours depuis plus d’une heure : failStaleRuns le passe en statut 2 (et jamais un run récent)', async () => {
     const { definitionId, versionId } = await workflow();
     const set = await service.createSet({ definitionId, stepKey: 'tri', name: 'Périmé', minAccuracy: 0.8 }, ACTOR);
     const stale = await prisma.wfEvalRun.create({
@@ -328,7 +344,7 @@ suite(title, () => {
     expect(b.status).toBe(0);
   });
 
-  it('une version d’un autre workflow est refusée (422), aucune ligne de run créée', async () => {
+  itDb('une version d’un autre workflow est refusée (422), aucune ligne de run créée', async () => {
     const one = await workflow();
     const two = await workflow();
     const set = await service.createSet({ definitionId: one.definitionId, stepKey: 'tri', name: 'Jeu', minAccuracy: 0.8 }, ACTOR);
@@ -339,7 +355,7 @@ suite(title, () => {
     expect(await prisma.wfEvalRun.count({ where: { evalSetId: set.wfEvalSetId } })).toBe(0);
   });
 
-  it('plafond de 500 cas actifs et suppression = désactivation (ligne conservée)', async () => {
+  itDb('plafond de 500 cas actifs et suppression = désactivation (ligne conservée)', async () => {
     const { definitionId } = await workflow();
     const set = await service.createSet({ definitionId, name: 'Gros jeu', minAccuracy: 0.8 }, ACTOR);
     await prisma.wfEvalCase.createMany({
@@ -357,5 +373,22 @@ suite(title, () => {
     expect(await prisma.wfEvalCase.count({ where: { evalSetId: set.wfEvalSetId } })).toBe(500);
     expect(await prisma.wfEvalCase.count({ where: { evalSetId: set.wfEvalSetId, isActive: true } })).toBe(499);
     await expect(service.addCase(set.wfEvalSetId, { ...passingCase, input: {} }, ACTOR)).resolves.toBeDefined();
+  });
+  itDb('isolation : un autre tenant ne voit, ne lance et ne modifie ni jeu ni workflow évalué (introuvable)', async () => {
+    const { definitionId } = await workflow();
+    const { set } = await setWithRun(definitionId, [passingCase]);
+    const otherTenant = await createItTenant(prisma, 'eval-iso');
+    const [otherMember] = await createItMembers(prisma, otherTenant, 'eval-iso', [null]);
+    const other: AuthUser = { ...ACTOR, userId: otherMember!.userId, userGroupId: otherMember!.userGroupId };
+    await runAsTenant(otherTenant, async () => {
+      await expect(service.runSet(set.wfEvalSetId, {}, other)).rejects.toThrow();
+      await expect(service.updateSet(set.wfEvalSetId, { minAccuracy: 0.1 }, other)).rejects.toThrow();
+      await expect(service.addCase(set.wfEvalSetId, { ...passingCase, input: {} }, other)).rejects.toThrow();
+      await expect(service.getEligibilityStatus(definitionId)).rejects.toThrow('Workflow introuvable.');
+      expect(await prisma.wfEvalSet.count({ where: { wfEvalSetId: set.wfEvalSetId } })).toBe(0);
+      expect(await prisma.wfEvalRun.count({})).toBe(0);
+    });
+    // Rien n'a changé côté propriétaire.
+    expect(Number((await prisma.wfEvalSet.findUniqueOrThrow({ where: { wfEvalSetId: set.wfEvalSetId } })).minAccuracy)).toBeCloseTo(0.8, 3);
   });
 });

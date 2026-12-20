@@ -2,6 +2,9 @@
 
 model DocumentType {
   documentTypeId Int     @id @default(autoincrement()) @map("document_type_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label          String  @db.VarChar(500)
   code           String? @db.VarChar(50)
   isActive       Boolean @default(true) @map("is_active") // partial unique on label WHERE is_active in raw SQL
@@ -14,6 +17,9 @@ model DocumentType {
   lifeCycle       DocumentTypeLifeCycle?
   metaDatas       MetaDataDocumentType[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("document_type")
 }
 
@@ -26,6 +32,9 @@ model DocumentType {
 /// rang rendraient la comparaison ambiguë.
 model Confidentialite {
   confidentialiteId Int     @id @default(autoincrement()) @map("confidentialite_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label             String  @db.VarChar(200)
   /// 0 = le moins restrictif. Un document sans niveau est ouvert à tous les habilités.
   rank              Int
@@ -36,11 +45,17 @@ model Confidentialite {
   typeSettings  DocumentTypeSetting[] // confidentialité par défaut d'un type de document
   batches       AcquisitionBatch[] // confidentialité choisie à l'ouverture du lot (écrase le défaut du type)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("confidentialite")
 }
 
 model ClassificationPlan {
   planId   Int     @id @default(autoincrement()) @map("plan_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   parentId Int?    @map("parent_id")
   label    String  @db.Text
   code     String? @db.VarChar(50)
@@ -55,13 +70,19 @@ model ClassificationPlan {
   typeSettings DocumentTypeSetting[]
   batches      AcquisitionBatch[] // lots ouverts avec ce plan choisi manuellement (écrase le paramétrage du type)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([parentId])
   @@index([path])
+  @@index([tenantId])
   @@map("classification_plan")
 }
 
 model Location {
   locationId Int     @id @default(autoincrement()) @map("location_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   parentId   Int?    @map("parent_id")
   label      String  @db.VarChar(500)
   code       String? @db.VarChar(50)
@@ -73,8 +94,11 @@ model Location {
   children  Location[] @relation("LocationTree")
   documents Document[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([parentId])
   @@index([path])
+  @@index([tenantId])
   @@map("location")
 }
 
@@ -85,6 +109,9 @@ model Location {
 /// recherche, aux exports, aux tableaux de bord, aux intercalaires QR et au paramétrage des types.
 model Dossier {
   dossierId         Int      @id @default(autoincrement()) @map("dossier_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   parentId          Int?     @map("parent_id")
   label             String   @db.VarChar(500)
   code              String?  @db.VarChar(50)
@@ -101,22 +128,36 @@ model Dossier {
   gedConnectors GedSourceConnector[] // GED IA : connecteurs dont c'est le dossier de destination
   typeSettings DocumentTypeSetting[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([parentId])
   @@index([path])
+  @@index([tenantId])
   @@map("dossier")
 }
 
 model DossierExitMotive {
   exitMotiveId Int     @id @default(autoincrement()) @map("exit_motive_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label        String  @db.VarChar(150)
   isActive     Boolean @default(true) @map("is_active")
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("dossier_exit_motive")
 }
 
+/// Type de fichier (extension) — PROPRE AU TENANT : une valeur créée automatiquement à l'ingestion
+/// n'apparaît que dans son tenant. L'extension est unique dans le tenant.
 model FileType {
   fileTypeId   Int     @id @default(autoincrement()) @map("file_type_id")
-  extension    String  @unique @db.VarChar(16)
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
+  extension    String  @db.VarChar(16)
   friendlyName String  @map("friendly_name") @db.VarChar(100)
   maxSizeBytes BigInt  @default(0) @map("max_size_bytes")
   icon         String  @default("") @db.VarChar(100)
@@ -125,6 +166,10 @@ model FileType {
 
   files DocumentFile[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@unique([tenantId, extension])
+  @@index([tenantId])
   @@map("file_type")
 }
 

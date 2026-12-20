@@ -13,9 +13,9 @@
  * Idempotent : chaque niveau est recherché par libellé parmi les ACTIFS avant création — même
  * garde que `seed-document-types.ts`, exigée par l'index unique partiel sur le libellé.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 const NIVEAUX: Array<{ label: string; rank: number }> = [
   { label: 'Public', rank: 0 },

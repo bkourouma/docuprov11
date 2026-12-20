@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { currentTenantId } from '@archivage/db';
 import type { AuthUser } from '../../auth/auth.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AsstError, type AsstIdentity, type AsstIdentityPort } from '../assistant.contracts';
@@ -6,7 +7,7 @@ import { AsstError, type AsstIdentity, type AsstIdentityPort } from '../assistan
 const REFUSED = 'Identité refusée : accès à l’assistant impossible.';
 
 /**
- * Identité d'exécution de l'assistant : l'utilisateur du jeton, RELU EN BASE (compte actif, droit
+ * Identité d'exécution de l'assistant : l'utilisateur du jeton (appartenance au tenant courant), RELU EN BASE (compte actif, droit
  * d'administration réel, rôle actif). N'exige aucun menu (le menu `/assistant` est vérifié par le guard)
  * et ne dépend ni du module workflows ni de `PrincipalService`.
  */
@@ -16,6 +17,11 @@ export class AsstIdentityService implements AsstIdentityPort {
 
   async resolve(user: AuthUser): Promise<AsstIdentity> {
     if (user.isScanAgent || user.userGroupId == null) {
+      throw new AsstError('identity_refused', REFUSED);
+    }
+    // Le jeton doit viser le tenant du contexte courant ; l'appartenance (userGroupId, userId) est relue DANS ce
+    // tenant : un identifiant d'un autre tenant se comporte comme un identifiant inconnu.
+    if (user.tenantId !== undefined && user.tenantId !== currentTenantId()) {
       throw new AsstError('identity_refused', REFUSED);
     }
     const actor = await this.prisma.appUserGroup.findUnique({
@@ -49,6 +55,9 @@ export class AsstIdentityService implements AsstIdentityPort {
         isAdmin: actor.user.isAdmin === true,
         userGroupId: user.userGroupId,
         fullName: actor.user.fullName ?? null,
+        // Tenant du jeton (déjà confronté au contexte courant ci-dessus) : les services en aval l'exigent pour
+        // reconnaître l'acteur (lecture de courrier, droits).
+        ...(user.tenantId !== undefined ? { tenantId: user.tenantId } : {}),
       },
       principal: {
         userGroupId: user.userGroupId,

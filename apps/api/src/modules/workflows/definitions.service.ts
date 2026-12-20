@@ -10,6 +10,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import {
   WfDefinitionStatus,
   WfDefinitionVersionStatus,
@@ -633,7 +634,7 @@ export class DefinitionsService {
 
   /** Verrou d'écriture sur la définition : sérialise modifications du brouillon, config d'agent et publication. */
   private async lockDefinition(tx: Tx, id: number): Promise<void> {
-    await tx.$queryRaw`SELECT 1 FROM "wf_definition" WHERE "wf_definition_id" = ${id} FOR UPDATE`;
+    await tx.$queryRaw`SELECT 1 FROM "wf_definition" WHERE ${sqlTenantFilter()} AND "wf_definition_id" = ${id} FOR UPDATE`;
   }
 
   /** Dernière version, qui doit être un brouillon (409 sinon : les versions publiées sont figées). */
@@ -661,6 +662,7 @@ export class DefinitionsService {
     const issues = this.collectIssues(draft.graph, isLowRisk);
     const parsed = wfGraphSchema.safeParse(draft.graph);
     if (parsed.success) {
+      issues.push(...(await this.collectAssigneeIssues(db, parsed.data)));
       issues.push(
         ...(await collectAgentIssues(db, {
           definitionId,
@@ -668,6 +670,44 @@ export class DefinitionsService {
           graph: parsed.data,
         })),
       );
+    }
+    return issues;
+  }
+
+  /**
+   * Bénéficiaires désignés par le graphe (utilisateur, groupe, rôle) : ils doivent exister dans le tenant
+   * courant (relus avec le client cloisonné) ; sinon la publication est refusée.
+   */
+  private async collectAssigneeIssues(db: Tx, graph: WfGraph): Promise<WfDefinitionIssue[]> {
+    const issues: WfDefinitionIssue[] = [];
+    const cache = new Map<string, boolean>();
+    const exists = async (kind: 'user' | 'group' | 'role', id: number): Promise<boolean> => {
+      const key = `${kind}:${id}`;
+      const hit = cache.get(key);
+      if (hit !== undefined) return hit;
+      const row =
+        kind === 'user'
+          ? await db.appUserGroup.findUnique({ where: { userGroupId: id }, select: { userGroupId: true } })
+          : kind === 'group'
+            ? await db.appGroup.findUnique({ where: { groupId: id }, select: { groupId: true } })
+            : await db.role.findUnique({ where: { roleId: id }, select: { roleId: true } });
+      cache.set(key, row !== null);
+      return row !== null;
+    };
+    for (const [i, step] of graph.steps.entries()) {
+      const a = step.assignee;
+      if (a === undefined || a.id === undefined) continue;
+      if (a.kind !== 'user' && a.kind !== 'group' && a.kind !== 'role') continue;
+      if (!(await exists(a.kind, a.id))) {
+        issues.push({
+          code: 'ASSIGNEE_NOT_FOUND',
+          message: t('Bénéficiaire introuvable à l’étape « {step} » : désignez une personne, un groupe ou un rôle existant.', {
+            step: step.key,
+          }),
+          stepKey: step.key,
+          path: ['steps', i, 'assignee'],
+        });
+      }
     }
     return issues;
   }

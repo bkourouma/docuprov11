@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { requireTenantContext } from '@archivage/db';
 import { WfDefinitionSource, type WfGraph } from '@archivage/types';
 import { t } from '../../../i18n';
 import { AuditService } from '../../audit/audit.service';
@@ -39,6 +40,8 @@ export class TemplatesService {
   }
 
   async instantiate(key: string, name: string | undefined, actor: AuthUser): Promise<InstantiateTemplateResult> {
+    // L'instanciation écrit dans le tenant courant : contexte tenant exigé (les modèles livrés, eux, sont communs).
+    requireTenantContext();
     const template = ALL_TEMPLATES.find((tpl) => tpl.key === key);
     if (!template) throw new NotFoundException(t('Modèle de workflow introuvable.'));
 

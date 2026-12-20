@@ -12,6 +12,12 @@ import { GedAiMode } from '@archivage/types';
 
 jest.mock('../../db', () => ({ prisma: {} }));
 jest.mock('../seal-document', () => ({ sealFreshDocument: jest.fn() }));
+// Ces tests unitaires n'ouvrent pas de contexte : le processeur tourne pour le tenant 1 (voir
+// `sync.processor.tenant.spec.ts` pour le cloisonnement entre deux tenants).
+jest.mock('@archivage/db', () => ({
+  ...jest.requireActual<Record<string, unknown>>('@archivage/db'),
+  currentTenantId: () => 1,
+}));
 
 import { createAiEnqueuer } from './ai-trigger';
 import { createPrismaSyncStore } from './prisma-store';
@@ -110,7 +116,7 @@ describe('runConnectorTick', () => {
     const add = jest.fn();
     const processor = createConnectorSyncProcessor({
       prisma: { gedSourceConnector: { findMany: jest.fn().mockResolvedValue([]) } } as never,
-      fileStore: { write: jest.fn() },
+      createFileStore: () => ({ write: jest.fn() }),
       archivesPath: '/coffre',
       aiQueue: null,
       syncQueue: { add },
@@ -131,12 +137,17 @@ describe('createAiEnqueuer', () => {
     autoApplyThreshold: null,
     timeoutSeconds: 60,
   });
+  /** Réglage IA du tenant (lu par clé `tenantId`) ; `findFirst` gardé pour l'ancienne lecture. */
+  const aiSetting = (row: unknown) => ({
+    findUnique: jest.fn().mockResolvedValue(row),
+    findFirst: jest.fn().mockResolvedValue(row),
+  });
 
   it('IA activée : job `pipeline` avec les options de l’API', async () => {
     const add = jest.fn().mockResolvedValue(undefined);
     const enqueue = createAiEnqueuer({
       prisma: {
-        gedAiSetting: { findFirst: jest.fn().mockResolvedValue(settingRow(GedAiMode.Locale)) },
+        gedAiSetting: aiSetting(settingRow(GedAiMode.Locale)),
       } as never,
       queue: { add },
       env: {},
@@ -153,7 +164,7 @@ describe('createAiEnqueuer', () => {
     const add = jest.fn();
     for (const row of [settingRow(GedAiMode.Desactivee), null]) {
       const enqueue = createAiEnqueuer({
-        prisma: { gedAiSetting: { findFirst: jest.fn().mockResolvedValue(row) } } as never,
+        prisma: { gedAiSetting: aiSetting(row) } as never,
         queue: { add },
         env: {},
       });
@@ -292,11 +303,14 @@ describe('runSyncJob', () => {
       },
       gedSourceItem: {},
       gedAiSetting: { findFirst: jest.fn().mockResolvedValue(null) },
+      connectorRoot: { findMany: jest.fn().mockResolvedValue([]) },
+      dossier: { findFirst: jest.fn().mockResolvedValue({ dossierId: 7 }) },
+      appUserGroup: { findMany: jest.fn().mockResolvedValue([]) },
     };
   }
   const common = (prisma: unknown, registry: ConnectorRegistry, env: NodeJS.ProcessEnv = {}) => ({
     prisma: prisma as never,
-    fileStore: { write: jest.fn() },
+    createFileStore: jest.fn(() => ({ write: jest.fn() })),
     archivesPath: '/coffre',
     aiQueue: null,
     syncQueue: { add: jest.fn() },
@@ -313,6 +327,7 @@ describe('runSyncJob', () => {
     const registry = fakeRegistry({ close }, seen);
     const env = {
       GED_CONNECTOR_SECRET_DEMO: JSON.stringify({ password: 'unMotDePasse!' }),
+      // Liste historique : rattachée au tenant 1 (celui de ces tests) par le repli de compatibilité.
       GED_CONNECTOR_FS_ROOTS: '/srv/depot',
       JWT_SECRET: 'ne-doit-pas-fuiter',
     };
@@ -328,7 +343,7 @@ describe('runSyncJob', () => {
     expect(seen.ctx.credentials).toEqual({ password: 'unMotDePasse!' });
     expect(seen.ctx.deps.env).toEqual({
       GED_CONNECTOR_FS_ROOTS: '/srv/depot',
-      GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS: undefined,
+      GED_CONNECTOR_ALLOWED_INTERNAL_HOSTS: '',
       ARCHIVES_PATH: '/coffre',
     });
     expect(JSON.stringify(seen.ctx.deps.env)).not.toContain('ne-doit-pas-fuiter');
@@ -447,10 +462,10 @@ describe('runSyncJob', () => {
     });
   });
 
-  it('connecteur introuvable ou identifiant invalide : le job échoue', async () => {
+  it('connecteur introuvable (dans le tenant du job) : ignoré ; identifiant invalide : le job échoue', async () => {
     await expect(
       runSyncJob({ connectorId: 1, trigger: 'manual' }, common(fakePrisma(null), fakeRegistry())),
-    ).rejects.toThrow(/introuvable/);
+    ).resolves.toEqual({ skipped: 'unknown_connector' });
     await expect(
       runSyncJob({ connectorId: 0, trigger: 'manual' }, common(fakePrisma(null), fakeRegistry())),
     ).rejects.toThrow(/invalide/);

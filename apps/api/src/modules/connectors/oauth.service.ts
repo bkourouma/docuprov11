@@ -31,6 +31,7 @@ import {
   type KeyRing,
   type OAuthHttpClient,
 } from '@archivage/connectors';
+import { currentTenantId } from '@archivage/db';
 import {
   GedSourceConnectorStatus,
   type GedOAuthCallbackResponse,
@@ -72,7 +73,9 @@ const actorName = (user: AuthUser): string => user.fullName?.trim() || user.user
  *
  * Invariants : code, state, vérificateur PKCE, jeton et secret client n'apparaissent ni dans une
  * réponse, ni dans un journal, ni dans l'audit, ni dans un message d'erreur. Le vérificateur n'est
- * stocké que chiffré. L'état est à usage unique et lié à l'administrateur qui l'a demandé.
+ * stocké que chiffré. L'état est à usage unique et lié à l'administrateur qui l'a demandé, ainsi
+ * qu'à son tenant : tout s'exécute dans le contexte tenant de la requête (jamais sans contexte), et
+ * un état d'un autre tenant est refusé comme un état invalide.
  */
 @Injectable()
 export class OAuthService {
@@ -94,6 +97,7 @@ export class OAuthService {
   }
 
   async start(id: number, dto: OAuthStartDto, user: AuthUser): Promise<GedOAuthStartResponse> {
+    const tenantId = currentTenantId();
     const row = await this.getRow(id);
     const oauth = this.oauthOf(row.connectorType);
     const ring = this.requireKeyRing();
@@ -126,6 +130,7 @@ export class OAuthService {
     await this.store.put(
       nonce,
       {
+        tid: tenantId,
         uid: user.userId,
         cid: id,
         provider: oauth.provider,
@@ -159,6 +164,8 @@ export class OAuthService {
   }
 
   async callback(dto: OAuthCallbackDto, user: AuthUser): Promise<GedOAuthCallbackResponse> {
+    // Contexte tenant exigé AVANT toute lecture (TenantContextMissingError sinon).
+    const tenantId = currentTenantId();
     const ring = this.requireKeyRing();
 
     let payload;
@@ -177,6 +184,7 @@ export class OAuthService {
     const record = await this.store.take(payload.n);
     if (!record) throw new BadRequestException(REPLAYED_MESSAGE);
     if (
+      record.tid !== tenantId ||
       record.uid !== payload.uid ||
       record.cid !== payload.cid ||
       record.provider !== payload.provider
@@ -184,6 +192,7 @@ export class OAuthService {
       throw new BadRequestException(INVALID_STATE_MESSAGE);
     }
 
+    // Relu dans le tenant de l'état : un connecteur d'un autre tenant est introuvable.
     const row = await this.getRow(payload.cid);
     const oauth = this.oauthOf(row.connectorType);
     if (oauth.provider !== payload.provider) {

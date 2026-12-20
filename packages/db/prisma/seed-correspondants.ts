@@ -13,9 +13,9 @@
  * organismes réels produirait des contacts faux mais crédibles. À compléter depuis l'écran
  * « Entités externes » avec les coordonnées officielles.
  */
-import { PrismaClient } from '@prisma/client';
+import { createSeedClient } from './seed-support';
 
-const prisma = new PrismaClient();
+const prisma = createSeedClient();
 
 /** Types d'entité externe (§16) — les catégories de correspondants du courrier. */
 const TYPES = [

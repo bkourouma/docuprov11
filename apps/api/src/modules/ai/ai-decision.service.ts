@@ -60,6 +60,15 @@ export class AiDecisionService {
 
   /** Écrit une ligne de journal et renvoie son identifiant. */
   async record(input: AiDecisionRecordInput): Promise<bigint> {
+    // R1 : le document référencé doit exister dans le tenant courant avant d'être journalisé.
+    if (input.documentId != null) {
+      const document = await this.prisma.document.findUnique({
+        where: { documentId: input.documentId },
+        select: { documentId: true },
+      });
+      if (!document) throw new NotFoundException('Document introuvable');
+    }
+
     const hash = createHash('sha256')
       .update(`${input.inputText}\n${[...(input.attachmentHashes ?? [])].sort().join('\n')}`)
       .digest('hex');

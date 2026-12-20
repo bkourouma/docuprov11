@@ -1,27 +1,65 @@
 // --- Sécurité (6) --- data-model.md §3
 
+/// APPARTENANCE d'un compte (`account`) à un tenant (socle multi-tenant, FR-025). `userId` reste la
+/// clé de toutes les références existantes (acteur, groupes, réglages) : rien n'a été renuméroté.
+/// Porte ce qui est propre à l'appartenance : rôle, qualité d'administrateur, habilitation, service,
+/// matricule, groupes, préférences, état, dernière connexion à CE tenant, époque de session.
+/// Un compte n'a qu'une appartenance par tenant (`@@unique([tenantId, accountId])`) ; un compte sans
+/// adresse prouvée n'en a qu'une en tout (déclencheur `app_user_single_membership`).
+///
+/// COPIES DE COMPATIBILITÉ : `username`, `firstName`, `lastName`, `fullName`, `email`, `phone`,
+/// `passwordHash`, `mustChangePwd` et `locale` restent ici le temps que les modules qui les lisent
+/// passent par `account`. La SOURCE DE VÉRITÉ est `account` ; ces colonnes sont à retirer par le lot
+/// « utilisateurs ». D'ici là, deux déclencheurs (prisma/sql/platform.sql) font le lien :
+///  - à l'insertion sans `account_id`, le compte est créé à partir de la ligne (identifiant libre =
+///    `username`, adresse de contact = `email`, aucune adresse prouvée) ;
+///  - à la mise à jour, mot de passe, changement obligatoire, prénom, nom, langue et adresse de
+///    contact sont recopiés vers le compte (jamais dans l'autre sens). La recopie app_user→account
+///    n'a lieu que pour un compte à une seule appartenance : un compte partagé entre tenants n'est
+///    jamais modifié par l'écriture d'une de ses appartenances (FR-053).
 model AppUser {
   userId        Int      @id @default(autoincrement()) @map("user_id")
-  username      String   @unique @db.VarChar(400)
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
+  /// Compte (identité) de cette appartenance. Facultatif à la création côté client Prisma : sans
+  /// lui, le déclencheur de compatibilité crée le compte. NOT NULL en base.
+  accountId     Int      @default(dbgenerated()) @map("account_id")
+  /// Copie de compatibilité (source de vérité : `account.login`), à retirer par le lot utilisateurs.
+  /// Unique dans le tenant ; l'unicité sur la plateforme est portée par `account.login`.
+  username      String   @db.VarChar(400)
+  /// Copie de compatibilité (source de vérité : `account`), à retirer par le lot utilisateurs.
   firstName     String   @map("first_name") @db.VarChar(50)
+  /// Copie de compatibilité (source de vérité : `account`), à retirer par le lot utilisateurs.
   lastName      String   @map("last_name") @db.VarChar(50)
-  // full_name is a STORED generated column added in raw SQL; exposed read-only here.
+  /// Copie de compatibilité (source de vérité : `account.full_name`), à retirer par le lot
+  /// utilisateurs. Colonne ordinaire, recomposée par l'application (pas de colonne générée ici).
   fullName      String?  @map("full_name") @db.VarChar(101)
+  /// Copie de compatibilité : recopiée vers `account.contact_email` (adresse NON prouvée).
   email         String?  @db.VarChar(200)
+  /// Copie de compatibilité, à retirer par le lot utilisateurs.
   phone         String?  @db.VarChar(50)
+  /// Copie de compatibilité (source de vérité : `account.password_hash`), à retirer par le lot utilisateurs.
   passwordHash  String?  @map("password_hash") @db.VarChar(256) // bcrypt (FR-034)
+  /// Copie de compatibilité (source de vérité : `account.must_change_pwd`), à retirer par le lot utilisateurs.
   mustChangePwd Boolean  @default(false) @map("must_change_pwd")
   serviceId     Int?     @map("service_id")
   matricule     String?  @db.VarChar(50)
+  /// Désactivation de l'APPARTENANCE (ce tenant seulement) ; `account.is_disabled` vaut pour la plateforme.
   isDisabled    Boolean  @default(false) @map("is_disabled")
   isAdmin       Boolean  @default(false) @map("is_admin") // admin bypasses ACL (D-17)
   roleId        Int?     @map("role_id") // RBAC d'accès aux menus de la sidebar (null = aucun menu hormis l'accueil)
   /// Habilitation de l'utilisateur : rang minimal qu'il peut consulter. `null` = aucune
   /// habilitation, donc aucun document porteur d'un niveau.
   confidentialiteId Int?  @map("confidentialite_id")
-  /// Langue de l'utilisateur (fr | en | es | ar) : celle de ses e-mails et notifications. La
-  /// contrainte CHECK `ck_app_user_locale` est posée en SQL brut (migration 20261209120000).
+  /// Copie de compatibilité (source de vérité : `account.locale`), à retirer par le lot utilisateurs.
+  /// Langue (fr | en | es | ar) : CHECK `ck_app_user_locale` en SQL brut (migration 20261209120000).
   locale        String   @default("fr") @db.VarChar(5)
+  /// Incrémentée pour fermer les sessions de CETTE appartenance (les sessions du compte dans ses
+  /// autres tenants ne sont pas touchées, FR-053).
+  sessionEpoch  Int      @default(0) @map("session_epoch")
+  /// Dernière connexion à CE tenant (liste des collaborateurs, FR-039).
+  lastLoginAt   DateTime? @map("last_login_at") @db.Timestamptz(0)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
 
   userGroups      AppUserGroup[]
@@ -29,6 +67,13 @@ model AppUser {
   settings        UserSetting[]
   confidentialite Confidentialite? @relation(fields: [confidentialiteId], references: [confidentialiteId])
 
+  tenant  Tenant  @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+  account Account @relation(fields: [accountId], references: [accountId], onDelete: Restrict)
+
+  @@unique([tenantId, username])
+  @@unique([tenantId, accountId])
+  @@index([tenantId])
+  @@index([accountId])
   @@map("app_user")
 }
 
@@ -36,6 +81,9 @@ model AppUser {
 
 model Role {
   roleId         Int      @id @default(autoincrement()) @map("role_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   name           String   @db.VarChar(200)
   description    String?  @db.VarChar(400)
   isActive       Boolean  @default(true) @map("is_active")
@@ -53,35 +101,53 @@ model Role {
   // GED IA : appartenance du rôle entier à des espaces.
   gedSpaceMembers     GedSpaceMember[]     @relation("GedSpaceMemberRole")
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([organigrammeId])
+  @@index([tenantId])
   @@map("role")
 }
 
 model RoleMenuPermission {
   roleMenuPermissionId Int    @id @default(autoincrement()) @map("role_menu_permission_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   roleId               Int    @map("role_id")
   menuKey              String @map("menu_key") @db.VarChar(200) // clé de route du menu (ex. /admin/users)
 
   role Role @relation(fields: [roleId], references: [roleId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([roleId, menuKey])
   @@index([roleId])
+  @@index([tenantId])
   @@map("role_menu_permission")
 }
 
 model AppGroup {
   groupId  Int     @id @default(autoincrement()) @map("group_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   name     String  @db.VarChar(200)
   isActive Boolean @default(true) @map("is_active")
 
   userGroups          AppUserGroup[]
   documentPermissions DocumentPermission[] // droits accordés au PROFIL entier sur un document
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("app_group")
 }
 
 model AppUserGroup {
   userGroupId Int     @id @default(autoincrement()) @map("user_group_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   userId      Int     @map("user_id")
   groupId     Int     @map("group_id")
   isDefault   Boolean @default(true) @map("is_default")
@@ -124,9 +190,12 @@ model AppUserGroup {
   lendingComments    LendingDocumentComment[] @relation("LendingCommentAuthor")
   documentLifeCycles DocumentLifeCycle[]      @relation("DocLifeCycleCreatedBy")
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([userId, groupId])
   @@index([userId])
   @@index([groupId])
+  @@index([tenantId])
   @@map("app_user_group")
 }
 
@@ -144,6 +213,9 @@ model PermissionLevel {
 
 model DocumentTypePermission {
   documentTypePermissionId Int       @id @default(autoincrement()) @map("document_type_permission_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentTypeId           Int       @map("document_type_id")
   permissionLevelId        Int       @map("permission_level_id")
   /// Bénéficiaire collectif : le RÔLE, pas le profil (`app_group`) — 2026-08-06. Les droits par
@@ -164,8 +236,11 @@ model DocumentTypePermission {
   userGroup       AppUserGroup?   @relation(fields: [userGroupId], references: [userGroupId])
 
   // CHECK ((role_id IS NULL) <> (user_group_id IS NULL)) added in raw SQL
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([documentTypeId])
   @@index([roleId])
+  @@index([tenantId])
   @@map("document_type_permission")
 }
 
@@ -181,6 +256,9 @@ model DocumentTypePermission {
 /// `DocumentTabsService.grantPermission` plutôt qu'en dupliquant l'upsert.
 model DocumentAccessInquiry {
   documentAccessInquiryId Int       @id @default(autoincrement()) @map("document_access_inquiry_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId               Int       @map("document_id")
   /// Demandeur — « acteur effectif » (convention app_user_group du reste du schéma).
   userGroupId               Int       @map("user_group_id")
@@ -197,13 +275,16 @@ model DocumentAccessInquiry {
   userGroup       AppUserGroup    @relation(fields: [userGroupId], references: [userGroupId])
   permissionLevel PermissionLevel @relation(fields: [permissionLevelId], references: [permissionLevelId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([documentId])
   @@index([status])
+  @@index([tenantId])
   @@map("document_access_inquiry")
 }
 
 /// Préférences utilisateur en clé-valeur JSON — équivalent du `SettingManager` d'ABP (table
-/// `AbpSettings`), sans la dimension tenant puisque V6 est mono-tenant.
+/// `AbpSettings`). Rattachées à une appartenance (`app_user`), donc propres à un tenant.
 ///
 /// Volontairement GÉNÉRIQUE : aucune table ne modélise les widgets ni leurs positions. Le
 /// tableau de bord personnalisable y range son agencement sous une clé unique, et toute autre
@@ -211,6 +292,9 @@ model DocumentAccessInquiry {
 /// défaut du code » est faite en applicatif.
 model UserSetting {
   userSettingId Int      @id @default(autoincrement()) @map("user_setting_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   userId        Int      @map("user_id")
   /// Clé de réglage, façon ABP (ex. « dashboard.courriers.layout »).
   settingKey    String   @map("setting_key") @db.VarChar(200)
@@ -220,8 +304,11 @@ model UserSetting {
 
   user AppUser @relation(fields: [userId], references: [userId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([userId, settingKey])
   @@index([userId])
+  @@index([tenantId])
   @@map("user_setting")
 }
 
@@ -231,6 +318,9 @@ model UserSetting {
 /// `document_type_permission`).
 model DocumentPermission {
   documentPermissionId Int      @id @default(autoincrement()) @map("document_permission_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId           Int      @map("document_id")
   permissionLevelId    Int      @map("permission_level_id")
   userGroupId          Int?     @map("user_group_id")
@@ -251,8 +341,11 @@ model DocumentPermission {
   /// les lignes « profil » (user_group_id NULL) comme toutes distinctes — elles ne s'y heurtent
   /// donc jamais. Leur unicité à elles est portée par un index PARTIEL sur `group_id` (raw SQL),
   /// que Prisma ne sait pas déclarer.
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([documentId, userGroupId, permissionLevelId])
   @@index([documentId, userGroupId])
   @@index([documentId, groupId])
+  @@index([tenantId])
   @@map("document_permission")
 }

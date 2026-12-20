@@ -1,4 +1,23 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "dist", "test", "**/*.spec.ts", "**/*.fake.ts"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "test",
+    "**/*.spec.ts",
+    "**/*.fake.ts",
+    "**/*.helpers.ts",
+    "**/*.corpus.ts",
+    "**/*-corpus.ts",
+    "**/testing/**",
+    "**/test-support/**",
+    "**/tenant-test.ts",
+    "**/tenant-test-kit.ts",
+    "**/planner-fake-model.ts",
+    "**/planner.intent-phrases.ts",
+    "**/authoring.eval.cases.ts",
+    "**/authoring.eval.check.ts",
+    "src/common/tenant-guards/**",
+    "src/common/tenancy-campaign/**"
+  ]
 }

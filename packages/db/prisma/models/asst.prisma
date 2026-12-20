@@ -5,7 +5,8 @@
 // (`20261122120000_add_assistant_foundations`), pour que les lots suivants n'ajoutent aucun modèle.
 //
 // Conventions reprises de wf.prisma / ged.prisma :
-//  - Mono-tenant : une installation = un client. Pas de colonne TenantId.
+//  - Multi-tenant (socle, 2026-12-18) : chaque table porte `tenant_id` (cf. platform.prisma) ;
+//    l'historique de l'assistant suit l'appartenance (FR-063).
 //  - Pas d'énumération Prisma : états en `Int @db.SmallInt` + CHECK `ck_*` (SQL brut). Miroir
 //    TypeScript : packages/types/src/asst-enums.ts.
 //  - Horodatages `TIMESTAMPTZ(0)` en UTC ; tables/colonnes en snake_case via `@map`.
@@ -38,6 +39,9 @@
 /// purge physique est faite plus tard par un job (autre lot).
 model AsstConversation {
   asstConversationId BigInt    @id @default(autoincrement()) @map("asst_conversation_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   userId             Int       @map("user_id") // app_user.user_id, sans FK
   userGroupId        Int       @map("user_group_id") // app_user_group.user_group_id, sans FK
   title              String?   @db.VarChar(200)
@@ -52,7 +56,10 @@ model AsstConversation {
   proposals AsstProposal[]
 
   // Liste de l'utilisateur : index partiel (deleted_at IS NULL) `ix_asst_conversation_user_active` en SQL brut.
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([purgeAt])
+  @@index([tenantId])
   @@map("asst_conversation")
 }
 
@@ -64,6 +71,9 @@ model AsstConversation {
 /// `aiDecisionId` : `ged_ai_decision.ged_ai_decision_id`, SANS FK.
 model AsstMessage {
   asstMessageId    BigInt   @id @default(autoincrement()) @map("asst_message_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   conversationId   BigInt   @map("conversation_id")
   role             Int      @db.SmallInt // 0=utilisateur,1=assistant (CHECK raw SQL)
   content          String   @db.Text
@@ -76,7 +86,10 @@ model AsstMessage {
   conversation AsstConversation @relation(fields: [conversationId], references: [asstConversationId], onDelete: Cascade)
   proposals    AsstProposal[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([conversationId, position])
+  @@index([tenantId])
   @@map("asst_message")
 }
 
@@ -96,6 +109,9 @@ model AsstMessage {
 /// `result` : `{ effects: [...] }`, seulement si `status` = 2. `rowVersion` : verrou optimiste applicatif.
 model AsstProposal {
   asstProposalId BigInt    @id @default(autoincrement()) @map("asst_proposal_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   conversationId BigInt    @map("conversation_id")
   messageId      BigInt    @map("message_id") // message assistant qui présente la proposition
   userId         Int       @map("user_id") // sans FK
@@ -118,9 +134,12 @@ model AsstProposal {
   message      AsstMessage      @relation(fields: [messageId], references: [asstMessageId], onDelete: Cascade)
 
   // Index partiel (status, expires_at) WHERE status IN (0,1) `ix_asst_proposal_expiry` en SQL brut.
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([userId, createdAt(sort: Desc)])
   @@index([conversationId])
   @@index([messageId])
+  @@index([tenantId])
   @@map("asst_proposal")
 }
 
@@ -135,6 +154,9 @@ model AsstProposal {
 /// dépasser légèrement l'estimation de la réservation (comme `wf_budget`).
 model AsstUserBudget {
   asstUserBudgetId Int      @id @default(autoincrement()) @map("asst_user_budget_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   userId           Int      @map("user_id") // sans FK
   day              DateTime @db.Date // jour UTC
   consumedAmount   Decimal  @default(0) @map("consumed_amount") @db.Decimal(14, 4)
@@ -145,7 +167,10 @@ model AsstUserBudget {
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(0)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([userId, day])
   @@index([day])
+  @@index([tenantId])
   @@map("asst_user_budget")
 }

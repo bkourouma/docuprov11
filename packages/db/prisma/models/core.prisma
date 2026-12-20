@@ -2,7 +2,10 @@
 
 model AcquisitionBatch {
   batchId          Int      @id @default(autoincrement()) @map("batch_id")
-  batchGuid        String   @unique @default(dbgenerated("gen_random_uuid()")) @map("batch_guid") @db.Uuid
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
+  batchGuid        String   @default(dbgenerated("gen_random_uuid()")) @map("batch_guid") @db.Uuid
   dossierId        Int?     @map("dossier_id")
   /// Plan de classement choisi À L'OUVERTURE du lot, en écrasement du plan par défaut du type
   /// (`document_type_setting`). `null` = pas de choix manuel, le worker retombe sur le paramétrage
@@ -25,6 +28,8 @@ model AcquisitionBatch {
   processedFiles   Int      @default(0) @map("processed_files") // fichiers déjà traités (barre de progression)
   useIntercalaires Boolean  @default(false) @map("use_intercalaires") // true = ancien système QR + OCR (multi-documents)
   status           Int      @default(0) @db.SmallInt // 0=ouvert,1=terminé,2=échec (CHECK in raw SQL)
+  /// Rapport du lot (FR-061) : QR rejetés et pages sans QR. `null` tant que le lot n'a pas été analysé.
+  qrReport         Json?    @map("qr_report") @db.JsonB
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(0)
 
   dossier         Dossier?            @relation(fields: [dossierId], references: [dossierId])
@@ -34,15 +39,25 @@ model AcquisitionBatch {
   scannedByUser   AppUserGroup?       @relation("BatchScannedBy", fields: [scannedBy], references: [userGroupId])
   documents       Document[]
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([dossierId])
   @@index([planId])
   @@index([confidentialiteId])
   @@index([scanDate])
+  @@index([tenantId])
+  // Le guid du lot est unique PAR tenant.
+  @@unique([tenantId, batchGuid])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, scanDate], map: "ix_acquisition_batch_tenant_scan_date")
   @@map("acquisition_batch")
 }
 
 model Document {
   documentId         Int       @id @default(autoincrement()) @map("document_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   label              String    @db.VarChar(500)
   documentTypeId     Int?      @map("document_type_id")
   planId             Int?      @map("plan_id")
@@ -102,6 +117,8 @@ model Document {
   gedChunks        GedDocumentChunk[] // GED IA : segments + embeddings (recherche sémantique)
   gedSpaces        GedSpaceDocument[] // GED IA : espaces contenant ce document
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([dossierId])
   @@index([documentTypeId])
   @@index([planId])
@@ -110,6 +127,12 @@ model Document {
   @@index([batchId])
   @@index([isArchived, isFrozen])
   @@index([documentState])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, createdAt], map: "ix_document_tenant_created_at")
+  @@index([tenantId, dossierId], map: "ix_document_tenant_dossier_id")
+  @@index([tenantId, documentTypeId], map: "ix_document_tenant_document_type_id")
+  @@index([tenantId, isArchived, isFrozen], map: "ix_document_tenant_is_archived_is_frozen")
   @@map("document")
 }
 
@@ -127,6 +150,9 @@ model Document {
 /// légitimement changé depuis ».
 model DocumentSeal {
   documentSealId Int      @id @default(autoincrement()) @map("document_seal_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId     Int      @unique @map("document_id")
   /// Algorithme de signature — figé à `Ed25519`, nommé pour rester vérifiable après rotation.
   algorithm      String   @db.VarChar(32)
@@ -139,11 +165,17 @@ model DocumentSeal {
 
   document Document @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
+  @@index([tenantId])
   @@map("document_seal")
 }
 
 model DocumentVersion {
   documentVersionId Int      @id @default(autoincrement()) @map("document_version_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentId        Int      @map("document_id")
   versionNumber     Int      @default(1) @map("version_number")
   isCurrent         Boolean  @default(true) @map("is_current") // single current enforced via raw-SQL partial unique
@@ -159,13 +191,21 @@ model DocumentVersion {
   gedInfo       GedVersionInfo? @relation("GedVersionInfoVersion") // GED IA : attributs GED (1-1)
   gedRestoredInfos GedVersionInfo[] @relation("GedVersionInfoRestoredFrom") // GED IA : restaurations depuis cette version
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@unique([documentId, versionNumber])
   @@index([documentId])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, documentId], map: "ix_document_version_tenant_document_id")
   @@map("document_version")
 }
 
 model DocumentFile {
   fileId            Int      @id @default(autoincrement()) @map("file_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   documentVersionId Int      @map("document_version_id")
   fileTypeId        Int      @map("file_type_id")
   originalName      String?  @map("original_name") @db.VarChar(500)
@@ -188,6 +228,11 @@ model DocumentFile {
   version  DocumentVersion @relation(fields: [documentVersionId], references: [documentVersionId], onDelete: Cascade)
   fileType FileType        @relation(fields: [fileTypeId], references: [fileTypeId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([documentVersionId])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, documentVersionId], map: "ix_document_file_tenant_document_version_id")
   @@map("document_file")
 }

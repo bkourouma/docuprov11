@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { PrismaService } from '../prisma/prisma.service';
 
 /** Critères de recherche multicritères courrier (§11). */
@@ -64,6 +65,7 @@ export class MailSearchService {
     // répondu (§12) garde son statut d'origine — le filtrer sur `status` en laisserait passer les
     // uns et manquerait les autres.
     const conditions: Prisma.Sql[] = [
+      sqlTenantFilter('m'),
       Prisma.sql`m.is_deleted = false`,
       Prisma.sql`m.date_traited IS NOT NULL`,
     ];
@@ -117,9 +119,13 @@ export class MailSearchService {
              coalesce(r.name, au.full_name, au.username) AS "destinataire"
       FROM mail m
       LEFT JOIN external_entity ee ON ee.external_entity_id = m.external_entity_id
+        AND ${sqlTenantFilter('ee')}
       LEFT JOIN app_user_group aug ON aug.user_group_id = m.destinataire_expediteur
+        AND ${sqlTenantFilter('aug')}
       LEFT JOIN app_user au ON au.user_id = aug.user_id
+        AND ${sqlTenantFilter('au')}
       LEFT JOIN role r ON r.role_id = m.destinataire_role_id
+        AND ${sqlTenantFilter('r')}
       ${where}
       ${order}
       LIMIT ${pageSize} OFFSET ${offset}`);

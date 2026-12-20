@@ -9,9 +9,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
+import { currentTenantId } from '@archivage/db';
 import { PrismaService } from '../prisma/prisma.service';
 import { HierarchyService } from '../../common/hierarchy.service';
 import { AuditService } from '../audit/audit.service';
+import { tenantBatchIncomingDir } from '../archives/tenant-file-store';
 import { ACQUISITION_QUEUE_TOKEN } from '../queue/queue.constants';
 import type { CreateBatchDto, NewDossierDto } from './acquisition.dto';
 
@@ -29,10 +31,6 @@ export class AcquisitionService {
     private readonly config: ConfigService,
     @Inject(ACQUISITION_QUEUE_TOKEN) private readonly queue: Queue,
   ) {}
-
-  private get archivesPath(): string {
-    return this.config.getOrThrow<string>('ARCHIVES_PATH');
-  }
 
   /** Open a batch: resolve/create the target dossier, persist acquisition_batch (status=0). */
   async createBatch(input: CreateBatchDto, userGroupId: number | null) {
@@ -133,7 +131,7 @@ export class AcquisitionService {
     if (!batch) throw new NotFoundException('Lot introuvable');
     if (files.length === 0) throw new BadRequestException('Aucun fichier reçu');
 
-    const dir = join(this.archivesPath, '_incoming', String(batchId));
+    const dir = tenantBatchIncomingDir(this.config, batchId);
     await mkdir(dir, { recursive: true });
     // Continue numbering after files already staged by previous chunks.
     let index = (await readdir(dir)).length;
@@ -143,7 +141,7 @@ export class AcquisitionService {
       index += 1;
     }
 
-    if (finalize) await this.queue.add('process', { batchId });
+    if (finalize) await this.queue.add('process', { batchId, tenantId: currentTenantId() });
     return { batchId, status: batch.status, fileCount: files.length, queued: finalize };
   }
 
@@ -199,6 +197,7 @@ export class AcquisitionService {
   async getStatus(batchId: number) {
     const batch = await this.prisma.acquisitionBatch.findUnique({ where: { batchId } });
     if (!batch) throw new NotFoundException('Lot introuvable');
+    const qrReport = readQrReport(batch.qrReport);
     return {
       batchId: batch.batchId,
       status: batch.status,
@@ -206,6 +205,8 @@ export class AcquisitionService {
       documentCount: batch.documentCount,
       processedFiles: batch.processedFiles,
       useIntercalaires: batch.useIntercalaires,
+      qrIncidentCount: qrReport.rejectedQr.length,
+      qrReport,
       nextScreenUrl: null,
     };
   }
@@ -214,7 +215,46 @@ export class AcquisitionService {
   async reprocess(batchId: number) {
     const batch = await this.prisma.acquisitionBatch.findUnique({ where: { batchId } });
     if (!batch) throw new NotFoundException('Lot introuvable');
-    await this.queue.add('process', { batchId, reprocess: true });
+    await this.queue.add('process', { batchId, tenantId: currentTenantId(), reprocess: true });
     return { batchId, requeued: true };
   }
+}
+
+/** Incident de QR rejeté, tel qu'exposé : page, type de cible, raison générique (jamais d'identifiant de cible). */
+export interface QrIncidentView {
+  file: number;
+  page: number;
+  targetKind: string;
+  reason: string;
+  recordedAt: string;
+}
+
+export interface QrReportView {
+  version: 1;
+  rejectedQr: QrIncidentView[];
+}
+
+/**
+ * Lit `acquisition_batch.qr_report` de façon défensive : seuls les champs prévus sont recopiés,
+ * une valeur absente ou de forme inattendue donne un rapport vide.
+ */
+export function readQrReport(raw: unknown): QrReportView {
+  const empty: QrReportView = { version: 1, rejectedQr: [] };
+  if (!raw || typeof raw !== 'object') return empty;
+  const list = (raw as { rejectedQr?: unknown }).rejectedQr;
+  if (!Array.isArray(list)) return empty;
+  const rejectedQr: QrIncidentView[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const i = item as Record<string, unknown>;
+    if (typeof i.file !== 'number' || typeof i.page !== 'number') continue;
+    rejectedQr.push({
+      file: i.file,
+      page: i.page,
+      targetKind: String(i.targetKind ?? ''),
+      reason: String(i.reason ?? ''),
+      recordedAt: String(i.recordedAt ?? ''),
+    });
+  }
+  return { version: 1, rejectedQr };
 }

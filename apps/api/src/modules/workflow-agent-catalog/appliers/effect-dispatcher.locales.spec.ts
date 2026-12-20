@@ -1,5 +1,6 @@
 import { EffectDispatcher } from './effect-dispatcher';
 import type { ApplierContext } from '../catalog.contracts';
+import { itT } from '../test-support/tenant-it';
 
 // Chantier i18n API : lecture GROUPÉE des langues des destinataires, hors transaction, jamais bloquante.
 
@@ -40,7 +41,7 @@ async function contextFor(prisma: unknown): Promise<ApplierContext> {
 }
 
 describe('EffectDispatcher : langues des destinataires', () => {
-  it('une lecture groupée par le client hors transaction, locale inconnue ignorée', async () => {
+  itT('une lecture groupée par le client hors transaction, locale inconnue ignorée', async () => {
     const findMany = jest.fn(async () => [
       { userGroupId: 30, user: { locale: 'en' } },
       { userGroupId: 31, user: { locale: 'ar' } },
@@ -54,7 +55,7 @@ describe('EffectDispatcher : langues des destinataires', () => {
     expect(map.get(32)).toBe('fr');
   });
 
-  it('lecture en échec ou client absent : résultat vide, jamais d’erreur', async () => {
+  itT('lecture en échec ou client absent : résultat vide, jamais d’erreur', async () => {
     const failing = await contextFor({ appUserGroup: { findMany: jest.fn(async () => { throw new Error('db'); }) } });
     expect((await failing.recipientLocales!([30])).size).toBe(0);
     const none = await contextFor(undefined);

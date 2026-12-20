@@ -2,6 +2,7 @@ import { MailActionCode, MailInputationTypeId, MailStatus, MailType } from '@arc
 import { MailsService } from './mails.service';
 import type { AuthUser } from '../auth/auth.types';
 import { resolveNotifyText } from '../notifications/notifications.service';
+import { fakeSystemTypes } from './system-inputation-types.fake';
 
 const user: AuthUser = { userId: 1, username: 'op', isAdmin: false, userGroupId: 9 };
 
@@ -22,6 +23,7 @@ describe('MailsService', () => {
     appUser: { findUnique: jest.Mock };
     appUserGroup: { findMany: jest.Mock; findUnique: jest.Mock };
     role: { findMany: jest.Mock };
+    document: { count: jest.Mock };
   };
   let notifications: { create: jest.Mock; createMany: jest.Mock };
   let scanned: { promoteToDocument: jest.Mock };
@@ -46,13 +48,21 @@ describe('MailsService', () => {
         findUnique: jest.fn().mockResolvedValue(null),
       },
       role: { findMany: jest.fn() },
+      // Relecture R1 des identifiants externes : présents dans le tenant courant.
+      document: { count: jest.fn().mockResolvedValue(1) },
     };
     notifications = {
       create: jest.fn().mockResolvedValue({}),
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     };
     scanned = { promoteToDocument: jest.fn() };
-    service = new MailsService(prisma as never, notifications as never, scanned as never);
+    service = new MailsService(
+      prisma as never,
+      notifications as never,
+      scanned as never,
+      undefined,
+      fakeSystemTypes(),
+    );
   });
 
   describe('listControle (§06)', () => {

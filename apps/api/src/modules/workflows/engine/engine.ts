@@ -1,3 +1,4 @@
+import { getTenantContext, runAsTenant, sqlTenantFilter } from '@archivage/db';
 import { Prisma, type PrismaClient, type WfEventLog, type WfInboxItem, type WfInstance, type WfTask } from '@prisma/client';
 import {
   WF_KEY_PATTERN,
@@ -57,6 +58,7 @@ import {
   toEffectEngineError,
 } from './effect-applier';
 import { interpolate, t } from '../../../i18n';
+import { inCapturedTenant, listActiveTenantIds } from './tenant-scope';
 import {
   WF_AUTO_CHAIN_LIMIT,
   WF_COMMENT_MAX,
@@ -278,6 +280,12 @@ export class WorkflowEngine implements WorkflowEngineApi {
         }
         const graph = this.parseGraph(version.wfDefinitionVersionId, version.graph);
         const context = initialContext(contextInput);
+        // Identifiants fournis par l'appelant : relus dans le contexte du tenant avant toute écriture.
+        await this.assertUserGroupInTenant(tx, startedBy, t('Lanceur introuvable.'));
+        if (triggerId !== null) {
+          const trigger = await tx.wfTrigger.findUnique({ where: { wfTriggerId: triggerId }, select: { wfTriggerId: true } });
+          if (!trigger) throw new WfEngineError('INVALID_INPUT', t('Déclencheur introuvable.'));
+        }
         const row = await tx.wfInstance.create({
           data: {
             definitionId,
@@ -328,6 +336,12 @@ export class WorkflowEngine implements WorkflowEngineApi {
     }
     this.afterCommit(run, false);
     return { ...this.toResult(run), created: true };
+  }
+
+  /** L'acteur (user_group_id) existe dans le tenant courant ; sinon refus générique (même réponse qu'un acteur inexistant). */
+  private async assertUserGroupInTenant(db: Db, userGroupId: number, message: string): Promise<void> {
+    const row = await db.appUserGroup.findUnique({ where: { userGroupId }, select: { userGroupId: true } });
+    if (!row) throw new WfEngineError('INVALID_INPUT', message);
   }
 
   private findByIdempotencyKey(definitionId: number, key: string): Promise<WfInstance | null> {
@@ -508,6 +522,13 @@ export class WorkflowEngine implements WorkflowEngineApi {
       }
       if (scope.step.type === 'affectation') {
         const target = assignmentFromResult(validation.value);
+        if (target?.userGroupId != null) {
+          await this.assertUserGroupInTenant(
+            run.tx,
+            target.userGroupId,
+            t('La personne désignée est introuvable ou son compte est désactivé.'),
+          );
+        }
         if (target?.userGroupId != null && this.directory && !(await this.directory.isUserGroupActive(target.userGroupId))) {
           throw new WfEngineError(
             'INVALID_INPUT',
@@ -549,6 +570,11 @@ export class WorkflowEngine implements WorkflowEngineApi {
       if (task.assigneeUserGroupId === to) {
         throw new WfEngineError('INVALID_INPUT', t('La tâche est déjà affectée à cette personne.'));
       }
+      await this.assertUserGroupInTenant(
+        run.tx,
+        to,
+        t('Le destinataire de la délégation est introuvable ou son compte est désactivé.'),
+      );
       if (this.directory && !(await this.directory.isUserGroupActive(to))) {
         throw new WfEngineError(
           'INVALID_INPUT',
@@ -715,11 +741,11 @@ export class WorkflowEngine implements WorkflowEngineApi {
       if (pausedSeconds > 0) {
         // Les échéances et minuteries ne courent pas pendant la suspension : on les décale d'autant.
         await tx.$executeRaw`UPDATE "wf_timer" SET "fire_at" = "fire_at" + make_interval(secs => CAST(${pausedSeconds} AS double precision))
-          WHERE "instance_id" = ${instanceId} AND "status" = 0`;
+          WHERE ${sqlTenantFilter()} AND "instance_id" = ${instanceId} AND "status" = 0`;
         await tx.$executeRaw`UPDATE "wf_task" SET "due_at" = "due_at" + make_interval(secs => CAST(${pausedSeconds} AS double precision)), "updated_at" = ${run.now}
-          WHERE "instance_id" = ${instanceId} AND "status" IN (0, 1) AND "due_at" IS NOT NULL`;
+          WHERE ${sqlTenantFilter()} AND "instance_id" = ${instanceId} AND "status" IN (0, 1) AND "due_at" IS NOT NULL`;
         await tx.$executeRaw`UPDATE "wf_inbox_item" SET "due_at" = "due_at" + make_interval(secs => CAST(${pausedSeconds} AS double precision)), "updated_at" = ${run.now}
-          WHERE "instance_id" = ${instanceId} AND "status" IN (0, 1) AND "due_at" IS NOT NULL`;
+          WHERE ${sqlTenantFilter()} AND "instance_id" = ${instanceId} AND "status" IN (0, 1) AND "due_at" IS NOT NULL`;
       }
       const open = await tx.wfTask.findMany({
         where: { instanceId, status: { in: [...OPEN_TASK] } },
@@ -764,6 +790,24 @@ export class WorkflowEngine implements WorkflowEngineApi {
     if (!registry) return 0;
     const types = WF_TASK_TYPE_KEYS.filter((k) => registry.has(k)).map((k) => wfTaskTypeFromKey(k));
     if (types.length === 0) return 0;
+    // Point d'entrée SANS contexte (démarrage) : un balayage par tenant actif, chacun dans son propre contexte,
+    // l'échec d'un tenant n'interrompant pas les autres. Dans un contexte tenant, seul ce tenant est traité.
+    const current = getTenantContext();
+    if (current) return this.rescanTenant(types);
+    let total = 0;
+    for (const tenantId of await listActiveTenantIds(this.prisma)) {
+      try {
+        total += await runAsTenant(tenantId, () => this.rescanTenant(types));
+      } catch (err) {
+        this.reportBackgroundError(err instanceof Error ? new Error(err.name) : new Error('erreur inconnue'), {
+          stage: 'rescan',
+        });
+      }
+    }
+    return total;
+  }
+
+  private async rescanTenant(types: number[]): Promise<number> {
     const tasks = await this.prisma.wfTask.findMany({
       where: {
         status: { in: [...OPEN_TASK] },
@@ -800,7 +844,8 @@ export class WorkflowEngine implements WorkflowEngineApi {
   }
 
   private dispatchExecutor(taskId: bigint): void {
-    const job = this.runExecutor(taskId).catch((err: unknown) =>
+    // Le traitement détaché s'exécute dans le contexte du tenant de l'instance (capturé au lancement).
+    const job = inCapturedTenant(() => this.runExecutor(taskId))().catch((err: unknown) =>
       this.reportBackgroundError(err, { taskId: taskId.toString(), stage: 'executor' }),
     );
     this.pending.add(job);
@@ -1261,12 +1306,12 @@ export class WorkflowEngine implements WorkflowEngineApi {
   /** (Ajout W6) Compensations après l'échec d'une transaction : en arrière-plan, jamais de levée. */
   private compensateInBackground(compensations: ReadonlyArray<() => Promise<void>>, taskId: bigint): void {
     // Seul le type d'erreur est rapporté (le message pourrait contenir des données).
-    const job = runCompensations(compensations, (err) =>
+    const job = inCapturedTenant(() => runCompensations(compensations, (err) =>
       this.reportBackgroundError(new Error(`compensation en échec (${err instanceof Error ? err.name : 'erreur inconnue'})`), {
         taskId: taskId.toString(),
         stage: 'compensation',
       }),
-    ).catch(() => undefined);
+    ))().catch(() => undefined);
     this.pending.add(job);
     void job.finally(() => this.pending.delete(job));
   }
@@ -1593,7 +1638,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
   /** `SELECT … FOR UPDATE` de l'instance, puis lecture de l'état SOUS verrou. */
   private async lockRun(tx: Tx, instanceId: bigint): Promise<Run> {
     const locked = await tx.$queryRaw<Array<{ row_version: number }>>`
-      SELECT "row_version" FROM "wf_instance" WHERE "wf_instance_id" = ${instanceId} FOR UPDATE`;
+      SELECT "row_version" FROM "wf_instance" WHERE ${sqlTenantFilter()} AND "wf_instance_id" = ${instanceId} FOR UPDATE`;
     if (locked.length === 0) throw new WfEngineError('NOT_FOUND', t('Instance de workflow introuvable.'));
     const row = await tx.wfInstance.findUniqueOrThrow({ where: { wfInstanceId: instanceId } });
     const version = await tx.wfDefinitionVersion.findUniqueOrThrow({
@@ -1755,8 +1800,9 @@ export class WorkflowEngine implements WorkflowEngineApi {
     for (const taskId of run.executorJobs) this.dispatchExecutor(taskId);
     if (background && run.events.length > 0 && this.onEvents) {
       const events = run.events;
+      const publishInTenant = inCapturedTenant(async () => this.onEvents?.(events));
       const publish = Promise.resolve()
-        .then(() => this.onEvents?.(events))
+        .then(() => publishInTenant())
         .catch((err: unknown) => this.reportBackgroundError(err, { stage: 'events' }));
       this.pending.add(publish);
       void publish.finally(() => this.pending.delete(publish));

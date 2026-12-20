@@ -29,7 +29,7 @@ export const SEMANTIC_RATE_MAX_KEYS = 20_000;
 const PURGE_INTERVAL_MS = SEMANTIC_RATE_WINDOW_MS;
 
 /**
- * Limite de débit par utilisateur (`user.userId`), fenêtre glissante, DEUX compteurs séparés.
+ * Limite de débit par tenant et par utilisateur (`user.tenantId`, `user.userId`), fenêtre glissante, DEUX compteurs séparés.
  *
  * LIMITE ASSUMÉE : l'état est en mémoire du processus. Il n'est pas partagé entre instances de
  * l'API (N instances => jusqu'à N fois la limite) et il est perdu au redémarrage. Suffisant pour
@@ -62,7 +62,8 @@ export class SemanticRateLimitGuard implements CanActivate {
     const now = this.clock();
     this.purge(now);
 
-    const key = `${bucket}:${user.userId}`;
+    // Clé propre au tenant : deux tenants ne partagent jamais un compteur.
+    const key = `${bucket}:${user.tenantId ?? 0}:${user.userId}`;
     const limit = SEMANTIC_RATE_LIMITS[bucket];
     const recent = (this.hits.get(key) ?? []).filter((ts) => ts > now - SEMANTIC_RATE_WINDOW_MS);
 

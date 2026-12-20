@@ -10,6 +10,13 @@ const nextConfig = {
   // (LAN, Tailscale, Docker, …) et Next route en interne vers l'API.
   // En local : 127.0.0.1:3001. En compose : http://docupro-demo-api:3001 (API_INTERNAL_URL).
   // Next.js 15 sérialise les rewrites au `next build` : poser API_INTERNAL_URL dans l'image web.
+  // Pages ouvertes depuis un lien d'e-mail : le jeton du lien ne doit partir dans aucun en-tête Referer.
+  async headers() {
+    return ['/accept-invitation', '/reset-password', '/confirm-email'].map((source) => ({
+      source,
+      headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
+    }));
+  },
   async rewrites() {
     const api = (process.env.API_INTERNAL_URL || 'http://127.0.0.1:3001').replace(/\/$/, '');
     return [{ source: '/api/:path*', destination: `${api}/api/:path*` }];

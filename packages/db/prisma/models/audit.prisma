@@ -11,6 +11,9 @@ model AuditAction {
 
 model NavigationAudit {
   auditId       BigInt   @id @default(autoincrement()) @map("audit_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   userGroupId   Int?     @map("user_group_id")
   activity      String?  @db.Text
   url           String?  @db.VarChar(2000)
@@ -24,13 +27,21 @@ model NavigationAudit {
 
   userGroup AppUserGroup? @relation(fields: [userGroupId], references: [userGroupId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([userGroupId, activityAt])
   @@index([activityAt])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, activityAt], map: "ix_navigation_audit_tenant_activity_at")
   @@map("navigation_audit")
 }
 
 model DataChangeAudit {
   dataChangeAuditId BigInt   @id @default(autoincrement()) @map("data_change_audit_id")
+  /// Tenant propriétaire. Facultatif à la création côté client Prisma (l'extension du socle le pose) ;
+  /// NOT NULL en base, sans valeur par défaut : une écriture sans tenant échoue.
+  tenantId Int @default(dbgenerated()) @map("tenant_id")
   userGroupId       Int?     @map("user_group_id")
   auditActionId     Int?     @map("audit_action_id")
   changedAt         DateTime @default(now()) @map("changed_at") @db.Timestamptz(0)
@@ -44,7 +55,12 @@ model DataChangeAudit {
   userGroup   AppUserGroup? @relation(fields: [userGroupId], references: [userGroupId])
   auditAction AuditAction?  @relation(fields: [auditActionId], references: [auditActionId])
 
+  tenant Tenant @relation(fields: [tenantId], references: [tenantId], onDelete: Restrict)
+
   @@index([userGroupId, changedAt])
   @@index([objectRef])
+  @@index([tenantId])
+  // Listes les plus utilisées, filtrées par tenant (SC-008).
+  @@index([tenantId, changedAt], map: "ix_data_change_audit_tenant_changed_at")
   @@map("data_change_audit")
 }

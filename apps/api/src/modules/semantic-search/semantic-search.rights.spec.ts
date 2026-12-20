@@ -13,6 +13,7 @@
  * ici faute de base ; elle relève du test d'intégration / de la recette.
  */
 import { Prisma } from '@prisma/client';
+import { runAsTenant } from '@archivage/db';
 import { GED_EMBEDDING_DIMENSION } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 import { buildSemanticAccessFilter } from './semantic-access-filter';
@@ -86,17 +87,25 @@ function setup() {
     { search: jest.fn() } as never,
     { add: jest.fn() } as never,
   );
+  // Les appels s'exécutent dans le contexte d'un tenant (comme en requête authentifiée).
+  for (const name of ['search', 'ask'] as const) {
+    const original = (service[name] as (...a: unknown[]) => unknown).bind(service);
+    (service as unknown as Record<string, unknown>)[name] = (...args: unknown[]) =>
+      runAsTenant(1, () => original(...args));
+  }
   return { service, ai, queries };
 }
 
 describe('droits : forme du SQL (vrai buildSemanticAccessFilter)', () => {
   it('la requête de voisins contient les clauses de droits dans le même WHERE que ORDER BY <=>', () => {
-    const q = buildNearestChunksQuery({
-      queryVector: vector,
-      embeddingModel: 'bge-m3',
-      accessFilter: buildSemanticAccessFilter(user),
-      limit: 5,
-    });
+    const q = runAsTenant(1, () =>
+      buildNearestChunksQuery({
+        queryVector: vector,
+        embeddingModel: 'bge-m3',
+        accessFilter: buildSemanticAccessFilter(user),
+        limit: 5,
+      }),
+    );
     const where = q.sql.indexOf('WHERE');
     const order = q.sql.indexOf('ORDER BY c.embedding <=>');
     expect(where).toBeGreaterThan(-1);
@@ -114,12 +123,14 @@ describe('droits : forme du SQL (vrai buildSemanticAccessFilter)', () => {
   });
 
   it('témoin : sans filtre de droits, le double renverrait bien le segment interdit', () => {
-    const q = buildNearestChunksQuery({
-      queryVector: vector,
-      embeddingModel: 'bge-m3',
-      accessFilter: Prisma.sql`true`,
-      limit: 5,
-    });
+    const q = runAsTenant(1, () =>
+      buildNearestChunksQuery({
+        queryVector: vector,
+        embeddingModel: 'bge-m3',
+        accessFilter: Prisma.sql`true`,
+        limit: 5,
+      }),
+    );
     expect(fakeDatabase(q.sql)).toContain(forbiddenRow);
   });
 });

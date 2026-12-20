@@ -11,6 +11,7 @@ import { LogoIcon } from './BrandMark';
 import { NotificationsBell } from './NotificationsBell';
 import { LanguageSwitcher } from '../i18n/LanguageSwitcher';
 import { UserMenu, type ShellUser } from './UserMenu';
+import { TenantSwitcher } from './TenantSwitcher';
 import { useT } from '../i18n/LocaleProvider';
 
 /**
@@ -201,6 +202,28 @@ export function TopBar({
           icon={<icons.sparkle size={20} strokeWidth={1.75} />}
           onClick={onOpenAssistant}
         />
+      )}
+
+      {/* Organisation courante : nom seul (compte mono-tenant) ou sélecteur (multi-tenant).
+          En mobile, le nom et le sélecteur vivent dans le menu utilisateur. */}
+      {!isMobile && me?.tenant && (
+        me.multiTenant ? (
+          <TenantSwitcher variant="bar" currentName={me.tenant.name} />
+        ) : (
+          <span
+            title={t('Organisation')}
+            style={{
+              maxWidth: 240,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontSize: 13,
+              color: 'var(--da-on-topbar-muted)',
+            }}
+          >
+            {me.tenant.name}
+          </span>
+        )
       )}
 
       <LanguageSwitcher />
