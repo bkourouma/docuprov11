@@ -214,3 +214,42 @@ describe('exportDocx', () => {
     expect((await importDocxToHtml(vide)).html).toContain('<h1>V</h1>');
   });
 });
+
+describe('export DOCX : sens de lecture et annexe traduite', () => {
+  const body = async (input: Parameters<typeof exportDocx>[0]) =>
+    (await JSZip.loadAsync(await exportDocx(input))).file('word/document.xml')!.async('string');
+
+  it('un paragraphe arabe est marqué de droite à gauche, pas un paragraphe latin', async () => {
+    const xml = await body({
+      title: 'Titre',
+      json: { type: 'doc', content: [p(text('تقرير اللجنة.')), p(text('Été 2026'))] },
+    });
+    const paragraphs = xml.split('</w:p>');
+    const arabic = paragraphs.find((x) => x.includes('تقرير اللجنة.'))!;
+    expect(arabic).toMatch(/<w:bidi\b/);
+    expect(arabic).toMatch(/<w:rtl\b/);
+    expect(paragraphs.find((x) => x.includes('Été 2026'))).not.toMatch(/<w:bidi\b|<w:rtl\b/);
+  });
+
+  it('les textes de l’annexe suivent la langue demandée', async () => {
+    const xml = await body({
+      title: 'T',
+      json: { type: 'doc', content: [p(text('a'))] },
+      comments: [
+        {
+          id: 'c',
+          authorName: 'Alice',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          body: 'x',
+          resolved: true,
+          resolvedByName: 'Bob',
+          replies: [],
+        } as unknown as EditorComment,
+      ],
+      labels: { comments: 'Comments', resolved: 'Resolved', open: 'Open', resolvedBy: (n) => `Resolved by ${n}` },
+    });
+    expect(xml).toContain('Comments');
+    expect(xml).toContain('Resolved by Bob');
+    expect(xml).not.toContain('Résolu');
+  });
+});
