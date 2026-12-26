@@ -42,8 +42,9 @@ import {
  * (`PATCH /users/confidentialite`) : création, suppression, mot de passe, `isAdmin` et `roleId`
  * restent réservés au menu « Utilisateurs ».
  *
- * Le service reçoit l'acteur : agir sur un administrateur ou changer la qualité d'administrateur
- * exige d'être soi-même administrateur, et nul ne se désactive ni ne se retire cette qualité.
+ * Le service reçoit l'acteur : agir sur un administrateur ou un titulaire du rôle système, changer
+ * la qualité d'administrateur ou attribuer le rôle système exige d'être soi-même administrateur, et
+ * nul ne se désactive ni ne se retire cette qualité.
  */
 @UseGuards(MenuPermissionGuard)
 @RequireMenu('/admin/users')
@@ -74,9 +75,10 @@ export class UsersController {
   @RequireMenu('/admin/users', SECURITY_MENUS.userConfidentiality)
   @Patch('confidentialite')
   setConfidentialite(
+    @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(bulkConfidentialiteSchema)) body: BulkConfidentialiteDto,
   ) {
-    return this.service.setConfidentialite(body.userIds, body.confidentialiteId);
+    return this.service.setConfidentialite(user, body.userIds, body.confidentialiteId);
   }
 
   @Patch(':id')
@@ -122,10 +124,11 @@ export class UsersController {
 
   @Post(':id/groups')
   assignGroup(
+    @CurrentUser() user: AuthUser,
     @Param('id', ParseIntPipe) id: number,
     @Body(new ZodValidationPipe(assignGroupSchema)) body: AssignGroupDto,
   ) {
-    return this.service.assignGroup(id, body.groupId, body.isDefault ?? false);
+    return this.service.assignGroup(user, id, body.groupId, body.isDefault ?? false);
   }
 
   // Profils : depuis que « Sécurité type document par rôle » vise les rôles (2026-08-06), ce lookup

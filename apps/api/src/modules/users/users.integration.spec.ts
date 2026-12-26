@@ -453,7 +453,7 @@ suite(title, () => {
       ['closeSessions', (s) => s.closeSessions(BOSS, victim)],
       ['resetPassword', (s) => s.resetPassword(BOSS, victim, 'provisoire-123')],
       ['deleteUser', (s) => s.deleteUser(BOSS, victim)],
-      ['assignGroup', (s) => s.assignGroup(victim, groupB, true)],
+      ['assignGroup', (s) => s.assignGroup(BOSS, victim, groupB, true)],
     ];
 
     it.each(cases)('%s', async (_name, call) => {
@@ -465,7 +465,7 @@ suite(title, () => {
     });
 
     it('setConfidentialite : l’appartenance de B est ignorée', async () => {
-      const out = await runAsTenant(A, () => service.setConfidentialite([victim], null));
+      const out = await runAsTenant(A, () => service.setConfidentialite(BOSS, [victim], null));
       expect(out).toEqual({ updated: 0 });
       expect(await memberRow(B, victim)).toEqual(snapshot);
     });
@@ -482,10 +482,10 @@ suite(title, () => {
           NotFoundException,
         );
       }
-      expect(await outcome(runAsTenant(A, () => service.assignGroup(own.userId, groupB, true)))).toBeInstanceOf(
+      expect(await outcome(runAsTenant(A, () => service.assignGroup(BOSS, own.userId, groupB, true)))).toBeInstanceOf(
         NotFoundException,
       );
-      expect(await outcome(runAsTenant(A, () => service.setConfidentialite([own.userId], confB)))).toBeInstanceOf(
+      expect(await outcome(runAsTenant(A, () => service.setConfidentialite(BOSS, [own.userId], confB)))).toBeInstanceOf(
         NotFoundException,
       );
     });

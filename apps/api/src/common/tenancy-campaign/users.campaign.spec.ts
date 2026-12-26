@@ -171,7 +171,7 @@ describeCampaign(
           ['réactivation', (id) => s.asTenant(self, () => users.enableUser(actor, id))],
           ['fermeture des sessions', (id) => s.asTenant(self, () => users.closeSessions(actor, id))],
           ['mot de passe', (id) => s.asTenant(self, () => users.resetPassword(actor, id, 'un-autre-mot-de-passe-2'))],
-          ['groupe', (id) => s.asTenant(self, () => users.assignGroup(id, self.group.groupId, false))],
+          ['groupe', (id) => s.asTenant(self, () => users.assignGroup(actor, id, self.group.groupId, false))],
         ];
         for (const [, call] of calls) await expectIndistinguishable(call, target.userId);
         const after = await stateOf(s, other, target.userId);
@@ -200,14 +200,14 @@ describeCampaign(
         const before = await stateOf(s, other, other.users.reader.userId);
         // Les identifiants de l'autre tenant sont ignorés (aucune ligne touchée).
         const res = await s.asTenant(self, () =>
-          users.setConfidentialite([other.users.reader.userId, MISSING_ID], self.confidentialite.confidentialiteId),
+          users.setConfidentialite(self.users.admin.auth, [other.users.reader.userId, MISSING_ID], self.confidentialite.confidentialiteId),
         );
         s.check(2);
         expect(res).toEqual({ updated: 0 });
         expect(await stateOf(s, other, other.users.reader.userId)).toEqual(before);
         // Niveau d'un autre tenant : introuvable, comme un niveau inexistant.
         await expectIndistinguishable(
-          (id) => s.asTenant(self, () => users.setConfidentialite([self.users.reader.userId], id)),
+          (id) => s.asTenant(self, () => users.setConfidentialite(self.users.admin.auth, [self.users.reader.userId], id)),
           other.confidentialite.confidentialiteId,
         );
       });
@@ -234,7 +234,7 @@ describeCampaign(
       const users = s.get(UsersService);
       await s.bothWays(async ({ self, other }) => {
         await expectIndistinguishable(
-          (id) => s.asTenant(self, () => users.assignGroup(self.users.reader.userId, id, false)),
+          (id) => s.asTenant(self, () => users.assignGroup(self.users.admin.auth, self.users.reader.userId, id, false)),
           other.group.groupId,
         );
         const groups = await s.asTenant(self, () =>

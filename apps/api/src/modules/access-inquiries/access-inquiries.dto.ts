@@ -1,16 +1,18 @@
 import { z } from 'zod';
+import { isoDaySchema, periodInOrder } from '../referentials/referentials.dto';
 
 const positiveId = z.number().int().positive();
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue au format AAAA-MM-JJ');
 
 /** Soumission d'une demande d'accès sur un document — bouton « Demander l'accès » de la fiche document. */
-export const createAccessInquirySchema = z.object({
-  documentId: positiveId,
-  permissionLevelId: positiveId,
-  motive: z.string().trim().min(1, 'Justifiez votre demande.'),
-  startDate: isoDate.optional(),
-  endDate: isoDate.optional(),
-});
+export const createAccessInquirySchema = z
+  .object({
+    documentId: positiveId,
+    permissionLevelId: positiveId,
+    motive: z.string().trim().min(1, 'Justifiez votre demande.'),
+    startDate: isoDaySchema.optional(),
+    endDate: isoDaySchema.optional(),
+  })
+  .refine(periodInOrder, { message: 'La date de fin précède la date de début', path: ['endDate'] });
 
 /** Traitement d'une demande : accepter crée/actualise le droit demandé, refuser se contente du statut. */
 export const decideAccessInquirySchema = z.object({

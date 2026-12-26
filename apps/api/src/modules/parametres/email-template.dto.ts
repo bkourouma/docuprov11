@@ -29,9 +29,19 @@ const optionalUrl = (max: number) =>
     .transform((v) => (v && v.length > 0 ? v : null))
     .refine((v) => v === null || /^https?:\/\/\S+$/i.test(v), 'URL absolue attendue (https://…)');
 
+/** L'API contrôle l'adresse avant de la reprendre dans les notifications. */
+const optionalEmail = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullish()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine((v) => v === null || z.string().email().safeParse(v).success, 'Adresse e-mail invalide');
+
 export const updateEmailTemplateSchema = z.object({
   orgName: optionalText(200).optional(),
-  contactEmail: optionalText(200).optional(),
+  contactEmail: optionalEmail(200).optional(),
   websiteUrl: optionalUrl(300).optional(),
 });
 
