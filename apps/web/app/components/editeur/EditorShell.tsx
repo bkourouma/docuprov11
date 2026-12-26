@@ -22,11 +22,12 @@ import { space } from '../../theme/tokens';
 import { ApiError, errorMessage } from '../../lib/api';
 import { goBackOr } from '../../lib/back-navigation';
 import { readSessionToken } from '../../lib/session';
-import { saveKind, shouldStampSaved } from '../../lib/editeur-ui';
+import { RIGHTS_RECHECK_MS, awaitsAcknowledgement, saveKind, shouldStampSaved } from '../../lib/editeur-ui';
 import {
   LIMIT_MAX_ATTEMPTS,
   STABLE_CONNECTION_MS,
   closeAction,
+  currentVersionNumber,
   deriveWsUrl,
   docRecreation,
   editeurApi,
@@ -35,7 +36,9 @@ import {
   redirectToLogin,
   presenceColor,
   type GedCollabSession,
+  versionNumberAfterSave,
 } from '../../lib/editeur';
+import { docVersionsApi } from '../../lib/doc-versions';
 import { EditorToolbar } from './EditorToolbar';
 import { CommentsPanel, makeDraft, type CommentDraft } from './CommentsPanel';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
@@ -172,6 +175,8 @@ function EditorSession({
   onBack: () => void;
 }) {
   const { documentId } = session;
+  const { t } = useT();
+  const { message } = useFeedback();
   const [collab, setCollab] = useState<{ ydoc: Y.Doc; provider: HocuspocusProvider } | null>(null);
   const [conn, setConn] = useState<ConnState>('connecting');
   const [everConnected, setEverConnected] = useState(false);
@@ -325,6 +330,29 @@ function EditorSession({
     return () => window.removeEventListener('beforeunload', h);
   }, [unsynced]);
 
+  // Droit d’écriture retiré pendant la session : le serveur refuse les saisies sans fermer la
+  // connexion. Des modifications qui restent sans accusé font relire la session.
+  const waiting = awaitsAcknowledgement({ readOnly: session.mode === 'read', conn, unsynced });
+  useEffect(() => {
+    if (!waiting) return;
+    let alive = true;
+    const timer = setInterval(() => {
+      editeurApi
+        .getSession(documentId)
+        .then((s) => {
+          if (!alive || s.mode !== 'read') return;
+          alive = false;
+          message.warning(t('Vos droits ont changé : le document est désormais en lecture seule.'));
+          onResetRef.current();
+        })
+        .catch(() => undefined);
+    }, RIGHTS_RECHECK_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [waiting, documentId, message, t]);
+
   if (inaccessible) return <Inaccessible onBack={onBack} />;
   if (!collab) return <EditorSkeleton />;
 
@@ -396,7 +424,26 @@ function EditorCanvas({
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const [openComments, setOpenComments] = useState(0);
   const [historyKey, setHistoryKey] = useState(0);
+  // Numéro de la barre d'état : suit les versions créées depuis l'éditeur.
+  const [versionNumber, setVersionNumber] = useState(session.currentVersionNumber);
+  // Relu une fois, à la première synchronisation : après une restauration, la session relue à la
+  // réinitialisation de la salle peut encore porter l'ancien numéro. Échec silencieux.
+  const versionCheckedRef = useRef(false);
+  const refreshVersionNumber = useCallback(() => {
+    docVersionsApi
+      .list(documentId)
+      .then((rows) => setVersionNumber((n) => currentVersionNumber(rows, n)))
+      .catch(() => undefined);
+  }, [documentId]);
+  useEffect(() => {
+    if (!synced || versionCheckedRef.current) return;
+    versionCheckedRef.current = true;
+    refreshVersionNumber();
+  }, [synced, refreshVersionNumber]);
   const [saveOpen, setSaveOpen] = useState(false);
+  // Chaque ouverture de « Enregistrer une version » remonte la boîte (clé) : l'icône de chargement
+  // d'un bouton AntD peut sinon rester à la réouverture.
+  const [saveRound, setSaveRound] = useState(0);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<null | 'import' | 'export'>(null);
   const [saveForm] = Form.useForm<{ summary?: string }>();
@@ -536,6 +583,7 @@ function EditorCanvas({
         );
         setHistoryKey((k) => k + 1);
       }
+      setVersionNumber((n) => versionNumberAfterSave(n, r));
       setSaveOpen(false);
       saveForm.resetFields();
     } catch (e) {
@@ -567,6 +615,8 @@ function EditorCanvas({
           message.success(t('Le fichier DOCX a été importé.'));
           r.warnings.slice(0, 5).forEach((w) => message.warning(w));
           setHistoryKey((k) => k + 1);
+          // L'import crée de nouvelles versions : numéro relu, sans bloquer.
+          refreshVersionNumber();
         } catch (e) {
           notify.error(e, t('Import du DOCX impossible.'));
         } finally {
@@ -628,7 +678,10 @@ function EditorCanvas({
         documentId={documentId}
         canRestore={!readOnly}
         refreshKey={historyKey}
-        onRestored={(v) => message.success(t('Version {numero} créée à partir de la restauration.', { numero: v.versionNumber }))}
+        onRestored={(v) => {
+          setVersionNumber(v.versionNumber);
+          message.success(t('Version {numero} créée à partir de la restauration.', { numero: v.versionNumber }));
+        }}
         onError={(m) => message.error(m)}
       />
     ) : panel === 'drafting' && editor ? (
@@ -717,7 +770,14 @@ function EditorCanvas({
               </Button>
             </Dropdown>
             {!readOnly && (
-              <Button type="primary" icon={<Save {...ICON} />} onClick={() => setSaveOpen(true)}>
+              <Button
+                type="primary"
+                icon={<Save {...ICON} />}
+                onClick={() => {
+                  setSaveRound((n) => n + 1);
+                  setSaveOpen(true);
+                }}
+              >
                 {t('Enregistrer une version')}
               </Button>
             )}
@@ -823,7 +883,7 @@ function EditorCanvas({
             )}
           </span>
           {readOnly && <strong>{t('Lecture seule')}</strong>}
-          <span>{t('Version {numero}', { numero: session.currentVersionNumber })}</span>
+          <span>{t('Version {numero}', { numero: versionNumber })}</span>
         </div>
         <ul className={styles.presence} aria-label={t('Personnes connectées : {personnes}', {
             personnes: presence.map((p) => p.name).join(', ') || t('aucune'),
@@ -897,22 +957,24 @@ function EditorCanvas({
       )}
 
       <Modal
+        key={saveRound}
         title={t('Enregistrer une version')}
         open={saveOpen}
         okText={t('Enregistrer')}
         cancelText={t('Annuler')}
         confirmLoading={saving}
+        // Avec une icône, AntD remplace directement l’icône au lieu d’animer celle du chargement,
+        // qui sinon peut rester dans le bouton (et dans son nom accessible) après un échec.
+        okButtonProps={{ icon: <Save {...ICON} /> }}
         onCancel={() => !saving && setSaveOpen(false)}
         onOk={() => saveForm.submit()}
         destroyOnHidden
         forceRender
       >
         <Form form={saveForm} layout="vertical" onFinish={(v) => void doSave(v.summary)}>
-          <Form.Item
-            name="summary"
-            label={t('Résumé des modifications (facultatif)')}
-            extra={t('Si le contenu est identique à la version courante, aucune version n’est créée.')}
-          >
+          {/* Au-dessus du champ : sous lui, le compteur de caractères recouvre l’aide. */}
+          <p>{t('Si le contenu est identique à la version courante, aucune version n’est créée.')}</p>
+          <Form.Item name="summary" label={t('Résumé des modifications (facultatif)')}>
             <Input.TextArea rows={3} maxLength={300} showCount placeholder={t('Ex. : relecture du chapitre 2')} />
           </Form.Item>
         </Form>

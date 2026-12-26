@@ -184,6 +184,12 @@
   margin: 0 0 0.7em;
 }
 
+/* La direction d’un paragraphe suit son contenu (arabe saisi sous une interface latine, et l’inverse). */
+.paper :global(.ProseMirror :is(p, h1, h2, h3, h4, h5, h6)) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
 .paper :global(.ProseMirror h1),
 .paper :global(.ProseMirror h2),
 .paper :global(.ProseMirror h3) {

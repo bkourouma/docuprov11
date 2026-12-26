@@ -22,6 +22,7 @@ import {
 import { ItemStateTag } from './ConnectorBadges';
 import { itemStateLabel } from './connector-text';
 import { buildItemsSearch, parseItemsUrl } from './items-query';
+import { icons, iconDefaults } from '../../theme/icons';
 
 const PAGE_SIZE = 25;
 /** Hauteur d'une action de ligne (44 px au pointeur grossier, règle globale des boutons). */
@@ -200,6 +201,7 @@ export function ConnectorItemsTab({
             <Button
               type="link"
               style={{ padding: 0, minHeight: ROW_ACTION_HEIGHT }}
+              icon={<icons.view size={iconDefaults.size} />}
               loading={opening === r.duplicateOfId}
               onClick={() => void openOriginal(r.duplicateOfId as number)}
             >

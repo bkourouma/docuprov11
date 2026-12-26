@@ -222,6 +222,11 @@ export default {
     es: 'Cambios en espera de conexión',
     ar: 'تعديلات بانتظار الاتصال',
   },
+  'Vos droits ont changé : le document est désormais en lecture seule.': {
+    en: 'Your permissions have changed: the document is now read-only.',
+    es: 'Sus permisos han cambiado: el documento es ahora de solo lectura.',
+    ar: 'تغيّرت صلاحياتك: أصبحت الوثيقة للقراءة فقط.',
+  },
   'Lecture seule': { en: 'Read-only', es: 'Solo lectura', ar: 'للقراءة فقط' },
   'Version {numero}': { en: 'Version {numero}', es: 'Versión {numero}', ar: 'الإصدار {numero}' },
   'Personnes connectées : {personnes}': {

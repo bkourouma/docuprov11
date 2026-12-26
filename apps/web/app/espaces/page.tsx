@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button, Card, Grid, Input, Select, Space, Table, Typography } from 'antd';
@@ -14,9 +14,11 @@ import { TableSkeleton } from '../components/skeletons';
 import { AccessTag, PublicationTag, SpaceKindTag } from '../components/espaces/SpaceBadges';
 import { DocumentCount } from '../components/espaces/SpaceCount';
 import { SpaceFormModal } from '../components/espaces/SpaceFormModal';
+import { spacesListView } from '../components/espaces/list-view';
 import { icons, iconDefaults } from '../theme/icons';
 import { space as spacing } from '../theme/tokens';
-import { parseSpaceFilters, spaceFiltersQuery } from '../lib/espaces-logic';
+import { parseSpaceFilters } from '../lib/espaces-logic';
+import { writeFiltersToUrl } from './_lib/filters-url';
 import {
   EDITABLE_KINDS,
   GED_SPACE_KIND_LABELS,
@@ -68,25 +70,18 @@ export default function EspacesPage() {
   }, [load]);
 
   // Recherche et type conservés dans l'URL : retrouvés au retour d'une fiche. Lus dans un effet
-  // (`window.location.search`) pour ne pas exiger de frontière Suspense ; écrits sans défilement,
-  // la recherche avec un court délai.
-  const filtersReady = useRef(false);
+  // (`window.location.search`) pour ne pas exiger de frontière Suspense. Écriture immédiate, sans
+  // navigation du routeur : une écriture différée annulerait un clic sur un espace juste après la saisie.
+  const [filtersReady, setFiltersReady] = useState(false);
   useEffect(() => {
     const f = parseSpaceFilters(window.location.search);
     setQ(f.q);
     setKind(f.kind as GedSpaceKind | undefined);
-    filtersReady.current = true;
+    setFiltersReady(true);
   }, []);
   useEffect(() => {
-    if (!filtersReady.current) return;
-    const timer = setTimeout(() => {
-      const query = spaceFiltersQuery({ q, kind });
-      if (query !== window.location.search) {
-        router.replace(`${window.location.pathname}${query}`, { scroll: false });
-      }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [q, kind, router]);
+    if (filtersReady) writeFiltersToUrl(window, { q, kind });
+  }, [filtersReady, q, kind]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -100,6 +95,7 @@ export default function EspacesPage() {
   }, [rows, q, kind]);
 
   const Add = icons.add;
+  const view = spacesListView({ loading, rowCount: rows.length, failed: loadFailed });
   // `screens.sm` est indéfini avant la mesure : disposition large par défaut.
   const compact = Grid.useBreakpoint().sm === false;
 
@@ -146,22 +142,25 @@ export default function EspacesPage() {
       <PageHeader
         title={t('Espaces')}
         actions={
-          <Button type="primary" icon={<Add size={iconDefaults.size} />} onClick={() => setCreating(true)}>
-            {t('Nouvel espace')}
-          </Button>
+          // Pas d'invitation à créer quand la liste n'a pas pu être lue (refus, panne).
+          view === 'error' ? undefined : (
+            <Button type="primary" icon={<Add size={iconDefaults.size} />} onClick={() => setCreating(true)}>
+              {t('Nouvel espace')}
+            </Button>
+          )
         }
       />
 
       <Card className="da-flush-card" styles={{ body: { padding: 0 } }}>
-        {loading && rows.length === 0 ? (
+        {view === 'loading' ? (
           <TableSkeleton rows={5} columns={7} />
-        ) : loadFailed && rows.length === 0 ? (
+        ) : view === 'error' ? (
           isForbiddenError(loadError) ? (
             <AccessDenied title={t('Vous n’avez pas accès à la liste des espaces.')} />
           ) : (
             <LoadFailure title={t('Les espaces n’ont pas pu être chargés')} onRetry={load} />
           )
-        ) : rows.length === 0 ? (
+        ) : view === 'empty' ? (
           <EmptyState
             icon="dossier"
             title={t('Aucun espace')}
