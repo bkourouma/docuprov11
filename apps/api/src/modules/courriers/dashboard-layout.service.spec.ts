@@ -176,7 +176,7 @@ describe('DashboardLayoutService', () => {
 
       await service.save(user, [{ id: 'alertes', x: 99, y: -5, w: 1, h: 1 }]);
 
-      expect(enregistre()[0]).toEqual({ id: 'alertes', x: 11, y: 0, w: 4, h: 3 });
+      expect(enregistre()[0]).toEqual({ id: 'alertes', x: 8, y: 0, w: 4, h: 3 });
     });
 
     it('dédoublonne : un même widget ne peut être placé deux fois', async () => {

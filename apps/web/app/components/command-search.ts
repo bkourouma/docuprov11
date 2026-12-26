@@ -18,9 +18,6 @@ export interface SearchableCommand {
   always?: boolean;
 }
 
-/** L'accueil reste toujours accessible, comme dans la navigation. */
-const ALWAYS_ALLOWED_KEY = '/dashboards';
-
 /**
  * Forme de comparaison d'un texte : sans accents ni casse, ligatures « œ » / « æ » dépliées,
  * apostrophes typographiques ramenées à « ' », espaces resserrés. « Générer » → « generer ».
@@ -49,7 +46,7 @@ export function matchesQuery(cmd: Pick<SearchableCommand, 'label' | 'keywords'>,
 
 /** Vrai si les droits ouvrent la commande (`allowedKeys` null : pas de filtrage). */
 export function isCommandAllowed(cmd: SearchableCommand, allowedKeys: readonly string[] | null): boolean {
-  if (!allowedKeys || cmd.always || cmd.key === ALWAYS_ALLOWED_KEY) return true;
+  if (!allowedKeys || cmd.always) return true;
   const allowed = new Set(allowedKeys);
   return allowed.has(cmd.key) || (cmd.altKeys?.some((k) => allowed.has(k)) ?? false);
 }

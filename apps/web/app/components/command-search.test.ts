@@ -74,14 +74,14 @@ test('sans filtrage de droits, tout est proposé', () => {
   );
 });
 
-test('les droits filtrent, sauf l’accueil et les commandes du compte', () => {
+test('les droits filtrent, sauf les commandes du compte', () => {
   assert.deepEqual(
     filterCommands(catalog, '', []).map((c) => c.key),
-    ['/dashboards', '/profil', 'action:logout'],
+    ['/profil', 'action:logout'],
   );
   assert.deepEqual(
     filterCommands(catalog, '', ['/intercalaires']).map((c) => c.key),
-    ['/dashboards', '/intercalaires', '/profil', 'action:logout'],
+    ['/intercalaires', '/profil', 'action:logout'],
   );
 });
 

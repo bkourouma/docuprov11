@@ -28,3 +28,21 @@ export function decideTextCommit(input: {
   if (next === (input.value ?? '')) return { action: 'keep' };
   return { action: 'save', next };
 }
+
+/** Valeur interne de l'option « aucun » d'un sélecteur : les identifiants réels sont strictement positifs. */
+export const EMPTY_OPTION_VALUE = 0;
+
+/** Ajoute l'option « aucun » en tête, seulement quand une valeur est posée. */
+export function withEmptyOption<T extends { value: number; title: string }>(
+  options: readonly T[],
+  currentId: number | null,
+  label: string,
+): (T | { value: number; title: string })[] {
+  if (currentId == null) return [...options];
+  return [{ value: EMPTY_OPTION_VALUE, title: label }, ...options];
+}
+
+/** Valeur à enregistrer pour un choix du sélecteur : l'option « aucun » vaut `null`. */
+export function selectedIdOf(v: unknown): number | null {
+  return typeof v === 'number' && v !== EMPTY_OPTION_VALUE ? v : null;
+}

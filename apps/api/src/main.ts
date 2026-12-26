@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
+import { applyHttpTimeouts } from './common/http-timeouts';
 import { configureWhatsappRawBody } from './modules/connectors/whatsapp-raw-body'; // Lot 2c
 
 // JSON.stringify cannot serialize BigInt natively. Several Prisma columns are BigInt
@@ -48,6 +49,8 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new AllExceptionsFilter());
   app.enableShutdownHooks();
+
+  applyHttpTimeouts(app.getHttpServer());
 
   const port = process.env.PORT ?? 3001;
   await (process.env.API_HOST ? app.listen(port, process.env.API_HOST) : app.listen(port));

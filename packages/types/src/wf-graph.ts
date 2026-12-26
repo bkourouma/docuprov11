@@ -7,6 +7,8 @@ import { WF_KEY_PATTERN } from './wf-events';
 
 export const WF_GRAPH_SCHEMA_VERSION = 1;
 export const WF_GRAPH_MAX_STEPS = 200;
+/** Plafond de `maxCostPerRun` (colonne DECIMAL(14,4)). */
+export const WF_MAX_COST_PER_RUN = 9_999_999_999;
 
 const STEP_KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 
@@ -62,7 +64,7 @@ const wfAgentStepSpecSchema = z.object({
   autonomy: z.enum(WF_AUTONOMY_KEYS).default('suggere'),
   model: z.string().max(200).optional(),
   maxSteps: positiveInt.max(50).optional(),
-  maxCostPerRun: z.number().min(0).optional(),
+  maxCostPerRun: z.number().min(0).max(WF_MAX_COST_PER_RUN).optional(),
 });
 
 const wfStepSchema = z.object({
@@ -76,7 +78,7 @@ const wfStepSchema = z.object({
   description: z.string().optional(),
   assignee: wfAssigneeSchema.optional(),
   dueInHours: positiveInt.max(8760).optional(), // au plus un an
-  reminderAfterHours: positiveInt.optional(),
+  reminderAfterHours: positiveInt.max(8760).optional(), // au plus un an
   config: z.record(z.unknown()).optional(),
   agent: wfAgentStepSpecSchema.optional(),
   next: z.array(wfEdgeSchema).default([]),
