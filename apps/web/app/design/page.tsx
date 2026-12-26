@@ -187,19 +187,19 @@ export default function DesignPage() {
 
       {/* 2. Typographie ---------------------------------------------------- */}
       <Section
-        title={t('Typographie — Open Sans')}
+        title={t('Typographie — Archivo')}
         hint={t('Graisses 300 / 400 / 600 / 700 uniquement ; Geist Mono pour les cotes et références.')}
       >
         <Space direction="vertical" size={8}>
-          <span style={{ fontWeight: 300, fontSize: 20 }}>{t('Open Sans 300 — top bar')}</span>
+          <span style={{ fontWeight: 300, fontSize: 20 }}>{t('Archivo 300 — top bar')}</span>
           <span style={{ fontWeight: 400, fontSize: fontSize.base }}>
-            {t('Open Sans 400 · 14 px — corps, tables, labels')}
+            {t('Archivo 400 · 14 px — corps, tables, labels')}
           </span>
           <span style={{ fontWeight: 400, fontSize: fontSize.sm }}>
-            {t('Open Sans 400 · 13 px — champs de saisie')}
+            {t('Archivo 400 · 13 px — champs de saisie')}
           </span>
           <span style={{ fontWeight: 600, fontSize: fontSize.xs }}>
-            {t('OPEN SANS 600 · 12 PX — BOUTONS')}
+            {t('ARCHIVO 600 · 12 PX — BOUTONS')}
           </span>
           <span
             style={{
@@ -208,7 +208,7 @@ export default function DesignPage() {
               color: 'var(--ant-color-text-heading)',
             }}
           >
-            {t('Open Sans 700 · 16 px — titre de carte')}
+            {t('Archivo 700 · 16 px — titre de carte')}
           </span>
           <span className="da-mono" style={{ fontSize: fontSize.base }}>
             {t('Geist Mono — ARR-2026-000814 · N° pièce 042')}
@@ -219,11 +219,15 @@ export default function DesignPage() {
       {/* 3. Grille de rondeur ---------------------------------------------- */}
       <Section
         title={t("Grille de rondeur (règle d'or §4.2)")}
-        hint={t("Champs 8 px · cartes 12 px · boutons 8 px · badges 4 px · modales, dropdowns, popovers, infobulles 12 px · pilules 50 px · avatars cercle. Aucun autre rayon n'existe.")}
+        hint={t("Champs {field} px · cartes {card} px · boutons {field} px · badges {badge} px · modales, dropdowns, popovers, infobulles {card} px · pilules et avatars arrondis. Aucun autre rayon n'existe.", {
+          field: radii.field,
+          card: radii.card,
+          badge: radii.base,
+        })}
       >
         <Space size={24} wrap align="end">
           <RadiusSample label={t('Champ — {value} px', { value: radii.field })}>
-            <Input placeholder={t('Saisie')} style={{ width: 160 }} />
+            <Input aria-label={t('Saisie')} placeholder={t('Saisie')} style={{ width: 160 }} />
           </RadiusSample>
           <RadiusSample label={t('Carte — {value} px', { value: radii.card })}>
             <div
@@ -270,7 +274,7 @@ export default function DesignPage() {
           <RadiusSample label={t('Modale — {value} px', { value: radii.card })}>
             <Button onClick={() => setModalOpen(true)}>{t('Ouvrir la modale')}</Button>
           </RadiusSample>
-          <RadiusSample label={t('Pilule — 50 px')}>
+          <RadiusSample label={t('Pilule')}>
             <span
               className="da-pill"
               style={{
@@ -442,16 +446,17 @@ export default function DesignPage() {
       {/* 6. Formulaires ----------------------------------------------------- */}
       <Section
         title={t('Formulaires (§6.2)')}
-        hint={t("Densité UNIQUE : tous les champs et boutons de l'application sont à 36 px, rayon 8 px, libellés 14 px au-dessus. Le gabarit 46 px n'existe plus nulle part.")}
+        hint={t("Densité UNIQUE : les champs et boutons courants sont à 36 px, rayon {value} px, libellés 14 px au-dessus.", { value: radii.field })}
       >
         <Row gutter={24}>
           <Col xs={24} lg={12}>
             <Form layout="vertical" style={{ maxWidth: 400 }}>
-              <Form.Item label={t('Objet du courrier')}>
-                <Input placeholder={t('ex. Demande de subvention')} />
+              <Form.Item htmlFor="design-objet" label={t('Objet du courrier')}>
+                <Input id="design-objet" placeholder={t('ex. Demande de subvention')} />
               </Form.Item>
-              <Form.Item label={t('Type de document')}>
+              <Form.Item htmlFor="design-type" label={t('Type de document')}>
                 <Select
+                  id="design-type"
                   placeholder={t('Choisir…')}
                   options={[
                     { value: 1, label: t('Facture') },
@@ -459,8 +464,8 @@ export default function DesignPage() {
                   ]}
                 />
               </Form.Item>
-              <Form.Item label={t('Date du courrier')}>
-                <DatePicker style={{ width: '100%' }} format="DD/MM/YYYY" />
+              <Form.Item htmlFor="design-date" label={t('Date du courrier')}>
+                <DatePicker id="design-date" style={{ width: '100%' }} format="DD/MM/YYYY" />
               </Form.Item>
             </Form>
           </Col>

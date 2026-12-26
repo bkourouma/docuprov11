@@ -140,7 +140,17 @@ export class RolesService {
     if (exists.isSystem) {
       throw new BadRequestException('Le rôle système par défaut ne peut pas être supprimé.');
     }
-    await this.prisma.role.delete({ where: { roleId } });
+    try {
+      await this.prisma.role.delete({ where: { roleId } });
+    } catch (e) {
+      // `mail.destinataire_role_id` est ON DELETE NO ACTION : erreur de clé étrangère (500 sinon).
+      if ((e as { code?: unknown } | null)?.code === 'P2003') {
+        throw new BadRequestException(
+          'Suppression impossible : des courriers sont adressés à ce rôle. Désactivez-le plutôt.',
+        );
+      }
+      throw e;
+    }
     return { deleted: true };
   }
 }

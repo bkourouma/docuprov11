@@ -2,6 +2,16 @@ import { z } from 'zod';
 import { MIN_PASSWORD_LENGTH } from '../auth/login.dto';
 
 /**
+ * Mot de passe provisoire fixé par un gestionnaire. L'écran de connexion retire les espaces de
+ * début et de fin de la saisie : un mot de passe qui en porte ne pourrait plus jamais être saisi.
+ * Même règle que les écrans de choix du mot de passe (`apps/web/app/lib/account-api.ts`).
+ */
+const temporaryPassword = z
+  .string()
+  .min(MIN_PASSWORD_LENGTH)
+  .refine((p) => p === p.trim(), 'Le mot de passe ne doit ni commencer ni finir par un espace.');
+
+/**
  * Création DIRECTE d'un collaborateur par l'administrateur (FR-033) : identifiant libre et mot de
  * passe provisoire, à changer à la première connexion. Elle sert aux personnes sans adresse e-mail
  * et aux plateformes sans envoi d'e-mail : l'adresse est donc FACULTATIVE ici.
@@ -18,7 +28,7 @@ export const createUserSchema = z.object({
   firstName: z.string().trim().min(1).max(50),
   lastName: z.string().trim().min(1).max(50),
   email: z.string().trim().email('Adresse e-mail invalide').max(200).nullable().optional(),
-  password: z.string().min(MIN_PASSWORD_LENGTH),
+  password: temporaryPassword,
   isAdmin: z.boolean().optional(),
   groupId: z.number().int().positive().optional(),
   roleId: z.number().int().positive().nullable().optional(),
@@ -39,7 +49,7 @@ export const updateUserSchema = z.object({
   firstName: z.string().trim().min(1).max(50).optional(),
   lastName: z.string().trim().min(1).max(50).optional(),
   email: z.string().trim().email('Adresse e-mail invalide').max(200).nullable().optional(),
-  password: z.string().min(MIN_PASSWORD_LENGTH).optional(),
+  password: temporaryPassword.optional(),
   isDisabled: z.boolean().optional(),
   isAdmin: z.boolean().optional(),
   roleId: z.number().int().positive().nullable().optional(),
@@ -64,7 +74,7 @@ export const bulkConfidentialiteSchema = z.object({
  * libre -> `newPassword` est obligatoire et devient le mot de passe provisoire.
  */
 export const resetPasswordSchema = z.object({
-  newPassword: z.string().min(MIN_PASSWORD_LENGTH).optional(),
+  newPassword: temporaryPassword.optional(),
 });
 
 export const assignGroupSchema = z.object({
@@ -73,7 +83,8 @@ export const assignGroupSchema = z.object({
 });
 
 export const createGroupSchema = z.object({
-  name: z.string().min(1),
+  // 200 = taille de la colonne `app_group.name`.
+  name: z.string().trim().min(1).max(200),
 });
 
 export type CreateUserDto = z.infer<typeof createUserSchema>;

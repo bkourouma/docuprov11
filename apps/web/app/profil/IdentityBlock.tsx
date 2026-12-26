@@ -62,8 +62,9 @@ export function IdentityBlock({
       )}
       {error && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={error} />}
       <Form layout="vertical" onFinish={() => void submit()} requiredMark style={{ maxWidth: 460 }}>
-        <Form.Item label={t('Prénom')} validateStatus={errors.firstName ? 'error' : undefined} help={errors.firstName}>
+        <Form.Item htmlFor="identity-first-name" label={t('Prénom')} validateStatus={errors.firstName ? 'error' : undefined} help={errors.firstName}>
           <Input
+            id="identity-first-name"
             value={values.firstName}
             onChange={(e) => setValues((v) => ({ ...v, firstName: e.target.value }))}
             readOnly={locked}
@@ -71,8 +72,9 @@ export function IdentityBlock({
             autoComplete="given-name"
           />
         </Form.Item>
-        <Form.Item label={t('Nom de famille')} validateStatus={errors.lastName ? 'error' : undefined} help={errors.lastName}>
+        <Form.Item htmlFor="identity-last-name" label={t('Nom de famille')} validateStatus={errors.lastName ? 'error' : undefined} help={errors.lastName}>
           <Input
+            id="identity-last-name"
             value={values.lastName}
             onChange={(e) => setValues((v) => ({ ...v, lastName: e.target.value }))}
             readOnly={locked}

@@ -73,6 +73,12 @@ interface ActorGroup {
 }
 
 /**
+ * Largeur FIXE des sélections multiples : avec `minWidth`, `maxTagCount="responsive"` dans un
+ * `Space wrap` fait dépendre la largeur des étiquettes affichées, et la barre oscille sans fin.
+ */
+const GRANT_MULTI_WIDTH = 260;
+
+/**
  * Sécurité Documentaire — droits par TYPE de document, un seul composant paramétré par `scope` :
  * « Sécurité type document par utilisateur » et « par rôle » lisent et écrivent la MÊME table
  * (`document_type_permission`), au bénéficiaire près — même patron que `AccessTab` pour les droits
@@ -326,7 +332,7 @@ export function TypeSecurityPage({
               <Select
                 id="grant-actors"
                 mode="multiple"
-                style={{ minWidth: 260 }}
+                style={{ width: GRANT_MULTI_WIDTH }}
                 value={actorIds}
                 onChange={(v) => setActorIds(v as number[])}
                 options={actors.map((a) => ({ value: a.value, label: a.label }))}
@@ -340,7 +346,7 @@ export function TypeSecurityPage({
               <Select
                 id="grant-types"
                 mode="multiple"
-                style={{ minWidth: 260 }}
+                style={{ width: GRANT_MULTI_WIDTH }}
                 value={typeIds}
                 onChange={(v) => setTypeIds(v as number[])}
                 options={types.map((t) => ({ value: t.documentTypeId, label: t.label }))}

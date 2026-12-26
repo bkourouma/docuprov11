@@ -128,3 +128,27 @@ export function fusionnerPositions<T extends Place>(
   });
   return change ? suivant : (widgets as T[]);
 }
+
+/** Hauteur (en lignes) livrée pour les chiffres clés, bien au-delà de leur contenu. */
+const HAUTEUR_LIVREE_CHIFFRES = 5;
+
+/**
+ * En lecture, les chiffres clés prennent la hauteur de leur contenu : leur hauteur livrée laissait
+ * un vide d'une centaine de pixels avant le bloc suivant. Seulement en pleine largeur (aucun voisin
+ * sur les mêmes lignes) et sans hauteur agrandie par l'utilisateur ; ce qui est dessous remonte
+ * d'autant. L'édition et l'enregistrement gardent la géométrie d'origine.
+ */
+export function resserrerChiffresCles<T extends Place>(
+  widgets: T[],
+  colonnes = COLONNES_AGENCEMENT,
+): T[] {
+  const chiffres = widgets.find((w) => w.id === 'kpis');
+  if (!chiffres || chiffres.w < colonnes) return widgets;
+  const gain = chiffres.h - 1;
+  if (gain <= 0 || chiffres.h > HAUTEUR_LIVREE_CHIFFRES) return widgets;
+  const bas = chiffres.y + chiffres.h;
+  return widgets.map((w) => {
+    if (w === chiffres) return { ...w, h: 1 };
+    return w.y >= bas ? { ...w, y: w.y - gain } : w;
+  });
+}

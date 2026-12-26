@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { isoDaySchema } from '../referentials/referentials.dto';
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+// La forme seule ne suffit pas : une date inexistante donnait une erreur 500 en aval.
+const isoDate = isoDaySchema;
 
 /** Filtres globaux des tableaux de bord (période + dimensions). */
 export const analyticsFilterSchema = z.object({

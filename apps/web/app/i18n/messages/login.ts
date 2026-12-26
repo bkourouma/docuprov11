@@ -30,4 +30,21 @@ export default {
   'Connexion sécurisée — vos accès sont journalisés.': { en: 'Secure connection — your access is logged.', es: 'Conexión segura — sus accesos quedan registrados.', ar: 'اتصال آمن — يتم تسجيل عمليات الدخول الخاصة بك.' },
   'Votre session a expiré.': { en: 'Your session has expired.', es: 'Su sesión ha caducado.', ar: 'انتهت صلاحية جلستك.' },
   'Reconnectez-vous pour reprendre là où vous étiez.': { en: 'Sign in again to pick up where you left off.', es: 'Vuelva a iniciar sesión para continuar donde lo dejó.', ar: 'سجّل الدخول مجددًا لمتابعة ما كنت عليه.' },
+  // Première connexion : changement du mot de passe provisoire.
+  'Ce mot de passe a été attribué par un administrateur. Choisissez un mot de passe personnel pour continuer.': {
+    en: 'This password was assigned by an administrator. Choose a personal password to continue.',
+    es: 'Un administrador asignó esta contraseña. Elija una contraseña personal para continuar.',
+    ar: 'عيّن أحد المسؤولين كلمة المرور هذه. اختر كلمة مرور شخصية للمتابعة.',
+  },
+  'Choisissez un mot de passe différent du mot de passe provisoire.': {
+    en: 'Choose a password different from the temporary one.',
+    es: 'Elija una contraseña distinta de la provisional.',
+    ar: 'اختر كلمة مرور مختلفة عن كلمة المرور المؤقتة.',
+  },
+  'Confirmez le nouveau mot de passe.': {
+    en: 'Confirm the new password.',
+    es: 'Confirme la nueva contraseña.',
+    ar: 'أكّد كلمة المرور الجديدة.',
+  },
+  'Valider et continuer': { en: 'Confirm and continue', es: 'Validar y continuar', ar: 'تأكيد ومتابعة' },
 } satisfies Messages;

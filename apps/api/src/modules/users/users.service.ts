@@ -48,6 +48,8 @@ export const USERS_ERROR = {
  */
 const IDENTIFIER_UNAVAILABLE = 'Cet identifiant est déjà utilisé';
 const USER_NOT_FOUND = 'Utilisateur introuvable';
+/** Même réponse que `TenantForeignKeyError` : référence absente, sans dire laquelle. */
+const REFERENCE_NOT_FOUND = 'Élément introuvable';
 
 const notFound = () => new NotFoundException(USER_NOT_FOUND);
 const identifierUnavailable = () =>
@@ -72,6 +74,12 @@ const adminRequired = () =>
   new ForbiddenException({
     code: USERS_ERROR.ADMIN_REQUIRED,
     message: "Seul un administrateur peut agir sur un administrateur ou attribuer cette qualité.",
+  });
+/** Même code que ci-dessus : le refus est de même nature, seul le texte précise le motif. */
+const systemRoleAdminRequired = () =>
+  new ForbiddenException({
+    code: USERS_ERROR.ADMIN_REQUIRED,
+    message: 'Seul un administrateur peut attribuer le rôle système.',
   });
 const identityNotEditable = () =>
   new ForbiddenException({
@@ -101,6 +109,11 @@ function isForeignKeyViolation(error: unknown): boolean {
   return /code: "(23001|23503)"/.test(e?.message ?? '');
 }
 
+/** Ligne à écrire disparue entre sa relecture et l'écriture. */
+function isRecordNotFound(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'P2025';
+}
+
 /** Refus du déclencheur `app_user_keep_one_admin` (repère stable dans son message). */
 function isLastAdminViolation(error: unknown): boolean {
   return /app_user_last_admin/.test((error as { message?: string } | null)?.message ?? '');
@@ -111,6 +124,9 @@ function mapWriteError(error: unknown): unknown {
   if (error instanceof HttpException) return error;
   if (isUniqueViolation(error)) return identifierUnavailable();
   if (isLastAdminViolation(error)) return lastAdmin();
+  // Suppression simultanée du collaborateur, ou d'une référence déjà contrôlée (rôle, niveau, profil).
+  if (isRecordNotFound(error)) return notFound();
+  if (isForeignKeyViolation(error)) return new NotFoundException(REFERENCE_NOT_FOUND);
   return error;
 }
 
@@ -130,6 +146,7 @@ const TARGET_SELECT = {
   isAdmin: true,
   isDisabled: true,
   roleId: true,
+  role: { select: { isActive: true, isSystem: true } },
   confidentialiteId: true,
 } as const satisfies Prisma.AppUserSelect;
 
@@ -143,6 +160,13 @@ const RESULT_SELECT = {
   roleId: true,
   confidentialiteId: true,
 } as const satisfies Prisma.AppUserSelect;
+
+/**
+ * Appartenance que seul un administrateur peut gérer : un administrateur, ou le titulaire du rôle
+ * système actif, qui a tous les menus (même règle que `effectiveMenuKeys`).
+ */
+const isAdminManaged = (m: Pick<Target, 'isAdmin' | 'role'>): boolean =>
+  m.isAdmin || (m.role?.isSystem === true && m.role.isActive);
 
 const isActiveAdmin = (m: { isAdmin: boolean; isDisabled: boolean }) => m.isAdmin && !m.isDisabled;
 
@@ -191,7 +215,7 @@ export class UsersService {
         createdAt: true,
         lastLoginAt: true,
         roleId: true,
-        role: { select: { roleId: true, name: true } },
+        role: { select: { roleId: true, name: true, isSystem: true, isActive: true } },
         confidentialiteId: true,
         confidentialite: { select: { confidentialiteId: true, label: true, rank: true } },
         // Groupes de l'appartenance (un seul bloc de lecture : avis « aucun groupe affecté »).
@@ -238,11 +262,12 @@ export class UsersService {
     // Empreinte calculée AVANT tout contrôle de disponibilité : un identifiant libre et un
     // identifiant pris ont des temps de réponse comparables.
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
-    await this.assertReferences({
+    const { systemRole } = await this.assertReferences({
       roleId: input.roleId,
       confidentialiteId: input.confidentialiteId,
       groupId: input.groupId,
     });
+    if (systemRole && !actor.isAdmin) throw systemRoleAdminRequired();
 
     const dup = await this.prisma.appUser.findFirst({ where: { username }, select: { userId: true } });
     if (dup) throw identifierUnavailable();
@@ -300,7 +325,8 @@ export class UsersService {
 
   /**
    * Mise à jour d'une appartenance. Une valeur égale à l'actuelle n'est pas un changement.
-   *  - Rôle, habilitation : effet immédiat (les menus sont relus en base à chaque requête).
+   *  - Rôle, habilitation : effet immédiat (les menus sont relus en base à chaque requête). Passer
+   *    au rôle système exige d'être administrateur.
    *  - `isAdmin`, `isDisabled` : mêmes contrôles que la désactivation (dernier administrateur,
    *    soi-même) ; un changement ferme les sessions de CETTE appartenance (le jeton porte la
    *    qualité d'administrateur).
@@ -309,7 +335,10 @@ export class UsersService {
    *    la transaction qui écrit.
    */
   async updateUser(actor: UsersActor, userId: number, input: UpdateUserDto) {
-    await this.assertReferences({ roleId: input.roleId, confidentialiteId: input.confidentialiteId });
+    const { systemRole } = await this.assertReferences({
+      roleId: input.roleId,
+      confidentialiteId: input.confidentialiteId,
+    });
     // Calcul coûteux hors transaction : aucun verrou n'est tenu pendant bcrypt.
     const passwordHash = input.password ? await bcrypt.hash(input.password, BCRYPT_ROUNDS) : undefined;
     const mayRemoveAdmin = input.isAdmin === false || input.isDisabled === true;
@@ -344,6 +373,7 @@ export class UsersService {
           renaming || firstChange || lastChange || emailChange || passwordHash !== undefined;
 
         this.assertActorMayAct(actor, target, adminChange);
+        if (roleChange && systemRole && !actor.isAdmin) throw systemRoleAdminRequired();
         if (
           target.userId === actor.userId &&
           ((disabledChange && input.isDisabled === true) || (adminChange && input.isAdmin === false))
@@ -440,13 +470,32 @@ export class UsersService {
    * Affecte (ou retire, avec `null`) un niveau de confidentialité à plusieurs utilisateurs d'un
    * coup — écran « Confidentialité des utilisateurs ». Seules les appartenances du tenant courant
    * sont touchées (les autres identifiants sont ignorés) ; le niveau est relu dans ce tenant.
+   * Changer le niveau d'un administrateur suit la règle commune (`assertActorMayAct`) : la demande
+   * est alors refusée en entier, jamais appliquée à moitié.
    */
-  async setConfidentialite(userIds: number[], confidentialiteId: number | null) {
+  async setConfidentialite(actor: UsersActor, userIds: number[], confidentialiteId: number | null) {
     await this.assertReferences({ confidentialiteId });
-    const { count } = await this.prisma.appUser.updateMany({
-      where: { userId: { in: userIds } },
-      data: { confidentialiteId },
-    });
+    let count: number;
+    try {
+      count = await this.prisma.$transaction(async (tx) => {
+        if (!actor.isAdmin) {
+          const targets = await tx.appUser.findMany({
+            where: { userId: { in: userIds } },
+            select: TARGET_SELECT,
+          });
+          for (const target of targets) {
+            if (target.confidentialiteId !== confidentialiteId) this.assertActorMayAct(actor, target, false);
+          }
+        }
+        const updated = await tx.appUser.updateMany({
+          where: { userId: { in: userIds } },
+          data: { confidentialiteId },
+        });
+        return updated.count;
+      });
+    } catch (error) {
+      throw mapWriteError(error);
+    }
     if (count > 0) invalidateAuthCache();
     return { updated: count };
   }
@@ -489,11 +538,11 @@ export class UsersService {
     if (!target) throw notFound();
     this.assertActorMayAct(actor, target, false);
     if (target.isDisabled) {
-      await this.prisma.appUser.update({
-        where: { userId },
-        data: { isDisabled: false },
-        select: { userId: true },
-      });
+      await this.prisma.appUser
+        .update({ where: { userId }, data: { isDisabled: false }, select: { userId: true } })
+        .catch((error: unknown) => {
+          throw mapWriteError(error);
+        });
       invalidateAuthCache();
       await this.record(actor, userId, 'enabled');
     }
@@ -505,11 +554,11 @@ export class UsersService {
     const target = await this.prisma.appUser.findUnique({ where: { userId }, select: TARGET_SELECT });
     if (!target) throw notFound();
     this.assertActorMayAct(actor, target, false);
-    await this.prisma.appUser.update({
-      where: { userId },
-      data: { sessionEpoch: { increment: 1 } },
-      select: { userId: true },
-    });
+    await this.prisma.appUser
+      .update({ where: { userId }, data: { sessionEpoch: { increment: 1 } }, select: { userId: true } })
+      .catch((error: unknown) => {
+        throw mapWriteError(error);
+      });
     invalidateAuthCache();
     await this.record(actor, userId, 'sessions:closed');
     return { userId, sessionsClosed: true };
@@ -634,10 +683,11 @@ export class UsersService {
    * Rattache l'appartenance à un profil du tenant. Si le groupe effectif (celui que porte le
    * jeton) change, les sessions de cette appartenance sont fermées pour que le nouveau soit pris.
    */
-  async assignGroup(userId: number, groupId: number, isDefault: boolean) {
-    await this.prisma.$transaction(async (tx) => {
-      const target = await tx.appUser.findUnique({ where: { userId }, select: { userId: true } });
+  async assignGroup(actor: UsersActor, userId: number, groupId: number, isDefault: boolean) {
+    const assign = this.prisma.$transaction(async (tx) => {
+      const target = await tx.appUser.findUnique({ where: { userId }, select: TARGET_SELECT });
       if (!target) throw notFound();
+      this.assertActorMayAct(actor, target, false);
       const group = await tx.appGroup.findFirst({ where: { groupId }, select: { groupId: true } });
       if (!group) throw new NotFoundException('Profil introuvable');
       const groupsOf = () =>
@@ -660,6 +710,12 @@ export class UsersService {
         });
       }
     });
+    try {
+      await assign;
+    } catch (error) {
+      // L'unicité porte ici sur le rattachement, pas sur l'identifiant de connexion.
+      throw isUniqueViolation(error) ? error : mapWriteError(error);
+    }
     invalidateAuthCache();
     return { assigned: true };
   }
@@ -675,11 +731,15 @@ export class UsersService {
   // ── Contrôles communs ─────────────────────────────────────────────────────────────────────
 
   /**
-   * Agir sur une appartenance administratrice, ou changer la qualité d'administrateur, est réservé
-   * à un administrateur : le seul accès au menu « Utilisateurs » ne permet pas de s'élever.
+   * Agir sur un administrateur ou un titulaire du rôle système (`isAdminManaged`), ou changer la
+   * qualité d'administrateur, est réservé à un administrateur.
    */
-  private assertActorMayAct(actor: UsersActor, target: Pick<Target, 'isAdmin'>, adminChange: boolean): void {
-    if ((target.isAdmin || adminChange) && !actor.isAdmin) throw adminRequired();
+  private assertActorMayAct(
+    actor: UsersActor,
+    target: Pick<Target, 'isAdmin' | 'role'>,
+    adminChange: boolean,
+  ): void {
+    if ((isAdminManaged(target) || adminChange) && !actor.isAdmin) throw adminRequired();
   }
 
   /**
@@ -724,18 +784,23 @@ export class UsersService {
     }
   }
 
-  /** Relit dans le tenant courant les références venues du client (R1) : introuvable sinon. */
+  /**
+   * Relit dans le tenant courant les références venues du client (R1) : introuvable sinon. Dit
+   * aussi si le rôle visé est le rôle système, dont l'attribution est réservée.
+   */
   private async assertReferences(refs: {
     roleId?: number | null;
     confidentialiteId?: number | null;
     groupId?: number | null;
-  }): Promise<void> {
+  }): Promise<{ systemRole: boolean }> {
+    let systemRole = false;
     if (refs.roleId != null) {
       const role = await this.prisma.role.findFirst({
         where: { roleId: refs.roleId },
-        select: { roleId: true },
+        select: { roleId: true, isSystem: true },
       });
       if (!role) throw new NotFoundException('Rôle introuvable');
+      systemRole = role.isSystem;
     }
     if (refs.confidentialiteId != null) {
       const level = await this.prisma.confidentialite.findFirst({
@@ -751,6 +816,7 @@ export class UsersService {
       });
       if (!group) throw new NotFoundException('Profil introuvable');
     }
+    return { systemRole };
   }
 
   /** Journal du tenant (FR-063) : nature de l'action seulement ; un échec ne défait pas l'action. */

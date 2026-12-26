@@ -59,6 +59,9 @@ export function validateUserForm(v: UserFormValues, t: TFunction = frT): UserFor
     if (!v.editing) errors.password = t('Saisissez un mot de passe.');
   } else if (v.password.length < PASSWORD_MIN) {
     errors.password = t('Le mot de passe doit contenir au moins {min} caractères.', { min: PASSWORD_MIN });
+  } else if (v.password !== v.password.trim()) {
+    // La connexion retire les espaces de bord : un tel mot de passe serait inutilisable.
+    errors.password = t('Le mot de passe ne doit ni commencer ni finir par un espace.');
   }
   return errors;
 }

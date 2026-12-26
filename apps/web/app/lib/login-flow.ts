@@ -22,7 +22,14 @@ import { openSession } from './tenant-session';
 
 export type LoginDecision =
   /** Session de tenant : poser le jeton puis entrer. */
-  | { kind: 'enter'; token: string; canOpenPlatform: boolean; suspended: SuspendedTenant[] }
+  | {
+      kind: 'enter';
+      token: string;
+      canOpenPlatform: boolean;
+      suspended: SuspendedTenant[];
+      /** Mot de passe provisoire : à changer avant d'ouvrir la session (absent sinon). */
+      mustChangePwd?: true;
+    }
   /** Plusieurs tenants actifs : étape de sélection (jeton de sélection gardé en mémoire). */
   | {
       kind: 'select';
@@ -31,6 +38,7 @@ export type LoginDecision =
       suspended: SuspendedTenant[];
       canOpenPlatform: boolean;
       recommendedTenantId: number;
+      mustChangePwd?: true;
     }
   /** Session d'exploitant : poser le jeton puis entrer dans /platform. */
   | { kind: 'platform'; token: string; mustChangePwd: boolean }
@@ -60,6 +68,7 @@ export function decideAfterLogin(raw: unknown): LoginDecision {
         token: c.data.accessToken,
         canOpenPlatform: c.data.canOpenPlatform === true,
         suspended: suspendedOf(c.data),
+        ...(c.data.mustChangePwd === true ? { mustChangePwd: true as const } : {}),
       };
     case 'selection':
       return {
@@ -69,6 +78,7 @@ export function decideAfterLogin(raw: unknown): LoginDecision {
         suspended: suspendedOf(c.data),
         canOpenPlatform: c.data.canOpenPlatform === true,
         recommendedTenantId: recommendedTenant(c.data.tenants)?.tenantId ?? c.data.tenants[0]!.tenantId,
+        ...(c.data.mustChangePwd === true ? { mustChangePwd: true as const } : {}),
       };
     case 'platform':
       return {

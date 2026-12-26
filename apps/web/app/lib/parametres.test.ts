@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emailSettingsState, mergeLogoOnly, type EmailTemplateSetting } from './parametres';
+import {
+  WEBSITE_URL_PATTERN,
+  emailLogoPreviewUrl,
+  emailSettingsState,
+  mergeLogoOnly,
+  type EmailTemplateSetting,
+} from './parametres';
 
 const base: EmailTemplateSetting = {
   orgName: 'Direction',
@@ -40,4 +46,23 @@ test('emailSettingsState distingue chargement, échec et prêt', () => {
   assert.equal(emailSettingsState({ loading: false, loadFailed: true, hasSetting: true }), 'failed');
   // Lecture finie sans réglage en mémoire : jamais « prêt ».
   assert.equal(emailSettingsState({ loading: false, loadFailed: false, hasSetting: false }), 'loading');
+});
+
+test('URL du site : http(s) absolue seulement, comme l’API', () => {
+  assert.equal(WEBSITE_URL_PATTERN.test('https://exemple.ci'), true);
+  for (const url of ['ftp://exemple.ci', 'www.exemple.ci', '//exemple.ci']) {
+    assert.equal(WEBSITE_URL_PATTERN.test(url), false);
+  }
+});
+
+test('aperçu du logo : adresse propre à l’organisation, avec anticache', () => {
+  assert.match(
+    emailLogoPreviewUrl('mairie-nord', 2) ?? '',
+    /\/parametres\/email-template\/logo\/mairie-nord\?v=2$/,
+  );
+});
+
+test('aperçu du logo : aucune adresse sans identifiant court', () => {
+  assert.equal(emailLogoPreviewUrl(null, 0), null);
+  assert.equal(emailLogoPreviewUrl(undefined, 0), null);
 });
