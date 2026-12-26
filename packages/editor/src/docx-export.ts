@@ -23,7 +23,23 @@ export interface ExportDocxInput {
   json: JSONContent;
   comments?: EditorComment[];
   author?: string;
+  /** Textes de l'annexe des commentaires, dans la langue de la personne (français par défaut). */
+  labels?: DocxLabels;
 }
+
+export interface DocxLabels {
+  comments: string;
+  resolved: string;
+  open: string;
+  resolvedBy: (name: string, date: string | null) => string;
+}
+
+const DEFAULT_LABELS: DocxLabels = {
+  comments: 'Commentaires',
+  resolved: 'Résolu',
+  open: 'Ouvert',
+  resolvedBy: (name, date) => `Résolu par ${name}${date ? ` le ${date}` : ''}`,
+};
 
 type Block = Paragraph | Table;
 
@@ -53,6 +69,19 @@ const xmlSafe = (text: string): string =>
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
     .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 
+/** Sens de lecture donné par la première lettre du texte (arabe ou hébreu : droite à gauche). */
+const isRtl = (text: string): boolean =>
+  /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(text);
+
+const plainText = (node: JSONContent, depth = 0): string => {
+  if (typeof node.text === 'string') return node.text;
+  if (depth > MAX_DEPTH) return '';
+  return asNodes(node.content).map((c) => plainText(c, depth + 1)).join('');
+};
+
+/** Options d'un paragraphe de droite à gauche (rien pour les autres). */
+const direction = (text: string) => (isRtl(text) ? { bidirectional: true } : {});
+
 const isSafeHref = (href: unknown): href is string =>
   typeof href === 'string' && /^(https?:\/\/|mailto:)/i.test(href.trim());
 
@@ -78,7 +107,9 @@ const textRuns = (text: string, base: Omit<IRunOptions, 'text' | 'break'>): Text
   const lines = xmlSafe(text).split(/\r\n|\r|\n/);
   const runs: TextRun[] = [];
   lines.forEach((line, i) => {
-    runs.push(new TextRun({ ...base, text: line, ...(i > 0 ? { break: 1 } : {}) }));
+    runs.push(
+      new TextRun({ ...base, text: line, ...(i > 0 ? { break: 1 } : {}), ...(isRtl(line) ? { rightToLeft: true } : {}) }),
+    );
   });
   return runs;
 };
@@ -156,6 +187,7 @@ const listBlocks = (
         out.push(
           new Paragraph({
             children: inlineChildren(part),
+            ...direction(plainText(part)),
             ...(numbered
               ? { indent: { left: 720 * (numberingLevel + 1) } }
               : {
@@ -213,12 +245,15 @@ const blockOf = (
       return [
         new Paragraph({
           children: inlineChildren(node, opts.bold),
+          ...direction(plainText(node)),
           ...(opts.quote ? { style: 'Quote' } : {}),
         }),
       ];
     case 'heading': {
       const lvl = Math.min(Math.max(Number(node.attrs?.level ?? 1), 1), 6);
-      return [new Paragraph({ heading: HEADINGS[lvl - 1], children: inlineChildren(node) })];
+      return [
+        new Paragraph({ heading: HEADINGS[lvl - 1], children: inlineChildren(node), ...direction(plainText(node)) }),
+      ];
     }
     case 'bulletList':
       return listBlocks(node, false, 0, ctx, depth);
@@ -261,9 +296,9 @@ const formatDate = (iso: string): string => {
   return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 };
 
-const commentsAnnex = (comments: EditorComment[]): Block[] => {
+const commentsAnnex = (comments: EditorComment[], labels: DocxLabels): Block[] => {
   const out: Block[] = [
-    new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: true, children: [new TextRun('Commentaires')] }),
+    new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: true, children: [new TextRun(xmlSafe(labels.comments))] }),
   ];
   for (const c of comments) {
     out.push(
@@ -273,7 +308,7 @@ const commentsAnnex = (comments: EditorComment[]): Block[] => {
           new TextRun({ text: xmlSafe(c.authorName), bold: true }),
           new TextRun({ text: ` — ${formatDate(c.createdAt)} — ` }),
           new TextRun({
-            text: c.resolved ? 'Résolu' : 'Ouvert',
+            text: xmlSafe(c.resolved ? labels.resolved : labels.open),
             bold: true,
             color: c.resolved ? '2E7D32' : 'C62828',
           }),
@@ -294,7 +329,7 @@ const commentsAnnex = (comments: EditorComment[]): Block[] => {
         new Paragraph({
           children: [
             new TextRun({
-              text: xmlSafe(`Résolu par ${c.resolvedByName}${c.resolvedAt ? ` le ${formatDate(c.resolvedAt)}` : ''}`),
+              text: xmlSafe(labels.resolvedBy(c.resolvedByName, c.resolvedAt ? formatDate(c.resolvedAt) : null)),
               italics: true,
             }),
           ],
@@ -324,10 +359,14 @@ export const exportDocx = async (input: ExportDocxInput): Promise<Buffer> => {
   const ctx: Ctx = { orderedInstance: 0 };
 
   const children: Block[] = [
-    new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun(title)] }),
+    new Paragraph({
+      heading: HeadingLevel.TITLE,
+      children: [new TextRun({ text: title, ...(isRtl(title) ? { rightToLeft: true } : {}) })],
+      ...direction(title),
+    }),
     ...blocksOf(input.json?.content, ctx, {}, 0),
   ];
-  if (input.comments && input.comments.length > 0) children.push(...commentsAnnex(input.comments));
+  if (input.comments && input.comments.length > 0) children.push(...commentsAnnex(input.comments, input.labels ?? DEFAULT_LABELS));
 
   const doc = new Document({
     creator: author,

@@ -158,6 +158,28 @@ describe('validateConnectorInput', () => {
     ).rejects.toThrow(/droits/);
   });
 
+  it.each([
+    ['fallbackUserGroupIds', { fallbackUserGroupIds: [2147483648] }],
+    ['principalMap', { principalMap: { 'compta@exemple.fr': 2147483648 } }],
+  ])('refuse un identifiant de groupe hors int4 (%s)', async (_label, rights) => {
+    const err = await validateConnectorInput(registry, {
+      connectorType: 'test',
+      mode: GedSourceMode.Copie,
+      config: { rights },
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(ConnectorConfigError);
+    expect(err.message).toMatch(/droits/);
+  });
+
+  it('accepte l’identifiant de groupe int4 maximal', async () => {
+    const out = await validateConnectorInput(registry, {
+      connectorType: 'test',
+      mode: GedSourceMode.Copie,
+      config: { rights: { fallbackUserGroupIds: [2147483647] } },
+    });
+    expect(out.rights.fallbackUserGroupIds).toEqual([2147483647]);
+  });
+
   it('refuse des identifiants invalides sans en citer la valeur', async () => {
     const err = await validateConnectorInput(registry, {
       connectorType: 'test',
