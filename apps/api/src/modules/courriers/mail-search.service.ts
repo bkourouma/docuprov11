@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { sqlTenantFilter } from '@archivage/db';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 
 /** Critères de recherche multicritères courrier (§11). */
@@ -35,6 +36,24 @@ export interface MailSearchResult {
   page: number;
   pageSize: number;
   rows: MailSearchRow[];
+}
+
+/**
+ * Borne de date de la recherche : jour calendaire `AAAA-MM-JJ`, ou absente (chaîne vide comprise,
+ * ignorée par `buildWhere`). Refusée en 400 avant d'atteindre le cast SQL `::date`.
+ */
+function assertJour(value: string | undefined, champ: 'dateFrom' | 'dateTo'): void {
+  if (value === undefined || value === '') return;
+  const d = new Date(`${value}T00:00:00Z`);
+  const valide =
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(d.getTime()) &&
+    d.toISOString().slice(0, 10) === value;
+  if (!valide) {
+    throw new BadRequestException(
+      t('{champ} : date invalide (format AAAA-MM-JJ attendu)', { champ }),
+    );
+  }
 }
 
 // Colonnes de tri autorisées (valeurs = SQL de confiance, clés validées en amont).
@@ -103,6 +122,9 @@ export class MailSearchService {
   }
 
   async search(p: MailSearchParams): Promise<MailSearchResult> {
+    // Plage inversée (dateFrom > dateTo) : volontairement acceptée, le résultat est vide.
+    assertJour(p.dateFrom, 'dateFrom');
+    assertJour(p.dateTo, 'dateTo');
     const where = this.buildWhere(p);
     const order = this.buildOrder(p);
     const page = Math.max(1, p.page ?? 1);

@@ -20,6 +20,15 @@ import {
 /** Échéance par défaut d'une imputation de validation (§08 : Deadline = +48 h). */
 const VALIDATION_DEADLINE_HOURS = 48;
 
+/**
+ * Ramène une échéance à la seconde, par TRONCATURE. La colonne est `TIMESTAMPTZ(0)` : PostgreSQL y
+ * arrondit les fractions de seconde, et la fin de journée (`23:59:59.999`) passait au lendemain.
+ */
+export function deadlineToSecond(deadline: Date | null | undefined): Date | null {
+  if (deadline == null) return null;
+  return new Date(Math.floor(deadline.getTime() / 1000) * 1000);
+}
+
 export interface CreateInputationInput {
   mailId: number;
   userGroupId: number;
@@ -51,7 +60,8 @@ export class MailInputationsService {
    * Le contrôle bureau d'ordre (§06) s'ensuit automatiquement quand c'est le destinataire principal
    * qui impute : il n'y a plus de bouton « Valider » côté interface.
    */
-  async create(input: CreateInputationInput, user: AuthUser) {
+  async create(rawInput: CreateInputationInput, user: AuthUser) {
+    const input = { ...rawInput, deadline: deadlineToSecond(rawInput.deadline) };
     // Le courrier, l'imputé et le type viennent du client : ils sont relus dans le tenant courant
     // avant toute écriture (un identifiant absent du tenant répond comme un identifiant inconnu).
     const { titre, typeLabel } = await this.assertTargets(
@@ -95,7 +105,7 @@ export class MailInputationsService {
     mailInputationTypeId: number,
   ): Promise<{ titre: string; typeLabel: string | null }> {
     const [mail, recipient, type] = await Promise.all([
-      this.prisma.mail.findFirst({ where: { mailId }, select: { title: true } }),
+      this.prisma.mail.findFirst({ where: { mailId, isDeleted: false }, select: { title: true } }),
       this.prisma.appUserGroup.findFirst({ where: { userGroupId }, select: { userGroupId: true } }),
       this.prisma.mailInputationType.findFirst({
         where: { mailInputationTypeId },
@@ -109,8 +119,11 @@ export class MailInputationsService {
   }
 
   /** Relit le courrier dans le tenant courant ; renvoie son objet. */
-  private async assertMail(mailId: number): Promise<string> {
-    const mail = await this.prisma.mail.findFirst({ where: { mailId }, select: { title: true } });
+  private async assertMail(mailId: number, opts?: { activeOnly: boolean }): Promise<string> {
+    const mail = await this.prisma.mail.findFirst({
+      where: { mailId, ...(opts?.activeOnly ? { isDeleted: false } : {}) },
+      select: { title: true },
+    });
     if (!mail) throw new NotFoundException('Courrier introuvable');
     return mail.title;
   }
@@ -162,7 +175,8 @@ export class MailInputationsService {
 
   /** « Marquer comme traité » manuel (§08) : traite toutes les imputations puis Traité. */
   async markTreated(mailId: number, now: Date): Promise<TreatmentResult> {
-    await this.assertMail(mailId);
+    // Le traitement forcé bascule toujours le statut : un courrier supprimé est « introuvable ».
+    await this.assertMail(mailId, { activeOnly: true });
     const views = await this.loadViews(mailId);
     const result = computeManualTreatment(views, now);
     await this.applyTreatment(mailId, result, now);
@@ -275,7 +289,7 @@ export class MailInputationsService {
         userId: input.userGroupId,
         mailInputationTypeId: input.mailInputationTypeId,
         instructions: input.instructions ?? null,
-        deadline: input.deadline ?? null,
+        deadline: deadlineToSecond(input.deadline),
         createdBy: this.actorId(user),
       },
     });

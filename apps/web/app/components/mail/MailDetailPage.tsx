@@ -43,11 +43,11 @@ const ROW_ACTION_HEIGHT = 40;
  *
  * Utilisée par le Contrôle (§06), le Parapheur (§08) et le Suivi (§09), chacun via sa route
  * `[mailId]` ; seuls les interrupteurs changent :
- *  - `canTreatImputations` (Parapheur, Suivi) : bouton « Traiter » + statut sur chaque imputation
- *    (§10). Le Contrôle le masque — le traitement se fait depuis le menu dédié du destinataire.
+ *  - `canTreatImputations` (aucune de ces routes à ce jour) : bouton « Traiter » + statut sur
+ *    chaque imputation (§10).
  *  - `canDeleteOwnImputations` (Contrôle) : une imputation peut être supprimée, mais seulement
  *    par son auteur (§08).
- *  - `showWorkflowActions` (Parapheur, Suivi) : actions d'état du courrier (§03.2) sous l'en-tête,
+ *  - `showWorkflowActions` (Suivi) : actions d'état du courrier (§03.2) sous l'en-tête,
  *    comme dans le pied du `MailViewer` popup.
  */
 export function MailDetailPage({
@@ -194,7 +194,7 @@ export function MailDetailPage({
       {/* Statut courant du courrier (§8.H) — absent jusqu'ici de la page de détail, alors que la
           worklist d'origine l'affiche : un utilisateur arrivant par lien direct n'avait aucun
           moyen de le voir sans deviner depuis les onglets. */}
-      <Space size={space.md} wrap style={{ marginBottom: space.md }}>
+      <Space size={space.md} wrap style={{ display: 'flex', marginBottom: space.md }}>
         <MailTypeTag mailType={mail.mailType} />
         <MailStatusTag status={mail.status} />
         {mail.dateButoire && (
@@ -210,7 +210,7 @@ export function MailDetailPage({
       {/* Boutons hors du PageHeader : un titre de courrier est un texte libre, potentiellement
           long, et le flex du header ne le rétrécit pas gracieusement s'il doit aussi les caser sur
           la même ligne (il finit par écraser le titre lettre par lettre). */}
-      <Space wrap style={{ marginBottom: space.lg }}>
+      <Space wrap style={{ display: 'flex', marginBottom: space.lg }}>
         <Button
           icon={<icons.view size={16} />}
           onClick={() => {
@@ -245,7 +245,7 @@ export function MailDetailPage({
                 // Plafond de largeur : la carte occupe toute la page, mais une paire
                 // libellé/valeur étirée sur 1600 px ne se lit plus.
                 <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-                  <Descriptions column={2} size="small" bordered>
+                  <Descriptions column={{ xs: 1, sm: 1, md: 2 }} size="small" bordered>
                     <Descriptions.Item label={t('N° enregistrement')}>
                       {mail.nReference ? <span className="da-mono">{mail.nReference}</span> : '—'}
                     </Descriptions.Item>

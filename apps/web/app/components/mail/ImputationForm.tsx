@@ -6,6 +6,7 @@ import { LoadFailure } from '../LoadFailure';
 import { space } from '../../theme/tokens';
 import { useT } from '../../i18n/LocaleProvider';
 import { personName } from './mailFormat';
+import { imputationDeadline } from './imputationDeadline';
 import type { useMailWorkflow } from './useMailWorkflow';
 
 /**
@@ -154,7 +155,7 @@ export function ImputationForm({
         format={showTime ? 'DD/MM/YYYY HH:mm' : 'DD/MM/YYYY'}
         placeholder={showTime ? t('JJ/MM/AAAA HH:mm') : t('JJ/MM/AAAA')}
         value={impDeadline}
-        onChange={(d) => setImpDeadline(d ? (showTime ? d : d.endOf('day')) : null)}
+        onChange={(d) => setImpDeadline(d ? imputationDeadline(d, showTime) : null)}
       />
     </FormField>
   );

@@ -23,7 +23,7 @@ describe('MailScannedDocumentsService', () => {
       create: jest.Mock;
     };
     fileType: { findUnique: jest.Mock };
-    documentFile: { findFirstOrThrow: jest.Mock };
+    documentFile: { count: jest.Mock };
     $transaction: jest.Mock;
   };
   let tx: {
@@ -44,7 +44,7 @@ describe('MailScannedDocumentsService', () => {
     tx = {
       document: { create: jest.fn().mockResolvedValue({ documentId: 55 }) },
       documentVersion: { create: jest.fn().mockResolvedValue({ documentVersionId: 66 }) },
-      documentFile: { create: jest.fn().mockResolvedValue({}) },
+      documentFile: { create: jest.fn().mockResolvedValue({ fileId: 77 }) },
     };
     prisma = {
       mailScannedDocument: {
@@ -54,7 +54,7 @@ describe('MailScannedDocumentsService', () => {
         create: jest.fn().mockImplementation(({ data }) => Promise.resolve(data)),
       },
       fileType: { findUnique: jest.fn().mockResolvedValue({ fileTypeId: 1 }) },
-      documentFile: { findFirstOrThrow: jest.fn().mockResolvedValue({ fileId: 77 }) },
+      documentFile: { count: jest.fn().mockResolvedValue(0) },
       $transaction: jest.fn().mockImplementation(async (cb: (t: typeof tx) => unknown) => cb(tx)),
     };
     config = { getOrThrow: jest.fn().mockReturnValue(archives) };

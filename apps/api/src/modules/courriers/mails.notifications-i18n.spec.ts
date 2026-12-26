@@ -1,3 +1,4 @@
+import { MailType } from '@archivage/types';
 import type { Locale } from '../../i18n';
 import type { AuthUser } from '../auth/auth.types';
 import { MailInputationsService } from './mail-inputations.service';
@@ -51,7 +52,7 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
         findFirst: jest.fn(),
         findMany: jest.fn(),
         update: jest.fn(),
-        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        updateManyAndReturn: jest.fn().mockResolvedValue([{ mailId: 1 }]),
         count: jest.fn().mockResolvedValue(1),
       },
       mailInputation: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -77,6 +78,7 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
       {} as never,
       undefined,
       fakeSystemTypes(),
+      { canAccess: jest.fn().mockResolvedValue(true) } as never,
     );
   });
 
@@ -94,7 +96,7 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
       const tx = {
         mail: { create: jest.fn().mockResolvedValue(created) },
         mailDocument: { create: jest.fn() },
-        mailScannedDocument: { update: jest.fn() },
+        mailScannedDocument: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         mailInputation: { createMany: jest.fn() },
       };
       prisma.$transaction = jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx));
@@ -150,7 +152,7 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
           update: jest.fn(),
         },
         mailDocument: { create: jest.fn(), upsert: jest.fn() },
-        mailScannedDocument: { update: jest.fn() },
+        mailScannedDocument: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       };
       prisma.$transaction = jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx));
       prisma.mail.findUnique
@@ -243,11 +245,12 @@ describe('notifications du courrier : texte par langue du destinataire', () => {
             destinataireRoleId: null,
           }),
         },
-        mailScannedDocument: { update: jest.fn() },
+        mailScannedDocument: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       };
       prisma.$transaction = jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx));
       prisma.mail.findFirst.mockResolvedValue({
         title: 'Réponse au courrier',
+        mailType: MailType.Depart,
         destinataireExpediteur: 3,
         destinataireRoleId: null,
       });

@@ -122,6 +122,8 @@ function EnregistrementForm() {
   const [saving, setSaving] = useState(false);
   // Garde contre la double soumission : `saving` (état) ne suffit pas pour deux « Entrée » rapprochés.
   const savingRef = useRef(false);
+  // Scan déjà déposé pour ce fichier : un nouvel essai après un échec d'enregistrement ne le redépose pas.
+  const uploadedRef = useRef<{ file: File; scannedDocumentId: number } | null>(null);
   const objetRef = useRef<InputRef>(null);
   const [loadFailed, setLoadFailed] = useState<ListKey[]>([]);
 
@@ -354,7 +356,12 @@ function EnregistrementForm() {
       let scannedDocumentId = scanId ?? undefined;
       const picked = v.file?.[0]?.originFileObj;
       if (picked) {
-        scannedDocumentId = (await uploadScannedDocument(picked)).mailScannedDocumentId;
+        if (uploadedRef.current?.file === picked) {
+          scannedDocumentId = uploadedRef.current.scannedDocumentId;
+        } else {
+          scannedDocumentId = (await uploadScannedDocument(picked)).mailScannedDocumentId;
+          uploadedRef.current = { file: picked, scannedDocumentId };
+        }
       }
 
       const created = (await createArrivee({
@@ -388,6 +395,7 @@ function EnregistrementForm() {
       // On reste sur l'écran de saisie pour enchaîner l'enregistrement du courrier suivant,
       // au lieu de rediriger vers le Contrôle.
       form.resetFields();
+      uploadedRef.current = null;
       setScanFile(null);
       setAiFilled(new Set());
       setUnmatchedSender(null);
@@ -558,7 +566,8 @@ function EnregistrementForm() {
                     <Form.Item
                       name="title"
                       label={labelWithAi(t('Objet du courrier'), 'title')}
-                      rules={[{ required: true, message: t("L'objet est obligatoire") }]}
+                      // `whitespace` : un texte fait d'espaces est refusé avant tout dépôt du PDF.
+                      rules={[{ required: true, whitespace: true, message: t("L'objet est obligatoire") }]}
                     >
                       <Input ref={objetRef} placeholder={t('Ex. Demande de subvention')} />
                     </Form.Item>
@@ -587,7 +596,11 @@ function EnregistrementForm() {
                         name="reference"
                         label={labelWithAi(t('Référence expéditeur'), 'reference')}
                         rules={[
-                          { required: true, message: t('La référence expéditeur est obligatoire') },
+                          {
+                            required: true,
+                            whitespace: true,
+                            message: t('La référence expéditeur est obligatoire'),
+                          },
                         ]}
                       >
                         <Input placeholder={t('Référence du correspondant')} />

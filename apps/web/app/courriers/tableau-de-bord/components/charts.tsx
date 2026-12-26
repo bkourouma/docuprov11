@@ -1,11 +1,12 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { Skeleton } from 'antd';
 import { useChartTheme } from '../../../theme/charts';
 import { useT } from '../../../i18n/LocaleProvider';
 import type { FluxPoint, RepartitionTranche } from '../lib/api';
+import { graduationEntiere } from './graduation';
 
 // Import client-only : @ant-design/plots (G2 v5) ne supporte pas le rendu serveur. Le cast évite
 // le bruit de typage des props G2 — même parti pris que `dashboards/components/charts.tsx`.
@@ -38,7 +39,16 @@ function useFormatsGraphique() {
       ? format.date(v.slice(0, 10), { dateStyle: 'short', timeZone: 'UTC' })
       : (v ?? '');
   const entier = (v: number | null | undefined): string => format.number(Math.round(v ?? 0));
-  return { date, entier };
+  const graduation = (v: number): string => graduationEntiere(v, format.number);
+  return { date, entier, graduation };
+}
+
+/**
+ * Les graphiques G2 se dessinent de gauche à droite : sous `dir="rtl"`, légende et libellés d'axe se
+ * chevauchent. Le conteneur reste en `ltr` ; le texte arabe s'y affiche normalement.
+ */
+function GraphiqueLtr({ children }: { children: ReactNode }) {
+  return <div dir="ltr">{children}</div>;
 }
 
 /**
@@ -58,26 +68,28 @@ export function FluxColonnes({ points, height = 260 }: { points: FluxPoint[]; he
   ]);
 
   return (
-    <Column
-      data={data}
-      xField="bucket"
-      yField="valeur"
-      colorField="serie"
-      group
-      height={height}
-      autoFit
-      animate={false}
-      scale={{ color: { range: [t.palette[0], t.palette[2]] } }}
-      axis={{
-        x: { labelFormatter: (v: string) => f.date(v), labelFill: t.label, labelFontFamily: t.fontFamily },
-        y: { labelFormatter: (v: number) => f.entier(v), labelFill: t.label, labelFontFamily: t.fontFamily },
-      }}
-      tooltip={{
-        title: (d: { bucket: string }) => f.date(d.bucket),
-        items: [{ channel: 'y', valueFormatter: (v: number) => f.entier(v) }],
-      }}
-      legend={{ color: { itemLabelFill: t.label, itemLabelFontFamily: t.fontFamily } }}
-    />
+    <GraphiqueLtr>
+      <Column
+        data={data}
+        xField="bucket"
+        yField="valeur"
+        colorField="serie"
+        group
+        height={height}
+        autoFit
+        animate={false}
+        scale={{ color: { range: [t.palette[0], t.palette[2]] } }}
+        axis={{
+          x: { labelFormatter: (v: string) => f.date(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+          y: { labelFormatter: f.graduation, labelFill: t.label, labelFontFamily: t.fontFamily },
+        }}
+        tooltip={{
+          title: (d: { bucket: string }) => f.date(d.bucket),
+          items: [{ channel: 'y', valueFormatter: (v: number) => f.entier(v) }],
+        }}
+        legend={{ color: { itemLabelFill: t.label, itemLabelFontFamily: t.fontFamily } }}
+      />
+    </GraphiqueLtr>
   );
 }
 
@@ -91,29 +103,31 @@ export function EncoursAire({ points, height = 200 }: { points: FluxPoint[]; hei
   const { t: tr } = useT();
   const f = useFormatsGraphique();
   return (
-    <Area
-      data={points}
-      xField="bucket"
-      yField="backlogNet"
-      height={height}
-      autoFit
-      animate={false}
-      style={{ fill: t.primary, fillOpacity: 0.4 }}
-      axis={{
-        x: { labelFormatter: (v: string) => f.date(v), labelFill: t.label, labelFontFamily: t.fontFamily },
-        y: {
-          labelFormatter: (v: number) => f.entier(v),
-          title: tr('Encours'),
-          labelFill: t.label, labelFontFamily: t.fontFamily,
-          titleFill: t.label, titleFontFamily: t.fontFamily,
-        },
-      }}
-      tooltip={{
-        title: (d: { bucket: string }) => f.date(d.bucket),
-        items: [{ channel: 'y', name: tr('Encours'), valueFormatter: (v: number) => f.entier(v) }],
-      }}
-      legend={false}
-    />
+    <GraphiqueLtr>
+      <Area
+        data={points}
+        xField="bucket"
+        yField="backlogNet"
+        height={height}
+        autoFit
+        animate={false}
+        style={{ fill: t.primary, fillOpacity: 0.4 }}
+        axis={{
+          x: { labelFormatter: (v: string) => f.date(v), labelFill: t.label, labelFontFamily: t.fontFamily },
+          y: {
+            labelFormatter: f.graduation,
+            title: tr('Encours'),
+            labelFill: t.label, labelFontFamily: t.fontFamily,
+            titleFill: t.label, titleFontFamily: t.fontFamily,
+          },
+        }}
+        tooltip={{
+          title: (d: { bucket: string }) => f.date(d.bucket),
+          items: [{ channel: 'y', name: tr('Encours'), valueFormatter: (v: number) => f.entier(v) }],
+        }}
+        legend={false}
+      />
+    </GraphiqueLtr>
   );
 }
 
@@ -128,19 +142,21 @@ export function RepartitionAnneau({
   const t = useChartTheme();
   const f = useFormatsGraphique();
   return (
-    <Pie
-      data={tranches}
-      angleField="valeur"
-      colorField="label"
-      innerRadius={0.6}
-      height={height}
-      autoFit
-      animate={false}
-      scale={{ color: { range: t.palette } }}
-      label={false}
-      tooltip={{ items: [{ channel: 'y', valueFormatter: (v: number) => f.entier(v) }] }}
-      legend={{ color: { itemLabelFill: t.label, itemLabelFontFamily: t.fontFamily, maxRows: 3 } }}
-    />
+    <GraphiqueLtr>
+      <Pie
+        data={tranches}
+        angleField="valeur"
+        colorField="label"
+        innerRadius={0.6}
+        height={height}
+        autoFit
+        animate={false}
+        scale={{ color: { range: t.palette } }}
+        label={false}
+        tooltip={{ items: [{ channel: 'y', valueFormatter: (v: number) => f.entier(v) }] }}
+        legend={{ color: { itemLabelFill: t.label, itemLabelFontFamily: t.fontFamily, maxRows: 3 } }}
+      />
+    </GraphiqueLtr>
   );
 }
 
@@ -156,22 +172,24 @@ export function RepartitionBarres({
   const { t: tr } = useT();
   const f = useFormatsGraphique();
   return (
-    <Bar
-      data={tranches}
-      xField="label"
-      yField="valeur"
-      height={height}
-      autoFit
-      animate={false}
-      style={{ fill: t.primary }}
-      axis={{
-        x: { labelFill: t.label, labelFontFamily: t.fontFamily },
-        y: { labelFormatter: (v: number) => f.entier(v), labelFill: t.label, labelFontFamily: t.fontFamily },
-      }}
-      tooltip={{
-        items: [{ channel: 'y', name: tr('Courriers'), valueFormatter: (v: number) => f.entier(v) }],
-      }}
-      legend={false}
-    />
+    <GraphiqueLtr>
+      <Bar
+        data={tranches}
+        xField="label"
+        yField="valeur"
+        height={height}
+        autoFit
+        animate={false}
+        style={{ fill: t.primary }}
+        axis={{
+          x: { labelFill: t.label, labelFontFamily: t.fontFamily },
+          y: { labelFormatter: f.graduation, labelFill: t.label, labelFontFamily: t.fontFamily },
+        }}
+        tooltip={{
+          items: [{ channel: 'y', name: tr('Courriers'), valueFormatter: (v: number) => f.entier(v) }],
+        }}
+        legend={false}
+      />
+    </GraphiqueLtr>
   );
 }

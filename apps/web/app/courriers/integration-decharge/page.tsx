@@ -12,10 +12,13 @@ import {
   Row,
   Select,
   Space,
+  Typography,
   Upload,
 } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
 import { LoadFailure } from '../../components/LoadFailure';
+import { AccessDenied } from '../../components/AccessDenied';
+import { ApiError } from '../../lib/api';
 import { useNotify } from '../../components/feedback';
 import { FormSection } from '../../components/FormSection';
 import { icons } from '../../theme/icons';
@@ -71,6 +74,8 @@ export default function IntegrationDechargePage() {
   const [loading, setLoading] = useState(false);
   // Échec de lecture de la liste : dit à l'écran, distinct de « aucun courrier en attente ».
   const [loadFailed, setLoadFailed] = useState(false);
+  // Refus d'accès (403) : dit comme tel, sans « Réessayer ».
+  const [forbidden, setForbidden] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   // Valeurs validées en attente de confirmation : l'archivage étant définitif, la confirmation
   // n'a de sens qu'une fois le formulaire valide — sinon l'agent confirmerait avant de découvrir
@@ -82,8 +87,10 @@ export default function IntegrationDechargePage() {
     try {
       setMails(await listDechargesEnAttente());
       setLoadFailed(false);
-    } catch {
+      setForbidden(false);
+    } catch (e) {
       setLoadFailed(true);
+      setForbidden(e instanceof ApiError && e.status === 403);
     } finally {
       setLoading(false);
     }
@@ -133,6 +140,18 @@ export default function IntegrationDechargePage() {
       setPending(null);
     }
   };
+
+  // Liste refusée : l'écran n'a rien à proposer, aucun formulaire.
+  if (forbidden) {
+    return (
+      <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
+        <PageHeader title={t('Intégration décharge')} />
+        <Card>
+          <AccessDenied />
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div style={{ maxWidth: CONTENT_MAX_WIDTH }}>
@@ -244,7 +263,9 @@ export default function IntegrationDechargePage() {
                     }}
                   >
                     <Space>
-                      <Button icon={<icons.upload size={16} />}>{t('Parcourir')}</Button>
+                      {/* La zone de dépôt est déjà un bouton : aucun contrôle à l’intérieur. */}
+                      <icons.upload size={16} />
+                      <Typography.Text strong>{t('Parcourir')}</Typography.Text>
                       <span>{t('ou déposez le fichier ici')}</span>
                     </Space>
                   </Upload.Dragger>

@@ -5,6 +5,9 @@ import { MailActionCode, MailStatus, MailType } from '@archivage/types';
 import { runWithLocale } from '../../i18n';
 import { MailFicheService } from './mail-fiche.service';
 
+const mailsService = { mailScope: async () => 'all' };
+const admin = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 1 };
+
 const actor = (fullName: string | null, username = 'u') => ({ user: { fullName, username } });
 
 describe('MailFicheService — données de la Fiche d’Imputation (§09)', () => {
@@ -13,7 +16,7 @@ describe('MailFicheService — données de la Fiche d’Imputation (§09)', () =
 
   beforeEach(() => {
     prisma = { mail: { findFirst: jest.fn() } };
-    service = new MailFicheService(prisma as never);
+    service = new MailFicheService(prisma as never, mailsService as never);
   });
 
   const baseMail = {
@@ -199,16 +202,16 @@ describe('MailFicheService — données de la Fiche d’Imputation (§09)', () =
         role: { findMany: jest.fn().mockResolvedValue([{ name: 'Directeur' }]) },
         mailInputationType: { findMany: jest.fn().mockResolvedValue([{ label: 'Pour Suivi' }]) },
       };
-      svc = new MailFicheService(full as never);
+      svc = new MailFicheService(full as never, mailsService as never);
     });
 
     it('français : libellés d’action et nom de fichier inchangés', async () => {
       const inputs = await svc.getFicheInputs(7, now, 'fr');
       expect(inputs.historique.map((h) => h.actionName)).toEqual(['Validation DG', 'Action 99']);
-      const docx = await svc.renderDocx(7, now, 'fr');
+      const docx = await svc.renderDocx(7, now, admin, 'fr');
       expect(docx.filename).toBe('FICHE_IMPUTATION_7_20260716080503.docx');
       expect(docx.buffer.subarray(0, 2).toString()).toBe('PK');
-      const pdf = await svc.renderPdf(7, now, 'fr');
+      const pdf = await svc.renderPdf(7, now, admin, 'fr');
       expect(pdf.filename).toBe('FICHE_IMPUTATION_7_20260716080503.pdf');
       expect(pdf.buffer.subarray(0, 5).toString()).toBe('%PDF-');
     });
@@ -220,41 +223,41 @@ describe('MailFicheService — données de la Fiche d’Imputation (§09)', () =
     ] as const)('%s : actions de l’historique, code inconnu et nom de fichier traduits', async (loc, action, unknown, prefix) => {
       const inputs = await svc.getFicheInputs(7, now, loc);
       expect(inputs.historique.map((h) => h.actionName)).toEqual([action, unknown]);
-      const docx = await svc.renderDocx(7, now, loc);
+      const docx = await svc.renderDocx(7, now, admin, loc);
       expect(docx.filename).toBe(`${prefix}7_20260716080503.docx`);
       expect(docx.buffer.subarray(0, 2).toString()).toBe('PK');
-      const pdf = await svc.renderPdf(7, now, loc);
+      const pdf = await svc.renderPdf(7, now, admin, loc);
       expect(pdf.filename).toBe(`${prefix}7_20260716080503.pdf`);
       expect(pdf.buffer.subarray(0, 5).toString()).toBe('%PDF-');
     });
 
     it('sans paramètre, la langue de la requête (runWithLocale) est utilisée', async () => {
-      const { filename } = await runWithLocale('es', () => svc.renderPdf(7, now));
+      const { filename } = await runWithLocale('es', () => svc.renderPdf(7, now, admin));
       expect(filename).toBe('FICHA_IMPUTACION_7_20260716080503.pdf');
       // Hors requête : français.
-      expect((await svc.renderPdf(7, now)).filename).toBe('FICHE_IMPUTATION_7_20260716080503.pdf');
+      expect((await svc.renderPdf(7, now, admin)).filename).toBe('FICHE_IMPUTATION_7_20260716080503.pdf');
     });
 
     it('modèle introuvable : message dans la langue demandée', async () => {
       const config = { get: () => join(tmpdir(), 'dossier-sans-modeles-xyz') };
-      const lost = new MailFicheService(full as never, config as never);
-      await expect(lost.renderDocx(7, now, 'fr')).rejects.toThrow(
+      const lost = new MailFicheService(full as never, mailsService as never, config as never);
+      await expect(lost.renderDocx(7, now, admin, 'fr')).rejects.toThrow(
         'Modèle de document non trouvé : FICHE_IMPUTATION.docx',
       );
-      await expect(lost.renderDocx(7, now, 'en')).rejects.toThrow(
+      await expect(lost.renderDocx(7, now, admin, 'en')).rejects.toThrow(
         'Document template not found: FICHE_IMPUTATION.docx',
       );
-      await expect(lost.renderDocx(7, now, 'es')).rejects.toThrow(
+      await expect(lost.renderDocx(7, now, admin, 'es')).rejects.toThrow(
         'Plantilla de documento no encontrada: FICHE_IMPUTATION.docx',
       );
-      await expect(lost.renderDocx(7, now, 'ar')).rejects.toThrow(
+      await expect(lost.renderDocx(7, now, admin, 'ar')).rejects.toThrow(
         'قالب الوثيقة غير موجود: FICHE_IMPUTATION.docx',
       );
     });
 
     it('courrier introuvable : NotFound avec la clé française (le filtre global la traduit)', async () => {
       full['mail'].findFirst.mockResolvedValue(null);
-      await expect(svc.renderPdf(99, now, 'ar')).rejects.toThrow('Courrier introuvable');
+      await expect(svc.renderPdf(99, now, admin, 'ar')).rejects.toThrow('Courrier introuvable');
     });
   });
 });

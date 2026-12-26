@@ -1,5 +1,6 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { TenantContextMissingError, currentTenantId, runAsTenant } from '@archivage/db';
+import { MailType } from '@archivage/types';
 import { MailsService } from './mails.service';
 import type { AuthUser } from '../auth/auth.types';
 import { fakeSystemTypes } from './system-inputation-types.fake';
@@ -19,7 +20,8 @@ describe('MailsService : isolation des tenants', () => {
   let tx: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   let prisma: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   let notifications: { create: Mock; createMany: Mock };
-  let scanned: { promoteToDocument: Mock };
+  let scanned: { discardPromoted: jest.Mock; emitDocumentDeposited: jest.Mock; promoteToDocument: Mock };
+  let canAccess: jest.Mock;
   let service: MailsService;
 
   /** Mock qui consigne le tenant courant au moment de l'exécution. */
@@ -64,7 +66,7 @@ describe('MailsService : isolation des tenants', () => {
         update: spy({ ...created, mailParent: 3 }),
       },
       mailDocument: { create: spy({}), upsert: spy({}) },
-      mailScannedDocument: { update: spy({}) },
+      mailScannedDocument: { updateMany: spy({ count: 1 }) },
       mailInputation: { createMany: spy({ count: 0 }) },
       $executeRaw: jest.fn(async (strings: readonly string[], ...values: unknown[]) => {
         seen.push(currentTenantId());
@@ -75,11 +77,11 @@ describe('MailsService : isolation des tenants', () => {
     prisma = {
       mail: {
         count: counts.mail,
-        findFirst: spy({ title: 'Courrier' }),
+        findFirst: spy({ title: 'Courrier', mailType: MailType.Depart }),
         findUnique: spy(null),
         findMany: spy([]),
         update: spy(created),
-        updateMany: spy({ count: 1 }),
+        updateManyAndReturn: spy([{ mailId: 42 }]),
       },
       mailInputation: { updateMany: spy({ count: 0 }) },
       mailNature: { count: counts.mailNature },
@@ -102,13 +104,15 @@ describe('MailsService : isolation des tenants', () => {
       create: jest.fn().mockResolvedValue({}),
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     };
-    scanned = { promoteToDocument: jest.fn().mockResolvedValue(7) };
+    scanned = { discardPromoted: jest.fn(), emitDocumentDeposited: jest.fn(), promoteToDocument: jest.fn().mockResolvedValue(7) };
+    canAccess = jest.fn().mockResolvedValue(true);
     service = new MailsService(
       prisma as never,
       notifications as never,
       scanned as never,
       undefined,
       fakeSystemTypes(),
+      { canAccess } as never,
     );
   });
 
@@ -119,6 +123,37 @@ describe('MailsService : isolation des tenants', () => {
     nReference: 'ARR-1',
   };
   const depart = { title: 'Réponse', date: new Date(), nReference: 'DEP-1' };
+
+  describe('document désigné par l’appelant : droit d’ouverture requis', () => {
+    const entrees: Array<[string, (extra: Record<string, unknown>) => Promise<unknown>]> = [
+      ['arrivée', (extra) => service.createArrivee({ ...arrivee, ...extra } as never, user)],
+      ['départ', (extra) => service.createDepart({ ...depart, ...extra } as never, user)],
+      ['décharge', (extra) => service.integrateDecharge(5, extra as never, user)],
+    ];
+
+    it.each(entrees)('%s : permis => le document est rattaché', async (_nom, appel) => {
+      await runAsTenant(1, () => appel({ documentId: 15 }));
+      expect(canAccess).toHaveBeenCalledWith(15, user);
+      expect(prisma.$transaction).toHaveBeenCalled();
+    });
+
+    it.each(entrees)('%s : refusé => 404 « Document introuvable », aucune écriture', async (_nom, appel) => {
+      canAccess.mockResolvedValue(false);
+      await expect(runAsTenant(1, () => appel({ documentId: 15 }))).rejects.toThrow(
+        new NotFoundException('Document introuvable'),
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(scanned.promoteToDocument).not.toHaveBeenCalled();
+      expect(notifications.createMany).not.toHaveBeenCalled();
+    });
+
+    it.each(entrees)('%s : un scan déposé, promu par le serveur, n’est pas soumis à ce contrôle', async (_nom, appel) => {
+      canAccess.mockResolvedValue(false);
+      await runAsTenant(1, () => appel({ scannedDocumentId: 16 }));
+      expect(canAccess).not.toHaveBeenCalled();
+      expect(scanned.promoteToDocument).toHaveBeenCalled();
+    });
+  });
 
   describe('identifiants externes relus dans le tenant courant', () => {
     const cas: Array<[string, string, Record<string, unknown>]> = [
