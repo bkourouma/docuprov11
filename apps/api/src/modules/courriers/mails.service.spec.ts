@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { MailActionCode, MailInputationTypeId, MailStatus, MailType } from '@archivage/types';
 import { MailsService } from './mails.service';
 import type { AuthUser } from '../auth/auth.types';
@@ -14,6 +15,7 @@ describe('MailsService', () => {
       findUnique: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
+      updateManyAndReturn: jest.Mock;
       count: jest.Mock;
     };
     mailInputation: { updateMany: jest.Mock };
@@ -26,7 +28,7 @@ describe('MailsService', () => {
     document: { count: jest.Mock };
   };
   let notifications: { create: jest.Mock; createMany: jest.Mock };
-  let scanned: { promoteToDocument: jest.Mock };
+  let scanned: { discardPromoted: jest.Mock; emitDocumentDeposited: jest.Mock; promoteToDocument: jest.Mock };
   let service: MailsService;
 
   beforeEach(() => {
@@ -37,6 +39,7 @@ describe('MailsService', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        updateManyAndReturn: jest.fn().mockResolvedValue([{ mailId: 1 }]),
         count: jest.fn(),
       },
       mailInputation: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -55,13 +58,14 @@ describe('MailsService', () => {
       create: jest.fn().mockResolvedValue({}),
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     };
-    scanned = { promoteToDocument: jest.fn() };
+    scanned = { discardPromoted: jest.fn(), emitDocumentDeposited: jest.fn(), promoteToDocument: jest.fn() };
     service = new MailsService(
       prisma as never,
       notifications as never,
       scanned as never,
       undefined,
       fakeSystemTypes(),
+      { canAccess: jest.fn().mockResolvedValue(true) } as never,
     );
   });
 
@@ -340,7 +344,7 @@ describe('MailsService', () => {
     // Valider en Direction déclare le courrier traité : sans ça, il resterait indéfiniment dans
     // le parapheur personnel de chacun de ses destinataires (§08, filtré sur dateTreated: null).
     it('traite toutes les imputations de chaque courrier validé (pas seulement le drapeau)', async () => {
-      prisma.mail.updateMany.mockResolvedValue({ count: 2 });
+      prisma.mail.updateManyAndReturn.mockResolvedValue([{ mailId: 1 }, { mailId: 2 }]);
       prisma.mail.findMany.mockResolvedValue([
         {
           mailId: 1,
@@ -360,8 +364,9 @@ describe('MailsService', () => {
 
       await service.validationDirection([1, 2], user);
 
-      expect(prisma.mail.updateMany).toHaveBeenCalledWith({
-        where: { mailId: { in: [1, 2] }, isDeleted: false },
+      expect(prisma.mail.updateManyAndReturn).toHaveBeenCalledWith({
+        where: { mailId: { in: [1, 2] }, isDeleted: false, valider: true, dateTraited: null },
+        select: { mailId: true },
         data: expect.objectContaining({
           validationDirection: true,
           status: MailStatus.Traite,
@@ -375,6 +380,30 @@ describe('MailsService', () => {
     });
 
     // Le message annonce à chacun à quel titre il est concerné (§10 `roleMessage` du source).
+    it('ne traite et ne notifie que les courriers réellement dans la file', async () => {
+      prisma.mail.updateManyAndReturn.mockResolvedValue([{ mailId: 2 }]);
+      prisma.mail.findMany.mockResolvedValue([]);
+
+      await expect(service.validationDirection([1, 2], user)).resolves.toEqual({ updated: 1 });
+
+      expect(prisma.mailInputation.updateMany).toHaveBeenCalledWith({
+        where: { mailId: { in: [2] }, dateTreated: null },
+        data: { dateTreated: expect.any(Date) },
+      });
+      expect(prisma.mail.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { mailId: { in: [2] } } }),
+      );
+    });
+
+    it('lot hors file : aucun effet de bord', async () => {
+      prisma.mail.updateManyAndReturn.mockResolvedValue([]);
+
+      await expect(service.validationDirection([1], user)).resolves.toEqual({ updated: 0 });
+
+      expect(prisma.mailInputation.updateMany).not.toHaveBeenCalled();
+      expect(notifications.createMany).not.toHaveBeenCalled();
+    });
+
     describe('rôle annoncé à chaque destinataire', () => {
       const mailAvecRoles = {
         mailId: 1,
@@ -728,6 +757,7 @@ describe('MailsService', () => {
       prisma.$transaction = jest.fn(async (cb: (t: typeof tx) => unknown) => cb(tx));
       prisma.mail.findFirst.mockResolvedValue({
         title: 'Réponse au courrier',
+        mailType: MailType.Depart,
         destinataireExpediteur: 3,
         destinataireRoleId: null,
       });
@@ -769,6 +799,56 @@ describe('MailsService', () => {
     });
   });
 
+  describe('integrateDecharge — courrier départ seulement', () => {
+    it('refuse une arrivée avant de promouvoir le scan', async () => {
+      prisma.mail.findFirst.mockResolvedValue({ title: 'Demande', mailType: MailType.Arrivee });
+
+      await expect(
+        service.integrateDecharge(50, { scannedDocumentId: 3 }, user),
+      ).rejects.toThrow('La décharge ne s’intègre que sur un courrier départ');
+
+      expect(scanned.promoteToDocument).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('dechargeCourrier — courrier départ seulement', () => {
+    it('refuse une arrivée sans rien écrire', async () => {
+      prisma.mail.findFirst.mockResolvedValue({ title: 'Demande', mailType: MailType.Arrivee });
+
+      await expect(service.dechargeCourrier(50, user)).rejects.toThrow(
+        'La décharge ne s’intègre que sur un courrier départ',
+      );
+
+      expect(prisma.mail.update).not.toHaveBeenCalled();
+    });
+
+    it('accepte un départ', async () => {
+      prisma.mail.findFirst.mockResolvedValue({ title: 'Réponse', mailType: MailType.Depart });
+      prisma.mail.update.mockResolvedValue({ mailId: 50, title: 'Réponse', mailType: MailType.Depart });
+
+      await service.dechargeCourrier(50, user);
+
+      expect(prisma.mail.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ decharge: true }) }),
+      );
+    });
+  });
+
+  describe('createDepart — courrier lié', () => {
+    it('refuse un parent inconnu ou supprimé avant toute écriture', async () => {
+      prisma.mail.count.mockResolvedValue(0);
+      prisma.$transaction = jest.fn();
+
+      await expect(
+        service.createDepart({ title: 'Réponse', date: new Date(), parentMailId: 26 }, user),
+      ).rejects.toThrow('Courrier parent introuvable');
+
+      expect(prisma.mail.count).toHaveBeenCalledWith({ where: { mailId: 26, isDeleted: false } });
+      expect(scanned.promoteToDocument).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe('softDelete', () => {
     it('marque is_deleted (statut inchangé, fidèle à la source) sans suppression physique', async () => {
       prisma.mail.findFirst.mockResolvedValue({ mailId: 1 });
@@ -780,6 +860,92 @@ describe('MailsService', () => {
         where: { mailId: 1 },
         data: expect.objectContaining({ isDeleted: true, modifiedBy: 9 }),
       });
+    });
+  });
+});
+
+describe('MailsService : un document scanné s’enregistre une seule fois', () => {
+  const MESSAGE = 'Ce document scanné a déjà été enregistré.';
+  let tx: {
+    mail: { create: jest.Mock; update: jest.Mock };
+    mailDocument: { create: jest.Mock; upsert: jest.Mock };
+    mailScannedDocument: { updateMany: jest.Mock };
+  };
+  let prisma: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let notifications: { create: jest.Mock; createMany: jest.Mock };
+  let scanned: { discardPromoted: jest.Mock; emitDocumentDeposited: jest.Mock; promoteToDocument: jest.Mock };
+  let service: MailsService;
+
+  beforeEach(() => {
+    const row = { mailId: 42, title: 'T', mailType: MailType.Arrivee, mailParent: null };
+    tx = {
+      mail: { create: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue(row) },
+      mailDocument: { create: jest.fn(), upsert: jest.fn() },
+      mailScannedDocument: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    prisma = {
+      mail: { findFirst: jest.fn().mockResolvedValue({ title: 'T', mailType: MailType.Depart }) },
+      role: { findFirst: jest.fn().mockResolvedValue({ organigrammeId: 2 }) },
+      mailScannedDocument: { count: jest.fn().mockResolvedValue(1) },
+      mailActionLog: { create: jest.fn().mockResolvedValue({}) },
+      appUser: { findUnique: jest.fn().mockResolvedValue(null) },
+      appUserGroup: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
+      $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
+    };
+    notifications = { create: jest.fn(), createMany: jest.fn() };
+    scanned = { discardPromoted: jest.fn(), emitDocumentDeposited: jest.fn(), promoteToDocument: jest.fn().mockResolvedValue(7) };
+    service = new MailsService(
+      prisma as never,
+      notifications as never,
+      scanned as never,
+      undefined,
+      fakeSystemTypes(),
+      { canAccess: jest.fn().mockResolvedValue(true) } as never,
+    );
+  });
+
+  const paths: Array<[string, () => Promise<unknown>]> = [
+    [
+      'arrivée',
+      () =>
+        service.createArrivee(
+          { title: 'T', date: new Date(), destinataireRoleId: 5, nReference: 'A-1', scannedDocumentId: 3 } as never,
+          user,
+        ),
+    ],
+    [
+      'départ',
+      () =>
+        service.createDepart(
+          { title: 'T', date: new Date(), nReference: 'D-1', scannedDocumentId: 3 } as never,
+          user,
+        ),
+    ],
+    ['décharge', () => service.integrateDecharge(42, { scannedDocumentId: 3 }, user)],
+  ];
+
+  describe.each(paths)('%s', (_name, register) => {
+    it('accepte un scan en attente et le sort de la file', async () => {
+      await register();
+      expect(scanned.promoteToDocument).toHaveBeenCalledTimes(1);
+      expect(tx.mailScannedDocument.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { mailScannedDocumentId: 3, isTraite: false } }),
+      );
+    });
+
+    it('refuse un scan déjà enregistré avant toute écriture', async () => {
+      prisma.mailScannedDocument.count.mockImplementation(
+        async ({ where }: { where: { isTraite?: boolean } }) => (where.isTraite === false ? 0 : 1),
+      );
+      await expect(register()).rejects.toThrow(new ConflictException(MESSAGE));
+      expect(scanned.promoteToDocument).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('scan pris entre la lecture et l’écriture : la transaction échoue, rien n’est notifié', async () => {
+      tx.mailScannedDocument.updateMany.mockResolvedValue({ count: 0 });
+      await expect(register()).rejects.toThrow(new ConflictException(MESSAGE));
+      expect(notifications.createMany).not.toHaveBeenCalled();
     });
   });
 });

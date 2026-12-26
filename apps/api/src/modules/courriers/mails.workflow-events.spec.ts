@@ -54,6 +54,7 @@ describe('MailsService.createArrivee : événement workflow', () => {
       {} as never,
       wfEvents as never,
       fakeSystemTypes(),
+      { canAccess: jest.fn().mockResolvedValue(true) } as never,
     );
     return { service, order, notifications };
   }

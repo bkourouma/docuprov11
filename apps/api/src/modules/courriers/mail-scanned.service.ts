@@ -1,4 +1,4 @@
-import { currentTenantId } from '@archivage/db';
+import { currentTenantId, type Prisma } from '@archivage/db';
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
@@ -59,6 +59,15 @@ export interface ScannedDocumentRow {
   documentId: number | null;
 }
 
+/** Fichier écrit dans le coffre par une promotion, à retirer si la transaction n'aboutit pas. */
+export interface PromotedFile {
+  fileId: number;
+  extension: string;
+}
+
+/** Une transaction qui promeut un scan écrit un fichier : délais adaptés à un gros binaire. */
+export const SCAN_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
+
 export interface ScannedListResult {
   total: number;
   page: number;
@@ -101,7 +110,7 @@ export class MailScannedDocumentsService {
   private readonly wfLogger = new Logger('MailScannedDocumentsService');
 
   /** Docu-Flow W3 : événement « document déposé » (origine scan), après commit, jamais bloquant. */
-  private emitDocumentDeposited(documentId: number, createdBy: number | null): void {
+  emitDocumentDeposited(documentId: number, createdBy: number | null): void {
     try {
       this.wfEvents?.emit(documentDepositedEvent({ documentId, createdBy }, { source: 'scan', pageCount: null }));
     } catch (err) {
@@ -149,8 +158,11 @@ export class MailScannedDocumentsService {
     return { total, page, pageSize, rows };
   }
 
-  async getById(mailScannedDocumentId: number): Promise<ScannedDocumentRow> {
-    const row = await this.prisma.mailScannedDocument.findUnique({
+  async getById(
+    mailScannedDocumentId: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<ScannedDocumentRow> {
+    const row = await db.mailScannedDocument.findUnique({
       where: { mailScannedDocumentId },
       select: SELECT,
     });
@@ -223,29 +235,37 @@ export class MailScannedDocumentsService {
    * Transforme un scan en document GED (Document + version 1 + fichier) et copie son binaire dans
    * le coffre. Appelé à l'enregistrement (§05) pour que le courrier porte un vrai document
    * consultable. Renvoie le `documentId` créé.
+   *
+   * Avec `tx`, tout s'écrit dans la transaction de l'appelant : à lui d'émettre l'événement après
+   * commit et, en cas d'échec, de passer les fichiers notés dans `written` à `discardPromoted`.
+   * Sans `tx`, la promotion ouvre sa propre transaction et fait les deux elle-même.
    */
   async promoteToDocument(
     mailScannedDocumentId: number,
     label: string,
     user: AuthUser,
+    tx?: Prisma.TransactionClient,
+    written: PromotedFile[] = [],
   ): Promise<number> {
-    const scan = await this.getById(mailScannedDocumentId);
+    const db: Prisma.TransactionClient = tx ?? this.prisma;
+    const scan = await this.getById(mailScannedDocumentId, db);
     const scanPath = this.scanPathInTenantDir(scan.filePath);
     if (!scanPath) throw new BadRequestException('Ce document scanné n’a aucun fichier');
 
     const rawExt = extname(scanPath).toLowerCase();
     const ext = ACCEPTED_EXTENSIONS[rawExt] ?? rawExt;
-    const fileType = await this.prisma.fileType.findUnique({ where: { tenantId_extension: { tenantId: currentTenantId(), extension: ext } } });
+    const fileType = await db.fileType.findUnique({ where: { tenantId_extension: { tenantId: currentTenantId(), extension: ext } } });
     if (!fileType) throw new BadRequestException(t('Type de fichier inconnu pour l’extension {ext}', { ext }));
 
     const buffer = await readFile(scanPath);
+    const store = tenantFileStore(this.config);
 
     // Le fichier GED est nommé d'après son fileId : la ligne doit exister avant l'écriture disque.
-    const documentId = await this.prisma.$transaction(async (tx) => {
-      const doc = await tx.document.create({
+    const create = async (client: Prisma.TransactionClient): Promise<number> => {
+      const doc = await client.document.create({
         data: { label: label.slice(0, 500), createdBy: user.userGroupId },
       });
-      const version = await tx.documentVersion.create({
+      const version = await client.documentVersion.create({
         data: {
           documentId: doc.documentId,
           versionNumber: 1,
@@ -253,7 +273,7 @@ export class MailScannedDocumentsService {
           createdBy: user.userGroupId,
         },
       });
-      await tx.documentFile.create({
+      const file = await client.documentFile.create({
         data: {
           documentVersionId: version.documentVersionId,
           fileTypeId: fileType.fileTypeId,
@@ -267,16 +287,40 @@ export class MailScannedDocumentsService {
           hashComputedAt: new Date(),
         },
       });
+      // Noté avant l'écriture : un fichier partiellement écrit est retiré lui aussi.
+      written.push({ fileId: file.fileId, extension: ext });
+      await store.write(file.fileId, ext, buffer);
       return doc.documentId;
-    });
+    };
 
-    const created = await this.prisma.documentFile.findFirstOrThrow({
-      where: { version: { documentId } },
-      select: { fileId: true },
-    });
-    const store = tenantFileStore(this.config);
-    await store.write(created.fileId, ext, buffer);
+    if (tx) return create(tx);
+    let documentId: number;
+    try {
+      documentId = await this.prisma.$transaction(create, SCAN_TRANSACTION_OPTIONS);
+    } catch (e) {
+      await this.discardPromoted(written);
+      throw e;
+    }
     this.emitDocumentDeposited(documentId, user.userGroupId);
     return documentId;
+  }
+
+  /**
+   * Retire du coffre les fichiers d'une promotion dont la transaction a échoué. Un fichier dont la
+   * ligne existe (commit abouti malgré l'erreur), ou dont on ne peut pas le vérifier, est conservé.
+   * Ne lève jamais : l'erreur d'origine prime.
+   */
+  async discardPromoted(files: readonly PromotedFile[]): Promise<void> {
+    for (const { fileId, extension } of files) {
+      try {
+        if ((await this.prisma.documentFile.count({ where: { fileId } })) === 0) {
+          await tenantFileStore(this.config).remove(fileId, extension);
+        }
+      } catch (err) {
+        this.wfLogger.warn(
+          `fichier ${fileId}${extension} conservé après échec : ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 }

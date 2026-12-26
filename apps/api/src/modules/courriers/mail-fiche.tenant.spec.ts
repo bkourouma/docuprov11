@@ -8,6 +8,9 @@ const A = 1;
 const B = 2;
 const now = new Date('2026-07-16T10:00:00.000Z');
 
+const admin = { userId: 1, username: 'admin', isAdmin: true, userGroupId: 1 };
+const mailsService = { mailScope: async () => 'all' };
+
 const baseMail = (mailId: number, tenantId: number) => ({
   tenantId,
   mailId,
@@ -65,7 +68,7 @@ describe('MailFicheService — isolation des tenants', () => {
       role: { findMany: spy([]) },
       mailInputationType: { findMany: spy([]) },
     };
-    service = new MailFicheService(prisma as never);
+    service = new MailFicheService(prisma as never, mailsService as never);
   });
 
   it('getFicheData : un courrier d’un autre tenant est introuvable', async () => {
@@ -94,10 +97,10 @@ describe('MailFicheService — isolation des tenants', () => {
   });
 
   it('renderPdf : courrier d’un autre tenant introuvable avant tout rendu', async () => {
-    await expect(runAsTenant(A, () => service.renderPdf(20, now, 'fr'))).rejects.toBeInstanceOf(
+    await expect(runAsTenant(A, () => service.renderPdf(20, now, admin, 'fr'))).rejects.toBeInstanceOf(
       NotFoundException,
     );
-    await expect(runAsTenant(A, () => service.renderDocx(20, now, 'fr'))).rejects.toBeInstanceOf(
+    await expect(runAsTenant(A, () => service.renderDocx(20, now, admin, 'fr'))).rejects.toBeInstanceOf(
       NotFoundException,
     );
   });

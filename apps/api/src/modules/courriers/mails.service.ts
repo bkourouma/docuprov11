@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -17,7 +18,12 @@ import {
   type NotifyText,
 } from '../notifications/notifications.service';
 import type { MailSeverity } from '../notifications/email.service';
-import { MailScannedDocumentsService } from './mail-scanned.service';
+import {
+  MailScannedDocumentsService,
+  SCAN_TRANSACTION_OPTIONS,
+  type PromotedFile,
+} from './mail-scanned.service';
+import { DocumentsService } from '../documents/documents.service';
 import { MailInputationSystemTypes } from './system-inputation-types';
 import { WorkflowEventBus, mailArrivedEvent } from '../workflow-triggers/bus';
 import {
@@ -38,6 +44,7 @@ const POUR_SUIVI_DEADLINE_HOURS = 48;
 // chacun numérote de son côté.
 const NREF_ARRIVEE_LOCK = 918470001;
 const NREF_DEPART_NAMESPACE = 918470002;
+const SCAN_ALREADY_REGISTERED = 'Ce document scanné a déjà été enregistré.';
 
 /** Projection commune des lignes de worklist. */
 const LIST_SELECT = {
@@ -59,6 +66,16 @@ const LIST_SELECT = {
   destinataire: { select: { user: { select: { fullName: true, username: true } } } },
   destinataireRole: { select: { roleId: true, name: true } },
 } satisfies Prisma.MailSelect;
+
+/**
+ * Critères de la file Validation (§10), partagés par la liste, son badge et l'action de lot : seul
+ * un courrier réellement dans la file peut être validé Direction.
+ */
+const VALIDATION_QUEUE_WHERE = {
+  isDeleted: false,
+  valider: true,
+  dateTraited: null,
+} satisfies Prisma.MailWhereInput;
 
 export interface MailListResult {
   total: number;
@@ -113,6 +130,8 @@ export class MailsService {
     // Docu-Flow W3 : bus d'événements métier (facultatif : absent hors application complète).
     @Optional() private readonly wfEvents?: WorkflowEventBus,
     @Optional() systemTypes?: MailInputationSystemTypes,
+    // Toujours injecté dans l'application ; absent, tout document désigné est refusé.
+    @Optional() private readonly documents?: DocumentsService,
   ) {
     this.systemTypes = systemTypes ?? new MailInputationSystemTypes(prisma);
   }
@@ -229,7 +248,7 @@ export class MailsService {
    * non traité.
    */
   listValidationDirection(opts?: { page?: number; pageSize?: number }) {
-    return this.paginate({ isDeleted: false, valider: true, dateTraited: null }, opts);
+    return this.paginate({ ...VALIDATION_QUEUE_WHERE }, opts);
   }
 
   /** File Suivi (§09) : courriers en cours (non traités), dans le périmètre de l'utilisateur. */
@@ -407,7 +426,7 @@ export class MailsService {
     const actionable = await this.actionableTypeFilter();
     const [controle, validation, suivi, parapheur, decharge, scans] = await Promise.all([
       this.prisma.mail.count({ where: await this.controleWhere(user) }),
-      this.prisma.mail.count({ where: { isDeleted: false, valider: true, dateTraited: null } }),
+      this.prisma.mail.count({ where: { ...VALIDATION_QUEUE_WHERE } }),
       scope === 'none' ? Promise.resolve(0) : this.prisma.mail.count({ where: suiviWhere }),
       // Parapheur (§08) : PERSONNEL, miroir exact de `listParapheur` — imputation actionnable non
       // traitée (« En Copie » exclu, il n'appelle aucun geste).
@@ -570,6 +589,7 @@ export class MailsService {
     const organigrammeId = await this.deriveOrganigramme(input.destinataireRoleId);
     const actor = user.userGroupId;
     // Identifiants externes relus dans le tenant courant avant toute écriture.
+    await this.assertDocumentAccess(input.documentId, user);
     await this.assertExternalRefs({
       mailNatureId: input.mailNatureId,
       confidentialiteId: input.confidentialiteId,
@@ -579,21 +599,20 @@ export class MailsService {
       scannedDocumentId: input.scannedDocumentId,
       userGroupIds: input.enCopieUserGroupIds,
     });
+    await this.assertScanPending(input.scannedDocumentId);
     // Type « En Copie » (code système 17) résolu dans le tenant courant, avant toute écriture.
     const enCopieTypeId =
       (input.enCopieUserGroupIds?.length ?? 0) > 0
         ? await this.requireSystemTypeId(MailInputationTypeId.EnCopie)
         : null;
 
-    // §07 : l'écran d'enregistrement est ce qui transforme le scan en document GED. Hors
-    // transaction — la promotion lit et écrit des binaires, à ne pas tenir dans une transaction SQL.
-    const documentId =
-      input.documentId ??
-      (input.scannedDocumentId != null
-        ? await this.scanned.promoteToDocument(input.scannedDocumentId, input.title, user)
-        : null);
-
-    const mail = await this.prisma.$transaction(async (tx) => {
+    // §07 : l'écran d'enregistrement est ce qui transforme le scan en document GED.
+    const registration = {
+      documentId: input.documentId,
+      scannedDocumentId: input.scannedDocumentId,
+      label: input.title,
+    };
+    const { mail, documentId } = await this.registerInTransaction(registration, user, async (tx, documentId) => {
       const nReference = input.nReference?.trim() || (await this.lockedArriveeRef(tx));
       const created = await tx.mail.create({
         data: {
@@ -625,12 +644,6 @@ export class MailsService {
             decharge: false,
             createdBy: actor,
           },
-        });
-      }
-      if (input.scannedDocumentId != null) {
-        await tx.mailScannedDocument.update({
-          where: { mailScannedDocumentId: input.scannedDocumentId },
-          data: { isTraite: true, mailId: created.mailId, documentId },
         });
       }
       // Imputations « En Copie » (type 17) DANS la transaction : l'enregistrement est atomique
@@ -688,6 +701,7 @@ export class MailsService {
       throw new BadRequestException("Aucun acteur effectif : impossible de déterminer l'émetteur");
     }
     // Identifiants externes relus dans le tenant courant avant toute écriture.
+    await this.assertDocumentAccess(input.documentId, user);
     await this.assertExternalRefs({
       mailDepartTypeId: input.mailDepartTypeId,
       confidentialiteId: input.confidentialiteId,
@@ -697,16 +711,14 @@ export class MailsService {
       parentMailId: input.parentMailId,
       userGroupIds: input.destinataireUserGroupId != null ? [input.destinataireUserGroupId] : [],
     });
+    await this.assertScanPending(input.scannedDocumentId);
 
-    // Promotion du scan HORS transaction, comme à l'enregistrement (§05) : elle écrit le binaire
-    // sur disque, une opération non annulable par un rollback.
-    const documentId =
-      input.documentId ??
-      (input.scannedDocumentId != null
-        ? await this.scanned.promoteToDocument(input.scannedDocumentId, input.title, user)
-        : null);
-
-    const mail = await this.prisma.$transaction(async (tx) => {
+    const registration = {
+      documentId: input.documentId,
+      scannedDocumentId: input.scannedDocumentId,
+      label: input.title,
+    };
+    const { mail } = await this.registerInTransaction(registration, user, async (tx, documentId) => {
       const nReference =
         input.nReference?.trim() ||
         (input.mailDepartTypeId != null
@@ -738,12 +750,6 @@ export class MailsService {
             decharge: false,
             createdBy: actor,
           },
-        });
-      }
-      if (input.scannedDocumentId != null) {
-        await tx.mailScannedDocument.update({
-          where: { mailScannedDocumentId: input.scannedDocumentId },
-          data: { isTraite: true, mailId: created.mailId, documentId },
         });
       }
       if (input.parentMailId != null) {
@@ -856,6 +862,11 @@ export class MailsService {
 
   /** Décharge (§08) : Decharge=true (distinct du statut Déchargé). */
   async dechargeCourrier(mailId: number, user: AuthUser) {
+    const target = await this.assertMailActive(mailId);
+    // Même règle que l'intégration de la décharge (§13) : seul un courrier départ se décharge.
+    if (target.mailType !== MailType.Depart) {
+      throw new BadRequestException('La décharge ne s’intègre que sur un courrier départ');
+    }
     const mail = await this.setFlags(mailId, { decharge: true }, user);
     // Archivage définitif : la source le signale en rouge — c'est une action sans retour.
     await this.notifyDestinataires(
@@ -947,8 +958,11 @@ export class MailsService {
    */
   async validationDirection(mailIds: number[], user: AuthUser): Promise<{ updated: number }> {
     const now = new Date();
-    const res = await this.prisma.mail.updateMany({
-      where: { mailId: { in: mailIds }, isDeleted: false },
+    // Seuls les courriers de la file sont validés, les autres identifiants sont ignorés.
+    // `…AndReturn` rend les lignes réellement mises à jour, en une seule requête : deux validations
+    // concurrentes ne peuvent pas revendiquer (ni notifier) deux fois le même courrier.
+    const updated = await this.prisma.mail.updateManyAndReturn({
+      where: { mailId: { in: mailIds }, ...VALIDATION_QUEUE_WHERE },
       data: {
         validationDirection: true,
         status: MailStatus.Traite,
@@ -956,13 +970,16 @@ export class MailsService {
         modifiedBy: user.userGroupId,
         modifiedAt: now,
       },
+      select: { mailId: true },
     });
+    const updatedIds = updated.map((r) => r.mailId);
+    if (updatedIds.length === 0) return { updated: 0 };
     await this.prisma.mailInputation.updateMany({
-      where: { mailId: { in: mailIds }, dateTreated: null },
+      where: { mailId: { in: updatedIds }, dateTreated: null },
       data: { dateTreated: now },
     });
     const mails = await this.prisma.mail.findMany({
-      where: { mailId: { in: mailIds }, isDeleted: false },
+      where: { mailId: { in: updatedIds } },
       select: {
         mailId: true,
         title: true,
@@ -976,7 +993,7 @@ export class MailsService {
     const validateur: NotifyText =
       user.userGroupId != null ? await this.actorName(user.userGroupId) : { key: 'la Direction' };
     await Promise.all(mails.map((m) => this.notifyValidationDirection(m, validateur, now)));
-    return { updated: res.count };
+    return { updated: updatedIds.length };
   }
 
   /**
@@ -1103,25 +1120,30 @@ export class MailsService {
     const now = new Date();
     const actor = user.userGroupId;
     const target = await this.assertMailActive(mailId);
+    // §13 : la décharge prouve la remise d'un courrier départ. Refusé avant la promotion du scan.
+    if (target.mailType !== MailType.Depart) {
+      throw new BadRequestException('La décharge ne s’intègre que sur un courrier départ');
+    }
+    await this.assertDocumentAccess(input.documentId, user);
     await this.assertExternalRefs({
       documentId: input.documentId,
       scannedDocumentId: input.scannedDocumentId,
     });
-    // Le PDF de décharge entre par la file §07 comme tout binaire du flux courrier : on le promeut
-    // en document GED avant de le rattacher (même chemin qu'à la création d'un Départ, §12).
-    const documentId =
-      input.documentId ??
-      (input.scannedDocumentId != null
-        ? await this.scanned.promoteToDocument(
-            input.scannedDocumentId,
-            `Décharge — ${target.title}`,
-            user,
-          )
-        : null);
-    if (documentId == null) {
+    await this.assertScanPending(input.scannedDocumentId);
+    if (input.documentId == null && input.scannedDocumentId == null) {
       throw new BadRequestException('Aucun document de décharge fourni');
     }
-    const mail = await this.prisma.$transaction(async (tx) => {
+    // Le PDF de décharge entre par la file §07 comme tout binaire du flux courrier : on le promeut
+    // en document GED avant de le rattacher (même chemin qu'à la création d'un Départ, §12).
+    const registration = {
+      documentId: input.documentId,
+      scannedDocumentId: input.scannedDocumentId,
+      label: `Décharge — ${target.title}`,
+    };
+    const { mail } = await this.registerInTransaction(registration, user, async (tx, documentId) => {
+      if (documentId == null) {
+        throw new BadRequestException('Aucun document de décharge fourni');
+      }
       await tx.mailDocument.upsert({
         where: { ux_mail_document: { mailId, documentId } },
         update: { decharge: true },
@@ -1140,13 +1162,6 @@ export class MailsService {
           where: { ux_mail_document: { mailId: m.mailParent, documentId } },
           update: { decharge: true },
           create: { mailId: m.mailParent, documentId, decharge: true, createdBy: actor },
-        });
-      }
-      // Le scan quitte la file §07 : sans ça il resterait indéfiniment « en attente ».
-      if (input.scannedDocumentId != null) {
-        await tx.mailScannedDocument.update({
-          where: { mailScannedDocumentId: input.scannedDocumentId },
-          data: { isTraite: true, mailId, documentId },
         });
       }
       return m;
@@ -1247,6 +1262,17 @@ export class MailsService {
   }
 
   /**
+   * Document désigné par l'appelant : même règle et même réponse que sa consultation dans la GED.
+   * Ne concerne pas le document issu d'un scan déposé, promu par le serveur.
+   */
+  private async assertDocumentAccess(documentId: number | null | undefined, user: AuthUser): Promise<void> {
+    if (documentId == null) return;
+    if (!this.documents || !(await this.documents.canAccess(documentId, user))) {
+      throw new NotFoundException('Document introuvable');
+    }
+  }
+
+  /**
    * Relit dans le tenant courant (l'extension Prisma borne chaque lecture) les identifiants fournis
    * par l'appelant avant de les écrire comme clés étrangères. Un identifiant absent du tenant
    * donne la même réponse qu'un identifiant inexistant (400 « introuvable », message générique).
@@ -1301,7 +1327,7 @@ export class MailsService {
       ],
       [
         refs.parentMailId,
-        (id) => p.mail.count({ where: { mailId: id } }),
+        (id) => p.mail.count({ where: { mailId: id, isDeleted: false } }),
         'Courrier parent introuvable',
       ],
     ];
@@ -1314,6 +1340,71 @@ export class MailsService {
       const found = await p.appUserGroup.count({ where: { userGroupId: { in: groups } } });
       if (found !== groups.length) throw new BadRequestException('Acteur introuvable');
     }
+  }
+
+  /** Un scan ne s'enregistre qu'une fois. Lu avant toute écriture (document, courrier, numéro). */
+  private async assertScanPending(scannedDocumentId: number | null | undefined): Promise<void> {
+    if (scannedDocumentId == null) return;
+    const pending = await this.prisma.mailScannedDocument.count({
+      where: { mailScannedDocumentId: scannedDocumentId, isTraite: false },
+    });
+    if (pending === 0) throw new ConflictException(SCAN_ALREADY_REGISTERED);
+  }
+
+  /**
+   * Transaction d'enregistrement commune aux trois chemins (arrivée, départ, décharge). Dans
+   * l'ordre : réservation du scan, promotion en document, écritures de `work` (dont le verrou de
+   * numérotation), puis rattachement du scan au courrier et au document. Un échec annule tout, scan
+   * compris, et retire le fichier déjà écrit. « Document déposé » n'est émis qu'après commit.
+   */
+  private async registerInTransaction<T extends { mailId: number }>(
+    input: { documentId?: number | null; scannedDocumentId?: number | null; label: string },
+    user: AuthUser,
+    work: (tx: Prisma.TransactionClient, documentId: number | null) => Promise<T>,
+  ): Promise<{ mail: T; documentId: number | null }> {
+    const scanId = input.scannedDocumentId ?? null;
+    const written: PromotedFile[] = [];
+    let promoted: number | null = null;
+    let result: { mail: T; documentId: number | null };
+    try {
+      result = await this.prisma.$transaction(
+        async (tx) => {
+          if (scanId != null) await this.claimScan(tx, scanId);
+          let documentId = input.documentId ?? null;
+          if (documentId == null && scanId != null) {
+            documentId = await this.scanned.promoteToDocument(scanId, input.label, user, tx, written);
+            promoted = documentId;
+          }
+          const mail = await work(tx, documentId);
+          if (scanId != null) {
+            await tx.mailScannedDocument.updateMany({
+              where: { mailScannedDocumentId: scanId },
+              data: { mailId: mail.mailId, documentId },
+            });
+          }
+          return { mail, documentId };
+        },
+        scanId != null ? SCAN_TRANSACTION_OPTIONS : undefined,
+      );
+    } catch (e) {
+      await this.scanned.discardPromoted(written);
+      throw e;
+    }
+    if (promoted != null) this.scanned.emitDocumentDeposited(promoted, user.userGroupId);
+    return result;
+  }
+
+  /**
+   * Réserve le scan : il sort de la file §07 seulement s'il y est encore. Première écriture de la
+   * transaction d'enregistrement : la ligne reste verrouillée jusqu'au commit, un enregistrement
+   * concurrent attend puis est refusé.
+   */
+  private async claimScan(tx: Prisma.TransactionClient, mailScannedDocumentId: number): Promise<void> {
+    const res = await tx.mailScannedDocument.updateMany({
+      where: { mailScannedDocumentId, isTraite: false },
+      data: { isTraite: true },
+    });
+    if (res.count === 0) throw new ConflictException(SCAN_ALREADY_REGISTERED);
   }
 
   private async lockedArriveeRef(tx: Prisma.TransactionClient): Promise<string> {
@@ -1359,12 +1450,18 @@ export class MailsService {
   /** Vérifie que le courrier existe et n'est pas supprimé, et renvoie de quoi résoudre ses destinataires. */
   private async assertMailActive(mailId: number): Promise<{
     title: string;
+    mailType: number;
     destinataireExpediteur: number | null;
     destinataireRoleId: number | null;
   }> {
     const exists = await this.prisma.mail.findFirst({
       where: { mailId, isDeleted: false },
-      select: { title: true, destinataireExpediteur: true, destinataireRoleId: true },
+      select: {
+        title: true,
+        mailType: true,
+        destinataireExpediteur: true,
+        destinataireRoleId: true,
+      },
     });
     if (!exists) throw new NotFoundException('Courrier introuvable');
     return exists;
