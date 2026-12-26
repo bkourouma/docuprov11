@@ -28,6 +28,22 @@ export const LIFE_CYCLE_MESSAGES = {
   usefulness: 'Indiquez la durée d’utilité administrative (0 pour un effet immédiat).',
 } as const;
 
+/**
+ * Lecture de la saisie d'une durée : la virgule (latine ou arabe) comme le point séparent les
+ * décimales, quelle que soit la langue. Le texte reste un texte : vide, il reste vide (jamais 0).
+ */
+export function parseYearsInput(input: string | undefined): string {
+  return (input ?? '').replace(/[,\u066B]/g, '.').replace(/[^\d.-]+/g, '');
+}
+
+/**
+ * Années → mois envoyés au serveur. Les années sont entières : une décimale encore en cours de
+ * saisie est arrondie comme le fait le champ à sa sortie (2,5 → 3).
+ */
+export function yearsToMonths(years: number): number {
+  return Math.round(years) * 12;
+}
+
 const isMissing = (v: number | null | undefined): boolean => v == null || Number.isNaN(v);
 
 export function validateLifeCycle(d: LifeCycleDraft, t: TFunction = frT): LifeCycleErrors {

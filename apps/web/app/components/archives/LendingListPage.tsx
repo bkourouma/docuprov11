@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useT } from '../../i18n/LocaleProvider';
 import { PageHeader } from '../PageHeader';
 import { EmptyState } from '../EmptyState';
+import { lendingEmptyTitle } from './lending-empty';
 import { StateMark } from '../StateMark';
 import { useNotify } from '../feedback';
 import { ListBody } from './ListBody';
@@ -136,7 +137,7 @@ export function LendingListPage({
     {
       title: t('N°'),
       key: 'documentId',
-      width: 80,
+      width: 72,
       sorter: true,
       render: (_, r) => <Typography.Text className="da-mono">{r.documentId}</Typography.Text>,
     },
@@ -175,6 +176,7 @@ export function LendingListPage({
           {
             title: t('Bénéficiaire'),
             key: 'beneficiary',
+            width: 116,
             sorter: true,
             render: (_: unknown, r: LendingRow) => r.fullName,
           },
@@ -182,6 +184,7 @@ export function LendingListPage({
     {
       title: t('Motif'),
       key: 'motive',
+      width: 120,
       sorter: true,
       render: (_, r) =>
         r.lendingMotiveName ?? <Typography.Text type="secondary">—</Typography.Text>,
@@ -189,14 +192,14 @@ export function LendingListPage({
     {
       title: t('Début'),
       key: 'startDate',
-      width: 120,
+      width: 100,
       sorter: true,
       render: (_, r) => fmt(r.startDate),
     },
     {
       title: t('Retour prévu'),
       key: 'projectedReturnDate',
-      width: 165,
+      width: 115,
       sorter: true,
       // Le retard est le SEUL état discriminant de ces listes : lui seul est marqué, en toutes
       // lettres (« retard 3 j ») et avec un glyphe, pour ne pas le confier à la couleur seule
@@ -220,7 +223,7 @@ export function LendingListPage({
     {
       title: t('Retour effectif'),
       key: 'returnedDate',
-      width: 160,
+      width: canReturn ? 96 : 130,
       sorter: true,
       // Le serveur borne chaque écran à un seul cas (rendu pour l'historique, en cours pour les
       // deux listes de travail) : un badge y serait constant, donc muet — la date suffit.
@@ -236,7 +239,7 @@ export function LendingListPage({
           {
             title: '',
             key: 'actions',
-            width: 120,
+            width: 144,
             align: 'center',
             // Épinglée à droite : sur un petit écran, le geste du jour ne défile pas hors de vue.
             fixed: dir === 'rtl' ? 'left' : 'right',
@@ -261,6 +264,13 @@ export function LendingListPage({
         ] as TableColumnsType<LendingRow>)
       : []),
   ];
+
+  // Largeur minimale chiffrée (colonnes fixes + 160 px pour « Document ») : les textes passent à la
+  // ligne au lieu d'élargir le tableau, et le retard reste visible à côté de la colonne d'action.
+  const minTableWidth = columns.reduce(
+    (sum, c) => sum + (typeof c.width === 'number' ? c.width : 0),
+    160,
+  );
 
   return (
     <div>
@@ -297,18 +307,14 @@ export function LendingListPage({
               columns={columns}
               loading={loading}
               size={density === 'consultation' ? 'middle' : 'small'}
-              scroll={{ x: 'max-content' }}
+              scroll={{ x: minTableWidth }}
               onChange={onTableChange}
               locale={{
                 emptyText: (
                   <EmptyState
                     compact
                     icon={icon}
-                    title={
-                      canReturn
-                        ? t('Aucune communication en cours')
-                        : t('Aucune communication terminée')
-                    }
+                    title={lendingEmptyTitle(t, canReturn, query.search)}
                   />
                 ),
               }}

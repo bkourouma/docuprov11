@@ -1,9 +1,17 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DocumentState } from '@archivage/types';
 import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
-import { toIsoDate } from './domain';
+import type { AuthUser } from '../auth/auth.types';
+import { effectiveMenuKeys } from '../auth/menu-access';
+import { lendingAccess, toIsoDate, type LendingAction } from './domain';
 import type { CreateLendingDto, LendingQueryDto } from './archives.dto';
 
 /** Ligne des écrans « Documents communiqués », « Mes documents communiqués » et « Historique ». */
@@ -32,6 +40,12 @@ export interface LendingResult {
 
 /** Portée d'une liste de prêts. */
 type LendingScope = 'out' | 'mine' | 'history';
+
+/** Filtre « prêts de ce bénéficiaire » sur l'entête ; sans restriction : aucun filtre. */
+function beneficiaryFilter(ownerUserId: number | undefined): Prisma.LendingDocumentWhereInput {
+  // La personne, pas l'acteur du jeton (même règle que `listMine`).
+  return ownerUserId === undefined ? {} : { userGroup: { userId: ownerUserId } };
+}
 
 /**
  * Communication / prêt de documents (Docu-Archives §3 à §6).
@@ -91,6 +105,9 @@ export class ArchivesLendingService {
    * de sorte qu'un document déjà sorti pouvait l'être une seconde fois.
    */
   async createLending(input: CreateLendingDto, createdBy: number | null) {
+    // Un document cité plusieurs fois ne sort qu'une fois (ANO-ARC-T3-04).
+    const documentIds = [...new Set(input.documentIds)];
+
     const beneficiary = await this.prisma.appUserGroup.findUnique({
       where: { userGroupId: input.userGroupId },
       select: { userGroupId: true },
@@ -101,16 +118,17 @@ export class ArchivesLendingService {
     if (input.lendingMotiveId != null) {
       const motive = await this.prisma.lendingMotive.findUnique({
         where: { lendingMotiveId: input.lendingMotiveId },
-        select: { lendingMotiveId: true },
+        select: { lendingMotiveId: true, isActive: true },
       });
       if (!motive) throw new NotFoundException('Motif de prêt introuvable');
+      if (!motive.isActive) throw new BadRequestException(t('Motif de prêt désactivé'));
     }
 
     const documents = await this.prisma.document.findMany({
-      where: { documentId: { in: input.documentIds } },
-      select: { documentId: true, label: true, documentState: true },
+      where: { documentId: { in: documentIds } },
+      select: { documentId: true, label: true, documentState: true, isFrozen: true },
     });
-    const missing = input.documentIds.filter(
+    const missing = documentIds.filter(
       (id) => !documents.some((d) => d.documentId === id),
     );
     if (missing.length) {
@@ -126,8 +144,18 @@ export class ArchivesLendingService {
       );
     }
 
+    // Document gelé : écarté de la liste des communicables, refusé ici aussi (ANO-ARC-T3-03).
+    const frozen = documents.filter((d) => d.isFrozen);
+    if (frozen.length) {
+      throw new ConflictException(
+        t('Document(s) gelé(s), non communicable(s) : {labels}', {
+          labels: frozen.map((d) => d.label).join(', '),
+        }),
+      );
+    }
+
     const alreadyOut = await this.prisma.lendingDocumentDetail.findMany({
-      where: { documentId: { in: input.documentIds }, returnedDate: null },
+      where: { documentId: { in: documentIds }, returnedDate: null },
       select: { document: { select: { label: true } } },
     });
     if (alreadyOut.length) {
@@ -145,7 +173,7 @@ export class ArchivesLendingService {
         lendingMotiveId: input.lendingMotiveId,
         userGroupId: input.userGroupId,
         createdBy,
-        details: { create: input.documentIds.map((documentId) => ({ documentId })) },
+        details: { create: documentIds.map((documentId) => ({ documentId })) },
       },
       include: { details: true },
     });
@@ -278,13 +306,40 @@ export class ArchivesLendingService {
   }
 
   /**
+   * Restriction à appliquer à l'appelant pour un geste sur un prêt identifié : `undefined` = tout
+   * prêt, sinon son identifiant (ses seuls prêts). Menus relus en base, comme le
+   * `MenuPermissionGuard`. Un prêt hors périmètre est ensuite rendu introuvable (404).
+   */
+  async restrictionFor(user: AuthUser, action: LendingAction): Promise<number | undefined> {
+    if (user.isAdmin) return undefined;
+    const row = await this.prisma.appUser.findUnique({
+      where: { userId: user.userId },
+      select: {
+        isAdmin: true,
+        role: {
+          select: { isActive: true, isSystem: true, menus: { select: { menuKey: true } } },
+        },
+      },
+    });
+    const access = lendingAccess(
+      effectiveMenuKeys(row?.isAdmin ?? false, row?.role ?? null),
+      action,
+    );
+    if (access === 'none') throw new ForbiddenException("Vous n'avez pas accès à cette section.");
+    return access === 'own' ? user.userId : undefined;
+  }
+
+  /**
    * Retour d'un document prêté. Clôt aussi l'entête si c'était le dernier document en sortie.
    * Idempotence refusée à dessein : re-cliquer sur « Retour » d'un prêt déjà rendu écraserait la
    * date de retour réelle, donc l'historique.
    */
-  async returnDetail(lendingDocumentDetailId: number) {
-    const detail = await this.prisma.lendingDocumentDetail.findUnique({
-      where: { lendingDocumentDetailId },
+  async returnDetail(lendingDocumentDetailId: number, ownerUserId?: number) {
+    const detail = await this.prisma.lendingDocumentDetail.findFirst({
+      where: {
+        lendingDocumentDetailId,
+        ...(ownerUserId === undefined ? {} : { lending: beneficiaryFilter(ownerUserId) }),
+      },
       select: { lendingDocumentId: true, returnedDate: true },
     });
     if (!detail) throw new NotFoundException('Prêt introuvable');
@@ -310,9 +365,9 @@ export class ArchivesLendingService {
   }
 
   /** Détail d'un prêt : ses documents et ses commentaires. */
-  async getLending(lendingDocumentId: number) {
-    const lending = await this.prisma.lendingDocument.findUnique({
-      where: { lendingDocumentId },
+  async getLending(lendingDocumentId: number, ownerUserId?: number) {
+    const lending = await this.prisma.lendingDocument.findFirst({
+      where: { lendingDocumentId, ...beneficiaryFilter(ownerUserId) },
       include: {
         motive: { select: { label: true } },
         userGroup: { select: { user: { select: { fullName: true, username: true } } } },
@@ -330,12 +385,17 @@ export class ArchivesLendingService {
     return lending;
   }
 
-  async addComment(lendingDocumentId: number, comments: string, userGroupId: number | null) {
+  async addComment(
+    lendingDocumentId: number,
+    comments: string,
+    userGroupId: number | null,
+    ownerUserId?: number,
+  ) {
     if (userGroupId == null) {
       throw new BadRequestException("Votre compte n'a pas d'acteur : commentaire impossible");
     }
-    const lending = await this.prisma.lendingDocument.findUnique({
-      where: { lendingDocumentId },
+    const lending = await this.prisma.lendingDocument.findFirst({
+      where: { lendingDocumentId, ...beneficiaryFilter(ownerUserId) },
       select: { lendingDocumentId: true },
     });
     if (!lending) throw new NotFoundException('Prêt introuvable');

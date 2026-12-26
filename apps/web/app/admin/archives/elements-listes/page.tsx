@@ -19,6 +19,7 @@ import { errorMessage } from '../../../lib/api';
 import { isForbidden } from '../../../components/archives/forbidden';
 import { useT } from '../../../i18n/LocaleProvider';
 import { bulkResultMessage } from '../bulk-message';
+import { selectionLabels } from '../../../components/archives/selection';
 
 /**
  * §9 — Valeurs possibles des métadonnées de type « Liste ».
@@ -256,6 +257,7 @@ function MetaDataListItemsScreen() {
             size="middle"
             scroll={{ x: 'max-content' }}
             rowSelection={{
+              ...selectionLabels<MetaDataListItemRow>(t, (r) => r.label),
               selectedRowKeys: selected,
               onChange: (keys) => setSelected(keys as number[]),
             }}

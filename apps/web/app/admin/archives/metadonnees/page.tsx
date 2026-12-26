@@ -19,6 +19,7 @@ import { errorMessage } from '../../../lib/api';
 import { isForbidden } from '../../../components/archives/forbidden';
 import { useT } from '../../../i18n/LocaleProvider';
 import { bulkResultMessage } from '../bulk-message';
+import { selectionLabels } from '../../../components/archives/selection';
 
 /**
  * Conséquences énoncées dans les confirmations (« verbe + objet + conséquence ») : la
@@ -228,6 +229,7 @@ export default function MetaDatasPage() {
             size="middle"
             scroll={{ x: 'max-content' }}
             rowSelection={{
+              ...selectionLabels<MetaDataRow>(t, (r) => r.label),
               selectedRowKeys: selected,
               onChange: (keys) => setSelected(keys as number[]),
             }}

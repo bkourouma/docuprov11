@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { DocumentsService } from '../documents/documents.service';
 import { ArchivesController } from './archives.controller';
 import { ArchivesComplianceService } from './archives-compliance.service';
 import { ArchivesLendingService } from './archives-lending.service';
@@ -17,7 +18,13 @@ import { ArchivesSettingsService } from './archives-settings.service';
 @Module({
   imports: [AuthModule],
   controllers: [ArchivesSettingsController, ArchivesController],
-  providers: [ArchivesSettingsService, ArchivesComplianceService, ArchivesLendingService],
+  // `DocumentsService` : déclaré ici (`DocumentsModule` ne l'exporte pas), pour la règle d'accès.
+  providers: [
+    ArchivesSettingsService,
+    ArchivesComplianceService,
+    ArchivesLendingService,
+    DocumentsService,
+  ],
   exports: [ArchivesSettingsService],
 })
 export class ArchivesModule {}

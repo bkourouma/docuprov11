@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { runAsTenant } from '@archivage/db';
+import { runAsTenant, sqlTenantFilter } from '@archivage/db';
+import { DocumentState } from '@archivage/types';
 import { Prisma } from '@prisma/client';
 import {
   LEGACY_TENANT_ID,
@@ -15,7 +16,7 @@ import { buildPageStream, type IncomingFile, type RejectedQr } from './page-sour
 import type { OpeningCategory } from './segment';
 import { segmentPages } from './segment';
 import { buildQrReport } from './batch-qr-report';
-import { persistDocument, persistMergedDocument } from './ingestion';
+import { hasReadablePage, persistDocument, persistMergedDocument } from './ingestion';
 
 export interface AcquisitionEnv {
   archivesPath: string;
@@ -145,13 +146,47 @@ async function classifierDuLot(
   };
 }
 
-/** Delete documents previously produced for this batch (cascade) + their binaries (idempotence, FR-020). */
+/** Un document du lot ne peut pas être remplacé : le lot échoue sans rien détruire. */
+export class LockedBatchError extends Error {
+  constructor(batchId: number) {
+    super(
+      `Acquisition batch ${batchId}: retraitement refusé, un document du lot est gelé, épuré ou en prêt. Aucun document supprimé.`,
+    );
+    this.name = 'LockedBatchError';
+  }
+}
+
+/**
+ * Delete documents previously produced for this batch (cascade) + their binaries (idempotence, FR-020).
+ *
+ * L'état des documents est relu DANS la transaction de suppression, leurs lignes verrouillées : un
+ * gel ou un prêt posé depuis la mise en file est pris en compte, et aucun ne peut s'intercaler.
+ */
 async function clearBatchOutputs(batchId: number, fileStore: FileStore): Promise<void> {
-  const files = await prisma.documentFile.findMany({
-    where: { version: { document: { batchId } } },
-    select: { fileId: true, fileExtension: true },
+  const files = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw(Prisma.sql`
+      SELECT d.document_id FROM document d
+      WHERE d.batch_id = ${batchId} AND ${sqlTenantFilter('d')}
+      FOR UPDATE
+    `);
+    const locked = await tx.document.count({
+      where: {
+        batchId,
+        OR: [
+          { isFrozen: true },
+          { documentState: DocumentState.Epure },
+          { lendingDetails: { some: { returnedDate: null } } },
+        ],
+      },
+    });
+    if (locked > 0) throw new LockedBatchError(batchId);
+    const own = await tx.documentFile.findMany({
+      where: { version: { document: { batchId } } },
+      select: { fileId: true, fileExtension: true },
+    });
+    await tx.document.deleteMany({ where: { batchId } });
+    return own;
   });
-  await prisma.document.deleteMany({ where: { batchId } });
   for (const f of files) {
     await fileStore.remove(f.fileId, f.fileExtension);
   }
@@ -209,20 +244,6 @@ async function processBatchInTenant(
   }
 
   const fileStore = new TenantFileStore(env.archivesPath, tenantId);
-  await clearBatchOutputs(batchId, fileStore);
-
-  // Total connu dès le départ ; compteurs de progression remis à zéro.
-  await prisma.acquisitionBatch.update({
-    where: { batchId },
-    data: {
-      fileCount: names.length,
-      documentCount: 0,
-      processedFiles: 0,
-      status: 0,
-      qrReport: Prisma.DbNull,
-    },
-  });
-
   const setProcessed = async (n: number): Promise<void> => {
     await prisma.acquisitionBatch.update({ where: { batchId }, data: { processedFiles: n } });
   };
@@ -244,6 +265,26 @@ async function processBatchInTenant(
   // Rapport de QR : null sans incident ; réécrit en entier à chaque traitement (rejeu idempotent).
   let qrReport: ReturnType<typeof buildQrReport> = null;
 
+  // Total connu dès le départ ; progression remise à zéro.
+  await prisma.acquisitionBatch.update({
+    where: { batchId },
+    data: {
+      fileCount: names.length,
+      processedFiles: 0,
+      status: 0,
+      // Le motif d'un échec précédent ne vaut pas pour cette tentative.
+      ...(hasFailure(batch.qrReport) ? { qrReport: withoutFailure(batch.qrReport) } : {}),
+    },
+  });
+  /** Suppression des sorties précédentes, une fois le lot reconnu exploitable. */
+  const replaceOutputs = async (): Promise<void> => {
+    await clearBatchOutputs(batchId, fileStore);
+    await prisma.acquisitionBatch.update({
+      where: { batchId },
+      data: { documentCount: 0, qrReport: Prisma.DbNull },
+    });
+  };
+
   if (batch.useIntercalaires) {
     // --- Ancien système : QR + OCR → plusieurs documents ---
     const files: IncomingFile[] = await Promise.all(
@@ -259,6 +300,13 @@ async function processBatchInTenant(
     report.rejectedQr = rejectedQr;
     qrReport = buildQrReport(rejectedQr);
     const plans = segmentPages(classifications, defaultDossierId);
+    // Aucune page de contenu : le lot échoue et les documents existants sont conservés.
+    if (plans.length === 0) {
+      throw new Error(
+        `Acquisition batch ${batchId}: aucune page de document dans les fichiers du lot. Aucun document supprimé.`,
+      );
+    }
+    await replaceOutputs();
     let seq = 0;
     for (const plan of plans) {
       seq += 1;
@@ -302,6 +350,13 @@ async function processBatchInTenant(
         originalName: n.replace(/^\d+_/, ''),
       });
     }
+    // ANO-ARC-T1-02 : lisibilité contrôlée avant toute suppression.
+    if (!(await hasReadablePage(files))) {
+      throw new Error(
+        `Acquisition batch ${batchId}: aucune page lisible dans les fichiers du lot. Aucun document supprimé.`,
+      );
+    }
+    await replaceOutputs();
     // Mode normal : aucun intercalaire, le classement vient donc entièrement du type du lot.
     const { documentTypeId, planId, confidentialiteId } = classer(null, null);
     await persistMergedDocument({
@@ -333,6 +388,29 @@ async function processBatchInTenant(
   return report;
 }
 
+/** Motif d'échec lisible par l'écran, porté par `qr_report` à côté du rapport existant. */
+function hasFailure(report: unknown): boolean {
+  return !!report && typeof report === 'object' && 'failure' in (report as object);
+}
+
+function withoutFailure(report: unknown): Prisma.InputJsonValue {
+  const { failure: _failure, ...rest } = report as Record<string, unknown>;
+  return rest as Prisma.InputJsonValue;
+}
+
+async function markBatchFailed(batchId: number, locked: boolean): Promise<void> {
+  const data: { status: number; qrReport?: Prisma.InputJsonValue } = { status: 2 };
+  if (locked) {
+    const batch = await prisma.acquisitionBatch.findUnique({
+      where: { batchId },
+      select: { qrReport: true },
+    });
+    const previous = (batch?.qrReport ?? { version: 1, rejectedQr: [] }) as Record<string, unknown>;
+    data.qrReport = { ...previous, failure: 'locked-documents' } as Prisma.InputJsonValue;
+  }
+  await prisma.acquisitionBatch.update({ where: { batchId }, data });
+}
+
 /**
  * Point d'entrée du job d'acquisition : traite le lot dans le contexte du tenant porté par la
  * donnée du job ; en cas d'erreur, le lot passe en échec (status 2) dans le MÊME contexte, puis
@@ -348,9 +426,7 @@ export async function processAcquisitionJob(
     return await processBatch(data.batchId, env, tenantId);
   } catch (err) {
     await runAsTenant(tenantId, () =>
-      prisma.acquisitionBatch
-        .update({ where: { batchId: data.batchId }, data: { status: 2 } })
-        .catch(() => undefined),
+      markBatchFailed(data.batchId, err instanceof LockedBatchError).catch(() => undefined),
     );
     throw err;
   }

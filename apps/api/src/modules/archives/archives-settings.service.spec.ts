@@ -1,7 +1,7 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { runAsTenant, TenantContextMissingError } from '@archivage/db';
 import type { PrismaService } from '../prisma/prisma.service';
-import { ArchivesSettingsService } from './archives-settings.service';
+import { ArchivesSettingsService, MAX_LIFESPAN_MONTHS } from './archives-settings.service';
 import { ScopedFake } from './testing/scoped.fake';
 
 const A = 1;
@@ -200,6 +200,39 @@ describe('ArchivesSettingsService : cloisonnement par tenant', () => {
       await expect(
         asA(() => service.updateMetaDataListItem(seeded[B].item, { label: 'y' })),
       ).rejects.toThrow('Élément de liste introuvable');
+    });
+
+    const metaOf = (dataType: number, isActive = true) =>
+      fake.seed('metaData', A, { label: `m${dataType}${isActive}`, dataType, isActive }).metaDataId as number;
+
+    it('valeurs réservées aux métadonnées « Liste » actives (ANO-ARC-T4-02)', async () => {
+      for (const metaDataId of [metaOf(1), metaOf(6, false)]) {
+        await expect(
+          asA(() => service.createMetaDataListItems({ metaDataId, labels: ['x'] })),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          asA(() => service.updateMetaDataListItem(seeded[A].item, { metaDataId })),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+      const list = metaOf(6);
+      const res = await asA(() => service.createMetaDataListItems({ metaDataId: list, labels: ['x'] }));
+      expect(res.created).toBe(1);
+    });
+
+    it('durée de conservation démesurée : 400, rien d’écrit (ANO-ARC-T4-03)', async () => {
+      const save = (usefulnessLifespan: number, complianceLifespan: number) =>
+        asA(() =>
+          service.saveDocumentTypeLifeCycle({
+            documentTypeId: seeded[A].type,
+            usefulnessLifespan,
+            complianceLifespan,
+          }),
+        );
+      await expect(save(MAX_LIFESPAN_MONTHS + 1, 1)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(save(1, 3_000_000_000)).rejects.toBeInstanceOf(BadRequestException);
+      expect(fake.rowsOf('documentTypeLifeCycle')).toHaveLength(0);
+      await save(MAX_LIFESPAN_MONTHS, MAX_LIFESPAN_MONTHS);
+      expect(fake.rowsOf('documentTypeLifeCycle')).toHaveLength(1);
     });
 
     it('listes et créations : unicité de libellé par tenant', async () => {

@@ -496,6 +496,21 @@ export default {
         other: '{count} وثيقة محددة',
       },
   },
+  'Aucune communication en cours pour cette recherche': {
+    en: 'No releases in progress match this search',
+    es: 'Ninguna comunicación en curso corresponde a esta búsqueda',
+    ar: 'لا توجد إعارات جارية تطابق هذا البحث',
+  },
+  'Aucune communication terminée pour cette recherche': {
+    en: 'No completed releases match this search',
+    es: 'Ninguna comunicación terminada corresponde a esta búsqueda',
+    ar: 'لا توجد إعارات منتهية تطابق هذا البحث',
+  },
+  'Sélectionner {label}': {
+    en: 'Select {label}',
+    es: 'Seleccionar {label}',
+    ar: 'تحديد {label}',
+  },
   'Chargement impossible.': {
     en: 'Unable to load.',
     es: 'No se pudo cargar.',
@@ -621,10 +636,10 @@ export default {
     es: 'Documentos sellados',
     ar: 'الوثائق المختومة',
   },
-  'Scellé = signé et daté par le serveur. Depuis le 15/09/2026 c’est automatique à l’acquisition et à la validation de l’indexation ; les documents antérieurs se rattrapent avec le bouton « Sceller les documents non scellés ».': {
-    en: 'Sealed = signed and dated by the server. Since 15/09/2026 this is automatic at acquisition and when indexing is validated; earlier documents are caught up with the “Seal the unsealed documents” button.',
-    es: 'Sellado = firmado y fechado por el servidor. Desde el 15/09/2026 es automático en la adquisición y en la validación de la indexación; los documentos anteriores se regularizan con el botón «Sellar los documentos sin sellar».',
-    ar: 'مختوم = موقَّع ومؤرَّخ من الخادم. منذ 15/09/2026 يتم ذلك تلقائيًا عند الاستحواذ وعند اعتماد الفهرسة؛ أما الوثائق السابقة فتُستدرك بزر «ختم الوثائق غير المختومة».',
+  'Scellé = signé et daté par le serveur. C’est automatique à l’acquisition et à la validation de l’indexation ; les documents plus anciens se rattrapent avec le bouton « Sceller les documents non scellés ».': {
+    en: 'Sealed = signed and dated by the server. This is automatic at acquisition and when indexing is validated; older documents are caught up with the “Seal the unsealed documents” button.',
+    es: 'Sellado = firmado y fechado por el servidor. Es automático en la adquisición y en la validación de la indexación; los documentos más antiguos se regularizan con el botón «Sellar los documentos sin sellar».',
+    ar: 'مختوم = موقَّع ومؤرَّخ من الخادم. يتم ذلك تلقائيًا عند الاستحواذ وعند اعتماد الفهرسة؛ أما الوثائق الأقدم فتُستدرك بزر «ختم الوثائق غير المختومة».',
   },
   'Le fonds est parcouru par tranches de {tranche} documents, les jamais contrôlés d’abord. Vous pouvez arrêter à tout moment : ce qui est déjà contrôlé reste acquis.': {
     en: 'The holdings are processed in batches of {tranche} documents, never-checked ones first. You can stop at any time: what has already been checked remains valid.',
@@ -691,10 +706,10 @@ export default {
     es: 'El barrido vuelve a leer cada binario (el propio archivo archivado) en la bóveda y compara su huella SHA-256 (un código calculado a partir del contenido del archivo: cambia en cuanto el archivo cambia) con la registrada. Recorre el fondo por lotes de {tranche} documentos, empezando por los que nunca se han controlado: la división evita ocupar el servidor durante minutos en un fondo voluminoso, pero los lotes se encadenan solos hasta el final.',
     ar: 'يعيد الفحص الشامل قراءة كل ملف ثنائي (الملف المؤرشف نفسه) من الخزنة ويقارن بصمته SHA-256 (رمز يُحسب من محتوى الملف ويتغيّر بمجرد تغيّر الملف) بالبصمة المسجّلة. ويمرّ على الرصيد على دفعات من {tranche} وثيقة، بادئًا بالوثائق التي لم تُفحص قط — فالتقسيم يتجنب إشغال الخادم لدقائق على رصيد كبير، لكن الدفعات تتتابع تلقائيًا حتى النهاية.',
   },
-  'Un document sans empreinte de référence — cas du fonds antérieur au 15/09/2026 — la reçoit à son premier passage. Cela authentifie les contrôles suivants, mais n’établit rien sur le passé du fichier. Le scellement, lui, reste un geste par document, depuis l’onglet « Sécurité et conformité » de sa fiche.': {
-    en: 'A document without a reference fingerprint — the case for holdings prior to 15/09/2026 — receives one on its first pass. This authenticates the following checks, but establishes nothing about the file’s past. Sealing, for its part, remains a per-document action, from the “Security and compliance” tab of its record.',
-    es: 'Un documento sin huella de referencia —caso del fondo anterior al 15/09/2026— la recibe en su primer paso. Esto autentica los controles siguientes, pero no establece nada sobre el pasado del archivo. El sellado, por su parte, sigue siendo una acción por documento, desde la pestaña «Seguridad y conformidad» de su ficha.',
-    ar: 'الوثيقة التي لا تملك بصمة مرجعية — وهي حال الرصيد السابق لـ 15/09/2026 — تحصل عليها عند أول مرور. وهذا يوثّق الفحوص اللاحقة، لكنه لا يثبت شيئًا عن ماضي الملف. أما الختم فيبقى إجراءً يُنفَّذ لكل وثيقة على حدة، من تبويب «الأمان والامتثال» في بطاقتها.',
+  'Un document sans empreinte de référence — cas de documents plus anciens — la reçoit à son premier passage. Cela authentifie les contrôles suivants, mais n’établit rien sur le passé du fichier. Le scellement est une opération distincte : bouton « Sceller les documents non scellés » ci-dessus, ou onglet « Sécurité et conformité » d’une fiche.': {
+    en: 'A document without a reference fingerprint — the case for older documents — receives one on its first pass. This authenticates the following checks, but establishes nothing about the file’s past. Sealing is a separate operation: the “Seal the unsealed documents” button above, or the “Security and compliance” tab of a record.',
+    es: 'Un documento sin huella de referencia —caso de los documentos más antiguos— la recibe en su primer paso. Esto autentica los controles siguientes, pero no establece nada sobre el pasado del archivo. El sellado es una operación distinta: botón «Sellar los documentos sin sellar» de arriba, o pestaña «Seguridad y conformidad» de una ficha.',
+    ar: 'الوثيقة التي لا تملك بصمة مرجعية — وهي حال الوثائق الأقدم — تحصل عليها عند أول مرور. وهذا يوثّق الفحوص اللاحقة، لكنه لا يثبت شيئًا عن ماضي الملف. أما الختم فعملية منفصلة: زر «ختم الوثائق غير المختومة» أعلاه، أو تبويب «الأمان والامتثال» في بطاقة الوثيقة.',
   },
   '{count} documents NON conformes — voir la liste ci-dessous.': {
     en: {
@@ -983,5 +998,40 @@ export default {
         many: 'تعذّر فحص {count} وثيقة (خطأ تقني): {ids}.',
         other: 'تعذّر فحص {count} وثيقة (خطأ تقني): {ids}.',
       },
+  },
+  'Non sélectionnable : DUA non échue': {
+    en: 'Cannot be selected: retention period not expired',
+    es: 'No seleccionable: plazo de conservación no vencido',
+    ar: 'غير قابل للتحديد: لم تنتهِ مدة الحفظ الإداري',
+  },
+  'Au moins un document sélectionné est gelé ou sa DUA n’est pas échue. Aucun document n’a été épuré.': {
+    en: 'At least one selected document is frozen or its retention period has not expired. No document was purged.',
+    es: 'Al menos un documento seleccionado está congelado o su plazo de conservación no ha vencido. No se ha depurado ningún documento.',
+    ar: 'وثيقة محددة واحدة على الأقل مجمَّدة أو لم تنتهِ مدة حفظها الإداري. لم تُتلَف أي وثيقة.',
+  },
+  'Un mode de destruction actif porte déjà ce libellé.': {
+    en: 'An active destruction method already has this label.',
+    es: 'Un modo de destrucción activo ya tiene esta denominación.',
+    ar: 'توجد طريقة إتلاف نشطة تحمل هذه التسمية.',
+  },
+  'Un sort final actif porte déjà ce libellé.': {
+    en: 'An active final disposition already has this label.',
+    es: 'Un destino final activo ya tiene esta denominación.',
+    ar: 'يوجد مصير نهائي نشط يحمل هذه التسمية.',
+  },
+  'Un motif de prêt actif porte déjà ce libellé.': {
+    en: 'An active lending reason already has this label.',
+    es: 'Un motivo de préstamo activo ya tiene esta denominación.',
+    ar: 'يوجد سبب إعارة نشط يحمل هذه التسمية.',
+  },
+  'Une métadonnée active porte déjà ce libellé.': {
+    en: 'An active metadata field already has this label.',
+    es: 'Un metadato activo ya tiene esta denominación.',
+    ar: 'توجد بيانات وصفية نشطة تحمل هذه التسمية.',
+  },
+  'Cette métadonnée a déjà une valeur portant ce libellé.': {
+    en: 'This metadata field already has a value with this label.',
+    es: 'Este metadato ya tiene un valor con esta denominación.',
+    ar: 'لدى هذه البيانات الوصفية قيمة تحمل هذه التسمية بالفعل.',
   },
 } satisfies Messages;

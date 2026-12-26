@@ -88,6 +88,11 @@ export default {
     es: 'El plazo de conformidad no puede ser anterior al plazo de utilidad administrativa',
     ar: 'لا يمكن أن يسبق أجل المطابقة أجل الفائدة الإدارية',
   },
+  'La date de fin doit être postérieure ou égale à la date de début': {
+    en: 'The end date must be on or after the start date',
+    es: 'La fecha de fin debe ser igual o posterior a la fecha de inicio',
+    ar: 'يجب أن يكون تاريخ الانتهاء مساويًا لتاريخ البدء أو بعده',
+  },
   'Date attendue au format AAAA-MM-JJ': {
     en: 'Date expected in YYYY-MM-DD format',
     es: 'Fecha esperada en formato AAAA-MM-DD',

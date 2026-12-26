@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
+import { EmptyState } from '../../../components/EmptyState';
 import {
   FormAbovePanel,
   FormAboveTrigger,
@@ -26,7 +27,12 @@ import { RestDangerButton } from '../../../components/archives/RestDangerButton'
 import { isDirty } from '../../../components/archives/form-dirty';
 import { NewItemField } from '../../../components/RefLayout';
 import { useNotify } from '../../../components/feedback';
-import { saveBlockReason, validateLifeCycle } from './lifecycle-form';
+import {
+  parseYearsInput,
+  saveBlockReason,
+  validateLifeCycle,
+  yearsToMonths,
+} from './lifecycle-form';
 import { icons } from '../../../theme/icons';
 import { fontSize, space } from '../../../theme/tokens';
 import {
@@ -41,6 +47,7 @@ import {
 } from '../../../lib/archives';
 import { InfoTooltip } from '../../../components/InfoTooltip';
 import { isForbidden } from '../../../components/archives/forbidden';
+import { selectionLabels } from '../../../components/archives/selection';
 import { useT } from '../../../i18n/LocaleProvider';
 import type { TFunction, TnFunction } from '../../../i18n/types';
 
@@ -51,7 +58,17 @@ import type { TFunction, TnFunction } from '../../../i18n/types';
  * (écriture directe par l'API) ; en écriture, l'écran n'envoie toujours que des multiples de 12.
  */
 const monthsToYears = (months: number): number => Math.round(months / 12);
-const yearsToMonths = (years: number): number => years * 12;
+
+/**
+ * Saisie des deux durées en années entières : `precision={0}` arrondit à la sortie du champ, qui
+ * montre ainsi l'entier envoyé ; l'analyseur lit la virgule comme le point.
+ */
+const yearsInputProps = {
+  min: 0,
+  precision: 0,
+  // Le composant attend un nombre, mais accepte le texte : vide, il doit rester vide.
+  parser: (input: string | undefined) => parseYearsInput(input) as unknown as number,
+};
 
 /** « 0 » → immédiat, sinon accord singulier/pluriel — plus de mélange mois/ans à formatter. */
 function humanYears(years: number, t: TFunction, tn: TnFunction): string {
@@ -351,7 +368,7 @@ export default function LifeCyclesPage() {
             <NewItemField label={t('Durée de conformité (années)')} required error={errors.compliance}>
               <InputNumber
                 style={{ width: '100%' }}
-                min={0}
+                {...yearsInputProps}
                 value={form.complianceLifespanYears}
                 onChange={(v) => setForm((f) => ({ ...f, complianceLifespanYears: v }))}
               />
@@ -365,7 +382,7 @@ export default function LifeCyclesPage() {
             >
               <InputNumber
                 style={{ width: '100%' }}
-                min={0}
+                {...yearsInputProps}
                 value={form.usefulnessLifespanYears}
                 onChange={(v) => setForm((f) => ({ ...f, usefulnessLifespanYears: v }))}
               />
@@ -481,10 +498,15 @@ export default function LifeCyclesPage() {
               columns={columns}
               size="middle"
               rowSelection={{
+                ...selectionLabels<DocumentTypeLifeCycleRow>(t, (r) => r.documentType.label),
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys as number[]),
               }}
-              locale={{ emptyText: t('Aucune règle pour le moment') }}
+              locale={{
+                emptyText: (
+                  <EmptyState compact icon="document" title={t('Aucune règle pour le moment')} />
+                ),
+              }}
               pagination={{
                 pageSize: 10,
                 showSizeChanger: true,

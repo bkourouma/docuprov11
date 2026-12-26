@@ -22,6 +22,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
 import { useNotify } from '../../components/feedback';
+import { selectionLabels } from '../../components/archives/selection';
 import { NewItemField } from '../../components/RefLayout';
 import type { TreeOption } from '../../components/editable';
 import { useT } from '../../i18n/LocaleProvider';
@@ -302,6 +303,7 @@ export default function CommuniquerPage() {
                   size="small"
                   scroll={{ x: 'max-content' }}
                   rowSelection={{
+                    ...selectionLabels<LendableDocument>(t, (r) => r.label),
                     selectedRowKeys: documentIds,
                     onChange: (keys) => setDocumentIds(keys as number[]),
                   }}
@@ -365,6 +367,7 @@ export default function CommuniquerPage() {
                   // Une date tient en 10 caractères : l'étirer sur toute la colonne
                   // désignait une saisie plus longue qu'elle ne l'est.
                   style={{ width: '100%', maxWidth: 320 }}
+                  format="DD/MM/YYYY"
                   value={startDate}
                   onChange={(v) => v && setStartDate(v)}
                   allowClear={false}
@@ -375,6 +378,7 @@ export default function CommuniquerPage() {
               <NewItemField label={t('Retour prévu')} required>
                 <DatePicker
                   style={{ width: '100%', maxWidth: 320 }}
+                  format="DD/MM/YYYY"
                   value={projectedReturnDate}
                   onChange={(v) => v && setProjectedReturnDate(v)}
                   allowClear={false}

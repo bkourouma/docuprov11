@@ -11,6 +11,7 @@ import { bulkMessage, type BulkCreateResult } from '../../lib/archives';
 import { errorMessage } from '../../lib/api';
 import { useT } from '../../i18n/LocaleProvider';
 import { isForbidden } from './forbidden';
+import { selectionLabels } from './selection';
 
 /**
  * Conséquence énoncée dans les confirmations (format « verbe + objet + conséquence ») : elle
@@ -288,6 +289,7 @@ export function BulkRefPage<T>({
             size="middle"
             scroll={{ x: 'max-content' }}
             rowSelection={{
+              ...selectionLabels<T>(t, labelOf),
               selectedRowKeys: selected,
               onChange: (keys) => setSelected(keys as number[]),
             }}

@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   ParseIntPipe,
   Patch,
@@ -15,6 +16,7 @@ import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { ArchivesSettingsService } from './archives-settings.service';
 import { ARCHIVES_MENUS } from './archives.menus';
@@ -56,7 +58,17 @@ import {
 @UseGuards(MenuPermissionGuard)
 @Controller('archives/settings')
 export class ArchivesSettingsController {
-  constructor(private readonly service: ArchivesSettingsService) {}
+  constructor(
+    private readonly service: ArchivesSettingsService,
+    private readonly documents: DocumentsService,
+  ) {}
+
+  /** Même règle que la fiche ; 404 neutre pour un document que l'appelant ne peut pas ouvrir. */
+  private async assertCanOpen(documentId: number, user: AuthUser): Promise<void> {
+    if (!(await this.documents.canAccess(documentId, user))) {
+      throw new NotFoundException('Document introuvable');
+    }
+  }
 
   // ---- §4 Modes de destruction -------------------------------------------
 
@@ -195,16 +207,21 @@ export class ArchivesSettingsController {
    * la permission demandée est donc celle de l'écran « DUA Expirés », qui pilote l'épuration.
    */
   @Get('document-life-cycles/:documentId')
-  getDocumentLifeCycle(@Param('documentId', ParseIntPipe) documentId: number) {
+  async getDocumentLifeCycle(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @CurrentUser() user: AuthUser,
+  ) {
+    await this.assertCanOpen(documentId, user);
     return this.service.getDocumentLifeCycle(documentId);
   }
 
   @RequireMenu(ARCHIVES_MENUS.lifeCycles, ARCHIVES_MENUS.duaExpired)
   @Put('document-life-cycles')
-  saveDocumentLifeCycle(
+  async saveDocumentLifeCycle(
     @Body(new ZodValidationPipe(documentLifeCycleSchema)) body: DocumentLifeCycleDto,
     @CurrentUser() user: AuthUser,
   ) {
+    await this.assertCanOpen(body.documentId, user);
     return this.service.saveDocumentLifeCycle(body, user.userGroupId);
   }
 

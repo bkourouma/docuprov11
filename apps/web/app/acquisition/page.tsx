@@ -35,6 +35,10 @@ import { fontSize } from '../theme/tokens';
 import { useT } from '../i18n/LocaleProvider';
 import { IndexationModal, type BatchDoc, type DocFile } from './IndexationModal';
 import { indexOfDocument } from './indexation-logic';
+import { batchFinalized, hiddenDocumentCount } from './hidden-documents';
+import { qrIncidents, type BatchQrFields } from './qr-incidents';
+import { QrIncidentAlert } from './QrIncidentAlert';
+import { HiddenDocumentsAlert } from './HiddenDocumentsAlert';
 import {
   CREATE_FAILED,
   RELAUNCH_GRACE_TURNS,
@@ -53,12 +57,13 @@ interface Batch {
   dossierId: number | null;
   status: number;
 }
-interface BatchStatus {
+interface BatchStatus extends BatchQrFields {
   status: number;
   fileCount: number;
   documentCount: number;
   processedFiles: number;
   useIntercalaires?: boolean;
+  failureReason?: 'locked-documents';
 }
 interface DocTypeRow {
   documentTypeId: number;
@@ -484,6 +489,8 @@ export default function AcquisitionPage() {
   const closeModal = useCallback(() => setModalOpen(false), []);
 
   const validatedCount = documents.filter((d) => d.isArchived).length;
+  // Documents du lot que ce compte ne peut pas ouvrir : seul leur nombre est dit.
+  const hiddenCount = hiddenDocumentCount(status, documents.length);
   const processing = status != null && status.status === 0;
   const ready = status != null && status.status === 1;
   const failed = status != null && status.status === 2;
@@ -509,12 +516,20 @@ export default function AcquisitionPage() {
   // When every document has been validated the acquisition is finalized: close the viewer
   // and return to the upload form so the next batch can be started.
   useEffect(() => {
-    if (ready && batch && documents.length > 0 && validatedCount === documents.length) {
+    if (
+      batch &&
+      batchFinalized({
+        ready,
+        visible: documents.length,
+        validated: validatedCount,
+        hidden: hiddenCount,
+      })
+    ) {
       message.success(t('Acquisition finalisée — prêt pour un nouveau lot.'));
       closeModal();
       reset();
     }
-  }, [ready, batch, documents.length, validatedCount]);
+  }, [ready, batch, documents.length, validatedCount, hiddenCount]);
 
   const columns: TableColumnsType<BatchDoc> = [
     {
@@ -897,9 +912,13 @@ export default function AcquisitionPage() {
                 failureMessage={t('Le traitement du lot a échoué.')}
               />
               <Text type="secondary" style={{ display: 'block', margin: '16px 0' }}>
-                {t(
-                  'Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot.',
-                )}
+                {status?.failureReason === 'locked-documents'
+                  ? t(
+                      'Un document de ce lot est gelé, épuré ou en prêt : aucun document n’a été supprimé. La relance sera possible quand tous les documents du lot seront disponibles.',
+                    )
+                  : t(
+                      'Une erreur est survenue pendant le chargement des documents. Vous pouvez relancer le traitement. Les fichiers déjà envoyés sont conservés : la relance reprend ce même lot.',
+                    )}
               </Text>
               <Space>
                 <Button
@@ -917,27 +936,29 @@ export default function AcquisitionPage() {
 
           {ready && (
             <>
+              <QrIncidentAlert incidents={qrIncidents(status)} />
+              <HiddenDocumentsAlert count={hiddenCount} />
               <Row gutter={12} style={{ marginBottom: 16 }}>
                 <Col xs={12} sm={8} md={6}>
                   <StatusTile
                     tone="info"
                     label={t('Documents produits')}
-                    value={documents.length}
+                    value={documents.length + hiddenCount}
                     icon="document"
                   />
                 </Col>
                 <Col xs={12} sm={8} md={6}>
                   <StatusTile
-                    tone={validatedCount === documents.length ? 'success' : 'warning'}
+                    tone={validatedCount === documents.length && hiddenCount === 0 ? 'success' : 'warning'}
                     label={t('Validés')}
                     value={validatedCount}
-                    suffix={`/ ${documents.length}`}
+                    suffix={`/ ${documents.length + hiddenCount}`}
                     icon="validated"
                   />
                 </Col>
               </Row>
               {documents.length === 0 ? (
-                <EmptyState
+                hiddenCount > 0 ? null : <EmptyState
                   icon="acquisition"
                   title={t('Aucun document produit')}
                   action={
@@ -976,6 +997,8 @@ export default function AcquisitionPage() {
         planLabel={planLabel}
         confidentialiteLabel={confidentialiteLabel}
         dossierPath={dossierPath}
+        qrIncidents={qrIncidents(status)}
+        hiddenCount={hiddenCount}
       />
     </div>
   );

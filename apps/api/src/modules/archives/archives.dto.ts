@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { latestCivilDate } from './domain/dua';
 
 /** Libellé de référentiel : obligatoire, espaces de bordure ignorés (cf. `normaliseLabel`). */
 const label = z.string().trim().min(1);
@@ -184,6 +185,11 @@ export const createLendingSchema = z
     lendingMotiveId: positiveId,
     startDate: isoDate,
     projectedReturnDate: isoDate,
+  })
+  // Saisie en date locale du navigateur : seul ce qui est futur partout est refusé (H38).
+  .refine((d) => d.startDate <= latestCivilDate(new Date()), {
+    message: 'La date de début ne peut pas être future',
+    path: ['startDate'],
   })
   .refine((d) => d.projectedReturnDate >= d.startDate, {
     message: 'La date de retour prévue doit suivre la date de début',

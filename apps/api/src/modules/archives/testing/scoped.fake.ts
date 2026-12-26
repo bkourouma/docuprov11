@@ -27,6 +27,7 @@ const PKS: Record<string, string> = {
   metaData: 'metaDataId',
   metaDataListItem: 'metaDataListItemId',
   metaDataDocumentType: 'metaDataDocumentTypeId',
+  appUser: 'userId',
   appUserGroup: 'userGroupId',
   lendingDocument: 'lendingDocumentId',
   lendingDocumentDetail: 'lendingDocumentDetailId',
@@ -50,6 +51,8 @@ function matchValue(actual: unknown, cond: unknown): boolean | undefined {
 export class ScopedFake {
   readonly tables = new Map<string, Row[]>();
   readonly rawQueries: Prisma.Sql[] = [];
+  /** Réponse simulée du contrôle d'échéance avant épuration (colonne `is_due`). */
+  dueRows: Row[] = [];
   private seq = 100;
 
   /** Insère une ligne SANS passer par le contexte (préparation des données de test). */
@@ -190,7 +193,7 @@ export class ScopedFake {
         lazy(async () => {
           requireTenantContext();
           this.rawQueries.push(query);
-          return [{ total: 0n }];
+          return query.sql.includes('is_due') ? this.dueRows : [{ total: 0n }];
         }),
       $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(client),
     };

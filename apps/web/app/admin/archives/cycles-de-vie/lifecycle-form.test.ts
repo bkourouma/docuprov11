@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LIFE_CYCLE_MESSAGES, saveBlockReason, validateLifeCycle } from './lifecycle-form';
+import {
+  LIFE_CYCLE_MESSAGES,
+  parseYearsInput,
+  saveBlockReason,
+  validateLifeCycle,
+  yearsToMonths,
+} from './lifecycle-form';
 
 test('formulaire complet → aucune erreur, enregistrement possible', () => {
   const e = validateLifeCycle({
@@ -47,4 +53,18 @@ test('type absent → raison en premier, dans l’ordre des champs', () => {
   });
   assert.equal(saveBlockReason(e), LIFE_CYCLE_MESSAGES.documentType);
   assert.ok(e.compliance && e.usefulness);
+});
+
+test('parseYearsInput : virgule et point séparent les décimales, le vide reste vide', () => {
+  assert.equal(parseYearsInput('2,5'), '2.5');
+  assert.equal(parseYearsInput('2.5'), '2.5');
+  assert.equal(parseYearsInput('2\u066B5'), '2.5');
+  assert.equal(parseYearsInput(''), '');
+  assert.equal(parseYearsInput(undefined), '');
+});
+
+test('yearsToMonths : toujours un nombre entier d’années', () => {
+  assert.equal(yearsToMonths(5), 60);
+  assert.equal(yearsToMonths(2.5), 36);
+  assert.equal(yearsToMonths(0), 0);
 });

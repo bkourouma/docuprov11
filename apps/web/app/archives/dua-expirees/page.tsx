@@ -15,10 +15,12 @@ import { splitNames } from '../../components/archives/wording';
 import { useT } from '../../i18n/LocaleProvider';
 import type { TFunction } from '../../i18n/types';
 import { icons } from '../../theme/icons';
-import { SELECTION_COLUMN_WIDTH } from '../../theme/tokens';
+import { fontSize, SELECTION_COLUMN_WIDTH } from '../../theme/tokens';
 import { complianceApi, type ComplianceResult, type ComplianceRow } from '../../lib/archives';
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { isForbidden } from '../../components/archives/forbidden';
+import { dueSelection, isDuaDue, purgeFailure } from './due';
+import { selectionLabels } from '../../components/archives/selection';
 
 /** Fenêtres d'anticipation proposées — au-delà de l'échu strict, on prépare une campagne. */
 const horizons = (t: TFunction) => [
@@ -61,7 +63,7 @@ export default function DuaExpireesPage() {
   });
   const [loading, setLoading] = useState(true);
   const [purging, setPurging] = useState(false);
-  const [selected, setSelected] = useState<number[]>([]);
+  const [checked, setSelected] = useState<number[]>([]);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState({
     page: 1,
@@ -96,12 +98,19 @@ export default function DuaExpireesPage() {
     void load();
   }, [load]);
 
+  /** Seules les lignes affichées dont la DUA est échue peuvent être épurées. */
+  const selected = dueSelection(checked, data.rows);
+
   /** Un échec remonte à la confirmation, qui le dit dans sa fenêtre et reste ouverte. */
   const purge = async () => {
     if (!selected.length) return;
     setPurging(true);
     try {
-      const r = await complianceApi.purge(selected);
+      const r = await complianceApi.purge(selected).catch(async (e: unknown) => {
+        // Refus : la liste affichée n'est plus à jour, on la relit avant de dire la raison.
+        await load();
+        throw purgeFailure(e);
+      });
       setSelected([]);
       await load();
       const done = tn(r.purged, '{count} document épuré', '{count} documents épurés');
@@ -210,7 +219,7 @@ export default function DuaExpireesPage() {
       sorter: true,
       render: (_, r) => r.documentTypeName ?? dash,
     },
-    { title: t('Dossier'), key: 'dossier', width: 120, render: (_, r) => r.dossierName ?? dash },
+    { title: t('Dossier'), key: 'dossier', width: 110, render: (_, r) => r.dossierName ?? dash },
     {
       title: t('Départ du décompte'),
       key: 'startDate',
@@ -227,7 +236,7 @@ export default function DuaExpireesPage() {
     {
       title: t('Échéance DUA'),
       key: 'usefulnessLifespan',
-      width: 140,
+      width: 160,
       sorter: true,
       defaultSortOrder: 'ascend',
       // La date, puis le délai écrit : « échue depuis 3 j » (rouge, seul l'échu est un problème),
@@ -240,6 +249,11 @@ export default function DuaExpireesPage() {
           <Space direction="vertical" size={0}>
             <span>{fmt(r.usefulnessLifespan)}</span>
             {delay && <StateMark tone={delay.tone}>{delayText(delay, t)}</StateMark>}
+            {!isDuaDue(r.usefulnessLifespan) && (
+              <Typography.Text type="secondary" style={{ fontSize: fontSize.xs }}>
+                {t('Non sélectionnable : DUA non échue')}
+              </Typography.Text>
+            )}
           </Space>
         );
       },
@@ -256,7 +270,7 @@ export default function DuaExpireesPage() {
     {
       title: t('Mode de destruction'),
       key: 'destructionMode',
-      width: 130,
+      width: 120,
       render: (_, r) => r.destructionModeName ?? dash,
     },
   ];
@@ -324,8 +338,16 @@ export default function DuaExpireesPage() {
               scroll={{ x: minTableWidth }}
               onChange={onTableChange}
               rowSelection={{
+                ...selectionLabels<ComplianceRow>(t, (r) => r.label),
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys as number[]),
+                getCheckboxProps: (r) => ({
+                  'aria-label': t('Sélectionner {label}', { label: r.label }),
+                  disabled: !isDuaDue(r.usefulnessLifespan),
+                  title: isDuaDue(r.usefulnessLifespan)
+                    ? undefined
+                    : t('Non sélectionnable : DUA non échue'),
+                }),
               }}
               locale={{
                 emptyText: (

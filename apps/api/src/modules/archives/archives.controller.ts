@@ -13,6 +13,7 @@ import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { ArchivesComplianceService } from './archives-compliance.service';
 import { ArchivesLendingService } from './archives-lending.service';
@@ -45,6 +46,7 @@ export class ArchivesController {
   constructor(
     private readonly compliance: ArchivesComplianceService,
     private readonly lending: ArchivesLendingService,
+    private readonly access: DocumentsService,
   ) {}
 
   // ---- §1 DUA Expirés -----------------------------------------------------
@@ -62,8 +64,11 @@ export class ArchivesController {
   @RequireMenu(ARCHIVES_MENUS.duaExpired)
   @Post('dua-expired/purge')
   @HttpCode(200)
-  purge(@Body(new ZodValidationPipe(purgeDocumentsSchema)) body: PurgeDocumentsDto) {
-    return this.compliance.purge(body.documentIds);
+  purge(
+    @Body(new ZodValidationPipe(purgeDocumentsSchema)) body: PurgeDocumentsDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.compliance.purge(body.documentIds, (id) => this.access.canAccess(id, user));
   }
 
   // ---- §2 Documents Épurés ------------------------------------------------
@@ -128,8 +133,8 @@ export class ArchivesController {
   @RequireMenu(ARCHIVES_MENUS.lentDocuments, ARCHIVES_MENUS.myLentDocuments)
   @Post('lendings/details/:id/return')
   @HttpCode(200)
-  returnDetail(@Param('id', ParseIntPipe) id: number) {
-    return this.lending.returnDetail(id);
+  async returnDetail(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.lending.returnDetail(id, await this.lending.restrictionFor(user, 'return'));
   }
 
   @RequireMenu(
@@ -138,16 +143,21 @@ export class ArchivesController {
     ARCHIVES_MENUS.lendingHistory,
   )
   @Get('lendings/:id')
-  getLending(@Param('id', ParseIntPipe) id: number) {
-    return this.lending.getLending(id);
+  async getLending(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.lending.getLending(id, await this.lending.restrictionFor(user, 'read'));
   }
 
   @RequireMenu(ARCHIVES_MENUS.lentDocuments, ARCHIVES_MENUS.myLentDocuments)
   @Post('lendings/comments')
-  addComment(
+  async addComment(
     @Body(new ZodValidationPipe(lendingCommentSchema)) body: LendingCommentDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.lending.addComment(body.lendingDocumentId, body.comments, user.userGroupId);
+    return this.lending.addComment(
+      body.lendingDocumentId,
+      body.comments,
+      user.userGroupId,
+      await this.lending.restrictionFor(user, 'comment'),
+    );
   }
 }
