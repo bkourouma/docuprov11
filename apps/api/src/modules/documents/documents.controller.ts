@@ -61,6 +61,21 @@ export class DocumentsController {
     private readonly config: ConfigService,
   ) {}
 
+  /**
+   * Garde d'ouverture des onglets de la fiche (`/documents/:id/...`) : même règle que `GET :id`
+   * (`DocumentsService.canAccess` : confidentialité et droits explicites) et même réponse, 404
+   * « Document introuvable ». Toute route `:id/...` l'appelle avant de déléguer, sauf si le service
+   * appelé applique déjà `canAccess` (liste tenue par `documents.controller.spec.ts`).
+   *
+   * Posée ici et non dans `DocumentTabsService` : `grantPermission` y est partagée avec
+   * `AccessInquiriesService.decide`, autorisée par un autre axe (menu « Sécurité Documentaire »).
+   */
+  private async assertCanOpen(id: number, user: AuthUser): Promise<void> {
+    if (!(await this.documents.canAccess(id, user))) {
+      throw new NotFoundException('Document introuvable');
+    }
+  }
+
   @Post('search')
   @HttpCode(200)
   searchDocuments(
@@ -128,68 +143,72 @@ export class DocumentsController {
   // ---- Onglets de consultation (`/documents/:id`) --------------------------
 
   @Get(':id/life-cycle')
-  lifeCycle(@Param('id', ParseIntPipe) id: number) {
+  async lifeCycle(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.getLifeCycle(id);
   }
 
   @Put(':id/life-cycle')
-  saveLifeCycle(
+  async saveLifeCycle(
     @Param('id', ParseIntPipe) id: number,
     @Body(new ZodValidationPipe(documentLifeCycleSchema)) body: DocumentLifeCycleDto,
     @CurrentUser() user: AuthUser,
   ) {
+    await this.assertCanOpen(id, user);
     return this.tabs.saveLifeCycle(id, body, user);
   }
 
   @Get(':id/permissions')
-  permissions(@Param('id', ParseIntPipe) id: number) {
+  async permissions(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.listPermissions(id);
   }
 
   /**
-   * Octroi d'un droit sur CE document, sans condition d'autorisation.
-   *
-   * L'exigence du niveau 4 « Administration » (introduite le 2026-08-04) a été levée le 2026-08-05,
-   * en même temps que les gardes des droits par type (`referentials.controller.ts`) : la décision du
-   * propriétaire du produit est que l'accès à l'écran suffit. Tout utilisateur pouvant ouvrir la
-   * fiche peut donc gérer ses accès. `DocumentTabsService.grantPermission` reste, elle, partagée
-   * avec `AccessInquiriesService.decide`, qui a sa propre autorisation (menu « Sécurité
-   * Documentaire ») — l'ouvrir ici ne change rien de ce côté.
+   * Octroi d'un droit sur CE document. Règle confirmée par le produit (H2) : la gestion des accès suit
+   * l'accès à la fiche (`assertCanOpen`). `DocumentTabsService.grantPermission` est partagée avec
+   * `AccessInquiriesService.decide`, qui a sa propre autorisation (menu « Sécurité Documentaire »).
    */
   @Post(':id/permissions')
-  grantPermission(
+  async grantPermission(
     @Param('id', ParseIntPipe) id: number,
     @Body(new ZodValidationPipe(documentPermissionSchema)) body: DocumentPermissionDto,
     @CurrentUser() user: AuthUser,
   ) {
+    await this.assertCanOpen(id, user);
     return this.tabs.grantPermission(id, body, user);
   }
 
   /** Retrait d'un droit sur CE document — même ouverture que l'octroi ci-dessus. */
   @Delete(':id/permissions/:permissionId')
-  revokePermission(
+  async revokePermission(
     @Param('id', ParseIntPipe) id: number,
     @Param('permissionId', ParseIntPipe) permissionId: number,
+    @CurrentUser() user: AuthUser,
   ) {
+    await this.assertCanOpen(id, user);
     return this.tabs.revokePermission(id, permissionId);
   }
 
   @Get(':id/confidentialite')
-  confidentialite(@Param('id', ParseIntPipe) id: number) {
+  async confidentialite(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.getConfidentialite(id);
   }
 
   @Put(':id/confidentialite')
-  setConfidentialite(
+  async setConfidentialite(
     @Param('id', ParseIntPipe) id: number,
     @Body(new ZodValidationPipe(documentConfidentialiteSchema)) body: DocumentConfidentialiteDto,
     @CurrentUser() user: AuthUser,
   ) {
+    await this.assertCanOpen(id, user);
     return this.tabs.setConfidentialite(id, body.confidentialiteId, user);
   }
 
   @Get(':id/lendings')
-  lendings(@Param('id', ParseIntPipe) id: number) {
+  async lendings(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.listLendings(id);
   }
 
@@ -249,7 +268,8 @@ export class DocumentsController {
 
   /** État d'intégrité connu — lecture seule, sans relire les binaires du coffre. */
   @Get(':id/integrity')
-  integrity(@Param('id', ParseIntPipe) id: number) {
+  async integrity(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.getIntegrity(id);
   }
 
@@ -260,14 +280,16 @@ export class DocumentsController {
    */
   @Post(':id/integrity/verify')
   @HttpCode(200)
-  verifyIntegrity(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  async verifyIntegrity(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     const store = tenantFileStore(this.config);
     return this.tabs.verifyIntegrity(id, store, user);
   }
 
   /** État du cachet (signature + horodatage) — vérifié à la lecture, sans relire les binaires. */
   @Get(':id/seal')
-  async seal(@Param('id', ParseIntPipe) id: number) {
+  async seal(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.verifySeal(id, await this.sealingKey.get());
   }
 
@@ -275,6 +297,7 @@ export class DocumentsController {
   @Post(':id/seal')
   @HttpCode(200)
   async applySeal(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.sealDocument(id, await this.sealingKey.get(), user);
   }
 
@@ -287,12 +310,14 @@ export class DocumentsController {
 
   /** Consigne de numérisation du type + numérisation réellement effectuée pour ce document. */
   @Get(':id/scanning')
-  scanning(@Param('id', ParseIntPipe) id: number) {
+  async scanning(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.getScanningSettings(id);
   }
 
   @Get(':id/history')
-  history(@Param('id', ParseIntPipe) id: number) {
+  async history(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    await this.assertCanOpen(id, user);
     return this.tabs.listHistory(id);
   }
 

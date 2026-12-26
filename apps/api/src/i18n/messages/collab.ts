@@ -86,4 +86,54 @@ export default {
     es: 'Etiqueta demasiado larga (500 caracteres como máximo)',
     ar: 'التسمية طويلة جدًا (500 حرف كحد أقصى)',
   },
+  'Commentaires': {
+    en: 'Comments',
+    es: 'Comentarios',
+    ar: 'التعليقات',
+  },
+  'Résolu': {
+    en: 'Resolved',
+    es: 'Resuelto',
+    ar: 'محلول',
+  },
+  'Ouvert': {
+    en: 'Open',
+    es: 'Abierto',
+    ar: 'مفتوح',
+  },
+  'Résolu par {nom}': {
+    en: 'Resolved by {nom}',
+    es: 'Resuelto por {nom}',
+    ar: 'حلّه {nom}',
+  },
+  'Résolu par {nom} le {date}': {
+    en: 'Resolved by {nom} on {date}',
+    es: 'Resuelto por {nom} el {date}',
+    ar: 'حلّه {nom} في {date}',
+  },
+  'Les images du document ne sont pas importées.': {
+    en: 'The images in the document are not imported.',
+    es: 'Las imágenes del documento no se importan.',
+    ar: 'لا يتم استيراد صور الوثيقة.',
+  },
+  'Un style de paragraphe non reconnu a été converti en paragraphe simple.': {
+    en: 'An unrecognised paragraph style was converted to a plain paragraph.',
+    es: 'Un estilo de párrafo no reconocido se ha convertido en párrafo simple.',
+    ar: 'تم تحويل نمط فقرة غير معروف إلى فقرة عادية.',
+  },
+  'Un style de texte non reconnu a été ignoré.': {
+    en: 'An unrecognised text style was ignored.',
+    es: 'Se ha ignorado un estilo de texto no reconocido.',
+    ar: 'تم تجاهل نمط نص غير معروف.',
+  },
+  "Un élément du document n'a pas pu être converti.": {
+    en: 'An element of the document could not be converted.',
+    es: 'No se ha podido convertir un elemento del documento.',
+    ar: 'تعذّر تحويل أحد عناصر الوثيقة.',
+  },
+  'Un élément non pris en charge a été ignoré lors de l’import.': {
+    en: 'An unsupported element was ignored during the import.',
+    es: 'Se ha ignorado un elemento no compatible durante la importación.',
+    ar: 'تم تجاهل عنصر غير مدعوم أثناء الاستيراد.',
+  },
 } satisfies Messages;

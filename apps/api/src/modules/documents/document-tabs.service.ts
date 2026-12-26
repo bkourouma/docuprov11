@@ -40,6 +40,23 @@ const DATA_CHANGE_LABELS: Record<string, string> = {
 };
 
 /**
+ * Lecture d'une valeur d'audit de version (`version-created:v2`, `version-restored:v3from:v1`) :
+ * le journal garde le code, l'écran montre une phrase.
+ */
+function versionChangeLabel(value: string): string | null {
+  const created = /^version-created:v(\d+)$/.exec(value);
+  if (created) return t('Version {version} créée', { version: created[1]! });
+  const restored = /^version-restored:v(\d+)from:v(\d+)$/.exec(value);
+  if (restored) {
+    return t('Version {source} restaurée (devenue la version {version})', {
+      source: restored[2]!,
+      version: restored[1]!,
+    });
+  }
+  return null;
+}
+
+/**
  * Onglets de consultation d'un document (`/documents/:id`) — cycle de vie, accès, prêts,
  * historique. Séparé de `DocumentsService`, qui porte l'indexation et le cycle de vie du binaire :
  * ces quatre onglets ne partagent aucune règle métier entre eux, seulement leur document d'ancrage.
@@ -51,12 +68,13 @@ const DATA_CHANGE_LABELS: Record<string, string> = {
  *  - `sealDocument` — Archivistique (5), ajouté le 2026-09-15 : le cachet fonde la valeur probante ;
  *  - `verifyIntegrity` — Modification (3), ajouté le 2026-09-15 : la vérification écrit un verdict
  *    et POSE l'empreinte de référence au premier passage, ce n'est pas une lecture.
- * `grantPermission`/`revokePermission` restent SANS contrôle ici (voir leur commentaire respectif) :
- * le niveau 4 Administration qu'ils exigent pour l'onglet Accès est posé côté `DocumentsController`,
- * pas ici, car `AccessInquiriesService.decide` réutilise `grantPermission` sous une autre
+ * `grantPermission`/`revokePermission` : la règle de l'onglet Accès (H2 : accès à la fiche) est
+ * posée côté `DocumentsController`, pas ici, car `AccessInquiriesService.decide` réutilise `grantPermission` sous une autre
  * autorisation (menu). Les LECTURES (listPermissions, confidentialité, prêts, historique, état
  * d'intégrité et du cachet) restent ouvertes à quiconque a déjà passé `canAccess` pour charger la
- * page — c'est la consultation de la fiche, pas une action sur elle.
+ * page — c'est la consultation de la fiche, pas une action sur elle. Ce passage par `canAccess`
+ * est vérifié par `DocumentsController.assertCanOpen` sur chaque route `:id/...` : les méthodes de
+ * ce service ne le refont pas, tout autre appelant doit donc l'appliquer lui-même.
  */
 @Injectable()
 export class DocumentTabsService {
@@ -268,7 +286,7 @@ export class DocumentTabsService {
    * ⚠ Pas de contrôle de niveau ICI : cette méthode est aussi appelée par
    * `AccessInquiriesService.decide` (acceptation d'une demande d'accès), autorisée par un axe
    * différent — le menu « Sécurité Documentaire » (`RequireMenu`), pas le niveau Administration
-   * sur CE document. Le garde-fou niveau 4 est posé côté `DocumentsController.grantPermission`,
+   * sur CE document. La garde d'ouverture est posée côté `DocumentsController.grantPermission`,
    * seul point d'entrée HTTP direct utilisé par l'onglet « Accès par Utilisateur »/« par Profil ».
    */
   async grantPermission(documentId: number, input: DocumentPermissionDto, user: AuthUser) {
@@ -337,7 +355,7 @@ export class DocumentTabsService {
     });
   }
 
-  /** Même remarque que `grantPermission` : le garde-fou niveau 4 vit côté `DocumentsController`. */
+  /** Même remarque que `grantPermission` : la garde d'ouverture vit côté `DocumentsController`. */
   async revokePermission(documentId: number, documentPermissionId: number) {
     const { count } = await this.prisma.documentPermission.deleteMany({
       where: { documentPermissionId, documentId },
@@ -1161,12 +1179,13 @@ export class DocumentTabsService {
       ...changes.map((c) => {
         // Le libellé lisible de la valeur journalisée fait un bien meilleur titre que la
         // description générique de l'action (« Modification »), qui doublonnerait avec l'étiquette.
-        const readable = DATA_CHANGE_LABELS[c.newValue ?? ''];
+        const known = DATA_CHANGE_LABELS[c.newValue ?? ''];
+        const readable = known ? t(known) : versionChangeLabel(c.newValue ?? '');
         return {
           key: `change-${c.dataChangeAuditId}`,
           at: c.changedAt,
           kind: 'change' as const,
-          action: readable ? t(readable) : (c.auditAction?.description ?? t('Modification')),
+          action: readable ?? (c.auditAction?.description ?? t('Modification')),
           // Avec un libellé lisible, `newValue` ne serait qu'un doublon technique de ce libellé —
           // mais `oldValue` porte, lui, ce que l'action a REMPLACÉ (2026-09-15 : le cachet écrasé
           // par un renouvellement). Le taire aurait rendu la trace inutile là où elle compte.

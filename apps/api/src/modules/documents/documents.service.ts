@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
+import { sqlTenantFilter } from '@archivage/db';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { t } from '../../i18n';
@@ -17,6 +19,23 @@ import {
   normalizeMetadataValue,
   type RawMetadataValue,
 } from './domain/metadata-value';
+
+/** Gel : ce qui est déjà enregistré sur le document ne se remplace ni ne s'efface. */
+const FROZEN_DATA_MESSAGE =
+  'Document gelé : les informations déjà enregistrées ne peuvent pas être modifiées';
+
+/** Une valeur enregistrée serait remplacée ou effacée (renseigner un champ vide reste possible). */
+function replaces<T>(before: T | null, after: T | null | undefined): boolean {
+  return before != null && after !== undefined && after !== before;
+}
+
+/** Verrou de la ligne `document` jusqu'à la fin de la transaction : un gel concurrent attend. */
+async function lockDocument(tx: Prisma.TransactionClient, documentId: number): Promise<void> {
+  await tx.$queryRaw(Prisma.sql`
+    SELECT document_id FROM document
+    WHERE ${sqlTenantFilter()} AND document_id = ${documentId}
+    FOR UPDATE`);
+}
 
 /**
  * Nom a consigner dans le journal pour l'acteur d'une requete.
@@ -227,7 +246,8 @@ export class DocumentsService {
    *    implique déjà ;
    *  - créateur du document → au moins 3 (Modification), même garde-fou que `canAccess` : sans
    *    lui, un agent sous-habilité ne pourrait plus indexer ce qu'il vient de créer ;
-   *  - le maximum des droits explicites qui s'appliquent : `document_permission` (sur CE document,
+   *  - le maximum des droits explicites EN VIGUEUR (fenêtre `inForce`, comme `canAccess`) :
+   *    `document_permission` (sur CE document,
    *    par son `userGroupId` acteur OU son `groupId` de profil) et `document_type_permission` (sur
    *    le TYPE du document, par son `userGroupId` acteur OU son `roleId`).
    * Renvoie `null` si le document n'existe pas (à l'appelant de décider 404 vs 403).
@@ -276,16 +296,17 @@ export class DocumentsService {
     const typeFilter = [...namedActor, ...(roleId != null ? [{ roleId }] : [])];
     if (docFilter.length === 0 && typeFilter.length === 0) return level;
 
+    const inForce = DocumentsService.inForce(new Date());
     const [docGrants, typeGrants] = await Promise.all([
       docFilter.length > 0
         ? this.prisma.documentPermission.findMany({
-            where: { documentId, OR: docFilter },
+            where: { documentId, ...inForce, OR: docFilter },
             select: { permissionLevelId: true },
           })
         : Promise.resolve([]),
       document.documentTypeId != null && typeFilter.length > 0
         ? this.prisma.documentTypePermission.findMany({
-            where: { documentTypeId: document.documentTypeId, OR: typeFilter },
+            where: { documentTypeId: document.documentTypeId, ...inForce, OR: typeFilter },
             select: { permissionLevelId: true },
           })
         : Promise.resolve([]),
@@ -395,18 +416,26 @@ export class DocumentsService {
    * Exige le niveau 3 « Modification » (2026-08-04) : Consultation seule (2) ne donne accès qu'à
    * la lecture, pas à l'écriture des attributs/métadonnées — c'est le pendant serveur de l'onglet
    * Indexation masqué côté frontend pour ce niveau.
+   *
+   * `canAccess` D'ABORD, avec le même 404 que `GET /documents/:id` : le niveau effectif ne porte ni
+   * la confidentialité ni les refus explicites, il ne se lit donc qu'une fois l'ouverture acquise.
+   * Le contrôle qualité de l'acquisition n'est pas concerné : l'opérateur est le CRÉATEUR des pièces
+   * de son lot (`created_by`), que `canAccess` laisse toujours passer.
    */
   async indexDocument(documentId: number, input: IndexationDto, user: AuthUser) {
+    if (!(await this.canAccess(documentId, user))) {
+      throw new NotFoundException('Document introuvable');
+    }
     const level = await this.getEffectivePermissionLevel(documentId, user);
     if (level == null) throw new NotFoundException('Document introuvable');
     if (level < 3) throw new ForbiddenException('Modification non autorisée sur ce document');
 
     // Le document doit exister dans le tenant (un niveau 5 d'administrateur ne le prouve pas).
-    const current = await this.prisma.document.findUnique({
+    const exists = await this.prisma.document.findUnique({
       where: { documentId },
-      select: { documentTypeId: true },
+      select: { documentId: true },
     });
-    if (!current) throw new NotFoundException('Document introuvable');
+    if (!exists) throw new NotFoundException('Document introuvable');
     // Identifiants de classement venus du client : relus dans le tenant avant toute écriture,
     // même réponse qu'un identifiant inexistant.
     await this.assertClassificationRefs(input);
@@ -428,29 +457,73 @@ export class DocumentsService {
       data.validatedAt = new Date();
     }
 
-    // Le type EFFECTIF après enregistrement commande les métadonnées acceptées : celui envoyé s'il
-    // change, sinon celui déjà en base.
-    const effectiveTypeId =
-      input.documentTypeId !== undefined ? input.documentTypeId : current.documentTypeId;
-    const typeChanged =
-      input.documentTypeId !== undefined && input.documentTypeId !== current.documentTypeId;
-
     // Un seul aller-retour transactionnel : le document et ses métadonnées ne doivent jamais rester
     // dans un état mi-enregistré (un type changé sans purge des valeurs devenues hors-type).
     const updated = await this.prisma.$transaction(async (tx) => {
+      // État relu sous verrou : gel et valeurs comparées sont ceux au moment de l'écriture.
+      await lockDocument(tx, documentId);
+      const current = await tx.document.findUnique({
+        where: { documentId },
+        select: {
+          documentTypeId: true,
+          isFrozen: true,
+          isArchived: true,
+          label: true,
+          planId: true,
+          dossierId: true,
+          documentDate: true,
+        },
+      });
+      if (!current) throw new NotFoundException('Document introuvable');
+
+      // Le type EFFECTIF après enregistrement commande les métadonnées acceptées : celui envoyé
+      // s'il change, sinon celui déjà en base.
+      const effectiveTypeId =
+        input.documentTypeId !== undefined ? input.documentTypeId : current.documentTypeId;
+      const typeChanged =
+        input.documentTypeId !== undefined && input.documentTypeId !== current.documentTypeId;
+
+      let keepValidation = false;
+      if (current.isFrozen) {
+        const date = current.documentDate?.toISOString().slice(0, 10) ?? null;
+        if (
+          replaces(current.documentTypeId, input.documentTypeId) ||
+          (input.label !== undefined && input.label !== current.label.trim()) ||
+          replaces(current.planId, input.planId) ||
+          replaces(current.dossierId, input.dossierId) ||
+          replaces(date, input.documentDate)
+        ) {
+          throw new ConflictException(FROZEN_DATA_MESSAGE);
+        }
+        delete data.label;
+        // La trace d'une validation déjà faite est conservée telle quelle.
+        keepValidation = current.isArchived;
+        if (keepValidation) {
+          delete data.isArchived;
+          delete data.validatedBy;
+          delete data.validatedAt;
+        }
+      }
+
       const doc = await tx.document.update({
         where: { documentId },
         data,
         select: { documentId: true, isArchived: true },
       });
-      if (input.validate) {
+      if (input.validate && !keepValidation) {
         await tx.documentVersion.updateMany({
           where: { documentId, isCurrent: true },
           data: { isValidated: true },
         });
       }
       if (input.metadataValues !== undefined || typeChanged) {
-        await this.saveMetadataValues(tx, documentId, effectiveTypeId, input.metadataValues);
+        await this.saveMetadataValues(
+          tx,
+          documentId,
+          effectiveTypeId,
+          input.metadataValues,
+          current.isFrozen,
+        );
       }
       return doc;
     });
@@ -499,12 +572,15 @@ export class DocumentsService {
    *  - on PURGE les valeurs hors-type — cas d'une métadonnée déliée du type depuis la saisie, ou
    *    d'un document dont le type a été retiré : elles resteraient sinon invisibles en base et
    *    ressurgiraient au retour au type d'origine.
+   *
+   * Document gelé : aucune purge, et seules les valeurs encore absentes sont écrites.
    */
   private async saveMetadataValues(
     tx: Prisma.TransactionClient,
     documentId: number,
     documentTypeId: number | null,
     values: RawMetadataValue[] | undefined,
+    frozen: boolean,
   ) {
     const links =
       documentTypeId == null
@@ -516,10 +592,21 @@ export class DocumentsService {
     const allowed = new Map(links.map((l) => [l.metaData.metaDataId, l.metaData]));
 
     // Purge : tout ce qui n'appartient plus au type courant (y compris tout, si le type est vidé).
-    await tx.documentMetadataValue.deleteMany({
-      where: { documentId, metaDataId: { notIn: [...allowed.keys()] } },
-    });
+    if (!frozen) {
+      await tx.documentMetadataValue.deleteMany({
+        where: { documentId, metaDataId: { notIn: [...allowed.keys()] } },
+      });
+    }
     if (values === undefined) return;
+
+    const recorded = new Map(
+      frozen
+        ? (await tx.documentMetadataValue.findMany({ where: { documentId } })).map((v) => [
+            v.metaDataId,
+            v,
+          ])
+        : [],
+    );
 
     for (const raw of values) {
       const meta = allowed.get(raw.metaDataId);
@@ -538,6 +625,15 @@ export class DocumentsService {
           );
         }
         throw e;
+      }
+      const before = recorded.get(raw.metaDataId);
+      if (before) {
+        const unchanged =
+          normalized != null &&
+          normalized.metaDataListItemId === before.metaDataListItemId &&
+          (normalized.value === before.value || raw.value === before.value);
+        if (!unchanged) throw new ConflictException(FROZEN_DATA_MESSAGE);
+        continue;
       }
       if (!normalized) {
         // Champ vidé : on supprime la ligne (cf. le CHECK « au moins une valeur » de la table).
@@ -568,6 +664,7 @@ export class DocumentsService {
    * Suppression définitive d'un document : on supprime la ligne `document` (les versions,
    * fichiers et permissions partent en cascade via `onDelete: Cascade`), puis on retire les
    * binaires du coffre disque (best-effort : un fichier déjà absent est ignoré).
+   * Refusée (409) si le document est gelé ou en prêt.
    */
   async deleteDocument(documentId: number, user: AuthUser) {
     const doc = await this.prisma.document.findUnique({
@@ -580,7 +677,23 @@ export class DocumentsService {
 
     const files = doc.versions.flatMap((v) => v.files);
 
-    await this.prisma.document.delete({ where: { documentId } });
+    // Gel et prêt sont contrôlés dans la transaction de la suppression : un gel ou un prêt posé au
+    // même moment l'emporte. Les binaires ne partent qu'une fois la ligne supprimée.
+    await this.prisma.$transaction(async (tx) => {
+      await lockDocument(tx, documentId);
+      const lent = await tx.lendingDocumentDetail.count({
+        where: { documentId, returnedDate: null },
+      });
+      if (lent > 0) throw new ConflictException('Document en prêt : suppression impossible');
+      const { count } = await tx.document.deleteMany({ where: { documentId, isFrozen: false } });
+      if (count === 1) return;
+      const left = await tx.document.findUnique({
+        where: { documentId },
+        select: { documentId: true },
+      });
+      if (!left) throw new NotFoundException('Document introuvable');
+      throw new ConflictException('Document gelé : suppression impossible');
+    });
 
     const store = tenantFileStore(this.config);
     await Promise.all(files.map((f) => store.remove(f.fileId, f.fileExtension)));

@@ -183,13 +183,19 @@ export class ConnectorsService {
   // -------------------------------------------------------------------------
 
   listTypes(): GedConnectorTypeInfo[] {
+    // Libellés et aides des descripteurs : écrits en français, rendus dans la langue de la requête.
+    const translated = <F extends { label: string; help?: string }>(f: F): F => ({
+      ...f,
+      label: t(f.label),
+      ...(f.help ? { help: t(f.help) } : {}),
+    });
     return this.registry.list().map((def) => ({
       type: def.type,
-      label: def.label,
-      description: def.description,
+      label: t(def.label),
+      description: t(def.description),
       supportedModes: [...def.supportedModes],
-      configFields: def.configFields.map((f) => ({ ...f })),
-      credentialFields: def.credentialFields.map((f) => ({ ...f })),
+      configFields: def.configFields.map(translated),
+      credentialFields: def.credentialFields.map(translated),
       oauth: def.oauth ? { provider: def.oauth.provider, scopes: [...def.oauth.scopes] } : undefined,
     }));
   }

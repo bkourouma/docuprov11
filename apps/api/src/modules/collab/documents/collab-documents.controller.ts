@@ -45,6 +45,8 @@ import {
 
 /** Limites multer : un seul fichier, 10 Mo ; au-delà, multer répond 413 avant tout traitement. */
 const DOCX_UPLOAD = FileInterceptor('file', {
+  // Les navigateurs envoient le nom du fichier en UTF-8 (accents, arabe) ; il peut servir de titre.
+  defParamCharset: 'utf8',
   limits: { fileSize: MAX_DOCX_UPLOAD_BYTES, files: 1 },
 });
 

@@ -174,7 +174,7 @@ describe('documents : cloisonnement par tenant', () => {
     add('AppUser', { userId: 1, tenantId: A, username: 'a', isDisabled: false, isAdmin: false });
     add('AppUserGroup', { userGroupId: 500, tenantId: A, userId: 1, groupId: 50 });
     add('Confidentialite', { confidentialiteId: 40, tenantId: A, label: 'Interne', rank: 1, isActive: true });
-    add('Document', { documentId: 10, tenantId: A, label: 'Doc A', cote: 'COTE-1', documentTypeId: 100, integrityOk: null, dateLastVerified: null, batchId: null });
+    add('Document', { documentId: 10, tenantId: A, label: 'Doc A', cote: 'COTE-1', documentTypeId: 100, integrityOk: null, dateLastVerified: null, batchId: null, isFrozen: false });
     add('DocumentVersion', { documentVersionId: 11, tenantId: A, documentId: 10, isCurrent: true });
     add('DocumentFile', { fileId: 111, tenantId: A, documentVersionId: 11, fileExtension: '.pdf', originalName: 'a.pdf', hash: sha(fileA), sortOrder: 1 });
     // Tenant B

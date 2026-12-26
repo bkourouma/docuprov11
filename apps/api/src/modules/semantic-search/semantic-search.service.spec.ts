@@ -190,7 +190,8 @@ describe('SemanticSearchService.search', () => {
     expect(on.prisma.$transaction).toHaveBeenCalledTimes(1);
     // R1 : une expression vector est évaluée AVANT la lecture du réglage (chargement de pgvector).
     const warm = on.tx.$queryRaw.mock.calls[0][0] as unknown as { sql: string };
-    expect(warm.sql).toContain("'[1]'::vector");
+    // Le résultat est converti en texte : une colonne `vector` brute fait échouer Prisma.
+    expect(warm.sql).toContain("'[1]'::vector::text");
     const first = on.tx.$queryRaw.mock.calls[1][0] as unknown as { sql: string };
     expect(first.sql).toContain("current_setting('hnsw.iterative_scan', true)");
     expect(on.tx.$executeRaw).toHaveBeenCalledTimes(1);

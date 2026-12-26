@@ -166,17 +166,28 @@ export class ArchivesLendingService {
       );
     }
 
-    return this.prisma.lendingDocument.create({
-      data: {
-        startDate: new Date(`${input.startDate}T00:00:00.000Z`),
-        projectedReturnDate: new Date(`${input.projectedReturnDate}T00:00:00.000Z`),
-        lendingMotiveId: input.lendingMotiveId,
-        userGroupId: input.userGroupId,
-        createdBy,
-        details: { create: documentIds.map((documentId) => ({ documentId })) },
-      },
-      include: { details: true },
-    });
+    try {
+      return await this.prisma.lendingDocument.create({
+        data: {
+          startDate: new Date(`${input.startDate}T00:00:00.000Z`),
+          projectedReturnDate: new Date(`${input.projectedReturnDate}T00:00:00.000Z`),
+          lendingMotiveId: input.lendingMotiveId,
+          userGroupId: input.userGroupId,
+          createdBy,
+          details: { create: documentIds.map((documentId) => ({ documentId })) },
+        },
+        include: { details: true },
+      });
+    } catch (e) {
+      // Clé étrangère refusée : si un des documents vient d'être supprimé, c'est lui qui manque.
+      if ((e as { code?: unknown } | null)?.code === 'P2003') {
+        const left = await this.prisma.document.count({
+          where: { documentId: { in: documentIds } },
+        });
+        if (left < documentIds.length) throw new NotFoundException('Document introuvable');
+      }
+      throw e;
+    }
   }
 
   /** Prêts en cours, tous bénéficiaires confondus (§4). */

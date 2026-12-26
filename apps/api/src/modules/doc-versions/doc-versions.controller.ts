@@ -37,7 +37,11 @@ export class DocVersionsController {
   }
 
   @Post(':id/versions')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_VERSION_UPLOAD_BYTES } }))
+  @UseInterceptors(FileInterceptor('file', {
+      // Les navigateurs envoient le nom du fichier en UTF-8 (accents, arabe).
+      defParamCharset: 'utf8',
+      limits: { fileSize: MAX_VERSION_UPLOAD_BYTES },
+    }))
   create(
     @Param('id', ParseIntPipe) id: number,
     @UploadedFile() file: UploadedVersionFile | undefined,
