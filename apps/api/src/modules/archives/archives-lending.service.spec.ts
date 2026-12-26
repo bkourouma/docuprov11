@@ -1,4 +1,13 @@
-import { NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import type { AuthUser } from '../auth/auth.types';
+import { ArchivesController } from './archives.controller';
+import { createLendingSchema } from './archives.dto';
+import { ARCHIVES_MENUS } from './archives.menus';
 import { runAsTenant, TenantContextMissingError } from '@archivage/db';
 import type { PrismaService } from '../prisma/prisma.service';
 import { ArchivesLendingService } from './archives-lending.service';
@@ -149,6 +158,110 @@ describe('ArchivesLendingService : cloisonnement par tenant', () => {
       expect(fake.rowsOf('lendingDocumentComment')).toHaveLength(0);
       await asA(() => service.addComment(ids[A].lending, 'ok', ids[A].group));
       expect(fake.rowsOf('lendingDocumentComment')[0].tenantId).toBe(A);
+    });
+  });
+
+  describe('contrôles de la création', () => {
+    const lendings = () => fake.rowsOf('lendingDocument').length;
+
+    it('motif désactivé : 400, rien d’écrit (ANO-ARC-T3-01)', async () => {
+      const motive = fake.seed('lendingMotive', A, { label: 'Ancien', isActive: false });
+      const before = lendings();
+      await expect(
+        asA(() => service.createLending(input({ lendingMotiveId: motive.lendingMotiveId as number }), null)),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(lendings()).toBe(before);
+    });
+
+    it('document gelé : 409, rien d’écrit (ANO-ARC-T3-03)', async () => {
+      const frozen = fake.seed('document', A, { label: 'Gelé', documentState: 1, isFrozen: true });
+      const before = lendings();
+      await expect(
+        asA(() => service.createLending(input({ documentIds: [ids[A].spare, frozen.documentId as number] }), null)),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(lendings()).toBe(before);
+    });
+
+    it('identifiant répété : une seule sortie (ANO-ARC-T3-04)', async () => {
+      const created = await asA(() =>
+        service.createLending(input({ documentIds: [ids[A].spare, ids[A].spare] }), null),
+      );
+      const details = fake
+        .rowsOf('lendingDocumentDetail')
+        .filter((d) => d.lendingDocumentId === created.lendingDocumentId);
+      expect(details).toHaveLength(1);
+    });
+
+    it('date de début future : refusée (ANO-ARC-T3-02)', () => {
+      const day = (offset: number) =>
+        new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+      const body = (startDate: string) => ({ ...input({}), startDate, projectedReturnDate: day(30) });
+      expect(createLendingSchema.safeParse(body(day(0))).success).toBe(true);
+      const refused = createLendingSchema.safeParse(body(day(3)));
+      expect(refused.success).toBe(false);
+      if (!refused.success) expect(refused.error.issues[0]?.path).toEqual(['startDate']);
+    });
+  });
+
+  describe('périmètre des gestes sur un prêt (ANO-ARC-T3-05)', () => {
+    const ME = 77;
+    const userWith = (menuKeys: string[]): AuthUser => {
+      fake.seed('appUser', A, {
+        userId: ME,
+        isAdmin: false,
+        role: { isActive: true, isSystem: false, menus: menuKeys.map((menuKey) => ({ menuKey })) },
+      });
+      return { userId: ME, username: 'agent', isAdmin: false, userGroupId: 5 };
+    };
+
+    it('seul menu « Mes documents » : restreint à ses prêts, pour chaque geste', async () => {
+      const user = userWith([ARCHIVES_MENUS.myLentDocuments]);
+      for (const action of ['read', 'comment', 'return'] as const) {
+        expect(await asA(() => service.restrictionFor(user, action))).toBe(ME);
+      }
+    });
+
+    it('« Documents communiqués » : sans restriction ; aucun menu : refus', async () => {
+      const user = userWith([ARCHIVES_MENUS.lentDocuments]);
+      expect(await asA(() => service.restrictionFor(user, 'return'))).toBeUndefined();
+      fake.tables.set('appUser', []);
+      const none = userWith([]);
+      await expect(asA(() => service.restrictionFor(none, 'read'))).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it('la restriction filtre sur le bénéficiaire dans chaque requête', async () => {
+      const found = jest.fn().mockResolvedValue(null);
+      const restricted = new ArchivesLendingService({
+        lendingDocument: { findFirst: found },
+        lendingDocumentDetail: { findFirst: found },
+      } as unknown as PrismaService);
+      const own = { userGroup: { userId: ME } };
+      await expect(restricted.getLending(1, ME)).rejects.toBeInstanceOf(NotFoundException);
+      expect(found.mock.calls[0][0].where).toEqual({ lendingDocumentId: 1, ...own });
+      await expect(restricted.returnDetail(2, ME)).rejects.toBeInstanceOf(NotFoundException);
+      expect(found.mock.calls[1][0].where).toEqual({ lendingDocumentDetailId: 2, lending: own });
+      await expect(restricted.addComment(3, 'x', 5, ME)).rejects.toBeInstanceOf(NotFoundException);
+      expect(found.mock.calls[2][0].where).toEqual({ lendingDocumentId: 3, ...own });
+    });
+
+    it('le contrôleur transmet la restriction au service', async () => {
+      const lending = {
+        restrictionFor: jest.fn().mockResolvedValue(ME),
+        getLending: jest.fn(),
+        returnDetail: jest.fn(),
+        addComment: jest.fn(),
+      };
+      const controller = new ArchivesController({} as never, lending as never, {} as never);
+      const user: AuthUser = { userId: ME, username: 'a', isAdmin: false, userGroupId: 5 };
+      await controller.getLending(1, user);
+      await controller.returnDetail(2, user);
+      await controller.addComment({ lendingDocumentId: 3, comments: 'x' }, user);
+      expect(lending.getLending).toHaveBeenCalledWith(1, ME);
+      expect(lending.returnDetail).toHaveBeenCalledWith(2, ME);
+      expect(lending.addComment).toHaveBeenCalledWith(3, 'x', 5, ME);
+      expect(lending.restrictionFor.mock.calls.map((c) => c[1])).toEqual(['read', 'return', 'comment']);
     });
   });
 

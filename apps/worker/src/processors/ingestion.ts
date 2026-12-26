@@ -11,6 +11,7 @@ import {
   type PdfDocument,
 } from '@archivage/pdf';
 import type { FileStore } from '@archivage/storage';
+import { DocumentState } from '@archivage/types';
 import { prisma } from '../db';
 import type { DocumentPlan } from './segment';
 import { pageKey } from './page-source';
@@ -150,8 +151,28 @@ export async function persistDocument(opts: PersistOptions): Promise<void> {
 // Mode « sans intercalaire » (normal) — TOUS les fichiers fusionnés en UN document
 // ---------------------------------------------------------------------------
 
-/** Fusionne plusieurs PDF en un seul (toutes les pages, dans l'ordre des fichiers). */
-async function mergePdfBytes(
+/**
+ * Vrai si au moins un des fichiers livre une page. Sert à refuser un lot illisible AVANT de
+ * supprimer les documents d'un traitement précédent (retraitement).
+ */
+export async function hasReadablePage(files: { bytes: Uint8Array }[]): Promise<boolean> {
+  for (const file of files) {
+    try {
+      const src = await PDFDocument.load(file.bytes);
+      const probe = await PDFDocument.create();
+      if ((await probe.copyPages(src, src.getPageIndices())).length > 0) return true;
+    } catch {
+      /* fichier illisible */
+    }
+  }
+  return false;
+}
+
+/**
+ * Fusionne plusieurs PDF en un seul (toutes les pages, dans l'ordre des fichiers). Un fichier
+ * illisible est ignoré ; si aucune page n'a pu être lue, la fusion échoue (ANO-ARC-T1-02).
+ */
+export async function mergePdfBytes(
   files: { bytes: Uint8Array }[],
   onMerged?: (filesDone: number) => void | Promise<void>,
 ): Promise<{ bytes: Uint8Array; pageCount: number }> {
@@ -165,6 +186,11 @@ async function mergePdfBytes(
       /* fichier illisible : ignoré (best-effort) */
     }
     if (onMerged) await onMerged(i + 1);
+  }
+  if (merged.getPageCount() === 0) {
+    throw new Error(
+      `Aucune page lisible dans les ${files.length} fichier(s) du lot : aucun document créé.`,
+    );
   }
   const out = await merged.save();
   return { bytes: out, pageCount: merged.getPageCount() };
@@ -738,13 +764,26 @@ export async function addVersionFromSource(
       versionNumber: last.versionNumber,
     };
   }
+  // Un document gelé ou épuré ne reçoit pas de nouvelle version.
+  const state = await db.document.findUnique({
+    where: { documentId },
+    select: { isFrozen: true, documentState: true },
+  });
+  if (state && (state.isFrozen || state.documentState === DocumentState.Epure)) {
+    throw new Error('Document gelé ou épuré : aucune nouvelle version n’a été créée.');
+  }
   const { extension, data } = await buildFileData(input, now);
   const fileType = await resolveFileTypeWith(db, extension);
 
   // Une seule transaction : l'index unique partiel « une seule version courante » impose de
   // décocher l'ancienne avant de créer la nouvelle, et on ne veut jamais un document sans version
   // courante si la création échoue.
-  const [, created] = await db.$transaction([
+  const [, , created] = await db.$transaction([
+    // Condition reprise par une écriture : un gel posé entre-temps annule la transaction.
+    db.document.update({
+      where: { documentId, isFrozen: false, documentState: { not: DocumentState.Epure } },
+      data: { modifiedAt: now },
+    }),
     db.documentVersion.updateMany({
       where: { documentId, isCurrent: true },
       data: { isCurrent: false },

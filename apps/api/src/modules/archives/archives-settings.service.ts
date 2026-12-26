@@ -1,6 +1,13 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { MetaDataType } from '@archivage/types';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
-import { findLabelConflict, labelDedupKey, normaliseLabel } from './domain';
+import { findLabelConflict, labelDedupKey, MAX_LIFESPAN_MONTHS, normaliseLabel } from './domain';
 import type {
   CreateMetaDataListItemsDto,
   CreateMetaDatasDto,
@@ -23,6 +30,8 @@ export interface BulkCreateResult {
   /** Libellés ignorés parce que déjà portés par un actif (ou en double dans le lot). */
   skipped: string[];
 }
+
+export { MAX_LIFESPAN_MONTHS };
 
 /**
  * Paramétrage Docu-Archives : paramétrage des types de documents, cycles de vie, référentiels du
@@ -290,6 +299,20 @@ export class ArchivesSettingsService {
       await this.prisma.documentType.findUnique({ where: { documentTypeId: input.documentTypeId } }),
       'Type de document introuvable',
     );
+    if (input.usefulnessLifespan > MAX_LIFESPAN_MONTHS) {
+      throw new BadRequestException(
+        t('La durée d’utilité administrative ne peut pas dépasser {max} ans', {
+          max: MAX_LIFESPAN_MONTHS / 12,
+        }),
+      );
+    }
+    if (input.complianceLifespan > MAX_LIFESPAN_MONTHS) {
+      throw new BadRequestException(
+        t('La durée de conformité ne peut pas dépasser {max} ans', {
+          max: MAX_LIFESPAN_MONTHS / 12,
+        }),
+      );
+    }
     await this.assertLifeCycleRefs(input.finalFateId, input.destructionModeId);
     const data = {
       usefulnessLifespan: input.usefulnessLifespan,
@@ -443,10 +466,11 @@ export class ArchivesSettingsService {
 
   /** Création en masse des valeurs d'une même métadonnée (§9). */
   async createMetaDataListItems(input: CreateMetaDataListItemsDto): Promise<BulkCreateResult> {
-    await this.assertFound(
-      await this.prisma.metaData.findUnique({ where: { metaDataId: input.metaDataId } }),
-      'Métadonnée introuvable',
-    );
+    const metaData = await this.prisma.metaData.findUnique({
+      where: { metaDataId: input.metaDataId },
+    });
+    await this.assertFound(metaData, 'Métadonnée introuvable');
+    this.assertListMetaData(metaData!);
     return this.bulkCreate(input.labels, {
       existing: async () =>
         (
@@ -466,10 +490,12 @@ export class ArchivesSettingsService {
     const row = await this.prisma.metaDataListItem.findUnique({ where: { metaDataListItemId } });
     await this.assertFound(row, 'Élément de liste introuvable');
     if (input.metaDataId !== undefined) {
-      await this.assertFound(
-        await this.prisma.metaData.findUnique({ where: { metaDataId: input.metaDataId } }),
-        'Métadonnée introuvable',
-      );
+      const target = await this.prisma.metaData.findUnique({
+        where: { metaDataId: input.metaDataId },
+      });
+      await this.assertFound(target, 'Métadonnée introuvable');
+      // Seul un CHANGEMENT de rattachement est contrôlé : renommer une valeur reste possible.
+      if (input.metaDataId !== row!.metaDataId) this.assertListMetaData(target!);
     }
     const metaDataId = input.metaDataId ?? row!.metaDataId;
     if (input.label !== undefined || input.metaDataId !== undefined) {
@@ -702,5 +728,15 @@ export class ArchivesSettingsService {
 
   private async assertFound<T>(row: T | null, message: string): Promise<void> {
     if (!row) throw new NotFoundException(message);
+  }
+
+  /** Seule une métadonnée ACTIVE de type « Liste de valeurs » porte des valeurs (ANO-ARC-T4-02). */
+  private assertListMetaData(metaData: { isActive: boolean; dataType: number }): void {
+    if (!metaData.isActive) throw new BadRequestException(t('Cette métadonnée est désactivée'));
+    if (metaData.dataType !== MetaDataType.Liste) {
+      throw new BadRequestException(
+        t('Seule une métadonnée de type « Liste de valeurs » peut porter des valeurs'),
+      );
+    }
   }
 }

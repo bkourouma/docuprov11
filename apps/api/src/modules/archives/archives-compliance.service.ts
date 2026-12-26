@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { sqlTenantFilter } from '@archivage/db';
 import { DocumentState } from '@archivage/types';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
-import { expiryCutoff, toIsoDate } from './domain';
+import { expiryCutoff, MAX_LIFESPAN_MONTHS, toIsoDate } from './domain';
 import type { ExpiredQueryDto, PurgedQueryDto } from './archives.dto';
 
 /** Ligne des écrans « DUA Expirés » et « Documents Épurés ». */
@@ -48,6 +49,43 @@ const PURGED_SORT: Record<string, string> = {
   documentDate: 'd.document_date',
 };
 
+/** L'appelant peut-il ouvrir ce document ? (même règle que la fiche) */
+export type CanOpen = (documentId: number) => Promise<boolean>;
+
+/**
+ * Libellés d'un refus : les documents que l'appelant peut ouvrir, dans un ordre stable (la requête
+ * n'en impose pas), puis le nombre des autres.
+ */
+async function namedList(
+  documents: ReadonlyArray<{ document_id: number; label: string }>,
+  canOpen: CanOpen,
+): Promise<string> {
+  const names: string[] = [];
+  let others = 0;
+  for (const d of documents) {
+    if (await canOpen(d.document_id)) names.push(d.label);
+    else others += 1;
+  }
+  names.sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
+  if (others) {
+    names.push(t('{count} document(s) auquel(s) vous n’avez pas accès', { count: others }));
+  }
+  return names.join(', ');
+}
+
+/**
+ * Durée en mois lue en base, bornée comme `clampLifespanMonths()` (domain/dua.ts). Le `CASE` est
+ * nécessaire : `GREATEST`/`LEAST` ignorent les NULL et donneraient une échéance à un document sans
+ * règle. `column` est du SQL de confiance ; la borne est inlinée pour rester un entier `int4`.
+ */
+function boundedMonths(
+  column: 'dtlc.usefulness_lifespan' | 'dtlc.compliance_lifespan',
+): Prisma.Sql {
+  return Prisma.raw(
+    `CASE WHEN ${column} IS NOT NULL THEN LEAST(GREATEST(${column}, 0), ${MAX_LIFESPAN_MONTHS}) END`,
+  );
+}
+
 /**
  * Écrans « DUA Expirés » et « Documents Épurés » (Docu-Archives §1 et §2).
  *
@@ -75,11 +113,11 @@ export class ArchivesComplianceService {
     COALESCE(d.document_date, d.created_at::date) AS start_date,
     COALESCE(
       dlc.usefulness_lifespan,
-      (COALESCE(d.document_date, d.created_at::date) + make_interval(months => dtlc.usefulness_lifespan))::date
+      (COALESCE(d.document_date, d.created_at::date) + make_interval(months => ${boundedMonths('dtlc.usefulness_lifespan')}))::date
     ) AS usefulness_due,
     COALESCE(
       dlc.compliance_lifespan,
-      (COALESCE(d.document_date, d.created_at::date) + make_interval(months => dtlc.compliance_lifespan))::date
+      (COALESCE(d.document_date, d.created_at::date) + make_interval(months => ${boundedMonths('dtlc.compliance_lifespan')}))::date
     ) AS compliance_due,
     COALESCE(ff_doc.label, ff_type.label) AS final_fate_name,
     COALESCE(dm_doc.label, dm_type.label) AS destruction_mode_name
@@ -112,14 +150,32 @@ export class ArchivesComplianceService {
     return Prisma.sql`AND (d.label ILIKE ${like} OR d.cote ILIKE ${like} OR dt.label ILIKE ${like})`;
   }
 
-  private orderBy(map: Record<string, string>, sorting: string, direction: 'asc' | 'desc'): Prisma.Sql {
+  private orderBy(
+    map: Record<string, string>,
+    sorting: string,
+    direction: 'asc' | 'desc',
+  ): Prisma.Sql {
     const column = map[sorting] ?? Object.values(map)[0];
     // `direction` vient d'un enum zod : les deux seules valeurs possibles sont sûres.
-    return Prisma.raw(`ORDER BY ${column} ${direction === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, d.document_id ASC`);
+    return Prisma.raw(
+      `ORDER BY ${column} ${direction === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, d.document_id ASC`,
+    );
   }
 
   /**
-   * Documents dont la DUA est arrivée à échéance et qui ne sont pas déjà épurés.
+   * « La DUA est échue à la date `cutoff` » : expression partagée par la liste « DUA expirés » et
+   * par le contrôle de l'épuration. Un document qu'aucune règle ne régit n'est jamais échu.
+   */
+  private usefulnessDueBy(cutoff: string): Prisma.Sql {
+    return Prisma.sql`(dlc.document_life_cycle_id IS NOT NULL OR dtlc.document_type_life_cycle_id IS NOT NULL)
+        AND COALESCE(
+              dlc.usefulness_lifespan,
+              (COALESCE(d.document_date, d.created_at::date) + make_interval(months => ${boundedMonths('dtlc.usefulness_lifespan')}))::date
+            ) <= ${cutoff}::date`;
+  }
+
+  /**
+   * Documents dont la DUA est arrivée à échéance, ni épurés ni gelés.
    * `monthsAhead` ouvre une fenêtre d'anticipation (0 = strictement échu).
    */
   async listExpired(query: ExpiredQueryDto): Promise<ComplianceResult> {
@@ -127,11 +183,8 @@ export class ArchivesComplianceService {
     const where = Prisma.sql`
       WHERE ${sqlTenantFilter('d')}
         AND d.document_state <> ${DocumentState.Epure}
-        AND (dlc.document_life_cycle_id IS NOT NULL OR dtlc.document_type_life_cycle_id IS NOT NULL)
-        AND COALESCE(
-              dlc.usefulness_lifespan,
-              (COALESCE(d.document_date, d.created_at::date) + make_interval(months => dtlc.usefulness_lifespan))::date
-            ) <= ${cutoff}::date
+        AND d.is_frozen = false
+        AND ${this.usefulnessDueBy(cutoff)}
         ${this.searchClause(query.search)}
     `;
     return this.paginate(where, EXPIRED_SORT, query, cutoff);
@@ -216,25 +269,79 @@ export class ArchivesComplianceService {
    *
    * Le binaire disque n'est PAS supprimé : « épuré » est un état fonctionnel, la destruction
    * physique relève du mode de destruction et reste une opération séparée.
+   *
+   * Un document gelé ou une DUA non échue aujourd'hui refuse la demande EN BLOC, en 409
+   * (ANO-ARC-T3-06, décision H46) : la fenêtre d'anticipation de l'écran sert à préparer une
+   * campagne, pas à épurer par avance. Un gel posé pendant la demande l'emporte aussi : la
+   * condition est reprise par l'écriture. Un identifiant inconnu du tenant est ignoré ; un document
+   * déjà épuré n'est pas un refus.
+   *
+   * `canOpen` dit si l'appelant peut ouvrir un document : seuls ceux-là sont nommés dans les
+   * réponses. Par défaut aucun n'est nommé.
    */
-  async purge(documentIds: number[]) {
+  async purge(documentIds: number[], canOpen: CanOpen = async () => false) {
+    const cutoff = toIsoDate(expiryCutoff(new Date(), 0));
+    const states = await this.prisma.$queryRaw<
+      Array<{
+        document_id: number;
+        label: string;
+        document_state: number;
+        is_frozen: boolean;
+        is_due: boolean;
+      }>
+    >(Prisma.sql`
+      SELECT d.document_id, d.label, d.document_state, d.is_frozen,
+             COALESCE((${this.usefulnessDueBy(cutoff)}), false) AS is_due
+      ${this.joins()}
+      WHERE ${sqlTenantFilter('d')}
+        AND d.document_id IN (${Prisma.join(documentIds)})
+    `);
+    const active = states.filter((s) => s.document_state !== DocumentState.Epure);
+    const frozen = active.filter((s) => s.is_frozen);
+    if (frozen.length) {
+      throw new ConflictException(
+        t('Document(s) gelé(s) : {labels}. Aucun document n’a été épuré.', {
+          labels: await namedList(frozen, canOpen),
+        }),
+      );
+    }
+    const notDue = active.filter((s) => !s.is_due);
+    if (notDue.length) {
+      throw new ConflictException(
+        t('Document(s) dont la DUA n’est pas échue : {labels}. Aucun document n’a été épuré.', {
+          labels: await namedList(notDue, canOpen),
+        }),
+      );
+    }
+
+    // Seuls les documents dont l'échéance vient d'être vérifiée sont candidats.
+    const ids = states.map((s) => s.document_id);
     const stillLent = await this.prisma.lendingDocumentDetail.findMany({
-      where: { documentId: { in: documentIds }, returnedDate: null },
+      where: { documentId: { in: ids }, returnedDate: null },
       select: { documentId: true, document: { select: { label: true } } },
     });
     const blocked = new Map(stillLent.map((l) => [l.documentId, l.document.label]));
-    const eligible = documentIds.filter((id) => !blocked.has(id));
+    const eligible = ids.filter((id) => !blocked.has(id));
 
     const { count } = eligible.length
       ? await this.prisma.document.updateMany({
-          where: { documentId: { in: eligible }, documentState: { not: DocumentState.Epure } },
+          where: {
+            documentId: { in: eligible },
+            documentState: { not: DocumentState.Epure },
+            isFrozen: false,
+          },
           data: { documentState: DocumentState.Epure },
         })
       : { count: 0 };
 
     return {
       purged: count,
-      blocked: [...blocked.entries()].map(([documentId, label]) => ({ documentId, label })),
+      blocked: await Promise.all(
+        [...blocked.entries()].map(async ([documentId, label]) => ({
+          documentId,
+          label: (await canOpen(documentId)) ? label : t('Document n° {id}', { id: documentId }),
+        })),
+      ),
     };
   }
 }

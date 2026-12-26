@@ -5,7 +5,7 @@
 // c'est le seul endroit où l'arithmétique est écrite côté TypeScript.
 //
 // ⚠ La requête paginée de l'écran « DUA Expirés » calcule les mêmes échéances EN SQL
-// (`+ make_interval(months => …)`, cf. archives-compliance.service.ts) pour rester paginable sur
+// (`+ make_interval(months => …)`, durées bornées de même, cf. archives-compliance.service.ts) pour rester paginable sur
 // une grande archive. Les deux doivent donner le même résultat : `addMonths` ci-dessous reproduit
 // donc exactement la sémantique de Postgres, y compris son écrêtage de fin de mois.
 
@@ -24,6 +24,18 @@ export function addMonths(base: Date, months: number): Date {
   // Jour 0 du mois suivant = dernier jour du mois visé.
   const lastDayOfTarget = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   return new Date(Date.UTC(year, month, Math.min(day, lastDayOfTarget)));
+}
+
+/**
+ * Borne haute d'une durée de conservation, en MOIS (1 000 ans). ANO-ARC-T4-03. Appliquée à la
+ * saisie (paramétrage) ET à la lecture, pour que le calcul reste dans la plage des dates quelle que
+ * soit la valeur enregistrée.
+ */
+export const MAX_LIFESPAN_MONTHS = 12_000;
+
+/** Durée ramenée dans [0, MAX_LIFESPAN_MONTHS] pour le calcul ; la donnée n'est pas réécrite. */
+export function clampLifespanMonths(months: number): number {
+  return Math.min(Math.max(months, 0), MAX_LIFESPAN_MONTHS);
 }
 
 /** Règle de conservation d'un type de document, en mois. */
@@ -55,8 +67,8 @@ export function lifeCycleStartDate(doc: {
 /** Échéances d'un document à partir de la règle de son type. */
 export function computeDueDates(startDate: Date, rule: LifeCycleRule): LifeCycleDueDates {
   return {
-    usefulnessLifespan: addMonths(startDate, rule.usefulnessLifespan),
-    complianceLifespan: addMonths(startDate, rule.complianceLifespan),
+    usefulnessLifespan: addMonths(startDate, clampLifespanMonths(rule.usefulnessLifespan)),
+    complianceLifespan: addMonths(startDate, clampLifespanMonths(rule.complianceLifespan)),
   };
 }
 
@@ -76,6 +88,14 @@ export function isExpired(dueDate: Date, asOf: Date): boolean {
 export function expiryCutoff(asOf: Date, monthsAhead: number): Date {
   const today = new Date(Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth(), asOf.getUTCDate()));
   return monthsAhead > 0 ? addMonths(today, monthsAhead) : today;
+}
+
+/**
+ * Date civile la plus avancée sur Terre (UTC+14) à l'instant `asOf` : borne du « pas de date
+ * future » pour une saisie faite en date locale.
+ */
+export function latestCivilDate(asOf: Date): string {
+  return toIsoDate(new Date(asOf.getTime() + 14 * 3_600_000));
 }
 
 /** Date civile `AAAA-MM-JJ` — format d'échange des échéances avec le client. */

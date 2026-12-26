@@ -54,6 +54,67 @@ export default {
     ar: 'حدِّد وثيقة واحدة على الأقل',
   },
 
+  'Motif de prêt désactivé': {
+    en: 'Loan reason is deactivated',
+    es: 'El motivo de préstamo está desactivado',
+    ar: 'سبب الإعارة معطَّل',
+  },
+  'Document(s) gelé(s), non communicable(s) : {labels}': {
+    en: 'Frozen document(s), cannot be released: {labels}',
+    es: 'Documento(s) congelado(s), no comunicable(s): {labels}',
+    ar: 'وثائق مجمَّدة لا يمكن إتاحتها: {labels}',
+  },
+  'La date de début ne peut pas être future': {
+    en: 'The start date cannot be in the future',
+    es: 'La fecha de inicio no puede ser futura',
+    ar: 'لا يمكن أن يكون تاريخ البدء في المستقبل',
+  },
+  'Document(s) dont la DUA n’est pas échue : {labels}. Aucun document n’a été épuré.': {
+    en: 'Document(s) whose retention period has not expired: {labels}. No document was purged.',
+    es: 'Documento(s) cuyo plazo de conservación no ha vencido: {labels}. No se ha depurado ningún documento.',
+    ar: 'وثائق لم تنتهِ مدة حفظها الإداري: {labels}. لم تُتلَف أي وثيقة.',
+  },
+  'La durée d’utilité administrative ne peut pas dépasser {max} ans': {
+    en: 'The administrative retention period cannot exceed {max} years',
+    es: 'El plazo de utilidad administrativa no puede superar {max} años',
+    ar: 'لا يمكن أن تتجاوز مدة المنفعة الإدارية {max} سنة',
+  },
+  'La durée de conformité ne peut pas dépasser {max} ans': {
+    en: 'The compliance period cannot exceed {max} years',
+    es: 'El plazo de conformidad no puede superar {max} años',
+    ar: 'لا يمكن أن تتجاوز مدة المطابقة {max} سنة',
+  },
+  'Document(s) gelé(s) : {labels}. Aucun document n’a été épuré.': {
+    en: 'Frozen document(s): {labels}. No document was purged.',
+    es: 'Documento(s) congelado(s): {labels}. No se ha depurado ningún documento.',
+    ar: 'وثائق مجمَّدة: {labels}. لم تُتلَف أي وثيقة.',
+  },
+  'Document n° {id}': {
+    en: 'Document no. {id}',
+    es: 'Documento n.º {id}',
+    ar: 'الوثيقة رقم {id}',
+  },
+  '{count} document(s) auquel(s) vous n’avez pas accès': {
+    en: '{count} document(s) you do not have access to',
+    es: '{count} documento(s) a los que no tiene acceso',
+    ar: '{count} من الوثائق التي لا يمكنك الوصول إليها',
+  },
+  'Ce lot ne peut pas être retraité : un de ses documents est gelé, épuré ou en prêt.': {
+    en: 'This batch cannot be processed again: one of its documents is frozen, purged or on loan.',
+    es: 'Este lote no se puede volver a tratar: uno de sus documentos está congelado, depurado o prestado.',
+    ar: 'لا يمكن إعادة معالجة هذه الدفعة: إحدى وثائقها مجمَّدة أو متلَفة أو مُعارة.',
+  },
+  'Cette métadonnée est désactivée': {
+    en: 'This metadata is deactivated',
+    es: 'Este metadato está desactivado',
+    ar: 'هذه البيانات الوصفية معطَّلة',
+  },
+  'Seule une métadonnée de type « Liste de valeurs » peut porter des valeurs': {
+    en: 'Only metadata of type “List of values” can hold values',
+    es: 'Solo un metadato de tipo «Lista de valores» puede tener valores',
+    ar: 'لا يمكن إضافة قيم إلا إلى بيانات وصفية من نوع «قائمة قيم»',
+  },
+
   // ---- Paramétrage archives -------------------------------------------------------------------
   'Mode de destruction introuvable': {
     en: 'Destruction method not found',

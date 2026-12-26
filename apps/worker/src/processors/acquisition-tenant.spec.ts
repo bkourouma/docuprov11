@@ -76,8 +76,11 @@ function finder(table: () => Row[], key: string) {
   };
 }
 
-jest.mock('../db', () => ({
-  prisma: {
+jest.mock('../db', () => {
+  const prisma: Record<string, unknown> = {
+    // Suppression des sorties : une transaction, les lignes du lot verrouillées puis relues.
+    $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+    $queryRaw: jest.fn(async () => []),
     acquisitionBatch: {
       ...finder(() => db.batches, 'batchId'),
       update: jest.fn(async ({ where, data }: any) => {
@@ -100,14 +103,17 @@ jest.mock('../db', () => ({
       ),
     },
     document: {
+      // Aucun document du faux n'est gelé, épuré ni en prêt.
+      count: jest.fn(async () => 0),
       deleteMany: jest.fn(async ({ where }: any) => {
         const own = mine(db.docs).filter((d) => d.batchId === where.batchId);
         db.docs = db.docs.filter((d) => !own.includes(d));
         return { count: own.length };
       }),
     },
-  },
-}));
+  };
+  return { prisma };
+});
 
 jest.mock('./ingestion', () => ({
   persistDocument: jest.fn(async (opts: any) => {
@@ -120,6 +126,7 @@ jest.mock('./ingestion', () => ({
       files: [{ fileId, fileExtension: '.pdf' }],
     });
   }),
+  hasReadablePage: jest.fn(async () => true),
   persistMergedDocument: jest.fn(async (opts: any) => {
     const fileId = nextFileId++;
     await opts.fileStore.write(fileId, '.pdf', Buffer.from('pdf'));
@@ -133,6 +140,7 @@ jest.mock('./ingestion', () => ({
 }));
 
 import { Prisma } from '@prisma/client';
+import { hasReadablePage } from './ingestion';
 import { buildPageStream } from './page-source';
 import { processAcquisitionJob, processBatch, incomingDir } from './acquisition.processor';
 import { runAsTenant } from '@archivage/db';
@@ -384,6 +392,50 @@ describe('fichiers par tenant', () => {
     });
     deposit(join(root, '2', '_incoming', '23'), 1);
     await expect(processBatch(23, ENV(root), 2)).rejects.toThrow(/not found/);
+  });
+});
+
+describe('retraitement d’un lot devenu inexploitable (ANO-ARC-T1-02)', () => {
+  function previousOutput(batchId: number, useIntercalaires: boolean): void {
+    db.batches.push({
+      tenantId: 1,
+      batchId,
+      useIntercalaires,
+      dossierId: null,
+      scannedBy: null,
+      status: 1,
+      documentCount: 1,
+    });
+    db.docs.push({ tenantId: 1, batchId, files: [{ fileId: 50, fileExtension: '.pdf' }] });
+    mkdirSync(join(root, '1'), { recursive: true });
+    writeFileSync(join(root, '1', '50.pdf'), 'ancien');
+    deposit(incomingDir(root, batchId, 1), 1);
+  }
+
+  function expectKept(): void {
+    expect(db.docs).toHaveLength(1);
+    expect(existsSync(join(root, '1', '50.pdf'))).toBe(true);
+    expect(db.batches[0]!.documentCount).toBe(1);
+    expect(db.batches[0]!.status).toBe(2);
+  }
+
+  it('mode fusion : aucune page lisible, échec et documents conservés', async () => {
+    jest.mocked(hasReadablePage).mockResolvedValueOnce(false);
+    previousOutput(40, false);
+    await expect(processAcquisitionJob({ batchId: 40, tenantId: 1 }, ENV(root))).rejects.toThrow(
+      /aucune page lisible/,
+    );
+    expectKept();
+  });
+
+  it('mode intercalaires : aucune page de document, échec et documents conservés', async () => {
+    PAGES[1] = 1;
+    QR['1:1'] = formatPayload('BLANK', 0);
+    previousOutput(41, true);
+    await expect(processAcquisitionJob({ batchId: 41, tenantId: 1 }, ENV(root))).rejects.toThrow(
+      /aucune page de document/,
+    );
+    expectKept();
   });
 });
 
