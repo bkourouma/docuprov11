@@ -265,7 +265,8 @@ export class SemanticSearchService {
     return this.prisma.$transaction(async (tx) => {
       // Force le chargement de la bibliothèque pgvector dans la session : sans cela,
       // `current_setting` renvoie NULL tant qu'aucune expression vector n'a été évaluée.
-      await tx.$queryRaw(Prisma.sql`SELECT '[1]'::vector`);
+      // Converti en `text` : Prisma ne sait pas relire une colonne de type `vector`.
+      await tx.$queryRaw(Prisma.sql`SELECT '[1]'::vector::text`);
       const setting = await tx.$queryRaw<Array<{ value: string | null }>>(
         Prisma.sql`SELECT current_setting('hnsw.iterative_scan', true) AS value`,
       );

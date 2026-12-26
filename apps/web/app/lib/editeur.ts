@@ -88,6 +88,18 @@ export function isCollabDocument(
 }
 
 /**
+ * Restauration depuis la fiche : un texte natif (version courante ET version visée) passe par la
+ * route de l'éditeur, qui ferme la salle d'édition ouverte avant de remplacer le contenu. Sans
+ * cela, une session en cours réécrirait l'ancien texte par-dessus la version restaurée.
+ */
+export function usesCollabRestore(
+  rows: ReadonlyArray<{ isCurrent: boolean; files: ReadonlyArray<{ fileExtension: string }> }>,
+  target: { files: ReadonlyArray<{ fileExtension: string }> },
+): boolean {
+  return isCollabDocument(rows.find((r) => r.isCurrent)?.files) && isCollabDocument(target.files);
+}
+
+/**
  * URL WebSocket : `NEXT_PUBLIC_COLLAB_WS_URL` si définie, sinon dérivée de l'adresse de la page
  * et du `wsPath` renvoyé par la session (jamais de chemin en dur). Le jeton n'est jamais dans l'URL.
  */
@@ -200,4 +212,23 @@ export function initials(name: string): string {
   const a = parts[0]?.[0] ?? '';
   const b = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '';
   return (a + b).toUpperCase();
+}
+
+/**
+ * Numéro de version à afficher après « Enregistrer une version » : celui de la version créée, sinon
+ * (contenu identique, rien créé) le numéro déjà affiché.
+ */
+export function versionNumberAfterSave(
+  displayed: number,
+  result: { created: boolean; version: { versionNumber: number } | null },
+): number {
+  return result.created && result.version ? result.version.versionNumber : displayed;
+}
+
+/** Numéro de la version courante d'une liste de versions ; `fallback` si aucune n'est courante. */
+export function currentVersionNumber(
+  rows: ReadonlyArray<{ isCurrent: boolean; versionNumber: number }>,
+  fallback: number,
+): number {
+  return rows.find((r) => r.isCurrent)?.versionNumber ?? fallback;
 }

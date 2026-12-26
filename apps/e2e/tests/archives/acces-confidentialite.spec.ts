@@ -309,7 +309,6 @@ test.describe('Accès P3 — refus par permission', () => {
     // Règle : gère les droits et la confidentialité d'un document quiconque peut ouvrir sa fiche, et
     // seulement lui. Pour les autres, les routes de la fiche répondent 404, comme pour une pièce
     // inexistante.
-    test.fixme(true, 'Attend la fusion des lots 3 et 5.');
     const jeton = uniq('ARC22');
     const niveau = await creerConfidentialite(api, uniq('ARC22 Secret'));
     const secret = await creerDocumentArchive(api, {
@@ -393,7 +392,6 @@ test.describe('Accès P3 — refus par permission', () => {
     apiAs,
     uniq,
   }) => {
-    test.fixme(true, 'Attend la fusion des lots 3 et 5.');
     const jeton = uniq('ARC22R');
     const niveau = await creerConfidentialite(api, uniq('ARC22R Secret'));
     const secret = await creerDocumentArchive(api, {

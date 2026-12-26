@@ -38,3 +38,14 @@ export function savedLabel(at: Date | null, t: TFunction = getTranslator('fr').t
   const mm = String(at.getMinutes()).padStart(2, '0');
   return t('Enregistré à {heure}', { heure: `${hh}:${mm}` });
 }
+
+/** Délai au-delà duquel des modifications non acquittées font relire les droits. */
+export const RIGHTS_RECHECK_MS = 5_000;
+
+/**
+ * Connecté et synchronisable, mais des modifications restent sans accusé de réception : le serveur
+ * les refuse peut-être (droit d’écriture retiré pendant la session). La session est alors relue.
+ */
+export function awaitsAcknowledgement(input: { readOnly: boolean; conn: ConnStatus; unsynced: number }): boolean {
+  return !input.readOnly && input.conn === 'connected' && input.unsynced > 0;
+}

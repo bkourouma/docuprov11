@@ -42,7 +42,9 @@ export class CollabAuthError extends Error {
  * d'ouvrir des connexions longues). Seul un jeton de session de tenant (`typ` = `tenant`, avec
  * utilisateur, compte et tenant valides) est accepté : les jetons de sélection et de plateforme
  * sont refusés sans détail. L'état d'accès (appartenance active, tenant non suspendu, époques de
- * session) est calculé par `AuthAccessService`, comme pour l'API HTTP.
+ * session) est calculé par `AuthAccessService`, comme pour l'API HTTP. L'utilisateur est ensuite
+ * relu dans SON tenant (`confirmAccount`) : absent ou désactivé, il est refusé ; `isAdmin` vient
+ * toujours de la base, jamais du jeton.
  *
  * CONTEXTE — toute lecture de base se fait dans `runAsTenant` du tenant de l'utilisateur de la
  * connexion, ouvert explicitement ici (aucun contexte hérité).
@@ -66,9 +68,36 @@ export class CollabAccessService implements CollabAccessPort {
   }
 
   async authenticate(token: string): Promise<AuthUser> {
-    const { user } = this.verifyToken(token);
+    return (await this.confirmAccount(token, this.verifyToken(token))).user;
+  }
+
+  /**
+   * Seconde moitié de l'authentification, à appeler pour OUVRIR comme pour PROLONGER une connexion,
+   * une fois le jeton vérifié (`verifyToken`) : état d'accès du tenant et de l'appartenance, puis
+   * utilisateur relu dans son tenant. Rend l'identité avec `isAdmin` tel qu'en base.
+   *  - refus => `CollabAuthError`, le même refus muet qu'un jeton invalide ;
+   *  - panne de la base => l'erreur remonte telle quelle, l'appelant décide.
+   */
+  async confirmAccount(token: string, verified: VerifiedCollabToken): Promise<VerifiedCollabToken> {
+    const { user } = verified;
+    const { tenantId, userId } = user;
+    if (!isId(tenantId)) throw new CollabAuthError();
     await this.assertSessionActive(token, user);
-    return user;
+    const account = await runAsTenant(
+      {
+        tenantId,
+        userId,
+        accountId: user.accountId ?? null,
+        isOperator: user.isOperator === true,
+      },
+      () =>
+        this.prisma.appUser.findUnique({
+          where: { userId },
+          select: { isAdmin: true, isDisabled: true },
+        }),
+    );
+    if (!account || account.isDisabled) throw new CollabAuthError();
+    return { ...verified, user: { ...user, isAdmin: account.isAdmin === true } };
   }
 
   /**
@@ -104,7 +133,10 @@ export class CollabAccessService implements CollabAccessPort {
     if (!(await this.checkSession(token, user))) throw new CollabAuthError();
   }
 
-  /** Vérifie le JWT ; jette `CollabAuthError` (sans détail) s'il est absent, invalide ou expiré. */
+  /**
+   * Vérifie le JWT ; jette `CollabAuthError` (sans détail) s'il est absent, invalide ou expiré.
+   * Contrôle cryptographique et de forme seulement : l'état du compte se lit dans `confirmAccount`.
+   */
   verifyToken(token: unknown): VerifiedCollabToken {
     if (typeof token !== 'string' || token.length === 0 || token.length > MAX_TOKEN_LENGTH) {
       throw new CollabAuthError();

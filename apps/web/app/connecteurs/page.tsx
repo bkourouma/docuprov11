@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Button, Card, Dropdown, Space, Table, Tooltip, Typography } from 'antd';
+import { Button, Card, Dropdown, Grid, Space, Table, Tooltip, Typography } from 'antd';
 import type { MenuProps, TableColumnsType } from 'antd';
 import { GED_WHATSAPP_CONNECTOR_TYPE } from './_components/whatsapp-config';
 import { useT } from '../i18n/LocaleProvider';
@@ -18,6 +18,7 @@ import {
   connecteursApi,
   formatDateTime,
   isForbiddenError,
+  newestFirst,
   oauthStatus,
   truncate,
   type GedConnectorTypeInfo,
@@ -64,6 +65,7 @@ function ConnectorRowActions({
 }) {
   const { t, dir } = useT();
   const Sync = icons.refresh;
+  const More = icons.more;
   const Check = icons.check;
   const Edit = icons.edit;
   const View = icons.view;
@@ -137,6 +139,8 @@ function ConnectorRowActions({
       )}
       <Dropdown menu={{ items }} trigger={['click']} placement={dir === 'rtl' ? 'bottomLeft' : 'bottomRight'}>
         <Button
+          // Avec une icône, l'attente la remplace sans animation : aucune roue ne reste accrochée.
+          icon={<More size={iconDefaults.size} />}
           loading={menuBusy}
           style={{ minHeight: ROW_ACTION_HEIGHT }}
           aria-label={t('Plus d’actions pour {label}', { label: r.label })}
@@ -156,7 +160,7 @@ function ConnectorRowActions({
  * réservé aux administrateurs ». Les identifiants ne sont jamais affichés ici.
  */
 export default function ConnecteursPage() {
-  const { t, locale, dir } = useT();
+  const { t, locale } = useT();
   const router = useRouter();
   const [rows, setRows] = useState<GedConnectorView[]>([]);
   const [types, setTypes] = useState<GedConnectorTypeInfo[]>([]);
@@ -170,7 +174,7 @@ export default function ConnecteursPage() {
     setLoading(true);
     try {
       const [list, t] = await Promise.all([connecteursApi.list(), connecteursApi.types()]);
-      setRows(list);
+      setRows(newestFirst(list));
       setTypes(t);
       setForbidden(false);
       setLoadFailed(false);
@@ -209,6 +213,8 @@ export default function ConnecteursPage() {
   };
 
   const Add = icons.add;
+  // Sous 768 px, une colonne figée couvrirait tout le tableau : elle défile avec les autres.
+  const narrow = Grid.useBreakpoint().md === false;
 
   const columns: TableColumnsType<GedConnectorView> = [
     {
@@ -287,8 +293,8 @@ export default function ConnecteursPage() {
       title: t('Actions'),
       key: 'actions',
       // Toujours visible : les autres colonnes défilent dessous (filet, pas d'ombre : globals.css).
-      // Colonne figée côté fin : `fixed` AntD est physique (non miroité).
-      fixed: dir === 'rtl' ? 'left' : 'right',
+      // `right` = fin de ligne : AntD l'inverse lui-même en écriture de droite à gauche.
+      fixed: narrow ? undefined : 'right',
       render: (_, r) => (
         <ConnectorRowActions
           connector={r}

@@ -378,6 +378,11 @@ class FakePersistence implements CollabPersistencePort {
   }
 }
 
+interface FakeAccount {
+  isAdmin: boolean;
+  isDisabled: boolean;
+}
+
 interface Harness {
   service: CollabServerService;
   http: HttpServer;
@@ -395,6 +400,10 @@ interface Harness {
   /** État d'accès renvoyé par la doublure d'`AuthAccessService` (modifiable par les tests). */
   accessState: (tenantId: number, userId: number) => TenantAccessState;
   documents: { canAccess: jest.Mock; getEffectivePermissionLevel: jest.Mock };
+  /** Utilisateurs en base, par `tenant:utilisateur` (non renseigné = actif, `null` = supprimé). */
+  accounts: Map<string, FakeAccount | null>;
+  /** Lecture de l'utilisateur en base (pour simuler une panne). */
+  findAppUser: jest.Mock;
   clients: TestClient[];
   client(name?: string, headers?: Record<string, string>, path?: string): TestClient;
 }
@@ -431,14 +440,21 @@ async function setup(
   const documents = {
     canAccess: jest.fn(
       async (id: number, user: AuthUser) =>
-        rowsOf(currentTenantId()).get(id)?.levels[user.userId] !== undefined,
+        user.isAdmin || rowsOf(currentTenantId()).get(id)?.levels[user.userId] !== undefined,
     ),
     getEffectivePermissionLevel: jest.fn(async (id: number, user: AuthUser) => {
+      if (user.isAdmin) return 5;
       const row = rowsOf(currentTenantId()).get(id);
       return row ? (row.levels[user.userId] ?? 2) : null;
     }),
   };
+  const accounts = new Map<string, FakeAccount | null>();
+  const findAppUser = jest.fn(async ({ where }: { where: { userId: number } }) => {
+    const account = accounts.get(`${currentTenantId()}:${where.userId}`);
+    return account === undefined ? { isAdmin: false, isDisabled: false } : account;
+  });
   const prisma = {
+    appUser: { findUnique: findAppUser },
     document: {
       findUnique: jest.fn(async ({ where }: { where: { documentId: number } }) => {
         const row = rowsOf(currentTenantId()).get(where.documentId);
@@ -486,7 +502,7 @@ async function setup(
   // Les appels du port côté REST (`getLiveState`, `mutateDocument`, `resetRoom`) s'exécutent dans le
   // contexte de la requête : les tests historiques les font dans le tenant 1 (sauf contexte déjà ouvert).
   const getLiveStateWithoutContext = service.getLiveState.bind(service);
-  for (const method of ['getLiveState', 'mutateDocument', 'resetRoom'] as const) {
+  for (const method of ['getLiveState', 'mutateDocument', 'resetRoom', 'holdRoomLoads'] as const) {
     const original = service[method].bind(service) as (...args: unknown[]) => unknown;
     (service as unknown as Record<string, unknown>)[method] = (...args: unknown[]) =>
       getTenantContext() ? original(...args) : runAsTenant(1, () => original(...args));
@@ -517,6 +533,8 @@ async function setup(
       accessState = next;
     },
     documents,
+    accounts,
+    findAppUser,
     clients,
     client(name = '1', headers = {}, path = COLLAB_WS_PATH) {
       const c = new TestClient(`ws://127.0.0.1:${port}${path}`, name, headers);
@@ -668,6 +686,42 @@ describe('(a) contrôle d’accès à la connexion', () => {
     expectUniformRefusal(c);
   });
 
+  it.each([
+    ['désactivé', { isAdmin: false, isDisabled: true }],
+    ['supprimé', null],
+  ] as Array<[string, FakeAccount | null]>)('compte %s en base : refus uniforme, rien n’est ouvert', async (_label, account) => {
+    addDoc(1);
+    h.accounts.set('1:1', account);
+    const c = await h.client('1').connect(jwtFor(ALICE));
+    await waitFor(() => c.close !== null, 'fermeture');
+    expectUniformRefusal(c);
+    expect(h.documents.canAccess).not.toHaveBeenCalled();
+    expect(h.persistence.loadCalls).toBe(0);
+    expect(h.audit.dataChange).not.toHaveBeenCalled();
+  });
+
+  it('isAdmin vient de la base, pas du jeton', async () => {
+    addDoc(1, { levels: {} }); // aucun droit : seul un administrateur ouvre
+    const claims = decodeJwt(jwtFor(ALICE)) as Record<string, unknown>;
+    const adminToken = sign({ ...claims, isAdmin: true }, SECRET);
+    const denied = await h.client('1').connect(adminToken);
+    await waitFor(() => denied.close !== null, 'fermeture');
+    expectUniformRefusal(denied);
+
+    h.accounts.set('1:1', { isAdmin: true, isDisabled: false });
+    const opened = await h.client('1').connect(jwtFor(ALICE));
+    expect(opened.scope).toBe('read-write');
+  });
+
+  it('panne de la base à l’ouverture : même refus uniforme, journalisé comme erreur interne', async () => {
+    addDoc(1);
+    h.findAppUser.mockRejectedValueOnce(new Error('base indisponible'));
+    const c = await h.client('1').connect(jwtFor(ALICE));
+    await waitFor(() => c.close !== null, 'fermeture');
+    expectUniformRefusal(c);
+    expect(warnSpy.mock.calls.flat().join('\n')).toContain('erreur interne (base indisponible)');
+  });
+
   it('aucun jeton ni détail sensible dans les journaux de refus', async () => {
     addDoc(1, { levels: { [BOB.sub]: 3 } });
     const token = jwtFor(ALICE);
@@ -725,6 +779,102 @@ describe('(a) contrôle d’accès à la connexion', () => {
     c.send(c.authMessage(jwtFor(BOB)));
     await waitFor(() => c.close !== null, 'fermeture');
     expect(c.close?.code).toBe(CollabCloseCode.Unauthorized);
+  });
+
+  describe('renouvellement de jeton : utilisateur et session relus', () => {
+    const later = (minutes: number): number => Date.now() + minutes * 60_000;
+    const renew = (c: TestClient, u: TestUser): void => c.send(c.authMessage(jwtFor(u, '2h')));
+
+    it('compte actif : l’échéance est prolongée', async () => {
+      addDoc(1);
+      const c = await h.client('1').connect(jwtFor(ALICE));
+      h.documents.canAccess.mockClear();
+      renew(c, ALICE);
+      await waitFor(() => h.documents.canAccess.mock.calls.length > 0, 'droits recalculés');
+      h.service.sweep(later(90));
+      await sleep(50);
+      expect(c.close).toBeNull();
+    });
+
+    it.each([
+      ['désactivé', { isAdmin: false, isDisabled: true }],
+      ['supprimé', null],
+    ] as Array<[string, FakeAccount | null]>)('compte %s : fermeture 4401', async (_label, account) => {
+      addDoc(1);
+      const c = await h.client('1').connect(jwtFor(ALICE));
+      const other = await h.client('1').connect(jwtFor(BOB));
+      h.accounts.set('1:1', account);
+      renew(c, ALICE);
+      await waitFor(() => c.close !== null, 'fermeture');
+      expect(c.close?.code).toBe(CollabCloseCode.Unauthorized);
+      expect(other.close).toBeNull();
+    });
+
+    it.each(['account_disabled', 'membership_disabled', 'tenant_suspended'] as const)(
+      'état d’accès %s : fermeture 4401',
+      async (state) => {
+        addDoc(1);
+        const c = await h.client('1').connect(jwtFor(ALICE));
+        h.accessState = () => state;
+        renew(c, ALICE);
+        await waitFor(() => c.close !== null, 'fermeture');
+        expect(c.close?.code).toBe(CollabCloseCode.Unauthorized);
+      },
+    );
+
+    it('qualité d’administrateur retirée : droits recalculés avec la valeur de la base', async () => {
+      addDoc(1, { levels: {} });
+      h.accounts.set('1:1', { isAdmin: true, isDisabled: false });
+      const c = await h.client('1').connect(jwtFor(ALICE));
+      expect(c.scope).toBe('read-write');
+      h.accounts.set('1:1', { isAdmin: false, isDisabled: false });
+      renew(c, ALICE);
+      await waitFor(() => c.close !== null, 'fermeture');
+      expect(c.close?.code).toBe(CollabCloseCode.Unauthorized);
+    });
+
+    it.each([
+      ['lecture de l’utilisateur', () => void h.findAppUser.mockRejectedValueOnce(new Error('base indisponible'))],
+      [
+        'lecture de la session',
+        () => {
+          h.accessState = () => {
+            h.accessState = () => 'ok';
+            throw new Error('base indisponible');
+          };
+        },
+      ],
+    ])('panne de la base (%s) : ni coupure ni prolongation', async (_label, breakDatabase) => {
+      addDoc(1, { state: stateWithText('base') });
+      const c = await h.client('1').connect(jwtFor(ALICE));
+      breakDatabase();
+      renew(c, ALICE);
+      await waitFor(
+        () => warnSpy.mock.calls.flat().some((m) => String(m).includes('Renouvellement de jeton non vérifiable')),
+        'panne journalisée',
+      );
+      // Connexion conservée et toujours utilisable...
+      c.doc.getText(FIELD).insert(4, '!');
+      await waitFor(() => textOf(h.service.getLiveState(1)) === 'base!', 'écriture toujours acceptée');
+      expect(c.close).toBeNull();
+      // ... mais fermée à l'échéance du jeton d'origine (1 h), pas du nouveau (2 h).
+      h.service.sweep(later(90));
+      await waitFor(() => c.close !== null, 'fermeture à l’échéance');
+      expect(c.close).toEqual({ code: CollabCloseCode.Unauthorized, reason: 'session-expired' });
+    });
+
+    it('après une panne, un nouveau renouvellement aboutit', async () => {
+      addDoc(1);
+      const c = await h.client('1').connect(jwtFor(ALICE));
+      h.findAppUser.mockRejectedValueOnce(new Error('base indisponible'));
+      renew(c, ALICE);
+      renew(c, ALICE);
+      h.documents.canAccess.mockClear();
+      await waitFor(() => h.documents.canAccess.mock.calls.length > 0, 'droits recalculés');
+      h.service.sweep(later(90));
+      await sleep(50);
+      expect(c.close).toBeNull();
+    });
   });
 
   it('le mode est réévalué à chaque connexion', async () => {
@@ -1055,6 +1205,100 @@ describe('(d) persistance et restauration', () => {
 
     const b = await h.client('7').connect(jwtFor(BOB));
     expect(b.text).toBe('restauré');
+  });
+
+  it('barrière de chargement : une reconnexion ATTEND la levée et charge l’état restauré', async () => {
+    addDoc(7, { state: stateWithText('ancien') });
+    const a = await h.client('7').connect(jwtFor(ALICE));
+    const release = h.service.holdRoomLoads(7);
+    await h.service.resetRoom(7);
+    await waitFor(() => a.close !== null, 'fermeture Reload');
+    expect(a.close).toEqual({ code: CollabCloseCode.Reload, reason: 'reload' });
+    const loadsBefore = h.persistence.loadCalls;
+
+    const b = await h.client('7').open();
+    b.authenticate(jwtFor(BOB));
+    await sleep(150);
+    expect(b.synced).toBe(false);
+    expect(b.close).toBeNull();
+    expect(b.deniedReason).toBeNull();
+    expect(h.persistence.loadCalls).toBe(loadsBefore);
+
+    h.rows.get(7)!.state = stateWithText('restauré');
+    release();
+    await waitFor(() => b.synced, 'synchronisation après levée');
+    expect(b.text).toBe('restauré');
+    expect(b.scope).toBe('read-write');
+  });
+
+  it('barrière plus longue que le délai d’authentification : fermeture Reload, pas un refus', async () => {
+    await restart({ authTimeoutMs: 800 });
+    addDoc(7, { state: stateWithText('ancien') });
+    const release = h.service.holdRoomLoads(7);
+    const b = await h.client('7').open();
+    b.authenticate(jwtFor(BOB));
+    await waitFor(() => b.close !== null, 'fermeture Reload');
+    expect(b.close).toEqual({ code: CollabCloseCode.Reload, reason: 'reload' });
+    expect(b.deniedReason).toBeNull();
+    expect(b.scope).toBeNull();
+    release();
+  });
+
+  it('barrière : un utilisateur sans accès reçoit le refus habituel, sans attendre', async () => {
+    addDoc(7, { levels: { [BOB.sub]: 3 } });
+    const release = h.service.holdRoomLoads(7);
+    const c = await h.client('7').connect(jwtFor(ALICE));
+    await waitFor(() => c.close !== null, 'fermeture');
+    expectUniformRefusal(c);
+    release();
+  });
+
+  it.each([
+    ['levée avant la fin de la lecture : l’état est relu', true],
+    ['encore posée à la fin de la lecture : fermeture Reload', false],
+  ])('barrière posée pendant la lecture de l’état, %s', async (_label, releasedFirst) => {
+    addDoc(7, { state: stateWithText('ancien') });
+    let openGate!: () => void;
+    const gate = new Promise<void>((r) => (openGate = r));
+    const load = h.persistence.loadDocument.bind(h.persistence);
+    const spy = jest.spyOn(h.persistence, 'loadDocument').mockImplementationOnce(async (id) => {
+      const loaded = await load(id);
+      await gate;
+      return loaded;
+    });
+    const b = await h.client('7').open();
+    b.authenticate(jwtFor(BOB));
+    await waitFor(() => spy.mock.calls.length > 0, 'lecture engagée');
+
+    const release = h.service.holdRoomLoads(7);
+    h.rows.get(7)!.state = stateWithText('restauré');
+    if (releasedFirst) {
+      release();
+      openGate();
+      await waitFor(() => b.synced, 'synchronisation');
+      expect(b.text).toBe('restauré');
+    } else {
+      openGate();
+      await waitFor(() => b.close !== null, 'fermeture Reload');
+      expect(b.close).toEqual({ code: CollabCloseCode.Reload, reason: 'reload' });
+      expect(b.synced).toBe(false);
+      release();
+    }
+  });
+
+  it('barrière : chargement direct refusé, resetRoom ne se bloque pas, dernière levée seule efficace', async () => {
+    addDoc(7, { state: stateWithText('ancien') });
+    const actor: AuthUser = { userId: 1, username: 'alice', isAdmin: false, userGroupId: 11 };
+    const mutate = () => h.service.mutateDocument(7, () => undefined, actor);
+    const first = h.service.holdRoomLoads(7);
+    const second = h.service.holdRoomLoads(7);
+    await expect(mutate()).rejects.toBeDefined();
+    await h.service.resetRoom(7);
+    first();
+    first(); // levée idempotente : ne compte pas pour la seconde barrière
+    await expect(mutate()).rejects.toBeDefined();
+    second();
+    await expect(mutate()).resolves.toBeUndefined();
   });
 
   it('arrêt propre : salles stockées, version de fermeture, sockets fermés', async () => {
@@ -2059,6 +2303,32 @@ describe('(m) cloisonnement par tenant', () => {
     await waitFor(() => a.close !== null, 'salle A réinitialisée');
     expect(a.close?.code).toBe(CollabCloseCode.Reload);
     expect(b.close).toBeNull();
+  });
+
+  it('barrière de chargement : seul le salon du tenant courant est suspendu', async () => {
+    addDoc(1, { levels: { [ALICE.sub]: 3 }, state: stateWithText('A') }, 1);
+    addDoc(1, { levels: { [DAVE.sub]: 3 }, state: stateWithText('B') }, 2);
+    const release = runAsTenant(1, () => h.service.holdRoomLoads(1));
+    const b = await h.client('1').connect(jwtFor(DAVE));
+    expect(b.text).toBe('B');
+    const a = await h.client('1').open();
+    a.authenticate(jwtFor(ALICE));
+    await sleep(100);
+    expect(a.synced).toBe(false);
+    release(); // hors contexte tenant
+    await waitFor(() => a.synced, 'synchronisation après levée');
+    expect(a.text).toBe('A');
+  });
+
+  it('utilisateur désactivé dans un tenant : même identifiant actif dans l’autre', async () => {
+    addDoc(1, { levels: { [BOB.sub]: 3 } }, 1);
+    addDoc(1, { levels: { [DAVE.sub]: 3 } }, 2);
+    h.accounts.set('1:2', { isAdmin: false, isDisabled: true });
+    const bob = await h.client('1').connect(jwtFor(BOB));
+    await waitFor(() => bob.close !== null, 'fermeture');
+    expectUniformRefusal(bob);
+    const dave = await h.client('1').connect(jwtFor(DAVE));
+    expect(dave.scope).toBe('read-write');
   });
 
   it('mutation serveur au nom d’un acteur d’un autre tenant : refusée', async () => {

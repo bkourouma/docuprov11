@@ -45,6 +45,9 @@ import {
   type WhatsappFormValues,
 } from './whatsapp-config';
 
+/** AntD ne pose pas ce rôle : sans lui, les attributs de champ (`aria-required`) sont mal placés. */
+const RADIOGROUP = { role: 'radiogroup' };
+
 const SYNC_MIN = 5;
 const SYNC_MAX = 10080;
 
@@ -407,7 +410,7 @@ export function ConnectorFormModal({
               label={t('Mode')}
               rules={[{ required: true, message: t('Choisissez un mode') }]}
             >
-              <Radio.Group>
+              <Radio.Group {...RADIOGROUP}>
                 <Space direction="vertical">
                   {ALL_MODES.filter((m) => modes.includes(m)).map((m) => (
                     <Radio key={m} value={m}>
@@ -503,7 +506,7 @@ export function ConnectorFormModal({
         </Divider>
         {!isWa && (
           <Form.Item name="intervalKind" label={t('Synchronisation')}>
-            <Radio.Group>
+            <Radio.Group {...RADIOGROUP}>
               <Radio value="manual">{t('Manuelle')}</Radio>
               <Radio value="every">{t('Toutes les N minutes')}</Radio>
             </Radio.Group>

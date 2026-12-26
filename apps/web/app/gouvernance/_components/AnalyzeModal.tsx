@@ -9,6 +9,7 @@ import { useT } from '../../i18n/LocaleProvider';
 import { space } from '../../theme/tokens';
 import { GovernanceApiError, errorMessage, governanceApi } from '../gouvernance-api';
 import { analyzeResultText, tooManyDocumentsMessage } from '../gouvernance-text';
+import { icons, iconDefaults } from '../../theme/icons';
 
 const FIELD_ID = 'gov-doc-ids';
 
@@ -96,7 +97,13 @@ export function AnalyzeModal({
             <Button disabled={busy}>{t('Analyser tout le fonds')}</Button>
           </Popconfirm>
         ),
-        <Button key="go" type="primary" loading={busy} onClick={submit}>
+        <Button
+          key="go"
+          type="primary"
+          icon={<icons.search size={iconDefaults.size} />}
+          loading={busy}
+          onClick={submit}
+        >
           {t('Lancer l’analyse')}
         </Button>,
       ]}

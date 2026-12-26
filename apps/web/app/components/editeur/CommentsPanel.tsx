@@ -26,6 +26,7 @@ import {
 import { useT } from '../../i18n/LocaleProvider';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
+import { icons } from '../../theme/icons';
 import { fontSize } from '../../theme/tokens';
 import { errorMessage } from '../../lib/api';
 import type { GedCollabMentionCandidate } from '../../lib/editeur';
@@ -271,7 +272,13 @@ function Composer({
         </Text>
       )}
       <div className={styles.commentActions}>
-        <Button type="primary" loading={busy} disabled={!value.trim()} onClick={() => void submit()}>
+        <Button
+          type="primary"
+          icon={<icons.send size={16} />}
+          loading={busy}
+          disabled={!value.trim()}
+          onClick={() => void submit()}
+        >
           {submitLabel}
         </Button>
         {onCancel && (

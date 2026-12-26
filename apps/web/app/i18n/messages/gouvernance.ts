@@ -17,6 +17,11 @@ export default {
     es: 'No tiene acceso a la gobernanza.',
     ar: 'ليس لديك صلاحية الوصول إلى الحوكمة.',
   },
+  'Ce document est introuvable, n’est pas archivé ou ne vous est pas accessible.': {
+    en: 'This document cannot be found, is not archived or is not accessible to you.',
+    es: 'Este documento no existe, no está archivado o no tiene acceso a él.',
+    ar: 'هذه الوثيقة غير موجودة أو غير مؤرشفة أو لا يمكنك الوصول إليها.',
+  },
   'Cette proposition n’existe plus ou n’est plus accessible.': {
     en: 'This proposal no longer exists or is no longer accessible.',
     es: 'Esta propuesta ya no existe o ya no está accesible.',

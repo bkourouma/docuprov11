@@ -196,6 +196,8 @@ function NouveauDocumentForm() {
               name="label"
               label={t('Titre')}
               required={!withImport}
+              // Cocher « Importer un DOCX » rend le titre facultatif : l'erreur affichée disparaît.
+              dependencies={['withImport']}
               extra={withImport ? t('Facultatif : le nom du fichier est repris.') : undefined}
               rules={[
                 {
@@ -259,7 +261,7 @@ function NouveauDocumentForm() {
               <Button onClick={() => void onCancel()} disabled={submitting}>
                 {t('Annuler')}
               </Button>
-              <Button type="primary" htmlType="submit" loading={submitting}>
+              <Button type="primary" htmlType="submit" icon={<icons.add size={16} />} loading={submitting}>
                 {t('Créer le document')}
               </Button>
             </Space>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { saveKind, savedLabel, shouldStampSaved } from './editeur-ui';
+import { awaitsAcknowledgement, saveKind, savedLabel, shouldStampSaved } from './editeur-ui';
 
 test('shouldStampSaved : heure posée seulement après de vraies modifications', () => {
   // Ouverture ou reconnexion sans modification : pas d'heure.
@@ -29,4 +29,11 @@ test('savedLabel : heure sur deux chiffres, repli sans heure', () => {
   assert.equal(savedLabel(new Date(2026, 11, 6, 14, 32)), 'Enregistré à 14:32');
   assert.equal(savedLabel(null), 'Enregistré');
   assert.equal(savedLabel(new Date('invalide')), 'Enregistré');
+});
+
+test('awaitsAcknowledgement : seulement connecté, en écriture, avec des modifications en attente', () => {
+  assert.equal(awaitsAcknowledgement({ readOnly: false, conn: 'connected', unsynced: 2 }), true);
+  assert.equal(awaitsAcknowledgement({ readOnly: false, conn: 'connected', unsynced: 0 }), false);
+  assert.equal(awaitsAcknowledgement({ readOnly: false, conn: 'disconnected', unsynced: 2 }), false);
+  assert.equal(awaitsAcknowledgement({ readOnly: true, conn: 'connected', unsynced: 2 }), false);
 });

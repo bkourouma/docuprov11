@@ -12,3 +12,14 @@ test('403 de revue : message dédié au niveau d’accès', () => {
 test('403 hors revue : message d’accès à la gouvernance inchangé', () => {
   assert.equal(errorMessage(new GovernanceApiError('forbidden')), 'Vous n’avez pas accès à la gouvernance.');
 });
+
+test('404 d’analyse : le message porte sur le document, pas sur une proposition', () => {
+  const msg = errorMessage(new GovernanceApiError('not_found'), 'analyze');
+  assert.equal(msg, 'Ce document est introuvable, n’est pas archivé ou ne vous est pas accessible.');
+});
+
+test('404 de revue ou de chargement : message de proposition inchangé', () => {
+  const expected = 'Cette proposition n’existe plus ou n’est plus accessible.';
+  assert.equal(errorMessage(new GovernanceApiError('not_found'), 'review'), expected);
+  assert.equal(errorMessage(new GovernanceApiError('not_found')), expected);
+});
