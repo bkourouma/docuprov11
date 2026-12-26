@@ -58,6 +58,10 @@ pnpm --filter @archivage/web dev           # http://localhost:5000
 pnpm --filter @archivage/worker dev        # consumes the 'acquisition' queue
 ```
 
+`pnpm dev` first builds the workspace packages (`dependsOn: ["^build"]` in `turbo.json`). The individual
+`pnpm --filter … dev` commands do not: `packages/*` (`db` included) are loaded from their `dist/`, so run
+`pnpm turbo run build --filter="./packages/*"` first, and again after changing a package.
+
 ## Tests
 
 ```bash

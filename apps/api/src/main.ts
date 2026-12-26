@@ -50,7 +50,7 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks();
 
   const port = process.env.PORT ?? 3001;
-  await app.listen(port);
+  await (process.env.API_HOST ? app.listen(port, process.env.API_HOST) : app.listen(port));
   logger.log(`API ready on http://localhost:${port}/api`);
 }
 

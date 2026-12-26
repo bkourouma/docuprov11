@@ -17,6 +17,8 @@ module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   roots: ['<rootDir>/src', '<rootDir>/test'],
+  // Le client typé est testé sur ses SOURCES : aucun build préalable de ce paquet n'est requis.
+  moduleNameMapper: { '^@archivage/db$': '<rootDir>/../../packages/db/src/index.ts' },
   testRegex: '.*\\.spec\\.ts$',
   moduleFileExtensions: ['ts', 'js', 'json'],
 };

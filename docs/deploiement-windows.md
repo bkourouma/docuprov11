@@ -221,7 +221,7 @@ Ce que `pnpm build` produit :
 - `apps/api/dist/main.js`
 - `apps/worker/dist/index.js`  *(ce dossier n'existait pas encore — c'est normal)*
 - `apps/web/.next/` (build Next.js)
-- `packages/*/dist/` (qr, pdf, ocr, exports, storage, types — requis au runtime par l'api/worker)
+- `packages/*/dist/` (db, qr, pdf, ocr, exports, storage, types — requis au runtime par l'api/worker)
 
 Vérifie que les sorties existent :
 

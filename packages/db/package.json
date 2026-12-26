@@ -4,9 +4,10 @@
   "private": true,
   "license": "MIT",
   "description": "Prisma schema (multi-file), migrations, seed and typed client for PostgreSQL.",
-  "main": "./src/index.ts",
+  "main": "./dist/index.js",
   "types": "./src/index.ts",
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
