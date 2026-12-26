@@ -1,4 +1,5 @@
 import {
+  type ArgumentsHost,
   BadRequestException,
   ConflictException,
   Global,
@@ -17,7 +18,9 @@ import { PrismaService } from '../modules/prisma/prisma.service';
 import { MenuPermissionGuard } from '../modules/auth/menu-permission.guard';
 import { DefinitionsController } from '../modules/workflows/definitions.controller';
 import { DefinitionsService } from '../modules/workflows/definitions.service';
+import { runWithLocale } from '../i18n';
 import { AllExceptionsFilter } from './all-exceptions.filter';
+import { markLocalized } from './localized-error';
 
 /** `I18nModule` attend `PrismaService` (langue des utilisateurs) : aucun accès à la base ici. */
 @Global()
@@ -195,6 +198,28 @@ describe('AllExceptionsFilter (HTTP réel)', () => {
     ])('message chaîne traduit en %s', async (lang, expected) => {
       const res = await get('/probe/t-simple', lang).expect(409);
       expect(res.body).toEqual({ code: 409, message: expected });
+    });
+
+    it('annonce la langue (Content-Language) seulement quand tout le message est traduit', async () => {
+      expect((await get('/probe/t-simple', 'es').expect(409)).headers['content-language']).toBe('es');
+      expect((await get('/probe/t-simple').expect(409)).headers['content-language']).toBeUndefined();
+      expect((await get('/probe/t-array', 'es').expect(400)).headers['content-language']).toBeUndefined();
+    });
+
+    it('erreur marquée déjà traduite : Content-Language posé, marque absente du corps', () => {
+      const headers: Record<string, string> = {};
+      let body: unknown;
+      const response = {
+        setHeader: (name: string, value: string) => {
+          headers[name] = value;
+        },
+        status: () => ({ json: (b: unknown) => (body = b) }),
+      };
+      const host = { switchToHttp: () => ({ getResponse: () => response }) } as unknown as ArgumentsHost;
+      const error = markLocalized(new BadRequestException(['name: A required value is missing']));
+      runWithLocale('en', () => new AllExceptionsFilter().catch(error, host));
+      expect(headers['Content-Language']).toBe('en');
+      expect(body).toEqual({ code: 400, message: ['name: A required value is missing'] });
     });
 
     it('message tableau : chaque chaîne traduite, inconnues et clé de prototype en repli', async () => {
