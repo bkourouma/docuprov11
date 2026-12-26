@@ -6,7 +6,6 @@ import {
   HttpCode,
   NotFoundException,
   Param,
-  ParseIntPipe,
   Post,
   Query,
   StreamableFile,
@@ -45,6 +44,8 @@ import {
   type PaginationQueryDto,
   type ValidationDirectionDto,
 } from './mails.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
+import { UTF8_FILENAMES } from '../../common/upload-options';
 
 /**
  * Contrôleur des courriers (§05–§13). Chaque endpoint est gardé par le menu de son écran
@@ -79,7 +80,7 @@ export class MailsController {
    */
   @RequireMenu('/courriers/enregistrement')
   @Post('extraction-ia')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', UTF8_FILENAMES))
   extractWithAi(@UploadedFile() file: UploadedScan | undefined) {
     return this.aiExtraction.extract(file);
   }
@@ -150,7 +151,7 @@ export class MailsController {
   @RequireMenu('/courriers/depart')
   @Get('next-reference/depart/:typeId')
   async nextDepartReference(
-    @Param('typeId', ParseIntPipe) typeId: number,
+    @Param('typeId', ParseIdPipe) typeId: number,
   ): Promise<{ nReference: string }> {
     return { nReference: await this.mails.previewNextDepartReference(typeId) };
   }
@@ -179,7 +180,7 @@ export class MailsController {
    */
   @RequireMenu('/courriers/depart')
   @Get('by-external-entity/:externalEntityId')
-  listByExternalEntity(@Param('externalEntityId', ParseIntPipe) externalEntityId: number) {
+  listByExternalEntity(@Param('externalEntityId', ParseIdPipe) externalEntityId: number) {
     return this.mails.listByExternalEntity(externalEntityId);
   }
 
@@ -199,7 +200,7 @@ export class MailsController {
   // scannés » : sans cette clé, le nom du scan rattaché n'apparaît pas dans le formulaire.
   @RequireMenu('/courriers/documents-scannes', '/courriers/enregistrement')
   @Get('documents-scannes/:scanId')
-  getScanned(@Param('scanId', ParseIntPipe) scanId: number) {
+  getScanned(@Param('scanId', ParseIdPipe) scanId: number) {
     return this.scanned.getById(scanId);
   }
 
@@ -209,7 +210,7 @@ export class MailsController {
    */
   @RequireMenu('/courriers/documents-scannes')
   @Get('documents-scannes/:scanId/content')
-  async scannedContent(@Param('scanId', ParseIntPipe) scanId: number): Promise<StreamableFile> {
+  async scannedContent(@Param('scanId', ParseIdPipe) scanId: number): Promise<StreamableFile> {
     const target = await this.scanned.getContentTarget(scanId);
     // Cohérence base⇄disque : échouer en 404 propre avant d'émettre les en-têtes du flux.
     try {
@@ -242,7 +243,7 @@ export class MailsController {
     '/courriers/integration-decharge',
   )
   @Post('documents-scannes')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', UTF8_FILENAMES))
   uploadScanned(
     @UploadedFile() file: UploadedScan | undefined,
     @Body('machineName') machineName: string | undefined,
@@ -255,24 +256,33 @@ export class MailsController {
    * Fiche d'Imputation (§09) — PDF pour l'aperçu et l'impression de la modale.
    * POST comme le source (`GenerateFicheImputationPdf`) : c'est un rendu, pas une ressource
    * adressable. Le courrier n'est pas muté (§09 : « opération de lecture/rendu »).
+   *
+   * Ouverte aux deux permissions de suivi ; le « Suivi DC » n'y lit que les courriers qui lui sont
+   * imputés (périmètre appliqué par `MailFicheService`).
    */
-  @RequireMenu('/courriers/suivi')
+  @RequireMenu(MENU_SUIVI, MENU_SUIVI_DC)
   @Post(':id/fiche-imputation/pdf')
   @HttpCode(200)
-  async fichePdf(@Param('id', ParseIntPipe) id: number): Promise<StreamableFile> {
-    const { buffer, filename } = await this.fiche.renderPdf(id, new Date());
+  async fichePdf(
+    @Param('id', ParseIdPipe) id: number,
+    @CurrentUser() user: AuthUser,
+  ): Promise<StreamableFile> {
+    const { buffer, filename } = await this.fiche.renderPdf(id, new Date(), user);
     return new StreamableFile(buffer, {
       type: 'application/pdf',
       disposition: contentDisposition('inline', filename),
     });
   }
 
-  /** Fiche d'Imputation (§09) — DOCX téléchargeable, gabarit du Sénat rempli. */
-  @RequireMenu('/courriers/suivi')
+  /** Fiche d'Imputation (§09) — DOCX téléchargeable, gabarit du Sénat rempli. Même garde que le PDF. */
+  @RequireMenu(MENU_SUIVI, MENU_SUIVI_DC)
   @Post(':id/fiche-imputation')
   @HttpCode(200)
-  async ficheDocx(@Param('id', ParseIntPipe) id: number): Promise<StreamableFile> {
-    const { buffer, filename } = await this.fiche.renderDocx(id, new Date());
+  async ficheDocx(
+    @Param('id', ParseIdPipe) id: number,
+    @CurrentUser() user: AuthUser,
+  ): Promise<StreamableFile> {
+    const { buffer, filename } = await this.fiche.renderDocx(id, new Date(), user);
     return new StreamableFile(buffer, {
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       disposition: contentDisposition('attachment', filename),
@@ -286,7 +296,7 @@ export class MailsController {
   // qu'il a créées. Le serveur reste seul juge de l'exception « destinataire principal ».
   @Get(':id')
   getOne(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Query('imputations') imputations: string | undefined,
     @CurrentUser() user: AuthUser,
   ) {
@@ -321,28 +331,28 @@ export class MailsController {
   @RequireMenu('/courriers/controle')
   @Post(':id/valider')
   @HttpCode(200)
-  valider(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  valider(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.mails.valider(id, user);
   }
 
   @RequireMenu(...MAIL_WORKFLOW_MENUS)
   @Post(':id/decharge')
   @HttpCode(200)
-  decharge(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  decharge(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.mails.dechargeCourrier(id, user);
   }
 
   @RequireMenu(...MAIL_WORKFLOW_MENUS)
   @Post(':id/enregistrement-reponse')
   @HttpCode(200)
-  enregistrementReponse(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  enregistrementReponse(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.mails.enregistrementReponse(id, user);
   }
 
   @RequireMenu(...MAIL_WORKFLOW_MENUS)
   @Post(':id/validation-dg')
   @HttpCode(200)
-  validationDG(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  validationDG(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.mails.validationDG(id, user);
   }
 
@@ -361,7 +371,7 @@ export class MailsController {
   @RequireMenu('/courriers/parapheur', '/courriers/validation')
   @Post(':id/archiver')
   @HttpCode(200)
-  archiver(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  archiver(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.mails.archiver(id, user);
   }
 
@@ -369,7 +379,7 @@ export class MailsController {
   @Post(':id/integration-decharge')
   @HttpCode(200)
   integrateDecharge(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(integrateDechargeSchema)) body: IntegrateDechargeDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -378,7 +388,7 @@ export class MailsController {
 
   @RequireMenu('/courriers/controle')
   @Delete(':id')
-  softDelete(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  softDelete(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.mails.softDelete(id, user);
   }
 }

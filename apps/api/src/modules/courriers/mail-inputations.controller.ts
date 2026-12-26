@@ -4,7 +4,6 @@ import {
   Delete,
   HttpCode,
   Param,
-  ParseIntPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -23,6 +22,7 @@ import {
   type SubmitValidationBody,
   type TreatRecipientBody,
 } from './mail-inputations.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /** Imputations (§08/§10) — routées sous /courriers, gardées par le menu Parapheur/Validation. */
 @UseGuards(MenuPermissionGuard)
@@ -46,7 +46,7 @@ export class MailInputationsController {
   /** Suppression d'une imputation (§08) — réservée à son auteur, cf. `MailInputationsService.remove`. */
   @RequireMenu('/courriers/controle')
   @Delete('imputations/:id')
-  remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  remove(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.service.remove(id, user);
   }
 
@@ -69,7 +69,7 @@ export class MailInputationsController {
   @RequireMenu('/courriers/parapheur')
   @Post(':id/imputations/lecture')
   @HttpCode(200)
-  read(@Param('id', ParseIntPipe) id: number) {
+  read(@Param('id', ParseIdPipe) id: number) {
     return this.service.treatOnRead(id, new Date());
   }
 
@@ -77,7 +77,7 @@ export class MailInputationsController {
   @RequireMenu(...MAIL_WORKFLOW_MENUS)
   @Post(':id/imputations/traiter')
   @HttpCode(200)
-  treat(@Param('id', ParseIntPipe) id: number) {
+  treat(@Param('id', ParseIdPipe) id: number) {
     return this.service.markTreated(id, new Date());
   }
 
@@ -86,7 +86,7 @@ export class MailInputationsController {
   @Post(':id/imputations/traiter-destinataire')
   @HttpCode(200)
   treatRecipient(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(treatRecipientSchema)) body: TreatRecipientBody,
   ) {
     return this.service.markRecipientTreated(id, body.userGroupId, new Date());

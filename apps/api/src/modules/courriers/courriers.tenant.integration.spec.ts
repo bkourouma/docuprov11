@@ -6,15 +6,21 @@
 // elle est égale à DATABASE_URL). Les lignes créées portent une étiquette unique et sont
 // supprimées en fin de suite. À lancer en série (`--runInBand`).
 //
-// Seuls l'envoi d'e-mail (désactivé) et la promotion de scan (non utilisée) sont remplacés.
-import { BadRequestException } from '@nestjs/common';
+// Seuls l'envoi d'e-mail (désactivé) et la promotion de scan sont remplacés, sauf dans la dernière
+// suite, qui promeut de vrais fichiers dans un coffre temporaire.
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import {
   createPrismaClient,
   runAsPlatform,
   runAsTenant,
   type ExtendedPrismaClient,
 } from '@archivage/db';
+import { listTree } from '@archivage/storage';
 import { MailType } from '@archivage/types';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AuthUser } from '../auth/auth.types';
 import { EmailService } from '../notifications/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -22,9 +28,11 @@ import type { PrismaService } from '../prisma/prisma.service';
 import { nextReference } from './domain';
 import { DashboardService } from './dashboard.service';
 import { MailSearchService } from './mail-search.service';
-import type { MailScannedDocumentsService } from './mail-scanned.service';
+import { MailScannedDocumentsService } from './mail-scanned.service';
 import { ensureSystemInputationTypes } from './system-inputation-types';
+import { MailDocumentsService } from './mail-documents.service';
 import { MailsService } from './mails.service';
+import { DocumentsService } from '../documents/documents.service';
 
 const url = process.env.MT_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -137,6 +145,7 @@ async function purge(prisma: ExtendedPrismaClient, seeds: TenantSeed[]): Promise
   await runAsPlatform(async () => {
     const w = { tenantId: { in: tenantIds } };
     await prisma.notification.deleteMany({ where: w });
+    await prisma.mailScannedDocument.deleteMany({ where: w });
     await prisma.mailActionLog.deleteMany({ where: w });
     await prisma.mailDocument.deleteMany({ where: w });
     await prisma.mailInputation.deleteMany({ where: w });
@@ -151,7 +160,10 @@ async function purge(prisma: ExtendedPrismaClient, seeds: TenantSeed[]): Promise
     await prisma.mailNature.deleteMany({ where: w });
     await prisma.mailObjet.deleteMany({ where: w });
     await prisma.mailDepartType.deleteMany({ where: w });
+    await prisma.documentFile.deleteMany({ where: w });
+    await prisma.documentVersion.deleteMany({ where: w });
     await prisma.document.deleteMany({ where: w });
+    await prisma.fileType.deleteMany({ where: w });
     await prisma.tenant.deleteMany({ where: { tenantId: { in: tenantIds } } });
     await prisma.account.deleteMany({ where: { accountId: { in: accountIds } } });
   }, unscoped);
@@ -179,7 +191,8 @@ function buildServices(prisma: ExtendedPrismaClient) {
   const email = { enabled: false, send: jest.fn() } as unknown as EmailService;
   const notifications = new NotificationsService(svc, email);
   const scanned = { promoteToDocument: jest.fn() } as unknown as MailScannedDocumentsService;
-  const mails = new MailsService(svc, notifications, scanned);
+  const documents = new DocumentsService(svc, {} as never, {} as never);
+  const mails = new MailsService(svc, notifications, scanned, undefined, undefined, documents);
   return {
     notifications,
     mails,
@@ -526,6 +539,40 @@ suite(`${title} — numérotation et identifiants externes`, () => {
     expect(links.map((l) => [l.documentId, l.tenantId])).toEqual([[A.documentId, A.tenantId]]);
   });
 
+  it('décharge réservée au courrier départ ; courrier supprimé : liens introuvables', async () => {
+    const svc = prisma as unknown as PrismaService;
+    const documents = new MailDocumentsService(
+      svc,
+      new DocumentsService(svc, {} as never, {} as never),
+    );
+    const user = userOf(A);
+    const inTenant = <T>(fn: () => Promise<T>) => runAsTenant(A.tenantId, async () => await fn());
+    const refus = new BadRequestException('La décharge ne s’intègre que sur un courrier départ');
+    const introuvable = new NotFoundException('Courrier introuvable');
+
+    const received = await arrivee(A, { documentId: A.documentId });
+    await expect(inTenant(() => mails.dechargeCourrier(received.mailId, user))).rejects.toThrow(refus);
+    await expect(
+      inTenant(() => documents.link(received.mailId, A.documentId, true, user)),
+    ).rejects.toThrow(refus);
+
+    const sent = await depart(A, secondDepartTypeA);
+    await expect(inTenant(() => mails.dechargeCourrier(sent.mailId, user))).resolves.toMatchObject({
+      decharge: true,
+    });
+
+    await inTenant(() => mails.softDelete(received.mailId, user));
+    await expect(
+      inTenant(() => documents.link(received.mailId, A.documentId, false, user)),
+    ).rejects.toThrow(introuvable);
+    await expect(inTenant(() => documents.unlink(received.mailId, A.documentId))).rejects.toThrow(
+      introuvable,
+    );
+    expect(
+      await inTenant(() => prisma.mailDocument.count({ where: { mailId: received.mailId } })),
+    ).toBe(1);
+  });
+
   it('types d’imputation système : identifiants propres à chaque tenant, imputation « En copie » rattachée au type du tenant', async () => {
     const typeOf = (tenantId: number) =>
       runAsTenant(tenantId, () =>
@@ -560,11 +607,13 @@ suite(`${title} — numérotation et identifiants externes`, () => {
       ],
     ];
     const before = await countByTitle(`${TAG} arrivée`);
-    for (const [, foreign, missing] of cases) {
+    for (const [kind, foreign, missing] of cases) {
       const crossed = await arrivee(A, foreign).catch((e: unknown) => e);
       const absent = await arrivee(A, missing).catch((e: unknown) => e);
-      expect(crossed).toBeInstanceOf(BadRequestException);
-      expect(absent).toBeInstanceOf(BadRequestException);
+      // Un document désigné répond comme à sa consultation dans la GED (404).
+      const refused = kind === 'document' ? NotFoundException : BadRequestException;
+      expect(crossed).toBeInstanceOf(refused);
+      expect(absent).toBeInstanceOf(refused);
       expect((crossed as BadRequestException).message).toBe(
         (absent as BadRequestException).message,
       );
@@ -596,7 +645,9 @@ suite(`${title} — numérotation et identifiants externes`, () => {
     for (const [foreign, missing] of cases) {
       const crossed = await depart(A, A.departTypeId, foreign).catch((e: unknown) => e);
       const absent = await depart(A, A.departTypeId, missing).catch((e: unknown) => e);
-      expect(crossed).toBeInstanceOf(BadRequestException);
+      const refused = 'documentId' in foreign ? NotFoundException : BadRequestException;
+      expect(crossed).toBeInstanceOf(refused);
+      expect(absent).toBeInstanceOf(refused);
       expect((crossed as BadRequestException).message).toBe(
         (absent as BadRequestException).message,
       );
@@ -624,5 +675,229 @@ suite(`${title} — numérotation et identifiants externes`, () => {
       prisma.notification.count({ where: { recipientUserGroupId: A.userGroupId } }),
     );
     expect(ofB).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Enregistrement d'un document scanné : vrai service de scan, vrais fichiers
+// ---------------------------------------------------------------------------------------------
+suite(`${title} — enregistrement d’un document scanné`, () => {
+  let prisma: ExtendedPrismaClient;
+  let A: TenantSeed;
+  let B: TenantSeed;
+  let archives: string;
+  let scanned: MailScannedDocumentsService;
+  let mails: MailsService;
+  const emit = jest.fn();
+  let sequence = 0;
+
+  const userA = (): AuthUser => adminOf(A);
+  const inA = <T>(fn: () => Promise<T>) => runAsTenant(A.tenantId, async () => await fn());
+
+  beforeAll(async () => {
+    guard();
+    archives = await mkdtemp(join(tmpdir(), 'courriers-scan-it-'));
+    prisma = createPrismaClient({ datasourceUrl: url });
+    ({ A, B } = await seedTwoTenants(prisma, 'scan'));
+    await inA(() => prisma.fileType.create({ data: { extension: '.pdf', friendlyName: 'PDF' } }));
+    await inA(() => ensureSystemInputationTypes(prisma as unknown as PrismaService));
+    const svc = prisma as unknown as PrismaService;
+    const config = { getOrThrow: () => archives } as unknown as ConfigService;
+    const email = { enabled: false, send: jest.fn() } as unknown as EmailService;
+    scanned = new MailScannedDocumentsService(svc, config, { emit } as never);
+    mails = new MailsService(
+      svc,
+      new NotificationsService(svc, email),
+      scanned,
+      undefined,
+      undefined,
+      new DocumentsService(svc, {} as never, {} as never),
+    );
+  });
+
+  afterAll(async () => {
+    if (prisma) {
+      await purge(prisma, [A, B].filter(Boolean));
+      await prisma.$disconnect();
+    }
+    if (archives) await rm(archives, { recursive: true, force: true });
+  });
+
+  beforeEach(() => emit.mockClear());
+  afterEach(() => jest.restoreAllMocks());
+
+  const upload = () =>
+    inA(() => {
+      const buffer = Buffer.from(`%PDF-1.4 scan ${++sequence}`);
+      return scanned.upload(
+        { originalname: 'scan.pdf', buffer, size: buffer.length },
+        null,
+        userA(),
+      );
+    });
+
+  /** Fichiers du coffre, hors file des scans. */
+  const vaultFiles = async () =>
+    (await listTree(join(archives, String(A.tenantId)))).filter(
+      (f) => !f.relativePath.startsWith('_courriers-scans/'),
+    ).length;
+
+  const counts = async () => ({
+    mails: await inA(() => prisma.mail.count()),
+    documents: await inA(() => prisma.document.count()),
+    documentFiles: await inA(() => prisma.documentFile.count()),
+    links: await inA(() => prisma.mailDocument.count()),
+    files: await vaultFiles(),
+  });
+
+  const scanRow = (mailScannedDocumentId: number) =>
+    inA(() => prisma.mailScannedDocument.findUniqueOrThrow({ where: { mailScannedDocumentId } }));
+
+  const depart = () =>
+    inA(() =>
+      mails.createDepart({ title: `${TAG} départ scan`, date: new Date('2026-02-01') }, userA()),
+    );
+
+  interface Path {
+    /** Courriers créés par un enregistrement réussi. */
+    created: number;
+    prepare: () => Promise<(scannedDocumentId: number) => Promise<{ mailId: number }>>;
+  }
+  const paths: Array<[string, Path]> = [
+    [
+      'arrivée',
+      {
+        created: 1,
+        prepare: async () => (scannedDocumentId) =>
+          inA(() =>
+            mails.createArrivee(
+              {
+                title: `${TAG} arrivée scan`,
+                date: new Date('2026-02-01'),
+                destinataireRoleId: A.roleId,
+                scannedDocumentId,
+              },
+              userA(),
+            ),
+          ),
+      },
+    ],
+    [
+      'départ',
+      {
+        created: 1,
+        prepare: async () => (scannedDocumentId) =>
+          inA(() =>
+            mails.createDepart(
+              { title: `${TAG} départ scan`, date: new Date('2026-02-01'), scannedDocumentId },
+              userA(),
+            ),
+          ),
+      },
+    ],
+    [
+      'décharge',
+      {
+        created: 0,
+        prepare: async () => {
+          const { mailId } = await depart();
+          return (scannedDocumentId) =>
+            inA(() => mails.integrateDecharge(mailId, { scannedDocumentId }, userA()));
+        },
+      },
+    ],
+  ];
+
+  it.each(paths)(
+    '%s : deux enregistrements simultanés du même scan — un seul aboutit, l’autre 409',
+    async (_name, path) => {
+      const register = await path.prepare();
+      const scan = await upload();
+      const before = await counts();
+      emit.mockClear();
+
+      // Les deux appels passent le contrôle préalable avant que l'un ou l'autre n'écrive.
+      const internals = mails as unknown as {
+        assertScanPending: (id: number) => Promise<void>;
+      };
+      const original = internals.assertScanPending.bind(mails);
+      let arrived = 0;
+      let release!: () => void;
+      const both = new Promise<void>((resolve) => (release = resolve));
+      jest.spyOn(internals, 'assertScanPending').mockImplementation(async (id) => {
+        await original(id);
+        if (++arrived === 2) release();
+        await both;
+      });
+
+      const results = await Promise.allSettled([
+        register(scan.mailScannedDocumentId),
+        register(scan.mailScannedDocumentId),
+      ]);
+
+      const done = results.filter((r) => r.status === 'fulfilled');
+      const refused = results.filter((r) => r.status === 'rejected');
+      expect(done).toHaveLength(1);
+      expect(refused).toHaveLength(1);
+      expect((refused[0] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictException);
+
+      expect(await counts()).toEqual({
+        mails: before.mails + path.created,
+        documents: before.documents + 1,
+        documentFiles: before.documentFiles + 1,
+        links: before.links + 1,
+        files: before.files + 1,
+      });
+      const row = await scanRow(scan.mailScannedDocumentId);
+      expect(row.isTraite).toBe(true);
+      expect(row.mailId).toBe((done[0] as PromiseFulfilledResult<{ mailId: number }>).value.mailId);
+      expect(row.documentId).not.toBeNull();
+      expect(emit).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('échec après réservation et écriture du fichier : rien ne reste, le scan se réenregistre', async () => {
+    const scan = await upload();
+    const before = await counts();
+    const discard = jest.spyOn(scanned, 'discardPromoted');
+    const register = (extra: Record<string, unknown>) =>
+      inA(() =>
+        mails.createArrivee(
+          {
+            title: `${TAG} arrivée reprise`,
+            date: new Date('2026-02-01'),
+            destinataireRoleId: A.roleId,
+            scannedDocumentId: scan.mailScannedDocumentId,
+            ...extra,
+          },
+          userA(),
+        ),
+      );
+
+    // Numéro plus long que sa colonne : la base refuse le courrier, après la promotion du scan.
+    await expect(register({ nReference: 'x'.repeat(2000) })).rejects.toBeDefined();
+
+    expect(discard.mock.calls[0]?.[0]).toHaveLength(1);
+    expect(await counts()).toEqual(before);
+    expect(await scanRow(scan.mailScannedDocumentId)).toMatchObject({
+      isTraite: false,
+      mailId: null,
+      documentId: null,
+    });
+    expect(emit).not.toHaveBeenCalled();
+
+    const mail = await register({});
+    expect(await counts()).toEqual({
+      mails: before.mails + 1,
+      documents: before.documents + 1,
+      documentFiles: before.documentFiles + 1,
+      links: before.links + 1,
+      files: before.files + 1,
+    });
+    expect(await scanRow(scan.mailScannedDocumentId)).toMatchObject({
+      isTraite: true,
+      mailId: mail.mailId,
+    });
+    expect(emit).toHaveBeenCalledTimes(1);
   });
 });

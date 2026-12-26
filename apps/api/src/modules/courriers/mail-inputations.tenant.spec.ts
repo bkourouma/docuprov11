@@ -36,8 +36,8 @@ describe('MailInputationsService — isolation des tenants', () => {
     seen = [];
     rows = {
       mail: [
-        { tenantId: A, mailId: 10, title: 'Courrier A' },
-        { tenantId: B, mailId: 20, title: 'Courrier B' },
+        { tenantId: A, mailId: 10, title: 'Courrier A', isDeleted: false },
+        { tenantId: B, mailId: 20, title: 'Courrier B', isDeleted: false },
       ],
       appUserGroup: [
         { tenantId: A, userGroupId: 7 },

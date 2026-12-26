@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,6 +6,8 @@ import { MAIL_ACTION_LABELS, MAIL_STATUS_LABELS, MAIL_TYPE_LABELS } from '@archi
 import { fichePdfDoc, fillDocxTemplate, renderFichePdf } from '@archivage/exports';
 import { currentLocale, tFor, type Locale } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
+import type { AuthUser } from '../auth/auth.types';
+import { MailsService } from './mails.service';
 import { buildFiche, type FicheInputs } from './domain';
 
 /**
@@ -86,8 +88,36 @@ const ficheFileName = (locale: Locale, mailId: number, now: Date, ext: 'docx' | 
 export class MailFicheService {
   constructor(
     private readonly prisma: PrismaService,
+    // Périmètre de suivi (§09) : résolu exactement comme les files Suivi, par le même service.
+    private readonly mails: MailsService,
     private readonly config?: ConfigService,
   ) {}
+
+  /**
+   * Périmètre de la fiche (§09), ouverte au « Suivi permanent » et au « Suivi DC » :
+   *  - `all` : aucune restriction (l'inexistant donne un 404 à la lecture) ;
+   *  - `imputed` : seulement les courriers où l'utilisateur porte une imputation ;
+   *  - `none` : refus.
+   * Courrier inexistant (ou d'un autre tenant) : 404, avant tout contrôle de périmètre.
+   */
+  private async assertInScope(mailId: number, user: AuthUser): Promise<void> {
+    const scope = await this.mails.mailScope(user);
+    if (scope === 'all') return;
+    const mail = await this.prisma.mail.findFirst({
+      where: { mailId, isDeleted: false },
+      select: {
+        inputations: {
+          where: { userId: user.userGroupId ?? -1 },
+          select: { mailInputationId: true },
+          take: 1,
+        },
+      },
+    });
+    if (!mail) throw new NotFoundException('Courrier introuvable');
+    if (scope === 'none' || mail.inputations.length === 0) {
+      throw new ForbiddenException('Courrier hors de votre périmètre de suivi');
+    }
+  }
 
   /**
    * Chemin d'un gabarit. En dev `__dirname` est dans `src/`, en prod dans `dist/` : les deux
@@ -207,8 +237,10 @@ export class MailFicheService {
   async renderDocx(
     mailId: number,
     now: Date,
+    user: AuthUser,
     locale: Locale = currentLocale(),
   ): Promise<{ buffer: Buffer; filename: string }> {
+    await this.assertInScope(mailId, user);
     const inputs = await this.getFicheInputs(mailId, now, locale);
     const { template, replacements } = buildFiche(inputs, locale);
     const buffer = await fillDocxTemplate(await this.resolveTemplate(template, locale), replacements, {
@@ -224,8 +256,10 @@ export class MailFicheService {
   async renderPdf(
     mailId: number,
     now: Date,
+    user: AuthUser,
     locale: Locale = currentLocale(),
   ): Promise<{ buffer: Buffer; filename: string }> {
+    await this.assertInScope(mailId, user);
     const inputs = await this.getFicheInputs(mailId, now, locale);
     const { template, replacements } = buildFiche(inputs, locale);
     const buffer = await renderFichePdf(fichePdfDoc(template, replacements, locale), locale);

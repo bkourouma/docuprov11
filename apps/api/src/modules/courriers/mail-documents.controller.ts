@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -15,6 +14,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { MailDocumentsService } from './mail-documents.service';
 import { linkDocumentSchema, type LinkDocumentDto } from './mails.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /** Liaison courrier ↔ document GED (§02.6). */
 @UseGuards(MenuPermissionGuard)
@@ -23,14 +23,14 @@ export class MailDocumentsController {
   constructor(private readonly service: MailDocumentsService) {}
 
   @Get(':id/documents')
-  list(@Param('id', ParseIntPipe) id: number) {
+  list(@Param('id', ParseIdPipe) id: number) {
     return this.service.listForMail(id);
   }
 
   @RequireMenu('/courriers/parapheur')
   @Post(':id/documents')
   link(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(linkDocumentSchema)) body: LinkDocumentDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -40,8 +40,8 @@ export class MailDocumentsController {
   @RequireMenu('/courriers/parapheur')
   @Delete(':id/documents/:documentId')
   unlink(
-    @Param('id', ParseIntPipe) id: number,
-    @Param('documentId', ParseIntPipe) documentId: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('documentId', ParseIdPipe) documentId: number,
   ) {
     return this.service.unlink(id, documentId);
   }
