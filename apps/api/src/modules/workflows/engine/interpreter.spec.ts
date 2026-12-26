@@ -37,6 +37,18 @@ const ctx = (over: Partial<WfInstanceContext> = {}): WfInstanceContext => ({ ...
 describe('readPath', () => {
   const data = { a: { b: { c: 3 }, list: [{ x: 'un' }, { x: 'deux' }] }, nul: null, zero: 0 };
 
+  it('décision : les choix déclarés en objets ({value|key, label}) sont acceptés par leur valeur', () => {
+    const d = step({
+      type: 'decision',
+      config: { manual: true, choices: [{ value: 'oui', label: 'Oui' }, { key: 'non' }, 'plus tard'] },
+    });
+    expect(validateTaskResult(d, { choice: 'oui' }).ok).toBe(true);
+    expect(validateTaskResult(d, { choice: 'non' }).ok).toBe(true);
+    expect(validateTaskResult(d, { choice: 'plus tard' }).ok).toBe(true);
+    expect(validateTaskResult(d, { choice: 'Oui' }).ok).toBe(false);
+    expect(validateTaskResult(d, { choice: 'peut-être' }).ok).toBe(false);
+  });
+
   it('lit un chemin pointé, un index de tableau et les valeurs « fausses »', () => {
     expect(readPath(data, 'a.b.c')).toBe(3);
     expect(readPath(data, 'a.list.1.x')).toBe('deux');
@@ -290,6 +302,13 @@ describe('affectation et construction de tâche', () => {
       resolveAssignee({ step: step({ assignee: { kind: 'role', id: 8 } }), context: ctx({ assignedTo: { groupId: 5 } }), startedBy: 1 })
         .source,
     ).toBe('step_role');
+  });
+
+  it('buildTaskSpec : délai de relance démesuré ignoré (jamais de date invalide)', () => {
+    const s = step({ dueInHours: 8, reminderAfterHours: 1e12 });
+    const spec = buildTaskSpec({ step: s, context: ctx(), startedBy: 3, attempt: 1, now: new Date('2026-11-21T10:00:00.000Z') });
+    expect(spec.reminderAt).toBeNull();
+    expect(spec.dueAt).not.toBeNull();
   });
 
   it('buildTaskSpec : type, titre (passage n), consigne, priorité, échéance et relance', () => {

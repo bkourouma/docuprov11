@@ -1,7 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import {
   createWfDefinitionSchema,
-  upsertWfAgentConfigSchema,
   type CreateWfDefinitionInput,
   type UpsertWfAgentConfigInput,
   type WfAgentConfigDetailDto,
@@ -14,6 +13,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireAdmin, RequireMenu } from '../auth/require-menu.decorator';
 import {
+  upsertAgentConfigBodySchema,
   listWfDefinitionsQuerySchema,
   setWfLowRiskSchema,
   updateWfDraftSchema,
@@ -107,7 +107,7 @@ export class DefinitionsController {
   upsertAgent(
     @Param('id', idPipe) id: number,
     @Param('stepKey', stepKeyPipe) stepKey: string,
-    @Body(new ZodValidationPipe(upsertWfAgentConfigSchema)) body: UpsertWfAgentConfigInput,
+    @Body(new ZodValidationPipe(upsertAgentConfigBodySchema)) body: UpsertWfAgentConfigInput,
     @CurrentUser() user: AuthUser,
   ): Promise<WfAgentConfigDetailDto> {
     return this.service.upsertAgentConfig(id, stepKey, body, user);

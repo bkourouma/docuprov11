@@ -104,6 +104,22 @@ describe('AgentGateService.assertRunnable', () => {
 });
 
 describe('AgentGateService.reserve', () => {
+  it('ligne globale validée par une transaction concurrente entre le débit et sa lecture : débitée, pas « plafond atteint »', async () => {
+    const f = fake(null);
+    f.addBudget(T1, 7);
+    const prisma = f.prisma as unknown as { $queryRaw: (...args: unknown[]) => Promise<unknown> };
+    const query = prisma.$queryRaw;
+    let first = true;
+    prisma.$queryRaw = (...args: unknown[]) => {
+      if (!first) return query(...args);
+      first = false; // le premier débit ne voit pas la ligne, qui apparaît juste après
+      f.addBudget(T1, null);
+      return Promise.resolve([]);
+    };
+    await as(() => build(f).reserve({ definitionId: 7 }, use(1)));
+    expect(consumed(f, T1, null)).toBe(1);
+  });
+
   it('débite la ligne globale et celle du workflow, renvoie une réservation à id aléatoire', async () => {
     const f = fake();
     f.addBudget(T1, 7, { capAmount: '100' });

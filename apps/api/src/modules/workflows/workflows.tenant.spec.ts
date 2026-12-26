@@ -70,6 +70,35 @@ describe('PrincipalService : appartenances du tenant courant seulement', () => {
   });
 });
 
+describe('PrincipalService.describeActors : noms du tenant courant seulement', () => {
+  /** Table factice filtrée par tenant, qui applique le filtre `in` sur la clé. */
+  const byIds = (rows: Row[], key: string) => ({
+    findMany: jest.fn(async ({ where }: { where: Record<string, { in: number[] }> }) => {
+      const { tenantId } = requireTenantContext();
+      return rows.filter((r) => r.tenantId === tenantId && where[key]!.in.includes(r[key] as number));
+    }),
+  });
+  const prisma = {
+    appUserGroup: byIds(
+      [
+        { tenantId: 1, userGroupId: 50, user: { fullName: 'Awa Diallo', username: 'awa' } },
+        { tenantId: 1, userGroupId: 51, user: { fullName: '  ', username: 'sans.nom' } },
+        { tenantId: 2, userGroupId: 60, user: { fullName: 'Autre Client', username: 'autre' } },
+      ],
+      'userGroupId',
+    ),
+    appGroup: byIds([{ tenantId: 2, groupId: 2, name: 'Profil autre' }], 'groupId'),
+    role: byIds([{ tenantId: 1, roleId: 9, name: 'Archiviste' }], 'roleId'),
+  };
+  const svc = new PrincipalService(prisma as unknown as PrismaService);
+
+  it('un identifiant d’un autre tenant ou inexistant ne donne aucun nom', async () => {
+    await expect(
+      runAsTenant(1, () => svc.describeActors({ userGroupIds: [50, 51, 60, 999], groupIds: [2], roleIds: [9] })),
+    ).resolves.toEqual({ users: { 50: 'Awa Diallo', 51: 'sans.nom' }, groups: {}, roles: { 9: 'Archiviste' } });
+  });
+});
+
 describe('InboxService : éléments de boîte du tenant courant seulement', () => {
   const principal: WfPrincipal = { userGroupId: 50, userId: 5, groupIds: [1], roleId: 9 };
   const rows: Row[] = [
@@ -110,6 +139,8 @@ describe('InstancesService : instances du tenant courant seulement', () => {
   const detail = (tenantId: number) => ({
     instance: { startedBy: 50, tenantId },
     tasks: [],
+    events: [],
+    inboxItems: [],
   });
   function build() {
     const instances: Record<string, number> = { '1': 1, '2': 2 };
@@ -123,6 +154,7 @@ describe('InstancesService : instances du tenant courant seulement', () => {
     const principals = {
       buildPrincipal: jest.fn().mockResolvedValue({ userGroupId: 50, userId: 5, groupIds: [], roleId: null }),
       hasAdminMenu: jest.fn().mockResolvedValue(true),
+      describeActors: jest.fn().mockResolvedValue({ users: {}, groups: {}, roles: {} }),
     };
     const svc = new InstancesService(
       engine as unknown as WorkflowEngineApi,

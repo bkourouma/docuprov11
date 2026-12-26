@@ -179,6 +179,31 @@ describe('AgentTaskExecutor', () => {
     expect(out.escalation?.audit?.costAmount).toBe(1.5);
   });
 
+  itT.each([
+    'max_steps',
+    'timeout',
+    'cost_per_run',
+    'invalid_output',
+    'tool_denied',
+    'provider_error',
+    'masking_required',
+    'aborted',
+  ] as const)('arrêt « %s » : explication lisible, sans code ni faux avis de l’agent', async (stopReason) => {
+    const stopped = run({
+      outcome: 'stopped',
+      stopReason,
+      result: null,
+      confidence: null,
+      explanation: 'Message système du runner.',
+    });
+    const out = await make({ run: stopped }).executor.execute(ctx);
+    if (out.kind !== 'wait') throw new Error('attente attendue');
+    expect(out.escalation?.reason).toBe(stopReason);
+    expect(out.escalation?.explanation).not.toContain(stopReason);
+    expect(out.escalation?.explanation).not.toContain('Avis de l');
+    expect(out.escalation?.explanation).toContain('confiée à son bénéficiaire');
+  });
+
   itT("arrêt d'urgence posé PENDANT le dernier appel modèle : un niveau 2 éligible n'agit pas seul, retour à l'humain", async () => {
     let calls = 0;
     const { executor } = make({

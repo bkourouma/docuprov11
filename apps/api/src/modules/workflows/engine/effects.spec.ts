@@ -382,3 +382,27 @@ describe('WorkflowEngine — application des actions validées (lot W6)', () => 
     expect(compensate).not.toHaveBeenCalled();
   });
 });
+
+describe('WorkflowEngine — motif saisi lisible au journal', () => {
+  const explanationOf = (logged: Array<Record<string, unknown>>, type: string) =>
+    logged.find((e) => e.eventType === type)?.explanation ?? null;
+
+  it('refus d’une étape ordinaire : motif sur « task.rejected »', async () => {
+    const { engine, logged } = setup({ stepType: 'formulaire', proposal: null });
+    await engine.rejectTask({ taskId: '9', principal: VALIDATOR, comment: ' Pièce manquante ' });
+    expect(explanationOf(logged, 'task.rejected')).toBe('Pièce manquante');
+  });
+
+  it('refus d’une étape de validation : motif sur la validation seulement, sans doublon', async () => {
+    const { engine, logged } = setup({ stepType: 'validation', proposal: null });
+    await engine.rejectTask({ taskId: '9', principal: VALIDATOR, comment: 'Pièce manquante' });
+    expect(explanationOf(logged, 'validation.rejected')).toBe('Pièce manquante');
+    expect(explanationOf(logged, 'task.rejected')).toBeNull();
+  });
+
+  it('« ne pas approuver » avec commentaire : motif sur la validation', async () => {
+    const { engine, logged } = setup({ stepType: 'validation', proposal: null });
+    await engine.completeTask({ taskId: '9', principal: VALIDATOR, result: { approved: false, comment: 'Trop cher' } });
+    expect(explanationOf(logged, 'validation.rejected')).toBe('Trop cher');
+  });
+});

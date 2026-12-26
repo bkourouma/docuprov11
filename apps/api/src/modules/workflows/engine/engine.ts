@@ -40,6 +40,7 @@ import {
   type WfEffectApplierSource,
   type WfEngineEvent,
   type WfExecutorOutcome,
+  type WfHeldTimer,
   type WfInboxEntry,
   type WfInboxFilter,
   type WfInstanceDetail,
@@ -188,6 +189,17 @@ const ACTIVE_INSTANCE: readonly number[] = [WfInstanceStatus.Running, WfInstance
 const OPEN_TASK: readonly number[] = [WfTaskStatus.Todo, WfTaskStatus.InProgress];
 const OPEN_INBOX: readonly number[] = [WfInboxItemStatus.Open, WfInboxItemStatus.Claimed];
 const MAX_BIGINT = 9223372036854775807n;
+const TERMINAL_INSTANCE: readonly number[] = [
+  WfInstanceStatus.Completed,
+  WfInstanceStatus.Failed,
+  WfInstanceStatus.Cancelled,
+];
+const TIMER_KIND_NAMES: Record<number, WfHeldTimer['kind']> = {
+  [WfTimerKind.Wait]: 'wait',
+  [WfTimerKind.Reminder]: 'reminder',
+  [WfTimerKind.Deadline]: 'deadline',
+  [WfTimerKind.Resume]: 'resume',
+};
 const DEFAULT_EVENT_LIMIT = 200;
 const MAX_EVENT_LIMIT = 1000;
 const MAX_PAGE = 200;
@@ -769,6 +781,108 @@ export class WorkflowEngine implements WorkflowEngineApi {
     });
   }
 
+  // =========================================================================
+  // Minuteries retenues (validation humaine)
+  // =========================================================================
+
+  async listHeldTimers(instanceId: string): Promise<WfHeldTimer[]> {
+    const id = parseId(instanceId, 'Instance');
+    const row = await this.prisma.wfInstance.findUnique({
+      where: { wfInstanceId: id },
+      select: { status: true, definitionVersionId: true },
+    });
+    if (!row) throw new WfEngineError('NOT_FOUND', t('Instance de workflow introuvable.'));
+    if (TERMINAL_INSTANCE.includes(row.status)) return [];
+    const timers = await this.prisma.wfTimer.findMany({
+      where: {
+        instanceId: id,
+        status: WfTimerStatus.Active,
+        payload: { path: ['heldForValidation'], equals: true },
+      },
+      orderBy: [{ fireAt: 'asc' }, { wfTimerId: 'asc' }],
+    });
+    if (timers.length === 0) return [];
+    const version = await this.prisma.wfDefinitionVersion.findUniqueOrThrow({
+      where: { wfDefinitionVersionId: row.definitionVersionId },
+      select: { graph: true },
+    });
+    const graph = this.parseGraph(row.definitionVersionId, version.graph);
+    const tasks = await this.prisma.wfTask.findMany({
+      where: { instanceId: id },
+      select: { wfTaskId: true, title: true },
+    });
+    return timers.map((timer) => {
+      const heldAt = (timer.payload as { heldAt?: unknown } | null)?.heldAt;
+      return {
+        timerId: timer.wfTimerId.toString(),
+        kind: TIMER_KIND_NAMES[timer.kind]!,
+        stepKey: timer.stepKey,
+        stepName: graph.steps.find((s) => s.key === timer.stepKey)?.name ?? null,
+        taskTitle: tasks.find((task) => task.wfTaskId === timer.taskId)?.title ?? null,
+        fireAt: timer.fireAt.toISOString(),
+        heldAt: typeof heldAt === 'string' ? heldAt : null,
+      };
+    });
+  }
+
+  /**
+   * Sous verrou de l'instance (pris aussi par le worker) : écriture conditionnelle et journal dans la même
+   * transaction. L'instance elle-même ne change pas (ni statut ni `row_version`). `attempts` repart de zéro.
+   */
+  async releaseHeldTimer(input: {
+    instanceId: string;
+    timerId: string;
+    actor: WfActorRef;
+  }): Promise<{ released: boolean }> {
+    const actor = assertActor(input.actor);
+    const instanceId = parseId(input.instanceId, 'Instance');
+    const wfTimerId = tryParseId(input.timerId);
+    return this.transact(async (tx) => {
+      const run = await this.lockRun(tx, instanceId);
+      const timer =
+        wfTimerId === null ? null : await tx.wfTimer.findFirst({ where: { wfTimerId, instanceId } });
+      if (!timer) throw new WfEngineError('NOT_FOUND', t('Minuterie introuvable.'));
+      const payload = (timer.payload ?? {}) as Prisma.JsonObject;
+      if (
+        TERMINAL_INSTANCE.includes(run.status) ||
+        timer.status !== WfTimerStatus.Active ||
+        payload.heldForValidation !== true
+      ) {
+        return { released: false };
+      }
+      const res = await tx.wfTimer.updateMany({
+        where: {
+          wfTimerId: timer.wfTimerId,
+          instanceId,
+          status: WfTimerStatus.Active,
+          payload: { path: ['heldForValidation'], equals: true },
+        },
+        data: {
+          payload: {
+            ...payload,
+            heldForValidation: false,
+            validationReleasedAt: run.now.toISOString(),
+            validationReleasedBy: actor.userGroupId ?? null,
+          },
+          attempts: 0,
+          lockedBy: null,
+          lockedUntil: null,
+        },
+      });
+      if (res.count !== 1) return { released: false };
+      await this.log(run, {
+        type: 'timer.released',
+        actor,
+        taskId: timer.taskId,
+        stepKey: timer.stepKey,
+        decision: { timerId: timer.wfTimerId.toString(), kind: timer.kind },
+        validatedBy: actor.userGroupId ?? null,
+        validatedAt: run.now,
+      });
+      return { released: true };
+    });
+  }
+
   private async instanceTransition(instanceIdRaw: string, body: (run: Run) => Promise<void>): Promise<WfTransitionResult> {
     const instanceId = parseId(instanceIdRaw, 'Instance');
     const run = await this.transact(async (tx) => {
@@ -1168,7 +1282,13 @@ export class WorkflowEngine implements WorkflowEngineApi {
         next: choice.kind === 'edge' ? choice.edge.to : null,
         matchedCondition: choice.kind === 'edge' ? choice.matchedCondition : false,
       },
-      explanation: args.explanation ? truncateText(args.explanation, WF_LOG_INSTRUCTION_MAX) : null,
+      // Motif d'un refus : au journal pour que la personne qui reprend le dossier le lise (une étape de validation
+      // le porte sur son événement de validation, ci-dessous).
+      explanation: args.explanation
+        ? truncateText(args.explanation, WF_LOG_INSTRUCTION_MAX)
+        : rejected && step.type !== 'validation' && args.comment
+          ? truncateText(args.comment, WF_LOG_INSTRUCTION_MAX)
+          : null,
     });
     if (step.type === 'validation') {
       const approved = !rejected && args.result.approved === true;
@@ -1178,6 +1298,10 @@ export class WorkflowEngine implements WorkflowEngineApi {
         taskId: task.wfTaskId,
         stepKey: step.key,
         decision: { approved },
+        explanation:
+          typeof args.result.comment === 'string' && args.result.comment.trim()
+            ? truncateText(args.result.comment.trim(), WF_LOG_INSTRUCTION_MAX)
+            : null,
         validatedBy: userId,
         validatedAt: userId !== null ? now : null,
       });

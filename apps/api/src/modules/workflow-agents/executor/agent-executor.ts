@@ -34,6 +34,14 @@ const ESCALATION_TEXT: Record<string, string> = {
   budget_exceeded_global: 'Plafond de coût global atteint : tâche confiée à son bénéficiaire.',
   budget_exceeded_workflow: 'Plafond de coût du workflow atteint : tâche confiée à son bénéficiaire.',
   budget_unavailable: 'Budget illisible (échec fermé) : tâche confiée à son bénéficiaire.',
+  max_steps: 'Nombre maximal de tours atteint sans conclusion : tâche confiée à son bénéficiaire.',
+  timeout: "Délai maximal de l'agent dépassé : tâche confiée à son bénéficiaire.",
+  cost_per_run: 'Coût maximal par exécution atteint : tâche confiée à son bénéficiaire.',
+  invalid_output: 'Réponse du modèle refusée (format non conforme) : tâche confiée à son bénéficiaire.',
+  tool_denied: "Appel d'outil refusé ou en échec : tâche confiée à son bénéficiaire.",
+  provider_error: "Le service d'IA n'a pas pu répondre : tâche confiée à son bénéficiaire.",
+  masking_required: 'Envoi refusé, le masquage des données est obligatoire pour ce mode d’IA : tâche confiée à son bénéficiaire.',
+  aborted: "Exécution de l'agent interrompue : tâche confiée à son bénéficiaire.",
   low_confidence: "Confiance de l'agent sous le seuil de l'étape : aucune action seule, tâche confiée à son bénéficiaire.",
   stopped: "L'agent n'a pas pu conclure : tâche confiée à son bénéficiaire.",
   config_missing: "Configuration d'agent introuvable pour cette étape : tâche confiée à son bénéficiaire.",
@@ -209,6 +217,11 @@ export function toOutcome(config: LoadedAgentConfig, run: AgentRunOutput, dispos
   const audit = toAudit(config, run, disposition);
   if (disposition.kind === 'return_to_human') {
     const reason = run.outcome === 'stopped' && run.stopReason ? run.stopReason : disposition.reason;
+    // Arrêt du runner : son explication est un message du système (déjà repris par la raison), pas un avis de
+    // l'agent. Seul l'avertissement de détournement, en première ligne, est ajouté.
+    if (run.outcome === 'stopped') {
+      return escalate(reason, audit, run.suspicionInjection ? run.explanation.split('\n')[0] : undefined);
+    }
     return escalate(reason, audit, run.explanation ? `Avis de l'agent (non appliqué) : ${run.explanation}` : undefined);
   }
   const result = run.result ?? {};

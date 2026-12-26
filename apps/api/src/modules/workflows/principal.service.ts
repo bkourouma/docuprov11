@@ -2,7 +2,7 @@ import { ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { effectiveMenuKeys } from '../auth/menu-access';
 import type { AuthUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
-import type { WfDirectory, WfPrincipal } from './engine/engine.types';
+import type { WfActorLabels, WfDirectory, WfPrincipal } from './engine/engine.types';
 import { SubjectAccessRegistry } from './extension/subject-access';
 import { WORKFLOWS_MENUS } from './workflows.menus';
 
@@ -92,6 +92,39 @@ export class PrincipalService implements WfDirectory {
     });
     if (!row) return null;
     return row.user.fullName?.trim() || row.user.username;
+  }
+
+  /**
+   * Noms affichés d'un lot d'acteurs, groupes et rôles (une requête par nature, filtrée par tenant) : seul
+   * le nom sort de la base ; un identifiant introuvable est simplement absent.
+   */
+  async describeActors(ids: {
+    userGroupIds: number[];
+    groupIds: number[];
+    roleIds: number[];
+  }): Promise<WfActorLabels> {
+    const [actors, groups, roles] = await Promise.all([
+      ids.userGroupIds.length === 0
+        ? []
+        : this.prisma.appUserGroup.findMany({
+            where: { userGroupId: { in: ids.userGroupIds } },
+            select: { userGroupId: true, user: { select: { fullName: true, username: true } } },
+          }),
+      ids.groupIds.length === 0
+        ? []
+        : this.prisma.appGroup.findMany({
+            where: { groupId: { in: ids.groupIds } },
+            select: { groupId: true, name: true },
+          }),
+      ids.roleIds.length === 0
+        ? []
+        : this.prisma.role.findMany({ where: { roleId: { in: ids.roleIds } }, select: { roleId: true, name: true } }),
+    ]);
+    return {
+      users: Object.fromEntries(actors.map((a) => [a.userGroupId, a.user.fullName?.trim() || a.user.username])),
+      groups: Object.fromEntries(groups.map((g) => [g.groupId, g.name])),
+      roles: Object.fromEntries(roles.map((r) => [r.roleId, r.name])),
+    };
   }
 
   /** Alias lisible de `isUserGroupActive` (annuaire du moteur). */

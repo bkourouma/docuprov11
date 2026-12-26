@@ -59,7 +59,7 @@ export const listTriggersQuerySchema = z
       .transform((v) => v === 'true')
       .optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25),
-    offset: z.coerce.number().int().min(0).default(0),
+    offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
   })
   .strict();
 export type ListTriggersQuery = z.output<typeof listTriggersQuerySchema>;

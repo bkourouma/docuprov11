@@ -10,7 +10,7 @@ import {
 } from '@archivage/types';
 import { t } from '../../i18n';
 import { agentSpecHash, evalCasesHash } from './agent-spec-hash';
-import type { WfDefinitionIssue } from './definitions.dto';
+import { WF_MAX_COST_PER_RUN, type WfDefinitionIssue } from './definitions.dto';
 
 // Docu-Flow (lot W2) — configuration des étapes agent d'une version de workflow : le GRAPHE du brouillon
 // est la source de vérité des champs communs (objectif, outils, seuil, autonomie, modèle, plafonds) ;
@@ -225,7 +225,7 @@ export async function syncAgentConfigsFromGraph(tx: Tx, versionId: number, graph
       confidenceThreshold: eff.confidenceThreshold,
       model: eff.model,
       maxSteps: eff.maxSteps,
-      maxCostPerRun: eff.maxCostPerRun,
+      maxCostPerRun: eff.maxCostPerRun === null ? null : Math.min(eff.maxCostPerRun, WF_MAX_COST_PER_RUN),
     };
     const row = byKey.get(step.key);
     const saved = row

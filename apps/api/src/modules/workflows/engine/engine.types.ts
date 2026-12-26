@@ -274,6 +274,15 @@ export interface WfInstanceDetail {
   /** Journal chronologique (plus ancien d'abord), borné par `eventLimit`. */
   events: WfEventLogDto[];
   inboxItems: WfInboxItemDto[];
+  /** Noms affichés des acteurs cités ci-dessus (ajoutés par le service de lecture, pas par le moteur). */
+  labels?: WfActorLabels;
+}
+
+/** Nom affiché par identifiant ; un identifiant introuvable dans le tenant est absent. */
+export interface WfActorLabels {
+  users: Record<number, string>;
+  groups: Record<number, string>;
+  roles: Record<number, string>;
 }
 
 export interface WfInboxEntry {
@@ -313,7 +322,23 @@ export interface WfStartInstanceResult extends WfTransitionResult {
   created: boolean;
 }
 
+/** Minuterie retenue en attente de la validation d'une personne. */
+export interface WfHeldTimer {
+  timerId: string;
+  kind: 'wait' | 'deadline' | 'resume' | 'reminder';
+  stepKey: string;
+  stepName: string | null;
+  taskTitle: string | null;
+  fireAt: string;
+  heldAt: string | null;
+}
+
 export interface WorkflowEngineApi {
+  /** Minuteries retenues de l'instance ; liste vide si elle est terminée. NOT_FOUND si elle est inconnue. */
+  listHeldTimers(instanceId: string): Promise<WfHeldTimer[]>;
+  /** Lève la retenue d'une minuterie de l'instance ; `released: false` si la demande est sans effet. */
+  releaseHeldTimer(input: { instanceId: string; timerId: string; actor: WfActorRef }): Promise<{ released: boolean }>;
+
   /** Crée l'instance sur la version PUBLIÉE de la définition et entre dans l'étape de départ. */
   startInstance(input: WfStartInstanceInput): Promise<WfStartInstanceResult>;
 

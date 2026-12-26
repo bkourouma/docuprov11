@@ -359,6 +359,8 @@ export interface WfTaskSpec {
 }
 
 const HOUR_MS = 3_600_000;
+/** Délai de relance au-delà duquel il est ignoré (un an, comme `dueInHours`) : évite une date hors bornes. */
+const MAX_DELAY_HOURS = 8760;
 
 export function truncateText(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -445,11 +447,19 @@ export function buildTaskSpec(input: WfTaskSpecInput): WfTaskSpec {
     assignee,
     assigneeSource: source,
     dueAt: isPositiveInt(step.dueInHours) ? new Date(now.getTime() + step.dueInHours * HOUR_MS) : null,
-    reminderAt: isPositiveInt(step.reminderAfterHours)
+    reminderAt: isPositiveInt(step.reminderAfterHours) && step.reminderAfterHours <= MAX_DELAY_HOURS
       ? new Date(now.getTime() + step.reminderAfterHours * HOUR_MS)
       : null,
     isHuman: isHumanStep(step),
   };
+}
+
+/** Valeur d'un choix déclaré : chaîne, ou objet `{ value | key, label? }` (même lecture que la boîte web). */
+function choiceValue(entry: unknown): string | null {
+  const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  if (typeof entry !== 'object' || entry === null) return text(entry);
+  const { value, key } = entry as { value?: unknown; key?: unknown };
+  return text(value) ?? text(key);
 }
 
 /** Texte français expliquant pourquoi l'élément est dans la boîte. */
@@ -590,7 +600,7 @@ export function validateTaskResult(step: WfStep, result: unknown): WfResultValid
       const parsed = decisionResultSchema.safeParse(result);
       if (!parsed.success) return { ok: false, issues: zodIssues(parsed.error) };
       const choices = step.config?.choices;
-      if (Array.isArray(choices) && choices.length > 0 && !choices.includes(parsed.data.choice)) {
+      if (Array.isArray(choices) && choices.length > 0 && !choices.some((c) => choiceValue(c) === parsed.data.choice)) {
         return { ok: false, issues: [t("le choix « {choice} » n'est pas proposé", { choice: parsed.data.choice })] };
       }
       return { ok: true, value: parsed.data };

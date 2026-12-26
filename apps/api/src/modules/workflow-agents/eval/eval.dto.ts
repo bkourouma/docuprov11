@@ -18,11 +18,14 @@ const accuracySchema = z
   .max(1)
   .refine((v) => Math.abs(v * 1000 - Math.round(v * 1000)) < 1e-9, { message: 'au plus 3 décimales' });
 
+/** Plus grand entier d'une colonne INTEGER. */
+const INT4_MAX = 2_147_483_647;
+
 const stepKeySchema = z.string().min(1).max(100);
 
 export const createEvalSetSchema = z
   .object({
-    definitionId: z.number().int().positive(),
+    definitionId: z.number().int().positive().max(INT4_MAX),
     stepKey: stepKeySchema.nullable().optional(),
     name: z.string().trim().min(1).max(200),
     description: z.string().max(5000).nullable().optional(),
@@ -37,7 +40,7 @@ export type CreateEvalSetInput = z.infer<typeof createEvalSetSchema>;
  */
 export const updateEvalSetSchema = z
   .object({
-    definitionId: z.number().int().positive().optional(),
+    definitionId: z.number().int().positive().max(INT4_MAX).optional(),
     stepKey: stepKeySchema.nullable().optional(),
     name: z.string().trim().min(1).max(200).optional(),
     description: z.string().max(5000).nullable().optional(),
@@ -80,15 +83,15 @@ export type UpdateEvalCaseInput = z.infer<typeof updateEvalCaseSchema>;
 
 export const runEvalSetSchema = z
   .object({
-    definitionVersionId: z.number().int().positive().optional(),
+    definitionVersionId: z.number().int().positive().max(INT4_MAX).optional(),
     stepKey: stepKeySchema.optional(),
   })
   .strict();
 export type RunEvalSetInput = z.infer<typeof runEvalSetSchema>;
 
-export const listEvalSetsQuerySchema = z.object({ definitionId: z.coerce.number().int().positive().optional() });
+export const listEvalSetsQuerySchema = z.object({ definitionId: z.coerce.number().int().positive().max(INT4_MAX).optional() });
 /** `GET eval-status` : le workflow dont on lit l'éligibilité à l'autonomie (dernière version). */
-export const evalStatusQuerySchema = z.object({ definitionId: z.coerce.number().int().positive() }).strict();
+export const evalStatusQuerySchema = z.object({ definitionId: z.coerce.number().int().positive().max(INT4_MAX) }).strict();
 
 /** Statut d'éligibilité d'une étape agent à l'autonomie « autonome » (calculé à l'instant T, lecture seule). */
 export interface EvalStepStatus {
@@ -110,4 +113,4 @@ export const listEvalCasesQuerySchema = z.object({ includeInactive: z.enum(['tru
 
 /** Identifiant décimal d'un BigInt (run). */
 export const bigIntIdSchema = z.string().regex(/^[1-9]\d{0,17}$/, 'identifiant invalide');
-export const intIdSchema = z.coerce.number().int().positive();
+export const intIdSchema = z.coerce.number().int().positive().max(INT4_MAX);

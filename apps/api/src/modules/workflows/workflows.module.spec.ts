@@ -39,7 +39,7 @@ jest.mock('./engine', () => ({
     }
   },
   WorkflowEngine: jest.fn().mockImplementation((_prisma: unknown, deps: unknown) => ({ ...engineMock, deps })),
-}), { virtual: true });
+}));
 
 const meta = <T>(key: string): T => Reflect.getMetadata(key, WorkflowsModule) as T;
 
