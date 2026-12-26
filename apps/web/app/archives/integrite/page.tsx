@@ -12,6 +12,8 @@ import { StateTag } from '../../components/documents/shared';
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { LoadFailure } from '../../components/LoadFailure';
 import { TableSkeleton } from '../../components/skeletons';
+import { AccessDenied } from '../../components/AccessDenied';
+import { isForbidden } from '../../components/archives/forbidden';
 import { useConfirm, useNotify } from '../../components/feedback';
 import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
@@ -40,7 +42,8 @@ interface BilanBalayage extends IntegritySweepResult {
  * reste indispensable — chaque contrôle relit le binaire entier, et une requête unique sur un
  * fonds de plusieurs milliers de pièces lirait des dizaines de gigaoctets en tenant la connexion
  * ouverte plusieurs minutes, jusqu'à ce que le navigateur ou le proxy la coupe. C'est donc le
- * NAVIGATEUR qui enchaîne, pas l'utilisateur. 500 est le plafond accepté par le serveur.
+ * NAVIGATEUR qui enchaîne, pas l'utilisateur. L'écran utilise des tranches de 50 ; le serveur
+ * accepte jusqu'à 500 par requête.
  */
 const TRANCHE = 50;
 
@@ -70,6 +73,8 @@ export default function IntegritePage() {
   // Dernière lecture en échec : sur un écran probatoire, « Aucun écart constaté » ne se dit
   // JAMAIS sans une réponse réussie, et un compteur illisible n'est pas un zéro.
   const [echecChargement, setEchecChargement] = useState(false);
+  // 403 : l'écran dit « accès refusé », sans proposer de réessayer.
+  const [refuse, setRefuse] = useState(false);
   const [balayage, setBalayage] = useState(false);
   const [arretDemande, setArretDemande] = useState(false);
   const [dernierPassage, setDernierPassage] = useState<BilanBalayage | null>(null);
@@ -92,6 +97,7 @@ export default function IntegritePage() {
       setEchecChargement(false);
     } catch (e) {
       setEchecChargement(true);
+      if (isForbidden(e)) setRefuse(true);
       notify.error(e, t('Chargement impossible.'));
     } finally {
       setChargement(false);
@@ -299,12 +305,25 @@ export default function IntegritePage() {
   ];
 
   const resteAFaire = couverture ? couverture.jamaisVerifies > 0 : false;
+  const fondsVide = couverture?.documents === 0;
+
+  if (refuse) {
+    return (
+      <div>
+        <PageHeader
+          title={t('Intégrité du fonds')}
+        />
+        <Card>
+          <AccessDenied />
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div>
       <PageHeader
         title={t('Intégrité du fonds')}
-        breadcrumb={[{ label: 'Docu-Archives' }, { label: t('Intégrité du fonds') }]}
         actions={
           balayage ? (
             // Un balayage de plusieurs milliers de pièces peut durer : il doit rester
@@ -331,7 +350,7 @@ export default function IntegritePage() {
                 {t('Contrôler tout le fonds')}
               </Button>
               {/* Action SECONDAIRE : le contrôle est le geste courant, le scellement un rattrapage
-                  qu'on ne fait qu'une fois — les documents acquis depuis le 15/09/2026 sont scellés
+                  qu'on ne fait qu'une fois — les documents sont scellés
                   d'office à l'ingestion. Grisé, il dit pourquoi. */}
               <Tooltip
                 title={
@@ -370,7 +389,7 @@ export default function IntegritePage() {
       )}
 
       <Row gutter={[16, 16]} style={{ marginBottom: space.lg }}>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={8} xl={{ flex: '1 1 0' }}>
           <KpiCard
             label={t('Documents au fonds')}
             value={couverture?.documents ?? null}
@@ -378,7 +397,7 @@ export default function IntegritePage() {
             loading={chargement}
           />
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={8} xl={{ flex: '1 1 0' }}>
           <KpiCard
             label={t('Empreintes posées')}
             value={
@@ -391,7 +410,7 @@ export default function IntegritePage() {
             loading={chargement}
           />
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={8} xl={{ flex: '1 1 0' }}>
           <KpiCard
             label={t('Documents vérifiés')}
             value={couverture ? `${couverture.verifies} / ${couverture.documents}` : null}
@@ -399,11 +418,11 @@ export default function IntegritePage() {
             hint={t(
               'Vérifié = on a relu le binaire (le fichier archivé lui-même) sur le coffre et comparé son empreinte. C’est ce chiffre, et non les empreintes posées, qui dit ce qu’on a réellement contrôlé.',
             )}
-            tone={resteAFaire ? 'warning' : 'success'}
+            tone={fondsVide ? 'default' : resteAFaire ? 'warning' : 'success'}
             loading={chargement}
           />
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={8} xl={{ flex: '1 1 0' }}>
           <KpiCard
             label={t('Non conformes')}
             value={couverture?.nonConformes ?? null}
@@ -413,16 +432,20 @@ export default function IntegritePage() {
             loading={chargement}
           />
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={8} xl={{ flex: '1 1 0' }}>
           <KpiCard
             label={t('Documents scellés')}
             value={couverture ? `${couverture.scelles} / ${couverture.documents}` : null}
             icon="lock"
             hint={t(
-              'Scellé = signé et daté par le serveur. Depuis le 15/09/2026 c’est automatique à l’acquisition et à la validation de l’indexation ; les documents antérieurs se rattrapent avec le bouton « Sceller les documents non scellés ».',
+              'Scellé = signé et daté par le serveur. C’est automatique à l’acquisition et à la validation de l’indexation ; les documents plus anciens se rattrapent avec le bouton « Sceller les documents non scellés ».',
             )}
             tone={
-              couverture && couverture.scelles >= couverture.documents ? 'success' : 'warning'
+              fondsVide
+                ? 'default'
+                : couverture && couverture.scelles >= couverture.documents
+                  ? 'success'
+                  : 'warning'
             }
             loading={chargement}
           />
@@ -608,10 +631,20 @@ export default function IntegritePage() {
             {/* Formulation prudente à dessein : ne rien avoir constaté n'est PAS la même chose
                 qu'avoir tout contrôlé. Sur un écran d'archivage probatoire, laisser croire l'un
                 pour l'autre serait le pire service à rendre. */}
-            <Text type="secondary" style={{ fontSize: fontSize.xs, textAlign: 'center' }}>
-              {resteAFaire
-                ? t('Sur les documents déjà contrôlés — il en reste à passer en revue.')
-                : t('Sur l’ensemble des documents du fonds, tous contrôlés.')}
+            <Text
+              type="secondary"
+              style={{
+                display: 'block',
+                fontSize: fontSize.xs,
+                textAlign: 'center',
+                padding: `0 ${space.md}px ${space.md}px`,
+              }}
+            >
+              {fondsVide
+                ? t('Aucun document au fonds.')
+                : resteAFaire
+                  ? t('Sur les documents déjà contrôlés — il en reste à passer en revue.')
+                  : t('Sur l’ensemble des documents du fonds, tous contrôlés.')}
             </Text>
           </Space>
         ) : (
@@ -639,7 +672,7 @@ export default function IntegritePage() {
             )}
             <br />
             {t(
-              'Un document sans empreinte de référence — cas du fonds antérieur au 15/09/2026 — la reçoit à son premier passage. Cela authentifie les contrôles suivants, mais n’établit rien sur le passé du fichier. Le scellement, lui, reste un geste par document, depuis l’onglet « Sécurité et conformité » de sa fiche.',
+              'Un document sans empreinte de référence — cas de documents plus anciens — la reçoit à son premier passage. Cela authentifie les contrôles suivants, mais n’établit rien sur le passé du fichier. Le scellement est une opération distincte : bouton « Sceller les documents non scellés » ci-dessus, ou onglet « Sécurité et conformité » d’une fiche.',
             )}
           </>
         }

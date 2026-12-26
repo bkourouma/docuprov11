@@ -22,6 +22,9 @@ import { icons } from '../theme/icons';
 import { fontSize, radii, space } from '../theme/tokens';
 import { useT } from '../i18n/LocaleProvider';
 import { shortcutAction, toShortcutEvent } from './shortcuts';
+import { QrIncidentAlert } from './QrIncidentAlert';
+import { HiddenDocumentsAlert } from './HiddenDocumentsAlert';
+import type { QrIncidents } from './qr-incidents';
 
 const { Text } = Typography;
 
@@ -99,6 +102,10 @@ export interface IndexationModalProps {
   planLabel: Map<number, string>;
   confidentialiteLabel: Map<number, string>;
   dossierPath: (dossierId: number) => string;
+  /** Intercalaires QR ignorés du lot : rappelés en tête de la fenêtre. Absent ou nul, rien ne s'affiche. */
+  qrIncidents?: QrIncidents | null;
+  /** Documents du lot que ce compte ne peut pas ouvrir : le lot ne peut pas être finalisé ici. */
+  hiddenCount?: number;
 }
 
 /**
@@ -116,6 +123,8 @@ export function IndexationModal({
   planLabel,
   confidentialiteLabel,
   dossierPath,
+  qrIncidents,
+  hiddenCount = 0,
 }: IndexationModalProps) {
   const notify = useNotify();
   const { t, tn, dir } = useT();
@@ -374,6 +383,8 @@ export function IndexationModal({
         })),
       );
       if (!validate) notify.success(t('Indexation enregistrée.'));
+      // Lot incomplet à l'écran : la page n'annonce rien, on confirme donc la validation ici.
+      else if (hiddenCount > 0) notify.success(t('Documents validés.'));
     } catch (e) {
       notify.error(e, t('Enregistrement impossible.'));
     } finally {
@@ -396,13 +407,24 @@ export function IndexationModal({
     countRef.current = draftDocs.length;
   }, [draftDocs.length]);
 
+  // Avec des documents masqués, on ne parle ni de « tout le lot » ni de sa finalisation.
+  const validateLabel =
+    hiddenCount > 0
+      ? t('Valider les documents affichés')
+      : isSingle
+        ? t('Valider le document')
+        : t('Valider tout le lot');
+
   const confirmValidateAll = () =>
     confirm({
-      title: isSingle ? t('Valider le document') : t('Valider tout le lot'),
-      content: isSingle
-        ? t('Le document sera archivé. Continuer ?')
-        : t('Tous les documents seront archivés. Cette action finalise le lot. Continuer ?'),
-      okText: isSingle ? t('Valider le document') : t('Valider le lot'),
+      title: validateLabel,
+      content:
+        hiddenCount > 0
+          ? t('Les documents affichés seront archivés. Continuer ?')
+          : isSingle
+            ? t('Le document sera archivé. Continuer ?')
+            : t('Tous les documents seront archivés. Cette action finalise le lot. Continuer ?'),
+      okText: hiddenCount > 0 || isSingle ? validateLabel : t('Valider le lot'),
       onOk: () => saveAll(true),
     });
 
@@ -573,7 +595,7 @@ export function IndexationModal({
             </span>
           </Tooltip>
           <Button type="primary" loading={savingAll} onClick={confirmValidateAll}>
-            {isSingle ? t('Valider le document') : t('Valider tout le lot')}
+            {validateLabel}
           </Button>
         </Space>
       </div>
@@ -609,7 +631,16 @@ export function IndexationModal({
       }
       destroyOnHidden
     >
-      <Row gutter={16} style={{ height: isWide ? 'calc(100vh - 130px)' : 'auto' }}>
+      <div
+        style={
+          isWide
+            ? { height: 'calc(100vh - 130px)', display: 'flex', flexDirection: 'column' }
+            : undefined
+        }
+      >
+      <QrIncidentAlert incidents={qrIncidents ?? null} />
+      <HiddenDocumentsAlert count={hiddenCount} />
+      <Row gutter={16} style={isWide ? { flex: 1, minHeight: 0 } : undefined}>
         {/* Left: viewer of the selected document */}
         <Col
           xs={24}
@@ -818,6 +849,7 @@ export function IndexationModal({
           </div>
         </Col>
       </Row>
+      </div>
       {!isWide && footer}
     </Modal>
   );
