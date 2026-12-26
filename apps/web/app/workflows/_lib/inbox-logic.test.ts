@@ -7,6 +7,7 @@ import {
   COMMENT_MAX,
   DEFAULT_FILTERS,
   allowedActions,
+  withDetailState,
   buildAgentResult,
   buildApprovalResult,
   buildAssignmentResult,
@@ -487,4 +488,18 @@ test('en : countSummary et options de filtre traduits', () => {
   const en = createTranslatorEn('en').t;
   assert.equal(inboxEn.countSummary([], new Date(), en).text, 'No items');
   assert.equal(inboxEn.sortOptions(en)[0]?.label, 'Due date (overdue first)');
+});
+
+test('withDetailState : un élément clos ailleurs ne propose plus d’action', () => {
+  const item = { wfInboxItemId: '5', instanceId: '9', status: 0 };
+  const open = { item, instanceStatus: 0 } as unknown as Parameters<typeof withDetailState>[0];
+  const detail = (itemStatus: number, instanceStatus: number) =>
+    ({
+      instance: { wfInstanceId: '9', status: instanceStatus },
+      inboxItems: [{ ...item, status: itemStatus }],
+    }) as unknown as Parameters<typeof withDetailState>[1];
+  assert.equal(allowedActions(withDetailState(open, detail(2, 0))).complete, false);
+  assert.equal(allowedActions(withDetailState(open, detail(0, 4))).complete, false);
+  assert.equal(withDetailState(open, detail(0, 0)), open);
+  assert.equal(withDetailState(open, null), open);
 });

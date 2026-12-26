@@ -8,6 +8,7 @@ import { StateMark } from '../../../components/StateMark';
 import { useT } from '../../../i18n/LocaleProvider';
 import { fontSize, space } from '../../../theme/tokens';
 import type { RetardsBucket, RetardsResponse, TopRetard } from '../lib/api';
+import { autoDirCell } from '../../../components/mail/textDirection';
 
 /**
  * Zone 6a — retards.
@@ -122,11 +123,12 @@ export function ZoneRetards({
                 title: t('Courrier'),
                 dataIndex: 'title',
                 ellipsis: true,
+                onCell: autoDirCell(dir),
                 render: (titre: string, r) => (
                   <Link href={`/courriers/suivi/${r.mailId}`}>{titre}</Link>
                 ),
               },
-              { title: t('Référence'), dataIndex: 'reference', width: 130, ellipsis: true },
+              { title: t('Référence'), dataIndex: 'reference', width: 130, ellipsis: true, onCell: autoDirCell(dir) },
               {
                 title: t('Retard'),
                 dataIndex: 'joursRetard',
@@ -180,6 +182,7 @@ function Barres({
               </span>
             </div>
             <Progress
+              aria-label={t(b.label)}
               percent={Math.round(part * 100)}
               showInfo={false}
               size="small"

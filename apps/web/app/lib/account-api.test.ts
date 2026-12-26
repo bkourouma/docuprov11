@@ -7,6 +7,8 @@ import {
   LINK_UNUSABLE_MESSAGE,
   RESET_LINK_UNUSABLE_MESSAGE,
   createOnceGuard,
+  noticeAfterTake,
+  switcherView,
   emailProofErrorMessage,
   identityErrorMessage,
   inlineLoginErrorMessage,
@@ -138,4 +140,17 @@ test('lien d’e-mail : le jeton est lu puis effacé de l’adresse affichée', 
     },
   };
   assert.equal(takeLinkToken(broken), 'abc123');
+});
+
+test('sélecteur d’organisation : un échec de lecture ne masque pas l’organisation', () => {
+  assert.equal(switcherView(null, false), 'loading');
+  assert.equal(switcherView(null, true), 'failed');
+  assert.equal(switcherView({ multiTenant: false }, false), 'hidden');
+  assert.equal(switcherView({ multiTenant: true }, false), 'ready');
+});
+
+test('avis de suspension : une seconde lecture vide ne retire pas les noms', () => {
+  assert.deepEqual(noticeAfterTake([], ['A']), ['A']);
+  assert.deepEqual(noticeAfterTake(['A'], []), ['A']);
+  assert.deepEqual(noticeAfterTake([], []), []);
 });

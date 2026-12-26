@@ -100,7 +100,7 @@ export function ConnectorRootsForm({ onCreated }: { onCreated: (created: Connect
           />
         </FormField>
         {preview?.ok && (
-          <Typography.Text type="secondary">
+          <Typography.Text type="secondary" style={{ overflowWrap: 'anywhere' }}>
             {t('Enregistré sous :')} <Typography.Text code>{preview.value}</Typography.Text>
           </Typography.Text>
         )}

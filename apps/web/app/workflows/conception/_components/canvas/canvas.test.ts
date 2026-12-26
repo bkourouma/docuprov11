@@ -10,6 +10,7 @@ import type { WfDefinitionIssue } from '../../../../lib/workflows-api';
 import {
   describeSelection,
   edgesNotTouching,
+  keepMeasured,
   mergeDraggedPositions,
   parseDroppedStepType,
   PALETTE_ITEMS,
@@ -180,4 +181,14 @@ test('sélection décrite (traduction en)', async () => {
   const nameOf = (k: string) => (k === 'a' ? 'Alpha' : k);
   assert.equal(describeSelection(null, nameOf, en), 'No selection.');
   assert.equal(describeSelection({ kind: 'step', key: 'a' }, nameOf, en), 'Step “Alpha” selected.');
+});
+
+test('redessin du canevas : les dimensions mesurées sont conservées, les nouveaux nœuds restent à mesurer', () => {
+  type Node = { id: string; label: string; measured?: { width?: number; height?: number } };
+  const current: Node[] = [{ id: 'a', label: 'avant', measured: { width: 200, height: 80 } }];
+  const next: Node[] = [{ id: 'a', label: 'après' }, { id: 'b', label: 'ajouté' }];
+  assert.deepEqual(keepMeasured(next, current), [
+    { id: 'a', label: 'après', measured: { width: 200, height: 80 } },
+    { id: 'b', label: 'ajouté' },
+  ]);
 });

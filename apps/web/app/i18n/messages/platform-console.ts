@@ -492,6 +492,11 @@ export default {
     es: 'Esta invitación ya no está pendiente.',
     ar: 'لم تعد هذه الدعوة معلّقة.',
   },
+  'Renvoi impossible : la personne qui a émis cette invitation n’est plus habilitée à inviter. Émettez une nouvelle invitation depuis cette fiche si elle le permet ; sinon, un administrateur de ce tenant doit la renvoyer ou la remplacer.': {
+    en: 'Cannot resend: the person who issued this invitation is no longer allowed to invite. Issue a new invitation from this record if it allows it; otherwise, an administrator of this tenant must resend or replace it.',
+    es: 'No se puede volver a enviar: la persona que emitió esta invitación ya no está autorizada a invitar. Emita una nueva invitación desde esta ficha si lo permite; si no, un administrador de este tenant debe volver a enviarla o sustituirla.',
+    ar: 'تتعذّر إعادة الإرسال: الشخص الذي أصدر هذه الدعوة لم يعد مخوّلًا بالدعوة. أصدر دعوة جديدة من هذه البطاقة إذا كانت تسمح بذلك، وإلا فعلى مسؤول في هذا المستأجر إعادة إرسالها أو استبدالها.',
+  },
   'Ce nom n’est pas disponible.': {
     en: 'This name is not available.',
     es: 'Este nombre no está disponible.',
@@ -521,4 +526,14 @@ export default {
     ar: 'كلمة المرور الحالية غير صحيحة أو أن كلمة المرور الجديدة مرفوضة.',
   },
   'Changement du mot de passe impossible.': { en: 'The password could not be changed.', es: 'No se pudo cambiar la contraseña.', ar: 'تعذّر تغيير كلمة المرور.' },
+  'La copie automatique a échoué. Sélectionnez le mot de passe et copiez-le à la main.': {
+    en: 'Automatic copying failed. Select the password and copy it manually.',
+    es: 'La copia automática ha fallado. Seleccione la contraseña y cópiela a mano.',
+    ar: 'تعذّر النسخ التلقائي. حدّد كلمة المرور وانسخها يدويًا.',
+  },
+  'Une invitation est déjà en attente pour cette adresse.': {
+    en: 'An invitation is already pending for this address.',
+    es: 'Ya hay una invitación pendiente para esta dirección.',
+    ar: 'توجد دعوة قيد الانتظار لهذا العنوان بالفعل.',
+  },
 } satisfies Messages;

@@ -143,10 +143,21 @@ export interface ParsedNumber {
   error?: string;
 }
 
+const THOUSANDS_GROUPED: Partial<Record<Locale, RegExp>> = {
+  en: /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/,
+  ar: /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/,
+  es: /^[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/,
+};
+
 const cleanNumber = (raw: string): string => (raw ?? '').replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
 
 /** Plafond : vide = retirer le plafond (null) ; sinon nombre de 0 à 9 999 999 999, 4 décimales au plus. */
 export function parseCapInput(raw: string, tr: TFunction = frT, locale: Locale = 'fr'): ParsedNumber {
+  // « 1,000 » en anglais (ou « 1.000 » en espagnol) vaut mille à la lecture : on refuse au lieu d'enregistrer 1.
+  const thousands = THOUSANDS_GROUPED[locale];
+  if (thousands?.test((raw ?? '').replace(/[\s\u00a0\u202f]/g, ''))) {
+    return { ok: false, value: null, error: tr('Saisissez le montant sans séparateur de milliers (par exemple 5000).') };
+  }
   const s = cleanNumber(raw);
   if (s === '') return { ok: true, value: null };
   if (!/^\d*\.?\d+$/.test(s)) {

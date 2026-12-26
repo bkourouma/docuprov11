@@ -63,6 +63,26 @@ export function passwordIssueMessage(issue: PasswordIssue, t: TFunction): string
   }
 }
 
+/**
+ * Message d'un nouveau mot de passe saisi seul (première connexion, « Mon profil »), ou `null` : les
+ * règles sont celles de `passwordIssue`. Un champ vide relève de la règle `required` ; le maximum ne
+ * vaut qu'à l'acceptation d'une invitation. `provisional` : le mot de passe provisoire ne peut pas
+ * être reconduit (H29).
+ */
+export function newPasswordError(
+  password: string | null | undefined,
+  t: TFunction,
+  opts: { provisional?: string } = {},
+): string | null {
+  if (!password) return null;
+  const issue = passwordIssue(password, password);
+  if (issue && issue !== 'long') return passwordIssueMessage(issue, t);
+  if (opts.provisional !== undefined && password === opts.provisional) {
+    return t('Choisissez un mot de passe différent du mot de passe provisoire.');
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Forme de l'identifiant
 // ---------------------------------------------------------------------------
@@ -167,6 +187,30 @@ export interface ProfileTenant {
 
 /** Fiche du profil avec l'organisation courante (même route que `getMyProfile`). */
 export const getMyProfileWithTenant = () => apiJson<MyProfile & ProfileTenant>('/auth/profile');
+
+// ---------------------------------------------------------------------------
+// Organisations du compte : sélecteur et avis de suspension
+// ---------------------------------------------------------------------------
+
+/**
+ * Ce que montre le sélecteur d'organisation. Une lecture en échec n'est pas « un seul
+ * rattachement » : le nom courant reste affiché, avec de quoi réessayer.
+ */
+export function switcherView(
+  data: { multiTenant?: boolean } | null,
+  failed: boolean,
+): 'failed' | 'hidden' | 'loading' | 'ready' {
+  if (data) return data.multiTenant ? 'ready' : 'hidden';
+  return failed ? 'failed' : 'loading';
+}
+
+/**
+ * Avis de suspension après une lecture (lecture unique) : une seconde lecture vide (double effet
+ * du mode strict) ne retire pas les noms déjà lus.
+ */
+export function noticeAfterTake(previous: string[], taken: string[]): string[] {
+  return taken.length > 0 ? taken : previous;
+}
 
 // ---------------------------------------------------------------------------
 // Messages d'erreur par errorCode

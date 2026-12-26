@@ -80,7 +80,7 @@ export default function GlobalError({
               {t('Réessayer')}
             </button>
             <a
-              href="/dashboards"
+              href="/"
               style={{
                 ...button,
                 background: colors.bgContainer,

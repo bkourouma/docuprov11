@@ -197,6 +197,7 @@ export default function OrganigrammesPage() {
           currentLabel={r.parentId != null ? (labelById.get(r.parentId) ?? '') : t('— Racine —')}
           options={tree}
           onSave={(v) => move(r.organigrammeId, v)}
+          emptyLabel={t('Racine')}
         />
       ),
     },

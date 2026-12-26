@@ -13,7 +13,8 @@ import { useT } from '../../i18n/LocaleProvider';
 import { deleteConnectorRoot, listConnectorRoots, type ConnectorRootItem } from '../../lib/platform-ops-api';
 import { ConnectorRootsForm } from '../_components/ConnectorRootsForm';
 import { OperatorsErrorPanel } from '../_components/OperatorsErrorPanel';
-import { rootFilterTenant, rootKindLabel } from './connector-roots-logic';
+import { LongText } from '../_components/LongText';
+import { rootFilterError, rootFilterTenant, rootKindLabel } from './connector-roots-logic';
 
 /**
  * Racines de connecteurs (dossiers partagés et hôtes autorisés) par tenant : création, liste et
@@ -28,6 +29,7 @@ export default function ConnectorRootsPage() {
   const [items, setItems] = useState<ConnectorRootItem[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [filterError, setFilterError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   const seq = useRef(0);
@@ -67,6 +69,8 @@ export default function ConnectorRootsPage() {
       await load();
     } catch (e) {
       setActionError(e);
+      // La racine a pu disparaître entre-temps : la liste est relue.
+      await load();
     } finally {
       setBusyId(null);
     }
@@ -93,12 +97,14 @@ export default function ConnectorRootsPage() {
       dataIndex: 'value',
       key: 'value',
       render: (value: string) => (
-        <Typography.Text code style={{ unicodeBidi: 'plaintext', wordBreak: 'break-all' }}>
-          {value}
-        </Typography.Text>
+        <LongText maxWidth={360}>
+          <Typography.Text code style={{ unicodeBidi: 'plaintext', wordBreak: 'break-all' }}>
+            {value}
+          </Typography.Text>
+        </LongText>
       ),
     },
-    { title: t('Libellé'), dataIndex: 'label', key: 'label', render: (label: string | null) => label ?? '—' },
+    { title: t('Libellé'), dataIndex: 'label', key: 'label', render: (label: string | null) => <LongText maxWidth={240}>{label ?? '—'}</LongText> },
     {
       title: t('Créée le'),
       dataIndex: 'createdAt',
@@ -122,11 +128,16 @@ export default function ConnectorRootsPage() {
     },
   ];
 
-  const applyFilter = (value: string) => setTenantFilter(rootFilterTenant(value));
+  const applyFilter = (value: string) => {
+    const problem = rootFilterError(value);
+    setFilterError(problem);
+    // Saisie invalide : le filtre en place est conservé, jamais remplacé par « tous les tenants ».
+    if (problem === null) setTenantFilter(rootFilterTenant(value));
+  };
   const filtering = tenantFilter !== undefined;
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'minmax(0, 1fr)' }}>
       <PageHeader title={t('Racines de connecteurs')} />
       <ConnectorRootsForm
         onCreated={() => {
@@ -140,14 +151,21 @@ export default function ConnectorRootsPage() {
         inputMode="numeric"
         onChange={(e) => {
           setFilterInput(e.target.value);
+          setFilterError(null);
           if (e.target.value === '') applyFilter('');
         }}
         onSearch={applyFilter}
         placeholder={t('Filtrer par numéro de tenant')}
         aria-label={t('Filtrer par numéro de tenant')}
         maxLength={15}
+        status={filterError ? 'error' : undefined}
         style={{ maxWidth: 320 }}
       />
+      {filterError && (
+        <Typography.Text type="danger" role="alert">
+          {t(filterError)}
+        </Typography.Text>
+      )}
       {actionError !== null && <OperatorsErrorPanel error={actionError} fallback="Opération impossible. Réessayez." />}
       {failed && items === null ? (
         <LoadFailure onRetry={load} />

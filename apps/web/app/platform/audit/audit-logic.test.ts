@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createTranslator } from '../../i18n/translate';
 import { buildAuditQuery } from '../../lib/platform-ops-api';
 import {
   DETAILS_CELL_MAX,
@@ -13,6 +14,7 @@ import {
   hasDetails,
   isSensitiveKey,
   objectLabel,
+  objectText,
   pageQuery,
   sanitizeDetails,
   validateAuditFilters,
@@ -104,4 +106,15 @@ test('objet concerné : type et identifiant sur une ligne', () => {
   assert.equal(objectLabel('account', '7'), 'account 7');
   assert.equal(objectLabel(null, null), '');
   assert.equal(objectLabel('connector_root', null), 'connector_root');
+});
+
+test('objet du journal : type connu traduit, type inconnu ou sans numéro laissé tel quel', () => {
+  const t = createTranslator('fr').t;
+  assert.equal(objectText('connector_root', '2', t), 'Racine n° 2');
+  assert.equal(objectText('tenant_invitation', '5', t), 'Invitation n° 5');
+  assert.equal(objectText('account', '7', t), 'Compte n° 7');
+  assert.equal(objectText('tenant', '9', createTranslator('en').t), 'Organization no. 9');
+  assert.equal(objectText('autre', '1', t), 'autre 1');
+  assert.equal(objectText('tenant', null, t), 'tenant');
+  assert.equal(objectText(null, null, t), '');
 });

@@ -20,6 +20,8 @@ export type PriorityValue = 0 | 1 | 2;
 export const STEP_KEY_RE = /^[a-z][a-z0-9_]*$/;
 export const HOURS_MIN = 1;
 export const HOURS_MAX = 8760;
+/** Plafond du coût par exécution d'un agent (même borne que le contrôle du serveur). */
+export const COST_PER_RUN_MAX = 9_999_999_999;
 export const MAX_ATTEMPTS_MIN = 1;
 export const MAX_ATTEMPTS_MAX = 100;
 
@@ -90,13 +92,23 @@ export function validateFieldKey(key: string, others: readonly string[], t: TFun
 // Décision manuelle
 // ---------------------------------------------------------------------------
 
+/** Valeur d'un choix : chaîne, ou objet `{ value | key, label? }` (même lecture que le moteur). */
+function choiceValue(entry: unknown): string | null {
+  const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+  return isRecord(entry) ? (text(entry.value) ?? text(entry.key)) : text(entry);
+}
+
 export function readChoices(config: StepConfig): string[] {
   const raw = config?.choices;
   if (!Array.isArray(raw)) return [];
-  return raw.filter((c): c is string => typeof c === 'string' && c.trim() !== '');
+  return raw.map(choiceValue).filter((c): c is string => c !== null);
 }
+/** Un choix conservé garde sa forme d'origine (objet et son libellé) ; un choix ajouté est une chaîne. */
 export function writeChoices(config: StepConfig, choices: readonly string[]): StepConfig {
-  const clean = choices.filter((c) => c.trim() !== '');
+  const previous = Array.isArray(config?.choices) ? config.choices : [];
+  const clean = choices
+    .filter((c) => c.trim() !== '')
+    .map((c): unknown => previous.find((p) => choiceValue(p) === c) ?? c);
   return setEntry(config, 'choices', clean.length === 0 ? undefined : clean);
 }
 
@@ -147,6 +159,11 @@ export const writeEscalation = (config: StepConfig, escalation: WfEscalationConf
 /** Vrai si `hours` est un entier dans 1..8760 (échéance, relance, délai d'escalade). */
 export function isValidHours(hours: unknown): hours is number {
   return typeof hours === 'number' && Number.isInteger(hours) && hours >= HOURS_MIN && hours <= HOURS_MAX;
+}
+
+/** Vrai si `cost` est un coût par exécution accepté (0..COST_PER_RUN_MAX). */
+export function isValidCostPerRun(cost: unknown): cost is number {
+  return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 && cost <= COST_PER_RUN_MAX;
 }
 
 // ---------------------------------------------------------------------------

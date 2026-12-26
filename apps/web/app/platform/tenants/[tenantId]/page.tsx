@@ -24,6 +24,7 @@ import { TenantAdminsCard } from '../../_components/TenantAdminsCard';
 import { InboundNotesCard, SuspensionsCard } from '../../_components/TenantHistoryCards';
 import { TenantIdentityCard } from '../../_components/TenantIdentityCard';
 import { attentionKeys, tenantStatusMark } from '../../_components/platform-logic';
+import { useReturnFocus } from '../../_components/return-focus';
 
 /**
  * Fiche d'un tenant : identité, agrégats, administrateurs, invitations, suspensions. Aucune donnée
@@ -41,6 +42,11 @@ export default function TenantPage() {
   const [failure, setFailure] = useState<'none' | 'missing' | 'error'>('none');
   const [transition, setTransition] = useState<TransitionKind | null>(null);
   const seq = useRef(0);
+  const rememberTrigger = useReturnFocus(transition !== null);
+  const openTransition = (kind: TransitionKind) => {
+    rememberTrigger();
+    setTransition(kind);
+  };
 
   const load = useCallback(async () => {
     if (!valid) return;
@@ -88,7 +94,7 @@ export default function TenantPage() {
   const reasons = attentionKeys(detail.attention);
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'minmax(0, 1fr)' }}>
       <PageHeader
         title={detail.name}
         breadcrumb={[{ label: t('Tenants'), href: '/platform/tenants' }, { label: detail.name }]}
@@ -96,11 +102,11 @@ export default function TenantPage() {
           <>
             <LinkButton href={`/platform/tenants/${detail.tenantId}/ai`}>{t('Réglages IA')}</LinkButton>
             {suspended ? (
-              <Button type="primary" onClick={() => setTransition('reactivate')}>
+              <Button type="primary" onClick={() => openTransition('reactivate')}>
                 {t('Réactiver')}
               </Button>
             ) : (
-              <Button danger onClick={() => setTransition('suspend')}>
+              <Button danger onClick={() => openTransition('suspend')}>
                 {t('Suspendre')}
               </Button>
             )}

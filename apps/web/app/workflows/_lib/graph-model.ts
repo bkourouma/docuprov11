@@ -202,6 +202,9 @@ export function renameStepKey(
     if (step.key === oldKey) step.key = newKey;
     for (const edge of step.next) {
       if (edge.to === oldKey) edge.to = newKey;
+      // Les conditions lisent le résultat d'une étape par sa clé (`steps.<clé>.…`).
+      const [root, key, ...rest] = edge.condition?.field.split('.') ?? [];
+      if (edge.condition && root === 'steps' && key === oldKey) edge.condition.field = [root, newKey, ...rest].join('.');
     }
   }
   if (next.start === oldKey) next.start = newKey;
@@ -577,7 +580,9 @@ export function graphToFlow(
         id: `${step.key}->${edge.to}`,
         source: step.key,
         target: edge.to,
-        label,
+        // Sur le canevas, la place manque : le libellé saisi suffit, la condition reste dans le nom accessible,
+        // la vue liste et le panneau de la transition.
+        label: edge.condition && edge.isDefault !== true && edge.label?.trim() ? edge.label.trim() : label,
         markerEnd: { type: 'arrowclosed' },
         animated: false,
         ariaLabel: label

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Card } from 'antd';
 import { useParams } from 'next/navigation';
+import { WfInstanceStatus } from '@archivage/types';
 import { PageHeader } from '../../../components/PageHeader';
 import { EmptyState } from '../../../components/EmptyState';
 import { LinkButton } from '../../../components/LinkButton';
@@ -19,7 +20,9 @@ import {
 } from '../../../lib/workflows-api';
 import { useWorkflowAccess } from '../../_lib/useWorkflowAccess';
 import { AccessDenied } from '../_components/AccessDenied';
+import { stepNamesOfTasks } from '../../_lib/instances-logic';
 import { EventJournal } from '../_components/EventJournal';
+import { HeldTimersNotice } from '../_components/HeldTimersNotice';
 import { InstanceActions } from '../_components/InstanceActions';
 import { InstanceHeader } from '../_components/InstanceHeader';
 import { StepsTimeline } from '../_components/StepsTimeline';
@@ -148,12 +151,20 @@ export default function InstanceDetailPage() {
       ) : (
         <>
           <InstanceHeader detail={detail} selfUserGroupId={access?.userGroupId ?? null} />
+          <HeldTimersNotice
+            key={instanceId}
+            instanceId={instanceId}
+            access={access}
+            refreshKey={detail}
+            suspended={detail.instance.status === WfInstanceStatus.Suspended}
+            onChanged={() => void load(true)}
+          />
           <section className="wfi-section" aria-labelledby="wfi-steps-title">
             <Card>
               <h2 id="wfi-steps-title" className="wfi-section-title">
                 {t('Étapes franchies')}
               </h2>
-              <StepsTimeline tasks={detail.tasks} inboxItems={detail.inboxItems} selfUserGroupId={access?.userGroupId ?? null} />
+              <StepsTimeline tasks={detail.tasks} inboxItems={detail.inboxItems} names={detail.labels} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>
           </section>
           <section className="wfi-section" aria-labelledby="wfi-journal-title">
@@ -161,7 +172,7 @@ export default function InstanceDetailPage() {
               <h2 id="wfi-journal-title" className="wfi-section-title">
                 {t('Journal des événements')}
               </h2>
-              <EventJournal events={detail.events} selfUserGroupId={access?.userGroupId ?? null} />
+              <EventJournal events={detail.events} stepNames={stepNamesOfTasks(detail.tasks)} names={detail.labels} selfUserGroupId={access?.userGroupId ?? null} />
             </Card>
           </section>
         </>

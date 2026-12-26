@@ -116,4 +116,14 @@ test('lignes de refus : champ et cause traduits ; aucun code brut inconnu masqu�
   assert.deepEqual(opsIssueLines(new Error('x'), createTranslator('fr').t), []);
   const validation = new ApiError(400, { message: ['Le chemin est obligatoire'] });
   assert.deepEqual(opsIssueLines(validation, createTranslator('fr').t), ['Le chemin est obligatoire']);
+  const prefixed = new ApiError(400, { message: ['value: Le chemin est obligatoire'] });
+  assert.deepEqual(opsIssueLines(prefixed, createTranslator('fr').t), ['Le chemin est obligatoire']);
+});
+
+test('refus 400 : la liste perd le chemin du champ, la phrase seule à deux-points reste entière', () => {
+  const fr = createTranslator('fr').t;
+  const listed = new ApiError(400, { message: ['value: Le chemin est obligatoire', 'value: Chemin trop long'] });
+  assert.deepEqual(opsIssueLines(listed, fr), ['Le chemin est obligatoire', 'Chemin trop long']);
+  const sentence = new ApiError(400, { message: 'exemple: le dossier doit être absolu' });
+  assert.deepEqual(opsIssueLines(sentence, fr), ['exemple: le dossier doit être absolu']);
 });

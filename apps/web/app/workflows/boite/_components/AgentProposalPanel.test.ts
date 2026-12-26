@@ -65,3 +65,23 @@ test('repli clair quand explication et proposition sont vides', () => {
   assert.match(html, /Confiance : non indiquée/);
   assert.match(html, /n’a aucun effet/);
 });
+
+test('enveloppe d’agent : valeurs et actions lisibles, codes internes repliés', () => {
+  const html = render({
+    proposal: {
+      mode: 'action',
+      reason: 'validation_required',
+      result: { service: 'Achats', urgent: false },
+      preparedActions: [{ tool: 'proposer_imputation_courrier', preview: 'Imputer le courrier 5' }],
+      autonomy: 1,
+      suspicion_injection: true,
+    },
+  });
+  const [visible, technique] = html.split('<details>');
+  assert.match(visible!, /<strong>service : <\/strong>Achats/);
+  assert.match(visible!, /<strong>urgent : <\/strong>Non/);
+  assert.match(visible!, /<li>Imputer le courrier 5<\/li>/);
+  assert.match(visible!, /Suspicion d’injection de consigne signalée/);
+  assert.doesNotMatch(visible!, /validation_required|autonomy/);
+  assert.match(technique!, /validation_required/);
+});

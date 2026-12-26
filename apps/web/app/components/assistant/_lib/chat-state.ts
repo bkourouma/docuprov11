@@ -247,6 +247,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 // ---------------------------------------------------------------------------
 
 /** La liste se charge à l'ouverture tant qu'elle n'a jamais été chargée ou qu'elle est en erreur. */
+/** Bandeau de blocage à part : inutile quand celui de l'envoi (avec « Renvoyer ») dit déjà la même chose. */
+export function standaloneBlocked(state: ChatState): UiError | null {
+  const sent = state.send.status === 'error' ? state.send.error : null;
+  return sent && sent.message === state.blocked?.message ? null : state.blocked;
+}
+
 export function shouldLoadList(state: ChatState, open: boolean): boolean {
   return open && (state.list.status === 'idle' || state.list.status === 'error');
 }

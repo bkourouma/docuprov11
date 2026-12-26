@@ -259,6 +259,11 @@ describe('erreurs', () => {
     mockFetch(() => json(503, {}));
     const e503 = await failure(getConversation('1'));
     assert.ok(isAssistantUnavailable(e503));
+    // Le même code couvre l'IA désactivée, l'arrêt d'urgence et le service d'IA en échec : aucune cause annoncée.
+    mockFetch(() => json(503, { errorCode: AsstErrorCode.AssistantUnavailable, message: 'x' }));
+    for (const e of [e503, await failure(getConversation('1'))]) {
+      assert.equal(assistantErrorMessage(e), 'L’assistant est indisponible pour le moment. Réessayez plus tard.');
+    }
     mockFetch(() => json(501, {}));
     const e501 = await failure(getConversation('1'));
     assert.ok(isAssistantNotImplemented(e501));

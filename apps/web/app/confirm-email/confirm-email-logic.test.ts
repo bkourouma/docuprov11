@@ -16,8 +16,8 @@ test('erreurs : 410 et 409 donnent le même état ; seule une panne laisse rées
   assert.deepEqual(stateFromConfirmationError(new ApiError(502)), { kind: 'unavailable' });
 });
 
-test('lien de sortie : tableau de bord avec un jeton de session, sinon connexion', () => {
-  assert.equal(exitPath('abc'), '/dashboards');
+test('lien de sortie : racine avec un jeton de session, sinon connexion', () => {
+  assert.equal(exitPath('abc'), '/');
   assert.equal(exitPath(''), '/login');
   assert.equal(exitPath(null), '/login');
   assert.equal(exitPath(undefined), '/login');

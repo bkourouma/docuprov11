@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dropdown, Spin, theme, type MenuProps } from 'antd';
+import { switcherView } from '../lib/account-api';
 import { ApiError } from '../lib/api';
 import { getAccountTenants, type AccountTenants } from '../lib/login-api';
 import { switchFailureMessage } from '../lib/login-errors';
@@ -54,6 +55,7 @@ export function useSessionSwitch() {
 function useAccountTenants(enabled: boolean) {
   const [data, setData] = useState<AccountTenants | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     const ctrl = new AbortController();
@@ -67,16 +69,21 @@ function useAccountTenants(enabled: boolean) {
         void e;
       });
     return () => ctrl.abort();
-  }, [enabled]);
-  return { data, failed };
+  }, [enabled, attempt]);
+  const retry = () => {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
+  return { data, failed, retry };
 }
 
 /** Pastille aux initiales de l'organisation (aucune route ne sert le logo d'une autre organisation). */
-function TenantBadge({ name, size = 22 }: { name: string; size?: number }) {
+function TenantBadge({ name, size = 22, className }: { name: string; size?: number; className?: string }) {
   const { token } = theme.useToken();
   return (
     <span
       aria-hidden
+      className={className}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -111,10 +118,34 @@ export function TenantSwitcher({
 }) {
   const { t, dir } = useT();
   const { token } = theme.useToken();
-  const { data, failed } = useAccountTenants(true);
+  const { data, failed, retry } = useAccountTenants(true);
   const { busy, switchTo } = useSessionSwitch();
 
-  if (failed || (data && !data.multiTenant)) return null;
+  const view = switcherView(data, failed);
+  if (view === 'hidden') return null;
+
+  if (view === 'failed') {
+    const failure = t('La liste des organisations n’a pas pu être chargée.');
+    return variant === 'list' ? (
+      <div role="alert" style={{ padding: '4px 16px 8px', fontSize: 12 }}>
+        <div style={{ marginBottom: 4 }}>{failure}</div>
+        <Button size="small" onClick={retry}>
+          {t('Réessayer')}
+        </Button>
+      </div>
+    ) : (
+      <Button
+        type="text"
+        onClick={retry}
+        title={`${failure} ${t('Réessayer')}`}
+        aria-label={`${currentName}. ${failure} ${t('Réessayer')}`}
+        style={{ maxWidth: 240 }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{currentName}</span>
+        <icons.alert size={14} strokeWidth={1.75} />
+      </Button>
+    );
+  }
 
   const suspended = data?.suspendedTenants ?? [];
 

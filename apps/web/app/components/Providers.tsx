@@ -14,6 +14,7 @@ import { App, ConfigProvider } from 'antd';
 import { MotionConfig } from 'motion/react';
 import { buildTheme } from '../theme/antdTheme';
 import { MESSAGE_DURATION_S } from './notify-config';
+import { DomAccessibility } from './DomAccessibility';
 import { ANTD_LOCALES, applyDayjsLocale } from '../i18n/antd';
 import { dirOf, type Locale } from '../i18n/config';
 import { LocaleProvider } from '../i18n/LocaleProvider';
@@ -77,6 +78,7 @@ export function Providers({ children, locale }: { children: ReactNode; locale: L
         <ConfigProvider locale={ANTD_LOCALES[locale]} direction={dirOf(locale)} theme={theme}>
           <MotionConfig reducedMotion="user">
             <App message={MESSAGE_CONFIG}>{children}</App>
+            <DomAccessibility />
           </MotionConfig>
         </ConfigProvider>
       </ThemeContext.Provider>

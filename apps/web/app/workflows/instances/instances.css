@@ -17,7 +17,9 @@
 }
 
 /* Détail : en-tête */
-.wfi-head { display: grid; gap: 12px; margin-bottom: 16px; }
+.wfi-head { display: grid; gap: 12px; }
+/* La carte d'AntD remet `margin: 0` : le sélecteur doit être plus précis qu'elle. */
+.wfi-head.ant-card { margin-bottom: 16px; }
 .wfi-facts { display: grid; gap: 10px 20px; margin: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
 .wfi-fact { display: grid; gap: 2px; min-width: 0; }
 .wfi-fact dt { font-size: 12px; font-weight: 600; color: var(--ant-color-text-secondary); }
@@ -80,3 +82,10 @@
 .wfi-hint { margin: 0; font-size: 12px; color: var(--ant-color-text-secondary); }
 .wfi-error { margin: 0; font-size: 13px; color: var(--ant-color-error); }
 .wfi-mono textarea { font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 13px; }
+
+/* Détail : minuteries retenues */
+.wfi-held-title { margin-bottom: 0; }
+.wfi-held { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.wfi-held-item { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.wfi-held-item + .wfi-held-item { border-block-start: 1px solid var(--ant-color-border-secondary); padding-block-start: 12px; }
+.wfi-held-effect { margin: 0; }

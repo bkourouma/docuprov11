@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getMe, type Me } from '../../lib/auth';
 import { computeWorkflowAccess, type WfAccess } from './access';
 
@@ -43,5 +43,7 @@ export function useWorkflowAccess(): WorkflowAccessState {
     };
   }, [attempt]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return { me, access: loading ? null : computeWorkflowAccess(me), loading, error, retry };
+  // Référence stable : des effets en dépendent (un objet neuf à chaque rendu les relançait sans fin).
+  const access = useMemo(() => (loading ? null : computeWorkflowAccess(me)), [loading, me]);
+  return { me, access, loading, error, retry };
 }

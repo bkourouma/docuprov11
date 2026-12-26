@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Input, Popconfirm, Select, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { apiJson } from '../../../lib/api';
+import { getMe } from '../../../lib/auth';
 import { filterByLabel, normalizeText } from '../../../lib/filters';
 import { EmptyState } from '../../../components/EmptyState';
 import { FormField } from '../../../components/FieldLabel';
@@ -15,6 +16,7 @@ import { icons } from '../../../theme/icons';
 import { useT } from '../../../i18n/LocaleProvider';
 import {
   clearSelection,
+  comptesVerrouilles,
   libelleConfirmation,
   nombreMasques,
   purgerSelection,
@@ -27,13 +29,15 @@ const { Text } = Typography;
 
 interface UserRow {
   userId: number;
+  isAdmin?: boolean;
+  role?: { isSystem?: boolean; isActive?: boolean } | null;
   username: string;
   fullName: string | null;
   confidentialiteId: number | null;
   confidentialite: { confidentialiteId: number; label: string; rank: number } | null;
 }
 
-/** Compte super-admin protégé (seed) : `PATCH /users/:id` le rejette toujours, donc il n'a pas sa place ici. */
+/** Compte d'amorçage (seed), tenu hors de cet écran. */
 const PROTECTED_ADMIN = 'admin';
 
 interface ConfidentialiteOption {
@@ -65,21 +69,27 @@ export default function ConfidentialiteUtilisateursPage() {
   const [choix, setChoix] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Comptes que l'acteur ne peut pas habiliter (voir `comptesVerrouilles`). */
+  const [verrouilles, setVerrouilles] = useState<number[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [u, n] = await Promise.all([
+      const [u, n, me] = await Promise.all([
         apiJson<UserRow[]>('/users'),
         apiJson<ConfidentialiteOption[]>('/referentials/confidentialites'),
+        // Identité illisible : traitée comme non administrateur.
+        getMe().catch(() => null),
       ]);
       const comptes = u.filter((row) => row.username !== PROTECTED_ADMIN);
       setUsers(comptes);
-      // Un compte supprimé entre-temps ne doit pas rester compté dans « Appliquer (n) ».
+      const bloques = comptesVerrouilles(comptes, me?.isAdmin === true);
+      setVerrouilles(bloques);
+      // Un compte supprimé ou devenu intouchable ne doit pas rester dans « Appliquer (n) ».
       setSelectedIds((cur) =>
         purgerSelection(
           cur,
-          comptes.map((c) => c.userId),
+          comptes.map((c) => c.userId).filter((id) => !bloques.includes(id)),
         ),
       );
       setNiveaux(n);
@@ -127,6 +137,10 @@ export default function ConfidentialiteUtilisateursPage() {
       (u) => normalizeText(u.fullName ?? '').includes(q) || normalizeText(u.username).includes(q),
     );
   }, [users, query]);
+
+  const selectionnables = visibleUsers
+    .map((u) => u.userId)
+    .filter((id) => !verrouilles.includes(id));
 
   const masques = nombreMasques(
     selectedIds,
@@ -189,17 +203,10 @@ export default function ConfidentialiteUtilisateursPage() {
           </FormField>
           <Button
             icon={<icons.check size={16} />}
-            disabled={visibleUsers.length === 0}
-            onClick={() =>
-              setSelectedIds((cur) =>
-                selectVisible(
-                  cur,
-                  visibleUsers.map((u) => u.userId),
-                ),
-              )
-            }
+            disabled={selectionnables.length === 0}
+            onClick={() => setSelectedIds((cur) => selectVisible(cur, selectionnables))}
           >
-            {selectVisibleLabel(visibleUsers.length, i18n)}
+            {selectVisibleLabel(selectionnables.length, i18n)}
           </Button>
           <Button disabled={selectedIds.length === 0} onClick={() => setSelectedIds(clearSelection())}>
             {t('Tout désélectionner')}
@@ -245,6 +252,16 @@ export default function ConfidentialiteUtilisateursPage() {
           />
         )}
 
+        {verrouilles.length > 0 && (
+          <Alert
+            type="info"
+            showIcon
+            message={t(
+              'Seul un administrateur peut changer le niveau d’un administrateur ou d’un porteur du rôle système : ces comptes ne sont pas sélectionnables.',
+            )}
+          />
+        )}
+
         {loading && users.length === 0 && !loadFailed ? (
           <TableSkeleton rows={6} columns={3} />
         ) : loadFailed && users.length === 0 ? (
@@ -272,6 +289,12 @@ export default function ConfidentialiteUtilisateursPage() {
                 // Les comptes cochés puis masqués par la recherche restent cochés : le compteur
                 // « Appliquer (n) » les compte.
                 preserveSelectedRowKeys: true,
+                // Les cases de la table n'ont pas de libellé visible : on les nomme.
+                getTitleCheckboxProps: () => ({ 'aria-label': t('Sélectionner tous les comptes de la page') }),
+                getCheckboxProps: (r) => ({
+                  disabled: verrouilles.includes(r.userId),
+                  'aria-label': t('Sélectionner {name}', { name: r.fullName || r.username }),
+                }),
                 onChange: (keys) => setSelectedIds(keys as number[]),
               }}
               pagination={{

@@ -46,8 +46,8 @@ test('loginUrl / parseLoginParams / postLoginPath : aller-retour et repli', () =
   assert.equal(url, '/login?next=%2Fsearch%3Fq%3Da&expired=1');
   assert.deepEqual(parseLoginParams(url.slice(url.indexOf('?'))), { next: '/search?q=a', expired: true });
   assert.equal(postLoginPath('?next=%2Fcourriers%2Fsuivi%3Fpage%3D2'), '/courriers/suivi?page=2');
-  assert.equal(postLoginPath('?next=%2F%2Fevil.example'), '/dashboards');
-  assert.equal(postLoginPath(''), '/dashboards');
+  assert.equal(postLoginPath('?next=%2F%2Fevil.example'), '/');
+  assert.equal(postLoginPath(''), '/');
   assert.equal(loginUrl({ next: '//evil.example' }), '/login');
   assert.equal(loginUrl(), '/login');
   assert.equal(parseLoginParams('?expired=0').expired, false);

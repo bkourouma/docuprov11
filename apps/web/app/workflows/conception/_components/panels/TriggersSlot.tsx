@@ -3,9 +3,17 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../../../../i18n/LocaleProvider';
 import { StateMark } from '../../../../components/StateMark';
-import type { WfTriggerDto } from '@archivage/types';
+import { isWfTriggerEventType, type WfTriggerDto, type WfTriggerEventType } from '@archivage/types';
 import { workflowsApi } from '../../../../lib/workflows-api';
 import { formatDateTime } from '../../../_lib/format';
+
+/** Libellés des événements déclencheurs (mêmes textes que le catalogue de l'API), traduits par `t()`. */
+const EVENT_LABELS: Record<WfTriggerEventType, string> = {
+  'mail.arrived': 'Courrier arrivé (enregistré)',
+  'document.deposited': 'Document déposé',
+  'deadline.reached': 'Échéance atteinte (date butoir d’un courrier)',
+  'threshold.crossed': 'Seuil dépassé (métadonnée numérique d’un document)',
+};
 
 export interface TriggersSlotProps {
   definitionId: number;
@@ -29,13 +37,15 @@ export function TriggersView({ triggers }: { triggers: WfTriggerDto[] | null | u
               <strong>{tr.name}</strong>
               <StateMark tone={tr.isActive ? 'success' : 'neutral'}>{tr.isActive ? t('Actif') : t('Inactif')}</StateMark>
             </div>
-            <div className="wfp-hint">{t('Événement : {type}', { type: tr.eventType })}</div>
+            <div className="wfp-hint">{t('Événement : {type}', {
+              type: isWfTriggerEventType(tr.eventType) ? t(EVENT_LABELS[tr.eventType]) : tr.eventType,
+            })}</div>
             <div className="wfp-hint">
               {tr.lastFiredAt
                 ? t('Dernière activation : {date}', { date: formatDateTime(tr.lastFiredAt, locale) })
                 : t('Dernière activation : jamais')}
             </div>
-            <div className="wfp-hint">{t('Exécuté en tant que utilisateur n° {id}', { id: tr.runAsUserGroupId })}</div>
+            <div className="wfp-hint">{t('Exécuté en tant qu’utilisateur n° {id}', { id: tr.runAsUserGroupId })}</div>
           </li>
         ))}
       </ul>

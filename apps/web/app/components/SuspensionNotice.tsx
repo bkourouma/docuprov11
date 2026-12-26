@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Alert } from 'antd';
+import { noticeAfterTake } from '../lib/account-api';
 import { takeSuspensionNotice } from '../lib/login-flow';
 import { useT } from '../i18n/LocaleProvider';
 
@@ -14,7 +15,9 @@ export function SuspensionNotice() {
   const { t } = useT();
   const [names, setNames] = useState<string[]>([]);
   useEffect(() => {
-    setNames(takeSuspensionNotice());
+    // Lu hors de la fonction de mise à jour : la lecture retire l'avis.
+    const taken = takeSuspensionNotice();
+    setNames((previous) => noticeAfterTake(previous, taken));
   }, []);
   if (names.length === 0) return null;
   return (

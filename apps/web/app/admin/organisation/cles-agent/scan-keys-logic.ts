@@ -46,6 +46,33 @@ export function validateKeyName(name: string, t: TFunction = frT): string | unde
   return undefined;
 }
 
+/**
+ * Une seule émission à la fois (clic ou touche Entrée) : `run` rend
+ * `false` sans rien faire tant que l'appel précédent n'est pas terminé.
+ */
+export function createInFlightGuard(): (fn: () => Promise<void>) => Promise<boolean> {
+  let busy = false;
+  return async (fn) => {
+    if (busy) return false;
+    busy = true;
+    try {
+      await fn();
+    } finally {
+      busy = false;
+    }
+    return true;
+  };
+}
+
+/**
+ * État de l'écran après une lecture en échec : une liste déjà affichée le reste (avec un bandeau),
+ * pour ne pas masquer la clé qui vient d'être émise. Un refus d'accès l'emporte toujours.
+ */
+export function loadAfterFailure<L extends string>(current: L, forbidden: boolean): L | 'failed' | 'forbidden' {
+  if (forbidden) return 'forbidden';
+  return current === 'ready' ? current : 'failed';
+}
+
 // ---------------------------------------------------------------------------
 // Affichage unique de la clé en clair
 // ---------------------------------------------------------------------------

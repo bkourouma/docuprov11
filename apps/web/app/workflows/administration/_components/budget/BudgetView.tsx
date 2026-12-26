@@ -203,7 +203,7 @@ export function BudgetView() {
 
   const rowActions = (row: WfBudgetDto, title: string) => (
     <>
-      <Button onClick={() => setEditTarget(editTargetFromRow(row, title))}>{t('Modifier le plafond')}</Button>
+      <Button onClick={() => setEditTarget(editTargetFromRow(row, title, locale))}>{t('Modifier le plafond')}</Button>
       <div className="wfq-danger-zone">
         <span className="wfq-danger-label">{t('Zone sensible')}</span>
         {row.emergencyStop ? (

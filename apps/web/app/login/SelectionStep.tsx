@@ -5,8 +5,8 @@ import { Alert, Button, Typography } from 'antd';
 import { ApiError } from '../lib/api';
 import { switchFailureMessage, selectionStepExpired, authErrorText } from '../lib/login-errors';
 import { selectionRemainingMs, tenantInitials, type LoginDecision } from '../lib/login-flow';
-import { openPlatformConsole, switchToTenant } from '../lib/login-switch';
-import { postLoginPath } from '../lib/session';
+import { postSwitchTenant } from '../lib/login-api';
+import { openPlatformConsole } from '../lib/login-switch';
 import { useT } from '../i18n/LocaleProvider';
 
 type SelectDecision = Extract<LoginDecision, { kind: 'select' }>;
@@ -21,12 +21,15 @@ export function SelectionStep({
   issuedAt,
   onExpired,
   onCancel,
+  onEnter,
 }: {
   decision: SelectDecision;
   /** Instant (ms) de réception du jeton de sélection. */
   issuedAt: number;
   onExpired: () => void;
   onCancel: () => void;
+  /** Session de tenant obtenue : la page l'ouvre, ou impose d'abord le changement de mot de passe. */
+  onEnter: (decision: LoginDecision) => void;
 }) {
   const { t, format } = useT();
   const [busyId, setBusyId] = useState<number | 'platform' | null>(null);
@@ -59,14 +62,12 @@ export function SelectionStep({
   };
 
   const enter = (tenantId: number) =>
-    run(tenantId, () =>
-      switchToTenant(
-        tenantId,
-        { token: decision.selectionToken },
-        window.location.search,
-        postLoginPath(window.location.search),
-      ),
-    );
+    run(tenantId, async () => {
+      const next = await postSwitchTenant(decision.selectionToken, tenantId);
+      // Réponse inattendue : rien n'est posé ni purgé.
+      if (next.kind !== 'enter') throw new ApiError(500);
+      onEnter(next);
+    });
   const openPlatform = () => run('platform', () => openPlatformConsole({ token: decision.selectionToken }));
 
   const suspendedText = authErrorText('TENANT_SUSPENDED', t);
@@ -95,6 +96,8 @@ export function SelectionStep({
                 block
                 size="large"
                 type={recommended ? 'primary' : 'default'}
+                // Même habillage que le bouton de connexion : du blanc sur le vert client est illisible.
+                className={recommended ? 'da-login-cta' : undefined}
                 disabled={busy && busyId !== row.tenantId}
                 loading={busyId === row.tenantId}
                 onClick={() => void enter(row.tenantId)}

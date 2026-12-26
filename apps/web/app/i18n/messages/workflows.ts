@@ -2048,11 +2048,6 @@ export default {
     es: 'debe ser un número entero de horas entre 1 y 8760',
     ar: 'يجب أن يكون عددًا صحيحًا من الساعات بين 1 و8760',
   },
-  "doit être un nombre entier d'heures strictement positif": {
-    en: 'must be a strictly positive whole number of hours',
-    es: 'debe ser un número entero de horas estrictamente positivo',
-    ar: 'يجب أن يكون عددًا صحيحًا موجبًا تمامًا من الساعات',
-  },
   'doit être un nombre compris entre 0 et 1': {
     en: 'must be a number between 0 and 1',
     es: 'debe ser un número entre 0 y 1',
@@ -2063,10 +2058,15 @@ export default {
     es: 'debe ser un número entero entre 1 y 50',
     ar: 'يجب أن يكون عددًا صحيحًا بين 1 و50',
   },
-  'doit être un nombre positif ou nul': {
-    en: 'must be a positive number or zero',
-    es: 'debe ser un número positivo o cero',
-    ar: 'يجب أن يكون رقمًا موجبًا أو صفرًا',
+  'doit être un nombre compris entre 0 et 9999999999': {
+    en: 'must be a number between 0 and 9999999999',
+    es: 'debe ser un número entre 0 y 9999999999',
+    ar: 'يجب أن يكون رقمًا بين 0 و9999999999',
+  },
+  'Indiquez un coût entre 0 et {max}.': {
+    en: 'Enter a cost between 0 and {max}.',
+    es: 'Indique un coste entre 0 y {max}.',
+    ar: 'أدخل تكلفة بين 0 و{max}.',
   },
   'doit être la version 1': {
     en: 'must be version 1',
@@ -3265,15 +3265,15 @@ export default {
     es: 'Herramientas no autorizadas para este flujo de trabajo: {list}.',
     ar: 'أدوات غير مصرّح بها لسير العمل هذا: {list}.',
   },
-  'Un outil de cette étape n’est pas autorisé pour ce workflow (code AGENT_TOOL_NOT_GRANTED).': {
-    en: 'A tool in this step is not allowed for this workflow (code AGENT_TOOL_NOT_GRANTED).',
-    es: 'Una herramienta de este paso no está autorizada para este flujo de trabajo (código AGENT_TOOL_NOT_GRANTED).',
-    ar: 'هناك أداة في هذه الخطوة غير مصرّح بها لسير العمل هذا (الرمز AGENT_TOOL_NOT_GRANTED).',
+  'Un outil de cette étape n’est pas autorisé pour ce workflow.': {
+    en: 'A tool in this step is not allowed for this workflow.',
+    es: 'Una herramienta de este paso no está autorizada para este flujo de trabajo.',
+    ar: 'هناك أداة في هذه الخطوة غير مصرّح بها لسير العمل هذا.',
   },
-  'Un administrateur doit autoriser cet outil pour ce workflow (code AGENT_TOOL_NOT_GRANTED).': {
-    en: 'An administrator must allow this tool for this workflow (code AGENT_TOOL_NOT_GRANTED).',
-    es: 'Un administrador debe autorizar esta herramienta para este flujo de trabajo (código AGENT_TOOL_NOT_GRANTED).',
-    ar: 'يجب على مسؤول التصريح بهذه الأداة لسير العمل هذا (الرمز AGENT_TOOL_NOT_GRANTED).',
+  'Un administrateur doit autoriser cet outil pour ce workflow.': {
+    en: 'An administrator must allow this tool for this workflow.',
+    es: 'Un administrador debe autorizar esta herramienta para este flujo de trabajo.',
+    ar: 'يجب على مسؤول التصريح بهذه الأداة لسير العمل هذا.',
   },
   'Demandez à un administrateur d’autoriser cet outil pour ce workflow.': {
     en: 'Ask an administrator to allow this tool for this workflow.',
@@ -4009,7 +4009,7 @@ export default {
     es: 'Última activación: nunca',
     ar: 'آخر تفعيل: أبدًا',
   },
-  'Exécuté en tant que utilisateur n° {id}': {
+  'Exécuté en tant qu’utilisateur n° {id}': {
     en: 'Run as user no. {id}',
     es: 'Ejecutado como usuario n.º {id}',
     ar: 'يُنفَّذ بصفة المستخدم رقم {id}',
@@ -4111,18 +4111,6 @@ export default {
     es: '¿Para qué sirven las herramientas autorizadas?',
     ar: 'ما فائدة الأدوات المصرّح بها؟',
   },
-  'Le code AGENT_TOOL_NOT_GRANTED signifie qu’un outil figure dans une étape agent mais n’est pas autorisé pour ce workflow : la publication est alors refusée. L’autorisation est une règle de sécurité propre à chaque workflow.':
-    {
-      en: 'The code AGENT_TOOL_NOT_GRANTED means a tool appears in an agent step but is not allowed for this workflow: publishing is then refused. Permission is a security rule specific to each workflow.',
-      es: 'El código AGENT_TOOL_NOT_GRANTED significa que una herramienta figura en un paso de agente pero no está autorizada para este flujo de trabajo: entonces se rechaza la publicación. La autorización es una regla de seguridad propia de cada flujo de trabajo.',
-      ar: 'يعني الرمز AGENT_TOOL_NOT_GRANTED أن أداة واردة في خطوة وكيل لكنها غير مصرّح بها لسير العمل هذا: عندها يُرفض النشر. التصريح قاعدة أمان خاصة بكل سير عمل.',
-    },
-  'Retirer une autorisation après la publication rend l’outil indisponible à l’exécution des instances de ce workflow.':
-    {
-      en: 'Removing a permission after publication makes the tool unavailable when instances of this workflow run.',
-      es: 'Quitar una autorización después de la publicación hace que la herramienta deje de estar disponible al ejecutar las instancias de este flujo de trabajo.',
-      ar: 'إزالة تصريح بعد النشر تجعل الأداة غير متاحة عند تشغيل مثيلات سير العمل هذا.',
-    },
   'Outils utilisés par ce workflow': {
     en: 'Tools used by this workflow',
     es: 'Herramientas que usa este flujo de trabajo',
@@ -4143,11 +4131,11 @@ export default {
     es: 'Paso «{name}»: {tools}',
     ar: 'الخطوة «{name}»: {tools}',
   },
-  'Des outils utilisés ne sont pas autorisés : la publication sera refusée avec AGENT_TOOL_NOT_GRANTED':
+  'Des outils utilisés ne sont pas autorisés : la publication sera refusée.':
     {
-      en: 'Some tools in use are not allowed: publishing will be refused with AGENT_TOOL_NOT_GRANTED',
-      es: 'Algunas herramientas en uso no están autorizadas: se rechazará la publicación con AGENT_TOOL_NOT_GRANTED',
-      ar: 'بعض الأدوات المستخدمة غير مصرّح بها: سيُرفض النشر بالرمز AGENT_TOOL_NOT_GRANTED',
+      en: 'Some tools in use are not allowed: publishing will be refused.',
+      es: 'Algunas herramientas en uso no están autorizadas: se rechazará la publicación.',
+      ar: 'بعض الأدوات المستخدمة غير مصرّح بها: سيُرفض النشر.',
     },
   '{tool} : utilisé par l’étape « {name} »': {
     en: '{tool}: used by step “{name}”',
@@ -4431,11 +4419,11 @@ export default {
     es: 'Sin cambios.',
     ar: 'لا توجد تغييرات.',
   },
-  'Chaque workflow dispose d’une liste blanche d’outils : sans autorisation, un outil n’est pas utilisable par les agents de ce workflow. Si une étape agent utilise un outil non autorisé, la publication est refusée avec le code AGENT_TOOL_NOT_GRANTED : autorisez l’outil ou retirez-le de l’étape. Un outil retiré de la liste après la publication devient indisponible à l’exécution.':
+  'Chaque workflow dispose d’une liste blanche d’outils : sans autorisation, un outil n’est pas utilisable par les agents de ce workflow. Si une étape agent utilise un outil non autorisé, la publication est refusée : autorisez l’outil ou retirez-le de l’étape. Un outil retiré de la liste après la publication devient indisponible à l’exécution.':
     {
-      en: 'Each workflow has an allowlist of tools: without permission, a tool cannot be used by the agents of this workflow. If an agent step uses a tool that is not allowed, publishing is refused with the code AGENT_TOOL_NOT_GRANTED: allow the tool or remove it from the step. A tool removed from the list after publication becomes unavailable at run time.',
-      es: 'Cada flujo de trabajo dispone de una lista de herramientas permitidas: sin autorización, los agentes de este flujo de trabajo no pueden usar una herramienta. Si un paso de agente usa una herramienta no autorizada, se rechaza la publicación con el código AGENT_TOOL_NOT_GRANTED: autorice la herramienta o quítela del paso. Una herramienta quitada de la lista después de la publicación deja de estar disponible en la ejecución.',
-      ar: 'لكل سير عمل قائمة سماح بالأدوات: بدون تصريح لا يمكن لوكلاء سير العمل هذا استخدام الأداة. إذا استخدمت خطوة وكيل أداة غير مصرّح بها، يُرفض النشر بالرمز AGENT_TOOL_NOT_GRANTED: صرّح بالأداة أو أزلها من الخطوة. تصبح الأداة المُزالة من القائمة بعد النشر غير متاحة أثناء التنفيذ.',
+      en: 'Each workflow has an allowlist of tools: without permission, a tool cannot be used by the agents of this workflow. If an agent step uses a tool that is not allowed, publishing is refused: allow the tool or remove it from the step. A tool removed from the list after publication becomes unavailable at run time.',
+      es: 'Cada flujo de trabajo dispone de una lista de herramientas permitidas: sin autorización, los agentes de este flujo de trabajo no pueden usar una herramienta. Si un paso de agente usa una herramienta no autorizada, se rechaza la publicación: autorice la herramienta o quítela del paso. Una herramienta quitada de la lista después de la publicación deja de estar disponible en la ejecución.',
+      ar: 'لكل سير عمل قائمة سماح بالأدوات: بدون تصريح لا يمكن لوكلاء سير العمل هذا استخدام الأداة. إذا استخدمت خطوة وكيل أداة غير مصرّح بها، يُرفض النشر: صرّح بالأداة أو أزلها من الخطوة. تصبح الأداة المُزالة من القائمة بعد النشر غير متاحة أثناء التنفيذ.',
     },
   'L’agent prépare, une personne applique': {
     en: 'The agent prepares, a person applies',
@@ -6570,6 +6558,11 @@ export default {
     es: 'Motivo de la denegación: {value}',
     ar: 'سبب الرفض: {value}',
   },
+  'Actions proposées': {
+    en: 'Proposed actions',
+    es: 'Acciones propuestas',
+    ar: 'الإجراءات المقترحة',
+  },
   'Suspicion d’injection de consigne signalée': {
     en: 'Suspected prompt injection reported',
     es: 'Sospecha de inyección de instrucciones señalada',
@@ -6584,6 +6577,16 @@ export default {
     en: 'Escalation triggered',
     es: 'Escalamiento activado',
     ar: 'تم تفعيل التصعيد',
+  },
+  'Groupe « {name} »': {
+    en: 'Group “{name}”',
+    es: 'Grupo «{name}»',
+    ar: 'المجموعة «{name}»',
+  },
+  'Rôle « {name} »': {
+    en: 'Role “{name}”',
+    es: 'Rol «{name}»',
+    ar: 'الدور «{name}»',
   },
   'Groupe n° {id}': {
     en: 'Group #{id}',
@@ -6931,5 +6934,310 @@ export default {
     en: 'Low risk: {value}',
     es: 'Riesgo bajo: {value}',
     ar: 'منخفض المخاطر: {value}',
+  },
+  'Courrier arrivé (enregistré)': {
+    en: 'Mail received (registered)',
+    es: 'Correo recibido (registrado)',
+    ar: 'وصول مراسلة (مسجَّلة)',
+  },
+  'Document déposé': {
+    en: 'Document filed',
+    es: 'Documento depositado',
+    ar: 'إيداع وثيقة',
+  },
+  'Échéance atteinte (date butoir d’un courrier)': {
+    en: 'Deadline reached (mail due date)',
+    es: 'Plazo alcanzado (fecha límite de un correo)',
+    ar: 'حلول الأجل (الموعد النهائي لمراسلة)',
+  },
+  'Seuil dépassé (métadonnée numérique d’un document)': {
+    en: 'Threshold exceeded (numeric document metadata)',
+    es: 'Umbral superado (metadato numérico de un documento)',
+    ar: 'تجاوز العتبة (بيان وصفي رقمي لوثيقة)',
+  },
+  'utilisateur désigné par l’étape': {
+    en: 'user named by the step',
+    es: 'usuario designado por el paso',
+    ar: 'المستخدم المعيَّن في الخطوة',
+  },
+  'groupe désigné par l’étape': {
+    en: 'group named by the step',
+    es: 'grupo designado por el paso',
+    ar: 'المجموعة المعيَّنة في الخطوة',
+  },
+  'rôle désigné par l’étape': {
+    en: 'role named by the step',
+    es: 'rol designado por el paso',
+    ar: 'الدور المعيَّن في الخطوة',
+  },
+  'lanceur du workflow': {
+    en: 'person who started the workflow',
+    es: 'persona que inició el flujo de trabajo',
+    ar: 'مُطلِق سير العمل',
+  },
+  'propriétaire de l’objet lié': {
+    en: 'owner of the linked item',
+    es: 'propietario del objeto vinculado',
+    ar: 'مالك العنصر المرتبط',
+  },
+  'lanceur, propriétaire de l’objet lié introuvable': {
+    en: 'initiator, linked item owner not found',
+    es: 'iniciador, propietario del objeto vinculado no encontrado',
+    ar: 'المُطلِق، تعذّر العثور على مالك العنصر المرتبط',
+  },
+  'bénéficiaire désigné par une étape d’affectation': {
+    en: 'assignee named by an assignment step',
+    es: 'destinatario designado por un paso de asignación',
+    ar: 'المستفيد المعيَّن في خطوة إسناد',
+  },
+  'lanceur, aucune affectation prévue': {
+    en: 'initiator, no assignment defined',
+    es: 'iniciador, ninguna asignación prevista',
+    ar: 'المُطلِق، لا يوجد إسناد محدَّد',
+  },
+  'reprise après l’agent': {
+    en: 'taken over after the agent',
+    es: 'relevo tras el agente',
+    ar: 'استلام بعد الوكيل',
+  },
+  'outil non autorisé': {
+    en: 'tool not granted',
+    es: 'herramienta no autorizada',
+    ar: 'أداة غير مصرَّح بها',
+  },
+  'arguments invalides': {
+    en: 'invalid arguments',
+    es: 'argumentos no válidos',
+    ar: 'وسائط غير صالحة',
+  },
+  'nombre maximal d’appels atteint': {
+    en: 'maximum number of calls reached',
+    es: 'número máximo de llamadas alcanzado',
+    ar: 'بلغ الحد الأقصى لعدد الاستدعاءات',
+  },
+  'Saisissez le montant sans séparateur de milliers (par exemple 5000).': {
+    en: 'Enter the amount without a thousands separator (for example 5000).',
+    es: 'Introduzca el importe sin separador de miles (por ejemplo 5000).',
+    ar: 'أدخل المبلغ دون فاصل الآلاف (مثال: 5000).',
+  },
+  'Minuterie': {
+    en: 'Timer',
+    es: 'Temporizador',
+    ar: 'مؤقّت',
+  },
+  'La tâche expire et l’instance est suspendue. Si une escalade est redevenue possible, la tâche est réaffectée à la place. Si la tâche n’est plus ouverte, rien ne change.': {
+    en: 'The task expires and the instance is suspended. If an escalation has become possible again, the task is reassigned instead. If the task is no longer open, nothing changes.',
+    es: 'La tarea caduca y la instancia se suspende. Si vuelve a ser posible un escalado, la tarea se reasigna. Si la tarea ya no está abierta, nada cambia.',
+    ar: 'تنتهي صلاحية المهمة وتُعلَّق النسخة. إذا أصبح التصعيد ممكنًا من جديد، يُعاد إسناد المهمة بدلًا من ذلك. وإذا لم تعد المهمة مفتوحة، فلن يتغير شيء.',
+  },
+  'La relance prévue est envoyée.': {
+    en: 'The scheduled reminder is sent.',
+    es: 'Se envía el recordatorio previsto.',
+    ar: 'يُرسَل التذكير المقرر.',
+  },
+  'L’effet prévu de cette minuterie est appliqué.': {
+    en: 'The planned effect of this timer is applied.',
+    es: 'Se aplica el efecto previsto de este temporizador.',
+    ar: 'يُطبَّق الأثر المقرر لهذا المؤقّت.',
+  },
+  'Validation enregistrée. L’effet sera appliqué dans quelques instants : actualisez la fiche pour le voir.': {
+    en: 'Approval recorded. The effect will be applied shortly: refresh the page to see it.',
+    es: 'Validación registrada. El efecto se aplicará en unos instantes: actualice la ficha para verlo.',
+    ar: 'سُجِّلت المصادقة. سيُطبَّق الأثر بعد لحظات: حدِّث الصفحة لرؤيته.',
+  },
+  'Minuterie déjà traitée ou instance terminée : aucun effet.': {
+    en: 'Timer already processed or instance finished: no effect.',
+    es: 'Temporizador ya tratado o instancia terminada: sin efecto.',
+    ar: 'سبقت معالجة المؤقّت أو انتهت النسخة: لا أثر.',
+  },
+  'La validation est réservée à l’administration des workflows.': {
+    en: 'Approval is reserved for workflow administration.',
+    es: 'La validación está reservada a la administración de flujos de trabajo.',
+    ar: 'المصادقة مقصورة على إدارة سير العمل.',
+  },
+  'Minuteries en attente de votre validation': {
+    en: 'Timers awaiting your approval',
+    es: 'Temporizadores pendientes de su validación',
+    ar: 'مؤقّتات في انتظار مصادقتك',
+  },
+  'Elles sont retenues après une suspension et ne s’appliqueront pas sans validation.': {
+    en: 'They are held after a suspension and will not be applied without approval.',
+    es: 'Están retenidos tras una suspensión y no se aplicarán sin validación.',
+    ar: 'هي محتجزة بعد تعليق ولن تُطبَّق دون مصادقة.',
+  },
+  'Tâche : {title}': {
+    en: 'Task: {title}',
+    es: 'Tarea: {title}',
+    ar: 'المهمة: {title}',
+  },
+  'Prévue le {date}': {
+    en: 'Scheduled for {date}',
+    es: 'Prevista el {date}',
+    ar: 'مقررة في {date}',
+  },
+  'Retenue le {date}': {
+    en: 'Held on {date}',
+    es: 'Retenida el {date}',
+    ar: 'احتُجزت في {date}',
+  },
+  'Effet prévu : {effect}': {
+    en: 'Planned effect: {effect}',
+    es: 'Efecto previsto: {effect}',
+    ar: 'الأثر المقرر: {effect}',
+  },
+  'Valider l’exécution': {
+    en: 'Approve execution',
+    es: 'Validar la ejecución',
+    ar: 'المصادقة على التنفيذ',
+  },
+  'Valider l’exécution de cette minuterie ?': {
+    en: 'Approve the execution of this timer?',
+    es: '¿Validar la ejecución de este temporizador?',
+    ar: 'هل تصادق على تنفيذ هذا المؤقّت؟',
+  },
+  'Confirmer la validation': {
+    en: 'Confirm approval',
+    es: 'Confirmar la validación',
+    ar: 'تأكيد المصادقة',
+  },
+  'Étape : {name}': {
+    en: 'Step: {name}',
+    es: 'Etapa: {name}',
+    ar: 'الخطوة: {name}',
+  },
+  'a retenu une minuterie échue pendant une suspension, à valider': {
+    en: 'held a timer that fell due during a suspension, pending approval',
+    es: 'retuvo un temporizador vencido durante una suspensión, pendiente de validación',
+    ar: 'احتجز مؤقّتًا حلّ أجله أثناء تعليق، في انتظار المصادقة',
+  },
+  'a validé une minuterie retenue': {
+    en: 'approved a held timer',
+    es: 'validó un temporizador retenido',
+    ar: 'صادق على مؤقّت محتجز',
+  },
+  'a exécuté une minuterie échue pendant une suspension': {
+    en: 'executed a timer that fell due during a suspension',
+    es: 'ejecutó un temporizador vencido durante una suspensión',
+    ar: 'نفَّذ مؤقّتًا حلّ أجله أثناء تعليق',
+  },
+  'L’instance est suspendue : cet effet attend sa reprise.': {
+    en: 'The instance is suspended: this effect waits for it to resume.',
+    es: 'La instancia está suspendida: este efecto espera a que se reanude.',
+    ar: 'المثيل معلَّق: ينتظر هذا الأثر استئنافه.',
+  },
+  'Validation enregistrée. L’effet sera appliqué à la reprise de l’instance.': {
+    en: 'Approval recorded. The effect will be applied when the instance resumes.',
+    es: 'Validación registrada. El efecto se aplicará cuando se reanude la instancia.',
+    ar: 'سُجِّلت المصادقة. سيُطبَّق الأثر عند استئناف المثيل.',
+  },
+  'L’IA est désactivée : le workflow fonctionne en mode humain, la tâche est confiée à son bénéficiaire.': {
+    en: 'AI is disabled: the workflow runs in human mode and the task goes to its assignee.',
+    es: 'La IA está desactivada: el workflow funciona en modo humano y la tarea se confía a su beneficiario.',
+    ar: 'الذكاء الاصطناعي معطَّل: يعمل سير العمل في الوضع البشري وتُسند المهمة إلى المكلَّف بها.',
+  },
+  'Arrêt d’urgence global actif : l’agent n’a pas travaillé, la tâche est confiée à son bénéficiaire.': {
+    en: 'Global emergency stop active: the agent did not run and the task goes to its assignee.',
+    es: 'Parada de emergencia global activa: el agente no ha trabajado y la tarea se confía a su beneficiario.',
+    ar: 'الإيقاف الطارئ العام مفعَّل: لم يعمل الوكيل وأُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Arrêt d’urgence de ce workflow actif : l’agent n’a pas travaillé, la tâche est confiée à son bénéficiaire.': {
+    en: 'Emergency stop active on this workflow: the agent did not run and the task goes to its assignee.',
+    es: 'Parada de emergencia de este workflow activa: el agente no ha trabajado y la tarea se confía a su beneficiario.',
+    ar: 'الإيقاف الطارئ لسير العمل هذا مفعَّل: لم يعمل الوكيل وأُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Plafond de coût global atteint : tâche confiée à son bénéficiaire.': {
+    en: 'Global cost cap reached: the task goes to its assignee.',
+    es: 'Se alcanzó el límite de coste global: la tarea se confía a su beneficiario.',
+    ar: 'بلغ سقف التكلفة العام: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Plafond de coût du workflow atteint : tâche confiée à son bénéficiaire.': {
+    en: 'Workflow cost cap reached: the task goes to its assignee.',
+    es: 'Se alcanzó el límite de coste del workflow: la tarea se confía a su beneficiario.',
+    ar: 'بلغ سقف تكلفة سير العمل: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Budget illisible (échec fermé) : tâche confiée à son bénéficiaire.': {
+    en: 'Budget unreadable (fail closed): the task goes to its assignee.',
+    es: 'Presupuesto ilegible (cierre por defecto): la tarea se confía a su beneficiario.',
+    ar: 'تعذّرت قراءة الميزانية (رفض احتياطي): أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Nombre maximal de tours atteint sans conclusion : tâche confiée à son bénéficiaire.': {
+    en: 'Maximum number of turns reached without a conclusion: the task goes to its assignee.',
+    es: 'Se alcanzó el número máximo de turnos sin conclusión: la tarea se confía a su beneficiario.',
+    ar: 'بلغ عدد الجولات حدّه الأقصى دون نتيجة: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Délai maximal de l’agent dépassé : tâche confiée à son bénéficiaire.': {
+    en: 'The agent exceeded its maximum duration: the task goes to its assignee.',
+    es: 'El agente superó su plazo máximo: la tarea se confía a su beneficiario.',
+    ar: 'تجاوز الوكيل المهلة القصوى: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Coût maximal par exécution atteint : tâche confiée à son bénéficiaire.': {
+    en: 'Maximum cost per run reached: the task goes to its assignee.',
+    es: 'Se alcanzó el coste máximo por ejecución: la tarea se confía a su beneficiario.',
+    ar: 'بلغت التكلفة القصوى للتنفيذ الواحد: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Réponse du modèle refusée (format non conforme) : tâche confiée à son bénéficiaire.': {
+    en: 'Model response rejected (invalid format): the task goes to its assignee.',
+    es: 'Respuesta del modelo rechazada (formato no conforme): la tarea se confía a su beneficiario.',
+    ar: 'رُفض ردّ النموذج (صيغة غير مطابقة): أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Appel d’outil refusé ou en échec : tâche confiée à son bénéficiaire.': {
+    en: 'Tool call denied or failed: the task goes to its assignee.',
+    es: 'Llamada a una herramienta rechazada o fallida: la tarea se confía a su beneficiario.',
+    ar: 'رُفض استدعاء الأداة أو فشل: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Le service d’IA n’a pas pu répondre : tâche confiée à son bénéficiaire.': {
+    en: 'The AI service could not respond: the task goes to its assignee.',
+    es: 'El servicio de IA no pudo responder: la tarea se confía a su beneficiario.',
+    ar: 'تعذّر على خدمة الذكاء الاصطناعي الرد: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Envoi refusé, le masquage des données est obligatoire pour ce mode d’IA : tâche confiée à son bénéficiaire.': {
+    en: 'Sending refused, data masking is mandatory for this AI mode: the task goes to its assignee.',
+    es: 'Envío rechazado, el enmascaramiento de datos es obligatorio en este modo de IA: la tarea se confía a su beneficiario.',
+    ar: 'رُفض الإرسال لأن إخفاء البيانات إلزامي في وضع الذكاء الاصطناعي هذا: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Exécution de l’agent interrompue : tâche confiée à son bénéficiaire.': {
+    en: 'Agent run interrupted: the task goes to its assignee.',
+    es: 'Ejecución del agente interrumpida: la tarea se confía a su beneficiario.',
+    ar: 'انقطع تنفيذ الوكيل: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Confiance de l’agent sous le seuil de l’étape : aucune action seule, tâche confiée à son bénéficiaire.': {
+    en: 'Agent confidence below the step threshold: no autonomous action, the task goes to its assignee.',
+    es: 'Confianza del agente por debajo del umbral de la etapa: ninguna acción autónoma, la tarea se confía a su beneficiario.',
+    ar: 'ثقة الوكيل دون عتبة الخطوة: لا إجراء تلقائي، وأُسندت المهمة إلى المكلَّف بها.',
+  },
+  'L’agent n’a pas pu conclure : tâche confiée à son bénéficiaire.': {
+    en: 'The agent could not reach a conclusion: the task goes to its assignee.',
+    es: 'El agente no pudo concluir: la tarea se confía a su beneficiario.',
+    ar: 'لم يتمكّن الوكيل من الوصول إلى نتيجة: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Configuration d’agent introuvable pour cette étape : tâche confiée à son bénéficiaire.': {
+    en: 'No agent configuration found for this step: the task goes to its assignee.',
+    es: 'No se encontró la configuración del agente para esta etapa: la tarea se confía a su beneficiario.',
+    ar: 'لم يُعثر على إعدادات الوكيل لهذه الخطوة: أُسندت المهمة إلى المكلَّف بها.',
+  },
+  'Le lanceur est introuvable : l’agent s’arrête, tâche confiée à son bénéficiaire.': {
+    en: 'The initiator cannot be found: the agent stops and the task goes to its assignee.',
+    es: 'No se encuentra al iniciador: el agente se detiene y la tarea se confía a su beneficiario.',
+    ar: 'تعذّر العثور على مُطلِق سير العمل: يتوقف الوكيل وتُسند المهمة إلى المكلَّف بها.',
+  },
+  'Le compte du lanceur est désactivé : l’agent s’arrête, tâche confiée à son bénéficiaire.': {
+    en: 'The initiator’s account is disabled: the agent stops and the task goes to its assignee.',
+    es: 'La cuenta del iniciador está desactivada: el agente se detiene y la tarea se confía a su beneficiario.',
+    ar: 'حساب مُطلِق سير العمل معطَّل: يتوقف الوكيل وتُسند المهمة إلى المكلَّف بها.',
+  },
+  'Le lanceur n’a plus le droit de lancer ce workflow : l’agent s’arrête, tâche confiée à son bénéficiaire.': {
+    en: 'The initiator may no longer start this workflow: the agent stops and the task goes to its assignee.',
+    es: 'El iniciador ya no tiene derecho a iniciar este workflow: el agente se detiene y la tarea se confía a su beneficiario.',
+    ar: 'لم يعد لمُطلِق سير العمل الحق في إطلاقه: يتوقف الوكيل وتُسند المهمة إلى المكلَّف بها.',
+  },
+  'Identité du lanceur invalide : l’agent s’arrête, tâche confiée à son bénéficiaire.': {
+    en: 'Invalid initiator identity: the agent stops and the task goes to its assignee.',
+    es: 'Identidad del iniciador no válida: el agente se detiene y la tarea se confía a su beneficiario.',
+    ar: 'هوية مُطلِق سير العمل غير صالحة: يتوقف الوكيل وتُسند المهمة إلى المكلَّف بها.',
+  },
+  'Erreur inattendue de l’agent : tâche confiée à son bénéficiaire.': {
+    en: 'Unexpected agent error: the task goes to its assignee.',
+    es: 'Error inesperado del agente: la tarea se confía a su beneficiario.',
+    ar: 'خطأ غير متوقَّع من الوكيل: أُسندت المهمة إلى المكلَّف بها.',
   },
 } satisfies Messages;

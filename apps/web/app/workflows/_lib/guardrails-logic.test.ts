@@ -166,9 +166,10 @@ test('missingGrants : outils utilisés mais non autorisés', () => {
   assert.deepEqual(missingGrants(undefined, ['x']), []);
 });
 
-test('grantsExplanation : liste blanche, code d’erreur, outil retiré', () => {
+test('grantsExplanation : liste blanche, refus de publication sans code interne, outil retiré', () => {
   const t = grantsExplanation();
   assert.match(t, /liste blanche/);
-  assert.match(t, /AGENT_TOOL_NOT_GRANTED/);
+  assert.match(t, /la publication est refusée/);
+  assert.doesNotMatch(t, /AGENT_TOOL_NOT_GRANTED/);
   assert.match(t, /indisponible à l’exécution/);
 });

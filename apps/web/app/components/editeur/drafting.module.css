@@ -61,6 +61,7 @@
   margin: 0;
   max-height: 320px;
   overflow: auto;
+  unicode-bidi: plaintext;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: inherit;

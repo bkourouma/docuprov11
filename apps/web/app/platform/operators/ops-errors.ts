@@ -5,7 +5,7 @@
  */
 import { ApiError, errorMessage } from '../../lib/api';
 import type { TFunction } from '../../i18n/types';
-import { ISSUE_FIELD_KEYS, PLATFORM_ERROR_KEYS } from '../_components/platform-logic';
+import { ISSUE_FIELD_KEYS, PLATFORM_ERROR_KEYS, serverMessageLines } from '../_components/platform-logic';
 
 /** Code d'erreur -> clé française (ajouts de ce volet). */
 export const OPS_ERROR_KEYS: Readonly<Record<string, string>> = {
@@ -69,7 +69,7 @@ export function opsIssueLines(e: unknown, t: TFunction): string[] {
     const label = labelKey !== null ? t(labelKey) : fieldName;
     lines.push(cause === '' ? label : t('{champ} : {cause}', { champ: label, cause }));
   }
-  if (lines.length === 0 && e.status === 400) lines.push(...e.serverMessages);
+  if (lines.length === 0 && e.status === 400) lines.push(...serverMessageLines(e));
   return [...new Set(lines)].slice(0, MAX_ISSUE_LINES);
 }
 

@@ -95,11 +95,11 @@ test('forme inattendue : invalide, aucun jeton posé', () => {
   assert.equal(w().localStorage.getItem('token'), null);
 });
 
-test('destination : ?next= validé, sinon tableau de bord', () => {
+test('destination : ?next= validé, sinon accueil', () => {
   const d = decideAfterLogin(tenantReply);
   assert.equal(destinationAfterLogin(d, '?next=%2Fsearch%3Fq%3Da'), '/search?q=a');
-  assert.equal(destinationAfterLogin(d, '?next=%2F%2Fevil.example'), '/dashboards');
-  assert.equal(destinationAfterLogin(d, ''), '/dashboards');
+  assert.equal(destinationAfterLogin(d, '?next=%2F%2Fevil.example'), '/');
+  assert.equal(destinationAfterLogin(d, ''), '/');
 });
 
 test('tenant recommandé : le plus récent, sinon le premier', () => {
@@ -120,7 +120,7 @@ test('jeton de sélection : 5 minutes, périmé un peu avant le serveur', () => 
 test('FR-064 : un tenant actif + un suspendu → avis déposé puis entrée ; lu une seule fois', () => {
   w().sessionStorage.setItem('ancien', 'x');
   const d = decideAfterLogin({ ...tenantReply, suspendedTenants: [{ tenantId: 9, name: 'Gelée' }] });
-  assert.equal(startSession(d, ''), '/dashboards');
+  assert.equal(startSession(d, ''), '/');
   assert.equal(w().localStorage.getItem('token'), 'T');
   // L'ouverture de session a purgé l'ancien état, l'avis a été déposé APRÈS la purge.
   assert.equal(w().sessionStorage.getItem('ancien'), null);

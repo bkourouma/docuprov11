@@ -17,7 +17,9 @@ import {
   type OperatorItem,
 } from '../../lib/platform-ops-api';
 import { OperatorsAddModal } from '../_components/OperatorsAddModal';
+import { LongText } from '../_components/LongText';
 import { OperatorsErrorPanel } from '../_components/OperatorsErrorPanel';
+import { useReturnFocus } from '../_components/return-focus';
 import { hasLastLogin, operatorActionPlan, operatorState, operatorStateMark } from './operators-logic';
 
 /**
@@ -36,6 +38,7 @@ export default function OperatorsPage() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   const seq = useRef(0);
+  const rememberTrigger = useReturnFocus(adding);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -92,9 +95,13 @@ export default function OperatorsPage() {
       title: t('Identifiant'),
       dataIndex: 'login',
       key: 'login',
-      render: (login: string) => <Typography.Text code>{login}</Typography.Text>,
+      render: (login: string) => (
+        <LongText maxWidth={280}>
+          <Typography.Text code>{login}</Typography.Text>
+        </LongText>
+      ),
     },
-    { title: t('Nom'), dataIndex: 'name', key: 'name' },
+    { title: t('Nom'), dataIndex: 'name', key: 'name', render: (name: string) => <LongText>{name}</LongText> },
     {
       title: t('État'),
       key: 'state',
@@ -164,11 +171,17 @@ export default function OperatorsPage() {
   ];
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'minmax(0, 1fr)' }}>
       <PageHeader
         title={t('Exploitants')}
         actions={
-          <Button type="primary" onClick={() => setAdding(true)}>
+          <Button
+            type="primary"
+            onClick={() => {
+              rememberTrigger();
+              setAdding(true);
+            }}
+          >
             {t('Ajouter un exploitant')}
           </Button>
         }

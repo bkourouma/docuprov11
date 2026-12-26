@@ -111,6 +111,8 @@ export default {
   },
   Tenant: { en: 'Organization', es: 'Organización', ar: 'المؤسسة' },
   'Tenant n° {id}': { en: 'Organization no. {id}', es: 'Organización n.º {id}', ar: 'المؤسسة رقم {id}' },
+  'Racine n° {id}': { en: 'Root no. {id}', es: 'Raíz n.º {id}', ar: 'الجذر رقم {id}' },
+  'Invitation n° {id}': { en: 'Invitation no. {id}', es: 'Invitación n.º {id}', ar: 'الدعوة رقم {id}' },
   'Type de racine': { en: 'Root type', es: 'Tipo de raíz', ar: 'نوع الجذر' },
   'Dossier partagé': { en: 'Shared folder', es: 'Carpeta compartida', ar: 'مجلد مشترك' },
   'Hôte autorisé': { en: 'Allowed host', es: 'Host autorizado', ar: 'مضيف مسموح' },

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Grid, Select } from 'antd';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import type { WfAgentConfigDetailDto, WfEvalCaseDto, WfEvalRunDto, WfEvalSetDto } from '@archivage/types';
+import { WfDefinitionVersionStatus, type WfAgentConfigDetailDto, type WfEvalCaseDto, type WfEvalRunDto, type WfEvalSetDto } from '@archivage/types';
 import { useT } from '../../../../i18n/LocaleProvider';
 import { PageHeader } from '../../../../components/PageHeader';
 import { LinkButton } from '../../../../components/LinkButton';
@@ -150,11 +150,14 @@ export function EvaluationView() {
           }
         }
         let agents: WfAgentConfigDetailDto[] | null = null;
-        try {
-          agents = await workflowsApi.listDraftAgents(definitionId);
-        } catch {
-          agents = null;
-          draftsReadFailed = true;
+        // Sans brouillon, le serveur refuse cette lecture (409) : on ne la demande pas.
+        if (detail.versions.some((v) => v.status === WfDefinitionVersionStatus.Draft)) {
+          try {
+            agents = await workflowsApi.listDraftAgents(definitionId);
+          } catch {
+            agents = null;
+            draftsReadFailed = true;
+          }
         }
         if (cancelled) return;
         if (found.length === 0 && agents) found = agentStepsOfDraftAgents(agents);

@@ -5,6 +5,7 @@ import type { TableColumnsType } from 'antd';
 import { StateMark } from '../../components/StateMark';
 import { useT } from '../../i18n/LocaleProvider';
 import type { TenantNote, TenantSuspensionEntry } from '../../lib/platform-api';
+import { LongText } from './LongText';
 import { noteCounters, suspensionActionKey } from './platform-logic';
 
 /** Historique des suspensions : action, motif, date et auteur (numéro de compte). */
@@ -19,7 +20,12 @@ export function SuspensionsCard({ suspensions }: { suspensions: TenantSuspension
         <StateMark tone={action === 'suspend' ? 'warning' : 'success'}>{t(suspensionActionKey(action))}</StateMark>
       ),
     },
-    { title: t('Motif'), dataIndex: 'reason', key: 'reason' },
+    {
+      title: t('Motif'),
+      dataIndex: 'reason',
+      key: 'reason',
+      render: (reason: string) => <LongText maxWidth={420}>{reason}</LongText>,
+    },
     {
       title: t('Date'),
       dataIndex: 'createdAt',
@@ -41,7 +47,7 @@ export function SuspensionsCard({ suspensions }: { suspensions: TenantSuspension
         columns={columns}
         dataSource={suspensions}
         pagination={suspensions.length > 10 ? { pageSize: 10, showSizeChanger: false } : false}
-        locale={{ emptyText: t('Aucune suspension.') }}
+        locale={{ emptyText: <Typography.Text type="secondary">{t('Aucune suspension.')}</Typography.Text> }}
         scroll={{ x: 'max-content' }}
       />
     </Card>
@@ -57,7 +63,7 @@ export function InboundNotesCard({ notes }: { notes: TenantNote[] }) {
   if (notes.length === 0) return null;
   return (
     <Card title={t('Notes sur les messages entrants')}>
-      <ul style={{ margin: 0, paddingInlineStart: 20, display: 'grid', gap: 8 }}>
+      <ul style={{ margin: 0, paddingInlineStart: 20, display: 'grid', gap: 8, overflowWrap: 'anywhere' }}>
         {notes.map((note) => {
           const counters = noteCounters(note.details);
           return (

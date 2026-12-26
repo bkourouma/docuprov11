@@ -21,13 +21,14 @@ import {
   goNext,
   goPrevious,
   hasDetails,
-  objectLabel,
+  objectText,
   pageQuery,
   shortText,
   validateAuditFilters,
   type AuditFilterField,
   type AuditFilterForm,
 } from './audit-logic';
+import { LongText } from '../_components/LongText';
 
 /**
  * Journal de la plateforme : lecture seule, de la plus récente à la plus ancienne, filtres par tenant,
@@ -100,9 +101,9 @@ export default function AuditPage() {
       title: t('Action'),
       key: 'action',
       render: (_: unknown, row) => {
-        const object = objectLabel(row.objectType, row.objectId);
+        const object = objectText(row.objectType, row.objectId, t);
         return (
-          <div style={{ display: 'grid', gap: 2 }}>
+          <div style={{ display: 'grid', gap: 2, maxWidth: 280, overflowWrap: 'anywhere' }}>
             <Typography.Text code style={{ wordBreak: 'break-all' }}>
               {shortText(row.action, 120)}
             </Typography.Text>
@@ -126,7 +127,7 @@ export default function AuditPage() {
       title: t('Motif'),
       dataIndex: 'reason',
       key: 'reason',
-      render: (reason: string | null) => (reason ? shortText(reason, 300) : '—'),
+      render: (reason: string | null) => (reason ? <LongText>{shortText(reason, 300)}</LongText> : '—'),
     },
     {
       title: t('Détails'),
@@ -137,9 +138,11 @@ export default function AuditPage() {
         return text === '' ? (
           '—'
         ) : (
-          <Typography.Text type="secondary" style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, wordBreak: 'break-all' }}>
-            {text}
-          </Typography.Text>
+          <LongText>
+            <Typography.Text type="secondary" style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, wordBreak: 'break-all' }}>
+              {text}
+            </Typography.Text>
+          </LongText>
         );
       },
     },
@@ -149,7 +152,7 @@ export default function AuditPage() {
   const filtering = Object.keys(filtersToQuery(applied)).length > 0;
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'minmax(0, 1fr)' }}>
       <PageHeader title={t('Journal')} />
       <form
         noValidate
@@ -206,30 +209,38 @@ export default function AuditPage() {
       ) : (
         <>
           {failed && <LoadFailure variant="inline" onRetry={load} />}
-          <Table<AuditEntry>
-            rowKey="auditId"
-            columns={columns}
-            dataSource={items}
-            loading={loading}
-            pagination={false}
-            scroll={{ x: 'max-content' }}
-            expandable={{
-              rowExpandable: (row) => hasDetails(row.details),
-              expandedRowRender: (row) => (
-                <pre
-                  style={{
-                    margin: 0,
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-all',
-                    fontSize: 12,
-                    unicodeBidi: 'plaintext',
-                  }}
-                >
-                  {detailsPretty(row.details)}
-                </pre>
-              ),
-            }}
-          />
+          {/* Conteneur de référence de `100cqw` pour le détail déplié. */}
+          <div style={{ containerType: 'inline-size' }}>
+            <Table<AuditEntry>
+              rowKey="auditId"
+              columns={columns}
+              dataSource={items}
+              loading={loading}
+              pagination={false}
+              scroll={{ x: 'max-content' }}
+              expandable={{
+                rowExpandable: (row) => hasDetails(row.details),
+                expandedRowRender: (row) => (
+                  <pre
+                    style={{
+                      margin: 0,
+                      // Le détail déplié garde la largeur visible du tableau (100cqw, moins les marges de la
+                      // cellule) et reste en place quand le tableau défile, en LTR comme en RTL.
+                      width: 'calc(100cqw - 32px)',
+                      position: 'sticky',
+                      insetInlineStart: 16,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-all',
+                      fontSize: 12,
+                      unicodeBidi: 'plaintext',
+                    }}
+                  >
+                    {detailsPretty(row.details)}
+                  </pre>
+                ),
+              }}
+            />
+          </div>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <Button
               disabled={cursors.previous.length === 0 || loading}

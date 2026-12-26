@@ -566,3 +566,12 @@ export async function consumeOAuthReturn(deps: {
     return { kind: 'failure', error: e };
   }
 }
+
+/**
+ * Ordre d'affichage de la liste des connecteurs : le plus récent (identifiant le plus grand) en
+ * tête, pour qu'un connecteur tout juste créé ne tombe pas sur la dernière page. Copie : l'entrée
+ * est laissée intacte.
+ */
+export function newestFirst<T extends { gedSourceConnectorId: number }>(rows: readonly T[]): T[] {
+  return [...rows].sort((a, b) => b.gedSourceConnectorId - a.gedSourceConnectorId);
+}

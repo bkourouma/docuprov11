@@ -115,3 +115,10 @@ test('en : libellés de la vue plafonds traduits', () => {
   assert.equal(viewEn.stopAuthorText(null, en), 'unknown author');
   assert.equal(viewEn.stopAuthorText(7, en), 'user #7');
 });
+
+test('formFromRow : le plafond prérempli se relit à l’identique dans chaque langue', () => {
+  const row = { definitionId: 1, periodKind: 0, capAmount: '1.125', alertThreshold: '0.8', currency: 'XOF', consumedAmount: '0' };
+  for (const locale of ['fr', 'en', 'es', 'ar'] as const) {
+    assert.deepEqual(fieldErrors(formFromRow(row, locale), undefined, locale), {}, locale);
+  }
+});

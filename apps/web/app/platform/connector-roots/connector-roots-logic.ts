@@ -206,6 +206,12 @@ export function rootKindLabel(kind: string): string | null {
   return null;
 }
 
+/** Erreur (clé française) d'un filtre saisi qui ne désigne aucun tenant ; vide = aucun filtre. */
+export function rootFilterError(raw: string): string | null {
+  if (raw.trim() === '' || parseTenantNumber(raw) !== null) return null;
+  return 'Saisissez le numéro du tenant (entier positif).';
+}
+
 /** Filtre de liste par tenant : numéro valide, ou `undefined` (tous les tenants). */
 export function rootFilterTenant(raw: string): number | undefined {
   return parseTenantNumber(raw) ?? undefined;

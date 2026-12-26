@@ -3,10 +3,12 @@ import { test } from 'node:test';
 import { createTranslator } from '../i18n/translate';
 import { ApiError } from '../lib/api';
 import {
+  AFTER_ACCEPT_PATH,
   NEW_ACCOUNT_REDIRECT_DELAY_MS,
   existingAccountFailure,
   existingLoginStep,
   hasErrors,
+  joinedDecision,
   newAccountFailure,
   sessionDecision,
   stateFromInspection,
@@ -90,6 +92,28 @@ test('connexion inline : identifiant et mot de passe requis ; pré-remplissage p
   assert.equal(suggestedUsername({ email: 'pas-une-adresse' }), '');
 });
 
+test('après acceptation : la racine, qui choisit la première page autorisée', () => {
+  assert.equal(AFTER_ACCEPT_PATH, '/');
+});
+
 test('avis d’arrivée du nouveau compte : quelques secondes', () => {
   assert.ok(NEW_ACCOUNT_REDIRECT_DELAY_MS >= 3000 && NEW_ACCOUNT_REDIRECT_DELAY_MS <= 15000);
+});
+
+test('rattachement : un mot de passe provisoire impose le changement avant toute session', () => {
+  const tenant = { accessToken: 'tok', tenant: {} };
+  const provisional = { ...tenant, mustChangePwd: true };
+  const selection = { selectionRequired: true, selectionToken: 'sel', tenants: [{ tenantId: 1, name: 'A' }], mustChangePwd: true };
+  const step = { action: 'change-password', token: 'new', canOpenPlatform: false };
+
+  assert.deepEqual(joinedDecision(provisional, { accessToken: 'new', tenant: {} }), step);
+  assert.deepEqual(joinedDecision(selection, { accessToken: 'new', tenant: {} }), step);
+  assert.deepEqual(joinedDecision(tenant, { accessToken: 'new', tenant: {}, mustChangePwd: true }), step);
+  assert.deepEqual(joinedDecision(tenant, { accessToken: 'new', tenant: {} }), { action: 'open', token: 'new', canOpenPlatform: false });
+  assert.deepEqual(joinedDecision({ ...tenant, canOpenPlatform: true }, { accessToken: 'new', tenant: {} }), {
+    action: 'open',
+    token: 'new',
+    canOpenPlatform: true,
+  });
+  assert.deepEqual(joinedDecision(provisional, null), { action: 'login' });
 });

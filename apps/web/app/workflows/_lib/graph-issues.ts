@@ -121,10 +121,10 @@ const FIELD_LABELS: Record<string, string> = {
 /** Précisions de valeurs attendues, plus parlantes que le message de validation. */
 const FIELD_EXPECTATIONS: Record<string, string> = {
   dueInHours: "doit être un nombre entier d'heures compris entre 1 et 8760",
-  reminderAfterHours: "doit être un nombre entier d'heures strictement positif",
+  reminderAfterHours: "doit être un nombre entier d'heures compris entre 1 et 8760",
   confidenceThreshold: 'doit être un nombre compris entre 0 et 1',
   maxSteps: 'doit être un nombre entier compris entre 1 et 50',
-  maxCostPerRun: 'doit être un nombre positif ou nul',
+  maxCostPerRun: 'doit être un nombre compris entre 0 et 9999999999',
   schemaVersion: 'doit être la version 1',
 };
 

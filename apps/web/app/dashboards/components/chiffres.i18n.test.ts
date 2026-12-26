@@ -4,6 +4,9 @@ import { test } from 'node:test';
 import { createTranslator } from '../../i18n/translate';
 import {
   dateFr,
+  dateGraphique,
+  entierGraphique,
+  graduationsEntieres,
   decrireCroissance,
   decrireRepartition,
   entier,
@@ -56,4 +59,23 @@ test('formats autonomes : entier, date, part, légende', () => {
   assert.equal(dateFr('2026-W45', 'ar'), '2026-W45');
   assert.equal(partEnPourcent(1, 3, 'en'), '33.3%');
   assert.equal(libelleLegende('Contract', 1000, 'en'), 'Contract — 1,000');
+});
+
+test('graphiques : aucune marque de sens dans les dates et les nombres en arabe', () => {
+  assert.equal(dateGraphique('2026-12-03', 'ar'), '03/12/2026');
+  assert.equal(dateGraphique('2026-12-03', 'fr'), '03/12/2026');
+  assert.equal(dateGraphique('2026-W45', 'ar'), '2026-W45');
+  assert.equal(entierGraphique(-5, 'ar'), '-5');
+});
+
+test('graphiques : graduations entières, distinctes, dans le domaine', () => {
+  assert.deepEqual(graduationsEntieres(0, 1), [0, 1]);
+  assert.deepEqual(graduationsEntieres(0, 3), [0, 1, 2, 3]);
+  assert.deepEqual(graduationsEntieres(0, 7), [0, 2, 4, 6]);
+  assert.deepEqual(graduationsEntieres(0, 1200), [0, 500, 1000]);
+  assert.deepEqual(graduationsEntieres(0, 0), [0]);
+  for (let max = 0; max <= 300; max += 1) {
+    const g = graduationsEntieres(0, max);
+    assert.ok(g.every(Number.isInteger) && new Set(g).size === g.length && g.length <= 6, String(max));
+  }
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Badge, Button, Card, Checkbox, Col, Input, Row, Space, Typography } from 'antd';
+import { Alert, Badge, Button, Card, Col, Row, Space, Typography } from 'antd';
 import { motion } from 'motion/react';
 import { apiDownload, apiJson } from '../lib/api';
 import { PageHeader } from '../components/PageHeader';
@@ -14,6 +14,10 @@ import { icons, type IconName } from '../theme/icons';
 import { fade } from '../theme/motion';
 import { fontSize, radii } from '../theme/tokens';
 import { toggleResultsLabel } from './selection-labels';
+import { ElementFilter } from './ElementFilter';
+import { ElementOption } from './ElementOption';
+import { AccessDenied } from '../components/AccessDenied';
+import { isForbidden } from '../components/archives/forbidden';
 
 const { Text, Paragraph } = Typography;
 
@@ -118,6 +122,8 @@ export default function IntercalairesPage() {
   const notify = useNotify();
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoriesFailed, setCategoriesFailed] = useState(false);
+  // 403 : l'écran dit « accès refusé », sans proposer de réessayer.
+  const [denied, setDenied] = useState(false);
   const [category, setCategory] = useState('TYPE_DOCUMENT');
   const [items, setItems] = useState<Item[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -131,8 +137,9 @@ export default function IntercalairesPage() {
       setCategories(cats);
       setCategoriesFailed(false);
       if (cats.length && !cats.some((c) => c.code === category)) setCategory(cats[0]!.code);
-    } catch {
+    } catch (e) {
       setCategoriesFailed(true);
+      if (isForbidden(e)) setDenied(true);
     }
   }, []);
 
@@ -148,8 +155,9 @@ export default function IntercalairesPage() {
     try {
       setItems(await apiJson<Item[]>(`/intercalaires/items?category=${cat}`));
       setLoadFailed(false);
-    } catch {
+    } catch (e) {
       setLoadFailed(true);
+      if (isForbidden(e)) setDenied(true);
     } finally {
       setLoading(false);
     }
@@ -207,6 +215,17 @@ export default function IntercalairesPage() {
       setBusy(false);
     }
   }, [busy, category, selected, notify, t]);
+
+  if (denied) {
+    return (
+      <div>
+        <PageHeader title={t('Génération d’intercalaires')} />
+        <Card>
+          <AccessDenied />
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -297,20 +316,7 @@ export default function IntercalairesPage() {
               <EmptyState icon="folderTree" title={t('Aucun élément')} />
             ) : (
               <>
-                <Input
-                  allowClear
-                  placeholder={t('Filtrer les éléments…')}
-                  prefix={
-                    <icons.search
-                      size={16}
-                      strokeWidth={1.75}
-                      style={{ color: 'var(--ant-color-text-tertiary)' }}
-                    />
-                  }
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  style={{ marginBottom: 12 }}
-                />
+                <ElementFilter value={query} onChange={setQuery} />
                 <motion.div
                   key={category}
                   variants={fade}
@@ -328,28 +334,17 @@ export default function IntercalairesPage() {
                     <EmptyState compact icon="search" title={t('Aucun résultat')} />
                   ) : (
                     filtered.map((it) => (
-                      <label
+                      <ElementOption
                         key={it.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '6px 8px',
-                          paddingInlineStart: 8 + it.depth * 20,
-                          borderRadius: radii.base,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Checkbox
-                          checked={selected.includes(it.id)}
-                          onChange={(e) =>
-                            setSelected((s) =>
-                              e.target.checked ? [...s, it.id] : s.filter((x) => x !== it.id),
-                            )
-                          }
-                        />
-                        <span>{it.label}</span>
-                      </label>
+                        label={it.label}
+                        depth={it.depth}
+                        checked={selected.includes(it.id)}
+                        onChange={(checked) =>
+                          setSelected((s) =>
+                            checked ? [...s, it.id] : s.filter((x) => x !== it.id),
+                          )
+                        }
+                      />
                     ))
                   )}
                 </motion.div>

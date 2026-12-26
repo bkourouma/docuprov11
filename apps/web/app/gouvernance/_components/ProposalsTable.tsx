@@ -2,7 +2,7 @@
 
 import type { KeyboardEvent, MouseEvent } from 'react';
 import Link from 'next/link';
-import { Button, Table, Typography } from 'antd';
+import { Button, Grid, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { GovernanceKind, type GovernanceProposalPage, type GovernanceProposalView } from '@archivage/types';
 import { useT } from '../../i18n/LocaleProvider';
@@ -43,6 +43,8 @@ export function ProposalsTable({
 }) {
   const { t, tn, locale, dir } = useT();
   const Group = icons.filter;
+  // Sous 768 px, une colonne figée couvrirait tout le tableau : elle défile avec les autres.
+  const narrow = Grid.useBreakpoint().md === false;
 
   const columns: TableColumnsType<GovernanceProposalView> = [
     {
@@ -108,7 +110,8 @@ export function ProposalsTable({
     {
       title: t('Actions'),
       key: 'actions',
-      fixed: dir === 'rtl' ? 'left' : 'right',
+      // `right` = fin de ligne : AntD l'inverse lui-même en écriture de droite à gauche.
+      fixed: narrow ? undefined : 'right',
       render: (_, r) => (
         <div onClick={stop} onKeyDown={stop}>
           <ReviewActions

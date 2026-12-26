@@ -19,6 +19,7 @@ import {
   type TenantStatus,
 } from '../../lib/platform-api';
 import { lastActivityText, tenantStatusMark } from '../_components/platform-logic';
+import { LongText } from '../_components/LongText';
 
 /** Liste des tenants : filtre d'état, recherche par nom, pagination serveur. */
 export default function TenantsListPage() {
@@ -62,13 +63,21 @@ export default function TenantsListPage() {
       title: t('Nom'),
       dataIndex: 'name',
       key: 'name',
-      render: (_: string, row) => <Link href={`/platform/tenants/${row.tenantId}`}>{row.name}</Link>,
+      render: (_: string, row) => (
+        <LongText>
+          <Link href={`/platform/tenants/${row.tenantId}`}>{row.name}</Link>
+        </LongText>
+      ),
     },
     {
       title: t('Identifiant court'),
       dataIndex: 'slug',
       key: 'slug',
-      render: (slug: string) => <Typography.Text code>{slug}</Typography.Text>,
+      render: (slug: string) => (
+        <LongText maxWidth={240}>
+          <Typography.Text code>{slug}</Typography.Text>
+        </LongText>
+      ),
     },
     {
       title: t('État'),
@@ -113,7 +122,7 @@ export default function TenantsListPage() {
   const filtering = search !== '' || status !== '';
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'minmax(0, 1fr)' }}>
       <PageHeader
         title={t('Tenants')}
         actions={

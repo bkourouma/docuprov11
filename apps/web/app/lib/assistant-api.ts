@@ -109,7 +109,7 @@ export function assistantErrorMessage(err: AssistantApiError, t: TFunction = get
           })
         : t('Le plafond d’utilisation de l’assistant est atteint. Réessayez plus tard.');
     case AsstErrorCode.AssistantUnavailable:
-      return t('L’assistant est indisponible pour le moment (désactivé ou arrêt d’urgence).');
+      return t('L’assistant est indisponible pour le moment. Réessayez plus tard.');
     case AsstErrorCode.InvalidInput:
       return t('Votre demande n’a pas pu être traitée. Vérifiez la saisie et réessayez.');
     default:
@@ -124,7 +124,7 @@ export function assistantErrorMessage(err: AssistantApiError, t: TFunction = get
     case 429:
       return t('Trop de demandes en peu de temps. Réessayez {delai}.', { delai: dans(err.retryAfterSeconds, t) });
     case 503:
-      return t('L’assistant est indisponible pour le moment (désactivé ou arrêt d’urgence).');
+      return t('L’assistant est indisponible pour le moment. Réessayez plus tard.');
     case 501:
       return t('Fonction indisponible pour l’instant.');
     default:

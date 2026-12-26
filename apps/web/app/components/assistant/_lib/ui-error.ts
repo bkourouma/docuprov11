@@ -16,7 +16,7 @@ const FR = createTranslator('fr');
 
 export type UiErrorKind =
   | 'rate_limited' // 429 : plafond ou limite de débit (avec délai éventuel)
-  | 'unavailable' // 503 : IA désactivée ou arrêt d'urgence
+  | 'unavailable' // 503 : assistant indisponible (IA désactivée, arrêt d'urgence ou service d'IA en échec)
   | 'not_implemented' // 501 : brique non branchée
   | 'forbidden' // 401/403 : pas d'accès
   | 'not_found' // 404 : introuvable

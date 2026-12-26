@@ -11,6 +11,7 @@ import { icons } from '../../theme/icons';
 import { ConversationList } from './ConversationList';
 import { MessageInput } from './MessageInput';
 import { MessageThread } from './MessageThread';
+import { standaloneBlocked } from './_lib/chat-state';
 import { UiErrorBanner } from './UiErrorBanner';
 import { ASSISTANT_SHORTCUT_LABEL } from './_lib/composer-logic';
 import { useAssistantChat } from './useAssistantChat';
@@ -74,6 +75,7 @@ export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerP
 
   const inChat = state.view === 'chat';
   const blocked = state.blocked;
+  const blockedBanner = standaloneBlocked(state);
 
   const title = (
     <span className="asst-drawer-title">
@@ -165,9 +167,9 @@ export function AssistantDrawer({ open, onClose, pageContext }: AssistantDrawerP
                 <UiErrorBanner error={state.send.error} onRetry={chat.retrySend} retryLabel={t('Renvoyer le message')} />
               </div>
             )}
-            {blocked && (
+            {blockedBanner && (
               <div className="asst-panel-banner">
-                <UiErrorBanner error={blocked} />
+                <UiErrorBanner error={blockedBanner} />
               </div>
             )}
 

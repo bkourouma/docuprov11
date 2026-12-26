@@ -78,7 +78,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
           <Logo height={26} />
           <Typography.Text strong>{t('Console exploitant')}</Typography.Text>
         </Link>
-        <nav aria-label={t('Navigation de la console')} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, flex: 1 }}>
+        <nav aria-label={t('Navigation de la console')} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, flex: '1 1 420px' }}>
           {CONSOLE_NAV.map((item) => {
             const active = isNavActive(item.href, pathname);
             return (
@@ -100,7 +100,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginInlineStart: 'auto' }}>
           <LanguageSwitcher />
           <Button onClick={signOut}>{t('Déconnexion')}</Button>
         </div>

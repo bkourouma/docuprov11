@@ -423,3 +423,43 @@ test('libellés de transition et de condition (traduction en)', async () => {
   assert.equal(describeCondition({ field: 'a', op: 'exists' }, en), 'a exists');
   assert.equal(emptyGraph(en).steps[0]?.name, 'Data entry');
 });
+
+test('renommer une étape : les conditions qui lisent son résultat suivent', () => {
+  const graph = {
+    schemaVersion: 1 as const,
+    start: 'saisie',
+    steps: [
+      {
+        key: 'saisie',
+        name: 'Saisie',
+        type: 'formulaire' as const,
+        next: [{ to: 'fin', condition: { field: 'steps.saisie.values.montant', op: 'gt' as const, value: 1 } }],
+      },
+      {
+        key: 'fin',
+        name: 'Fin',
+        type: 'validation' as const,
+        next: [{ to: 'saisie', condition: { field: 'input.saisie', op: 'exists' as const } }],
+      },
+    ],
+  };
+  const { graph: next } = renameStepKey(graph, 'saisie', 'demande');
+  assert.equal(next.steps[0]?.next[0]?.condition?.field, 'steps.demande.values.montant');
+  assert.equal(next.steps[1]?.next[0]?.condition?.field, 'input.saisie');
+});
+
+test('graphToFlow : libellé court sur le canevas, condition conservée dans le nom accessible', () => {
+  const flow = graphToFlow(
+    {
+      schemaVersion: 1,
+      start: 'a',
+      steps: [
+        { key: 'a', name: 'A', type: 'validation', next: [{ to: 'b', label: 'Accepté', condition: { field: 'last.approved', op: 'eq', value: true } }] },
+        { key: 'b', name: 'B', type: 'formulaire', next: [] },
+      ],
+    },
+    {},
+  );
+  assert.equal(flow.edges[0]?.label, 'Accepté');
+  assert.match(String(flow.edges[0]?.ariaLabel), /Accepté \(si last\.approved = true\)/);
+});

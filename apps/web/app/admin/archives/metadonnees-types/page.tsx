@@ -5,6 +5,7 @@ import { Button, Card, Col, Popconfirm, Row, Select, Space, Table, Typography } 
 import type { TableColumnsType } from 'antd';
 import { CountBadge } from '../../../components/CountBadge';
 import { PageHeader } from '../../../components/PageHeader';
+import { EmptyState } from '../../../components/EmptyState';
 import { ListBody } from '../../../components/archives/ListBody';
 import { RestDangerButton } from '../../../components/archives/RestDangerButton';
 import { NewItemField } from '../../../components/RefLayout';
@@ -304,7 +305,11 @@ export default function MetaDataDocumentTypesPage() {
               size="middle"
               scroll={{ x: 'max-content' }}
               pagination={false}
-              locale={{ emptyText: t('Aucune association pour le moment') }}
+              locale={{
+                emptyText: (
+                  <EmptyState compact icon="document" title={t('Aucune association pour le moment')} />
+                ),
+              }}
               // Ligne de GROUPE posée sur le fond de layout : sans elle, l'en-tête d'accordéon et
               // son contenu déplié formaient une nappe uniforme où le regroupement se devinait.
               onRow={() => ({ style: { background: 'var(--ant-color-bg-layout)' } })}

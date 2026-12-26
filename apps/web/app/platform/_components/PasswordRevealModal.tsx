@@ -7,6 +7,7 @@ import {
   acknowledgeReveal,
   canCloseReveal,
   closeReveal,
+  copyText,
   type PasswordReveal,
 } from './platform-logic';
 
@@ -24,20 +25,19 @@ export function PasswordRevealModal({
 }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const open = reveal.password !== null;
 
   const copy = async () => {
     if (reveal.password === null) return;
-    try {
-      await navigator.clipboard.writeText(reveal.password);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
+    const ok = await copyText(reveal.password, navigator.clipboard);
+    setCopied(ok);
+    setCopyFailed(!ok);
   };
 
   const close = () => {
     setCopied(false);
+    setCopyFailed(false);
     onChange(closeReveal(reveal));
   };
 
@@ -81,6 +81,11 @@ export function PasswordRevealModal({
       </div>
       <div aria-live="polite" style={{ minHeight: 22, marginBottom: 12 }}>
         {copied && <Typography.Text type="success">{t('Mot de passe copié.')}</Typography.Text>}
+        {copyFailed && (
+          <Typography.Text type="danger">
+            {t('La copie automatique a échoué. Sélectionnez le mot de passe et copiez-le à la main.')}
+          </Typography.Text>
+        )}
       </div>
       <Checkbox
         checked={reveal.acknowledged}

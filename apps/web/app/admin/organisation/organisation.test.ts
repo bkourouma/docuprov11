@@ -21,6 +21,8 @@ import {
   activeKeyCount,
   canCloseReveal,
   closeReveal,
+  createInFlightGuard,
+  loadAfterFailure,
   isKeyLimitReached,
   keyRowActions,
   keyStatus,
@@ -264,4 +266,22 @@ test('navigation : trois entrées d’administration de l’organisation, réser
     assert.equal(homes.length, 1, key);
     assert.equal(homes[0]?.id, 'reglages');
   }
+});
+
+test('émission de clé : une seule à la fois', async () => {
+  const run = createInFlightGuard();
+  let calls = 0;
+  let release = () => {};
+  const first = run(() => new Promise<void>((done) => { calls += 1; release = done; }));
+  assert.equal(await run(async () => { calls += 1; }), false);
+  release();
+  assert.equal(await first, true);
+  assert.equal(await run(async () => { calls += 1; }), true);
+  assert.equal(calls, 2);
+});
+
+test('lecture en échec : une liste affichée le reste, un refus d’accès l’emporte', () => {
+  assert.equal(loadAfterFailure('ready', false), 'ready');
+  assert.equal(loadAfterFailure('loading', false), 'failed');
+  assert.equal(loadAfterFailure('ready', true), 'forbidden');
 });

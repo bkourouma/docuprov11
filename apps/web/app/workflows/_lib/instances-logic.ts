@@ -12,6 +12,7 @@ import {
 } from '@archivage/types';
 import { createTranslator } from '../../i18n/translate';
 import type { TFunction } from '../../i18n/types';
+import type { WfActorLabels } from '../../lib/workflows-api';
 
 /** Traducteur par défaut des fonctions de logique : le français (les textes sources). */
 const frT: TFunction = createTranslator('fr').t;
@@ -23,11 +24,18 @@ const frT: TFunction = createTranslator('fr').t;
 /** Texte affiché à la place du numéro quand l'utilisateur est la personne connectée. */
 export const SELF_LABEL = 'Vous';
 
-/** « Utilisateur n° 12 », ou « Vous » quand le numéro est celui de la personne connectée (`selfUserGroupId`). */
-export function userLabel(userGroupId: number, selfUserGroupId?: number | null, t: TFunction = frT): string {
-  return typeof selfUserGroupId === 'number' && userGroupId === selfUserGroupId
-    ? t(SELF_LABEL)
-    : t('Utilisateur n° {id}', { id: userGroupId });
+/**
+ * « Vous » quand le numéro est celui de la personne connectée (`selfUserGroupId`), sinon le nom fourni par
+ * l'API, à défaut « Utilisateur n° 12 ».
+ */
+export function userLabel(
+  userGroupId: number,
+  selfUserGroupId?: number | null,
+  t: TFunction = frT,
+  names?: WfActorLabels,
+): string {
+  if (typeof selfUserGroupId === 'number' && userGroupId === selfUserGroupId) return t(SELF_LABEL);
+  return names?.users[userGroupId] || t('Utilisateur n° {id}', { id: userGroupId });
 }
 
 /**
@@ -38,14 +46,15 @@ export function inSentence(label: string, t: TFunction = frT): string {
   return label === t(SELF_LABEL) ? t('vous') : label;
 }
 
-/** QUI : « Système », « Utilisateur n° 12 », « Vous », « Agent ». Un type d'acteur inconnu reste lisible. */
+/** QUI : « Système », le nom de l'utilisateur, « Vous », « Agent ». Un type d'acteur inconnu reste lisible. */
 export function actorLabel(
   kind: number,
   userGroupId: number | null | undefined,
   selfUserGroupId?: number | null,
   t: TFunction = frT,
+  names?: WfActorLabels,
 ): string {
-  if (kind === 1) return typeof userGroupId === 'number' ? userLabel(userGroupId, selfUserGroupId, t) : t('Utilisateur');
+  if (kind === 1) return typeof userGroupId === 'number' ? userLabel(userGroupId, selfUserGroupId, t, names) : t('Utilisateur');
   if (kind === 0 || kind === 2) return t(WF_ACTOR_KIND_LABELS[kind]);
   return t('Acteur inconnu');
 }
@@ -105,6 +114,9 @@ const EVENT_SPECS: Record<string, EventSpec> = {
   'timer.fired': spec('timers', 'info', 'a déclenché une minuterie'),
   'timer.cancelled': spec('timers', 'info', 'a annulé une minuterie'),
   'timer.failed': spec('timers', 'error', 'a abandonné une minuterie après plusieurs échecs'),
+  'timer.held': spec('timers', 'warning', 'a retenu une minuterie échue pendant une suspension, à valider'),
+  'timer.released': spec('timers', 'info', 'a validé une minuterie retenue'),
+  'timer.overdue_executed': spec('timers', 'info', 'a exécuté une minuterie échue pendant une suspension'),
 
   'budget.threshold_reached': spec('budget', 'warning', 'a signalé que le seuil d’alerte du budget est atteint'),
   'budget.exceeded': spec('budget', 'error', 'a signalé le dépassement du budget'),
@@ -134,12 +146,13 @@ export function describeEvent(
   event: Pick<WfEventLogDto, 'eventType' | 'actorKind' | 'actorUserGroupId'>,
   selfUserGroupId?: number | null,
   t: TFunction = frT,
+  names?: WfActorLabels,
 ): EventDescription {
   const known = EVENT_SPECS[event.eventType];
   // Un événement d'agent reste visuellement « agent » même pour un type inconnu.
   const fallbackTone: EventTone = event.actorKind === 2 ? 'agent' : 'info';
   return {
-    who: actorLabel(event.actorKind, event.actorUserGroupId, selfUserGroupId, t),
+    who: actorLabel(event.actorKind, event.actorUserGroupId, selfUserGroupId, t, names),
     what: known ? t(known.what) : fallbackWhat(event.eventType, t),
     tone: known ? known.tone : fallbackTone,
     family: known ? known.family : 'autre',
@@ -230,6 +243,27 @@ function conditionText(value: unknown, t: TFunction): string | null {
   return [field, op, val].filter(Boolean).join(' ');
 }
 
+/** Codes émis par le moteur (`decision.source`, `decision.denied`) ; un code inconnu reste affiché tel quel. */
+const SOURCE_LABELS: Record<string, string> = {
+  step_user: 'utilisateur désigné par l’étape',
+  step_group: 'groupe désigné par l’étape',
+  step_role: 'rôle désigné par l’étape',
+  initiator: 'lanceur du workflow',
+  subject_owner: 'propriétaire de l’objet lié',
+  subject_owner_fallback: 'lanceur, propriétaire de l’objet lié introuvable',
+  context: 'bénéficiaire désigné par une étape d’affectation',
+  default_initiator: 'lanceur, aucune affectation prévue',
+  agent_fallback: 'reprise après l’agent',
+};
+const DENIED_LABELS: Record<string, string> = {
+  tool_not_allowed: 'outil non autorisé',
+  bad_arguments: 'arguments invalides',
+  tool_quota: 'nombre maximal d’appels atteint',
+};
+
+const codeText = (labels: Record<string, string>, code: string, t: TFunction): string =>
+  Object.hasOwn(labels, code) ? t(labels[code]!) : code;
+
 /**
  * Lignes lisibles d'un champ `decision`. Seules les clés connues sont lues ; aucune autre n'est affichée
  * (jamais de JSON brut). Robuste à tout type de valeur : renvoie [] si rien d'exploitable.
@@ -242,15 +276,16 @@ export function readDecisionSummary(decision: unknown, t: TFunction = frT): stri
   if (chosen) lines.push(t('Étape choisie : {value}', { value: chosen }));
   const edge = primitiveText(d.edgeLabel, t);
   if (edge) lines.push(t('Branche suivie : {value}', { value: edge }));
-  const cond = conditionText(d.matchedCondition, t);
+  // `false` : voie par défaut ou enchaînement simple, il n'y avait pas de condition à satisfaire.
+  const cond = d.matchedCondition === false ? null : conditionText(d.matchedCondition, t);
   if (cond) lines.push(t('Condition satisfaite : {value}', { value: cond }));
   const source = primitiveText(d.source, t);
-  if (source) lines.push(t('Source : {value}', { value: source }));
+  if (source) lines.push(t('Source : {value}', { value: codeText(SOURCE_LABELS, source, t) }));
   // Refus d'un outil par l'agent (`agent.tool_called`) : toujours visible, jamais le contenu des arguments.
   const deniedTool = primitiveText(d.deniedTool, t);
   if (deniedTool) lines.push(t('Outil refusé : {value}', { value: deniedTool }));
   const denied = primitiveText(d.denied, t);
-  if (denied) lines.push(t('Motif du refus : {value}', { value: denied }));
+  if (denied) lines.push(t('Motif du refus : {value}', { value: codeText(DENIED_LABELS, denied, t) }));
   if (d.suspicion_injection === true) lines.push(t('Suspicion d’injection de consigne signalée'));
   if (d.escalation !== undefined && d.escalation !== null && d.escalation !== false) {
     const esc = primitiveText(d.escalation, t);
@@ -259,9 +294,58 @@ export function readDecisionSummary(decision: unknown, t: TFunction = frT): stri
   return lines;
 }
 
+/**
+ * Phrases de retour à l'humain écrites au journal par l'API (`agent-executor.ts`), par code `decision.reason`.
+ * Le journal les garde en français : elles sont traduites à l'affichage.
+ */
+const ESCALATION_LABELS: Record<string, string> = {
+  ai_disabled: 'L’IA est désactivée : le workflow fonctionne en mode humain, la tâche est confiée à son bénéficiaire.',
+  emergency_stop_global: 'Arrêt d’urgence global actif : l’agent n’a pas travaillé, la tâche est confiée à son bénéficiaire.',
+  emergency_stop_workflow: 'Arrêt d’urgence de ce workflow actif : l’agent n’a pas travaillé, la tâche est confiée à son bénéficiaire.',
+  budget_exceeded_global: 'Plafond de coût global atteint : tâche confiée à son bénéficiaire.',
+  budget_exceeded_workflow: 'Plafond de coût du workflow atteint : tâche confiée à son bénéficiaire.',
+  budget_unavailable: 'Budget illisible (échec fermé) : tâche confiée à son bénéficiaire.',
+  max_steps: 'Nombre maximal de tours atteint sans conclusion : tâche confiée à son bénéficiaire.',
+  timeout: 'Délai maximal de l’agent dépassé : tâche confiée à son bénéficiaire.',
+  cost_per_run: 'Coût maximal par exécution atteint : tâche confiée à son bénéficiaire.',
+  invalid_output: 'Réponse du modèle refusée (format non conforme) : tâche confiée à son bénéficiaire.',
+  tool_denied: 'Appel d’outil refusé ou en échec : tâche confiée à son bénéficiaire.',
+  provider_error: 'Le service d’IA n’a pas pu répondre : tâche confiée à son bénéficiaire.',
+  masking_required: 'Envoi refusé, le masquage des données est obligatoire pour ce mode d’IA : tâche confiée à son bénéficiaire.',
+  aborted: 'Exécution de l’agent interrompue : tâche confiée à son bénéficiaire.',
+  low_confidence: 'Confiance de l’agent sous le seuil de l’étape : aucune action seule, tâche confiée à son bénéficiaire.',
+  stopped: 'L’agent n’a pas pu conclure : tâche confiée à son bénéficiaire.',
+  config_missing: 'Configuration d’agent introuvable pour cette étape : tâche confiée à son bénéficiaire.',
+  identity_not_found: 'Le lanceur est introuvable : l’agent s’arrête, tâche confiée à son bénéficiaire.',
+  identity_disabled: 'Le compte du lanceur est désactivé : l’agent s’arrête, tâche confiée à son bénéficiaire.',
+  identity_no_launch_right: 'Le lanceur n’a plus le droit de lancer ce workflow : l’agent s’arrête, tâche confiée à son bénéficiaire.',
+  identity_invalid: 'Identité du lanceur invalide : l’agent s’arrête, tâche confiée à son bénéficiaire.',
+  error: 'Erreur inattendue de l’agent : tâche confiée à son bénéficiaire.',
+};
+
+/** Explication d'un événement, dans la langue de l'interface quand c'est une phrase de retour à l'humain connue. */
+export function localizedExplanation(explanation: string, decision: unknown, t: TFunction = frT): string {
+  const reason = (decision as { reason?: unknown } | null | undefined)?.reason;
+  if (typeof reason !== 'string' || !Object.hasOwn(ESCALATION_LABELS, reason)) return explanation;
+  const label = ESCALATION_LABELS[reason]!;
+  const plain = (s: string) => s.replace(/’/g, '\'');
+  // Même longueur avant et après normalisation : la suite éventuelle (complément du serveur) est conservée.
+  if (!plain(explanation).startsWith(plain(label))) return explanation;
+  const translated = t(label);
+  // En français la phrase du journal reste telle qu’écrite.
+  return translated === label ? explanation : translated + explanation.slice(label.length);
+}
+
 // ---------------------------------------------------------------------------
 // Étapes franchies
 // ---------------------------------------------------------------------------
+
+/** Nom d'étape par clé, tiré des tâches de l'instance (le journal ne porte que la clé). */
+export function stepNamesOfTasks(tasks: ReadonlyArray<{ stepKey: string; title?: string | null }>): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const task of tasks) if (task.title) names.set(task.stepKey, task.title);
+  return names;
+}
 
 export interface TaskAssignee {
   assigneeUserGroupId: number | null;
@@ -269,11 +353,22 @@ export interface TaskAssignee {
   assigneeRoleId: number | null;
 }
 
-/** Bénéficiaire d'une tâche : « Utilisateur n° 3 », « Groupe n° 2 », « Rôle n° 5 » (pas d'annuaire ici). */
-export function assigneeLabel(task: TaskAssignee, selfUserGroupId?: number | null, t: TFunction = frT): string {
-  if (typeof task.assigneeUserGroupId === 'number') return userLabel(task.assigneeUserGroupId, selfUserGroupId, t);
-  if (typeof task.assigneeGroupId === 'number') return t('Groupe n° {id}', { id: task.assigneeGroupId });
-  if (typeof task.assigneeRoleId === 'number') return t('Rôle n° {id}', { id: task.assigneeRoleId });
+/** Bénéficiaire d'une tâche : utilisateur, groupe ou rôle par son nom, à défaut par son numéro. */
+export function assigneeLabel(
+  task: TaskAssignee,
+  selfUserGroupId?: number | null,
+  t: TFunction = frT,
+  names?: WfActorLabels,
+): string {
+  if (typeof task.assigneeUserGroupId === 'number') return userLabel(task.assigneeUserGroupId, selfUserGroupId, t, names);
+  if (typeof task.assigneeGroupId === 'number') {
+    const name = names?.groups[task.assigneeGroupId];
+    return name ? t('Groupe « {name} »', { name }) : t('Groupe n° {id}', { id: task.assigneeGroupId });
+  }
+  if (typeof task.assigneeRoleId === 'number') {
+    const name = names?.roles[task.assigneeRoleId];
+    return name ? t('Rôle « {name} »', { name }) : t('Rôle n° {id}', { id: task.assigneeRoleId });
+  }
   return t('Non assignée');
 }
 

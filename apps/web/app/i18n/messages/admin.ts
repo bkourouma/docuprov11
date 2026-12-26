@@ -1492,6 +1492,21 @@ export default {
     es: { one: '{count} oculto', other: '{count} ocultos' },
     ar: { zero: '{count} مخفي', one: 'واحد مخفي', two: 'اثنان مخفيان', few: '{count} مخفيين', many: '{count} مخفيًا', other: '{count} مخفي' },
   },
+  'Seul un administrateur peut changer le niveau d’un administrateur ou d’un porteur du rôle système : ces comptes ne sont pas sélectionnables.': {
+    en: 'Only an administrator can change the level of an administrator or of a holder of the system role: these accounts cannot be selected.',
+    es: 'Solo un administrador puede cambiar el nivel de un administrador o de un titular del rol del sistema: estas cuentas no se pueden seleccionar.',
+    ar: 'لا يمكن تغيير مستوى مسؤول أو صاحب دور النظام إلا من قِبل مسؤول: لا يمكن تحديد هذه الحسابات.',
+  },
+  'Sélectionner tous les comptes de la page': {
+    en: 'Select all accounts on this page',
+    es: 'Seleccionar todas las cuentas de la página',
+    ar: 'تحديد كل حسابات الصفحة',
+  },
+  'Sélectionner {name}': {
+    en: 'Select {name}',
+    es: 'Seleccionar a {name}',
+    ar: 'تحديد {name}',
+  },
   'Sélectionner tout le monde ({n})': {
     en: 'Select everyone ({n})',
     es: 'Seleccionar a todos ({n})',
@@ -1857,10 +1872,10 @@ export default {
     es: 'Rol del sistema: acceso completo, no modificable ni eliminable.',
     ar: 'دور النظام: وصول كامل، ولا يمكن تعديله أو حذفه.',
   },
-  'Le tableau de bord (accueil) reste toujours visible. Les administrateurs voient tous les menus.': {
-    en: 'The dashboard (home) is always visible. Administrators see all menus.',
-    es: 'El panel de control (inicio) siempre es visible. Los administradores ven todos los menús.',
-    ar: 'تبقى لوحة المعلومات (الصفحة الرئيسية) ظاهرة دائمًا. ويرى المسؤولون جميع القوائم.',
+  'La page d’accueil reste toujours visible. Les administrateurs voient tous les menus.': {
+    en: 'The home page is always visible. Administrators see all menus.',
+    es: 'La página de inicio siempre es visible. Los administradores ven todos los menús.',
+    ar: 'تبقى الصفحة الرئيسية ظاهرة دائمًا. ويرى المسؤولون جميع القوائم.',
   },
   'Créer le rôle': {
     en: 'Create role',

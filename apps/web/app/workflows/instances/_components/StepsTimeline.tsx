@@ -7,6 +7,7 @@ import { useT } from '../../../i18n/LocaleProvider';
 import { formatDateTime } from '../../_lib/format';
 import { assigneeLabel, deriveSteps, inSentence, userLabel } from '../../_lib/instances-logic';
 import { taskTypeLabel } from '../../_lib/labels';
+import type { WfActorLabels } from '../../../lib/workflows-api';
 
 const TASK_TONE: Record<WfTaskStatus, MarkTone> = {
   0: 'info',
@@ -22,10 +23,12 @@ export function StepsTimeline({
   tasks,
   inboxItems,
   selfUserGroupId,
+  names,
 }: {
   tasks: WfTaskDto[];
   inboxItems: WfInboxItemDto[];
   selfUserGroupId?: number | null;
+  names?: WfActorLabels;
 }) {
   const { t, locale } = useT();
   const steps = deriveSteps(tasks, inboxItems);
@@ -46,7 +49,7 @@ export function StepsTimeline({
           <div className="wfi-step-sub">
             {task.attempt > 1 && <span>{t('Passage n° {n}', { n: task.attempt })}</span>}
             <span>{t('Type : {value}', { value: taskTypeLabel(task.taskType, t) })}</span>
-            <span>{t('Bénéficiaire : {value}', { value: assigneeLabel(task, selfUserGroupId, t) })}</span>
+            <span>{t('Bénéficiaire : {value}', { value: assigneeLabel(task, selfUserGroupId, t, names) })}</span>
           </div>
           <div className="wfi-step-sub">
             <span>
@@ -57,7 +60,7 @@ export function StepsTimeline({
               {task.completedAt ? <time dateTime={task.completedAt}>{formatDateTime(task.completedAt, locale)}</time> : '—'}
             </span>
             {task.completedBy != null && (
-              <span>{t('Terminée par : {who}', { who: inSentence(userLabel(task.completedBy, selfUserGroupId, t), t) })}</span>
+              <span>{t('Terminée par : {who}', { who: inSentence(userLabel(task.completedBy, selfUserGroupId, t, names), t) })}</span>
             )}
           </div>
           <details className="wfi-tech">

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearSelection,
+  comptesVerrouilles,
   libelleConfirmation,
   nombreMasques,
   purgerSelection,
@@ -65,4 +66,20 @@ test('purgerSelection : retire les comptes disparus, garde l’ordre', () => {
 test('purgerSelection : rend la même sélection quand rien ne disparaît', () => {
   const sel = [1, 2];
   assert.equal(purgerSelection(sel, [1, 2, 3]), sel);
+});
+
+const comptes = [
+  { userId: 1, isAdmin: true },
+  { userId: 2, role: { isSystem: true, isActive: true } },
+  { userId: 3, role: { isSystem: true, isActive: false } },
+  { userId: 4, role: { isSystem: false, isActive: true } },
+  { userId: 5, role: null },
+];
+
+test('comptesVerrouilles : un administrateur sélectionne tout le monde', () => {
+  assert.deepEqual(comptesVerrouilles(comptes, true), []);
+});
+
+test('comptesVerrouilles : sinon, ni administrateur ni porteur du rôle système actif', () => {
+  assert.deepEqual(comptesVerrouilles(comptes, false), [1, 2]);
 });

@@ -88,6 +88,13 @@ export function UserMenu({
     <Dropdown
       menu={{ items }}
       trigger={['click']}
+      // Au pied du rail, le menu vit DANS la navigation figée : posé sur le document (défaut), il
+      // suivrait le défilement de la page avec un temps de retard et un clic pourrait le manquer.
+      getPopupContainer={
+        onRail
+          ? (node) => node.closest<HTMLElement>('.da-nav:not(.da-nav-drawer)') ?? document.body
+          : undefined
+      }
       placement={
         dir === 'rtl' ? (onRail ? 'topRight' : 'bottomLeft') : onRail ? 'topLeft' : 'bottomRight'
       }

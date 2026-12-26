@@ -74,14 +74,14 @@ test('sans filtrage de droits, tout est proposé', () => {
   );
 });
 
-test('les droits filtrent, sauf l’accueil et les commandes du compte', () => {
+test('les droits filtrent, sauf les commandes du compte', () => {
   assert.deepEqual(
     filterCommands(catalog, '', []).map((c) => c.key),
-    ['/dashboards', '/profil', 'action:logout'],
+    ['/profil', 'action:logout'],
   );
   assert.deepEqual(
     filterCommands(catalog, '', ['/intercalaires']).map((c) => c.key),
-    ['/dashboards', '/intercalaires', '/profil', 'action:logout'],
+    ['/intercalaires', '/profil', 'action:logout'],
   );
 });
 
@@ -182,4 +182,15 @@ test('la recherche trouve un écran par un mot de la langue courante comme par l
   assert.equal(matchesQuery(cmd, 'reminder'), true);
   assert.equal(matchesQuery(cmd, 'relance'), true);
   assert.equal(matchesQuery(cmd, 'MAIL track'), true);
+});
+
+test('filterCommands : le libellé égal à la saisie vient en tête', () => {
+  const all: SearchableCommand[] = [
+    { key: '/a', label: 'Confidentialité des utilisateurs', keywords: [] },
+    { key: '/b', label: 'Utilisateurs', keywords: [] },
+  ];
+  assert.deepEqual(
+    filterCommands(all, 'utilisateurs', null).map((c) => c.key),
+    ['/b', '/a'],
+  );
 });

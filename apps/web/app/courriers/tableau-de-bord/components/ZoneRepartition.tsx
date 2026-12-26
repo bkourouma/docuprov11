@@ -6,6 +6,7 @@ import { useT } from '../../../i18n/LocaleProvider';
 import { fontSize, space } from '../../../theme/tokens';
 import { RepartitionAnneau, RepartitionBarres } from './charts';
 import type { RepartitionDimension, RepartitionResponse } from '../lib/api';
+import { textDirection } from '../../../components/mail/textDirection';
 
 /**
  * Dimensions proposées (libellés français, traduits à l'affichage). `nature`, `objet` et
@@ -85,6 +86,7 @@ export function ZoneRepartition({
           extra={
             <Select<RepartitionDimension>
               size="small"
+              aria-label={t('Dimension de répartition')}
               style={{ minWidth: 190 }}
               options={DIMENSIONS.map((d) => ({ value: d.value, label: t(d.label) }))}
               value={dimension}
@@ -135,7 +137,8 @@ export function ZoneRepartition({
                   <Typography.Text
                     ellipsis={{ tooltip: nom }}
                     type={nonRenseigne ? 'secondary' : undefined}
-                    style={{ fontSize: fontSize.sm, minWidth: 0 }}
+                    // Style et non `dir` : la feuille RTL de Typography l'emporterait sur l'attribut.
+                    style={{ fontSize: fontSize.sm, minWidth: 0, direction: textDirection(nom) }}
                   >
                     {nom}
                   </Typography.Text>

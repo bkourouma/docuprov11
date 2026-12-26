@@ -23,6 +23,29 @@ export const LOGIN_PATH = '/login';
 const TOKEN_KEY = 'token';
 
 /**
+ * Motif de la dernière sortie de session, gardé dans l'onglet : si la page est rechargée avant que
+ * l'écran de connexion ne s'affiche, il est rendu quand même. Purgé à la session suivante.
+ */
+const CLOSED_REASON_KEY = 'da-session-closed-reason';
+
+function readClosedReason(): SessionReason | null {
+  try {
+    const value = window.sessionStorage.getItem(CLOSED_REASON_KEY);
+    return isSessionReason(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepClosedReason(reason: SessionReason): void {
+  try {
+    window.sessionStorage.setItem(CLOSED_REASON_KEY, reason);
+  } catch {
+    /* stockage indisponible : le motif reste porté par l'adresse */
+  }
+}
+
+/**
  * Jeton de session en place, ou `null` (aucun jeton, hors navigateur, stockage indisponible).
  * À lire juste avant d'envoyer une requête : c'est le « jeton d'envoi » attendu par
  * `handleSessionExpired`.
@@ -37,7 +60,7 @@ export function readSessionToken(): string | null {
 }
 
 /** Destination après connexion quand aucun `next` valide n'est fourni. */
-export const DEFAULT_AFTER_LOGIN = '/dashboards';
+export const DEFAULT_AFTER_LOGIN = '/';
 
 const MAX_NEXT_LENGTH = 2048;
 
@@ -120,9 +143,9 @@ export function parseLoginReason(search: string): SessionReason | null {
 }
 
 /**
- * Où aller une fois connecté : le `next` validé de la requête, sinon `/dashboards`.
+ * Où aller une fois connecté : le `next` validé de la requête, sinon l'accueil (`/`).
  *
- * @example postLoginPath('?next=%2F%2Fevil.example') // '/dashboards'
+ * @example postLoginPath('?next=%2F%2Fevil.example') // '/'
  */
 export function postLoginPath(search: string): string {
   return parseLoginParams(search).next ?? DEFAULT_AFTER_LOGIN;
@@ -158,14 +181,17 @@ export function handleSessionExpired(sentToken: string | null, reason?: SessionR
   } catch {
     /* stockage indisponible */
   }
+  // Un appel parti sans jeton ne sait rien du motif : celui déjà noté reste.
+  const kept = reason ?? (sentToken === null ? readClosedReason() : null);
   // Session close : plus rien d'un tenant ne reste dans le navigateur (reconnexion = état neuf).
   purgeTenantScopedState();
+  if (kept) keepClosedReason(kept);
   const { pathname } = window.location;
   if (pathname === LOGIN_PATH || pathname.startsWith(`${LOGIN_PATH}/`)) return true;
   try {
     // Plusieurs requêtes en vol peuvent échouer ensemble : la première ferme la session, les
     // suivantes voient un jeton absent et s'arrêtent plus haut.
-    window.location.href = loginUrl({ next: currentPath(), expired: true, reason });
+    window.location.href = loginUrl({ next: currentPath(), expired: true, reason: kept });
   } catch {
     /* navigation indisponible */
   }
@@ -174,10 +200,12 @@ export function handleSessionExpired(sentToken: string | null, reason?: SessionR
 
 /**
  * Adresse de connexion pour un visiteur SANS jeton (première visite, pas une expiration) :
- * garde la page demandée, sans avis « session expirée ».
+ * garde la page demandée, sans avis « session expirée ». Si la session de cet onglet vient d'être
+ * fermée pour un motif précis, l'adresse le porte encore.
  *
  * @example loginUrlForCurrentPage() // '/login?next=%2Fcourriers%2Fsuivi'
  */
 export function loginUrlForCurrentPage(): string {
-  return loginUrl({ next: currentPath() });
+  const reason = typeof window === 'undefined' ? null : readClosedReason();
+  return loginUrl({ next: currentPath(), expired: reason !== null, reason });
 }

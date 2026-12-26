@@ -25,6 +25,7 @@ import { useNotify } from '../feedback';
 import { TableSkeleton } from '../skeletons';
 import { icons, type IconName } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
+import { actionsColumnPin } from '../table-pin';
 
 const { Text } = Typography;
 
@@ -73,6 +74,12 @@ interface ActorGroup {
 }
 
 /**
+ * Largeur FIXE des sélections multiples : avec `minWidth`, `maxTagCount="responsive"` dans un
+ * `Space wrap` fait dépendre la largeur des étiquettes affichées, et la barre oscille sans fin.
+ */
+const GRANT_MULTI_WIDTH = 260;
+
+/**
  * Sécurité Documentaire — droits par TYPE de document, un seul composant paramétré par `scope` :
  * « Sécurité type document par utilisateur » et « par rôle » lisent et écrivent la MÊME table
  * (`document_type_permission`), au bénéficiaire près — même patron que `AccessTab` pour les droits
@@ -102,7 +109,7 @@ export function TypeSecurityPage({
   actorsLoader: () => Promise<ActorRow[]>;
 }) {
   const notify = useNotify();
-  const { t, tn, locale, format, dir } = useT();
+  const { t, tn, locale, format } = useT();
   const fmt = (iso: string | null) => (iso ? format.date(iso) : '—');
   // Fond des lignes de groupe : le ton d'en-tête de table, identique au fond de carte dans les
   // deux thèmes (theadBg === bgContainer) : la variable du thème suffit, sans branche claire/sombre.
@@ -240,9 +247,9 @@ export function TypeSecurityPage({
       key: 'actions',
       width: 160,
       align: 'end',
-      // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
+      // Épinglée côté fin : le tableau défile horizontalement sur écran étroit, et sans cela il
       // fallait faire défiler toute la ligne pour atteindre l'action.
-      fixed: dir === 'rtl' ? 'left' : 'right',
+      fixed: actionsColumnPin(),
       render: (_, g) => (
         <Popconfirm
           title={tn(
@@ -326,7 +333,7 @@ export function TypeSecurityPage({
               <Select
                 id="grant-actors"
                 mode="multiple"
-                style={{ minWidth: 260 }}
+                style={{ width: GRANT_MULTI_WIDTH }}
                 value={actorIds}
                 onChange={(v) => setActorIds(v as number[])}
                 options={actors.map((a) => ({ value: a.value, label: a.label }))}
@@ -340,7 +347,7 @@ export function TypeSecurityPage({
               <Select
                 id="grant-types"
                 mode="multiple"
-                style={{ minWidth: 260 }}
+                style={{ width: GRANT_MULTI_WIDTH }}
                 value={typeIds}
                 onChange={(v) => setTypeIds(v as number[])}
                 options={types.map((t) => ({ value: t.documentTypeId, label: t.label }))}

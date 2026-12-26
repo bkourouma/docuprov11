@@ -8,7 +8,7 @@ import { messages } from '../../i18n/messages';
 import platformAdmin from '../../i18n/messages/platform-admin';
 import { createTranslator, variablesOf } from '../../i18n/translate';
 import { AUDIT_ACTION_MAX } from '../../lib/platform-ops-api';
-import { validateAuditFilters } from '../audit/audit-logic';
+import { OBJECT_KEYS, validateAuditFilters } from '../audit/audit-logic';
 import { ROOT_ERRORS, ROOT_FOLDER_HELP, rootKindLabel, validateRootForm } from '../connector-roots/connector-roots-logic';
 import { validateAiForm, type AiForm } from '../tenants/[tenantId]/ai/ai-logic';
 import { OPS_ERROR_KEYS, OPS_ISSUE_FIELD_KEYS, opsErrorText, opsIssueLines } from './ops-errors';
@@ -73,6 +73,7 @@ function logicKeys(): Set<string> {
     if (typeof v === 'string' && v !== '') keys.add(v);
   };
   Object.values(OPS_ERROR_KEYS).forEach(add);
+  Object.values(OBJECT_KEYS).forEach(add);
   Object.values(OPS_ISSUE_FIELD_KEYS).forEach(add);
   Object.values(ROOT_ERRORS).forEach(add);
   add(ROOT_FOLDER_HELP);

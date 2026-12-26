@@ -44,7 +44,7 @@ export function InstanceHeader({ detail, selfUserGroupId }: { detail: WfInstance
           <InstanceStatusTag status={i.status} />
         </Fact>
         {i.startedBy != null && (
-          <Fact label={t('Lancée par')}>{inSentence(userLabel(i.startedBy, selfUserGroupId, t), t)}</Fact>
+          <Fact label={t('Lancée par')}>{inSentence(userLabel(i.startedBy, selfUserGroupId, t, detail.labels), t)}</Fact>
         )}
         <Fact label={t('Démarrée')}>
           <time dateTime={i.startedAt}>{formatDateTime(i.startedAt, locale)}</time>

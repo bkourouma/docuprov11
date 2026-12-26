@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Alert, Collapse, Input, InputNumber, Radio, Select, Slider } from 'antd';
 import { useT } from '../../../../i18n/LocaleProvider';
 import { StateMark } from '../../../../components/StateMark';
@@ -11,6 +11,7 @@ import {
 } from '@archivage/types';
 import type { WfToolCatalogEntry } from '../../../../lib/workflows-api';
 import { getAutonomyOptions, autonomyAvailability } from '../../../_lib/autonomy';
+import { COST_PER_RUN_MAX, isValidCostPerRun } from '../../../_lib/step-config';
 import { AgentGuardrailLinks, EligibilityNote } from './AgentGuardrailLinks';
 import { AutonomyBanner } from './AutonomyBanner';
 import type { StepGuardrails } from './editor-guardrails';
@@ -52,6 +53,12 @@ export function AgentSpecFields({
   const uid = useId();
   const autonomyOptions = useMemo(() => getAutonomyOptions(t), [t]);
   const [toolError, setToolError] = useState<string | null>(null);
+  // Un graphe déjà enregistré peut porter un coût hors bornes : on le montre sur le champ, section ouverte.
+  const costInvalid = spec.maxCostPerRun !== undefined && !isValidCostPerRun(spec.maxCostPerRun);
+  const [advancedOpen, setAdvancedOpen] = useState<string[]>([]);
+  useEffect(() => {
+    if (costInvalid) setAdvancedOpen(['advanced']);
+  }, [costInvalid, stepKey]);
   const availability = autonomyAvailability({ isLowRisk, hasPassedEval }, t);
   const reasonId = `${uid}-autonomy-reason`;
   // En lecture seule, l'état d'évaluation n'est pas chargé : on n'affirme rien sur une version figée.
@@ -255,6 +262,8 @@ export function AgentSpecFields({
 
       <Collapse
         ghost
+        activeKey={advancedOpen}
+        onChange={(keys) => setAdvancedOpen(Array.isArray(keys) ? keys : [keys])}
         items={[
           {
             key: 'advanced',
@@ -293,6 +302,7 @@ export function AgentSpecFields({
                 <PanelField
                   label={t('Coût maximal par exécution')}
                   hint={t('Zéro ou plus ; vide = aucune limite propre à l’étape.')}
+                  error={costInvalid ? t('Indiquez un coût entre 0 et {max}.', { max: format.number(COST_PER_RUN_MAX) }) : null}
                 >
                   {({ controlId, describedBy }) => (
                     <InputNumber
@@ -302,6 +312,8 @@ export function AgentSpecFields({
                       min={0}
                       step={0.1}
                       value={spec.maxCostPerRun ?? null}
+                      aria-invalid={costInvalid || undefined}
+                      status={costInvalid ? 'error' : undefined}
                       disabled={readOnly}
                       onChange={(v) => setOptional('maxCostPerRun', typeof v === 'number' ? Math.max(0, v) : undefined)}
                     />

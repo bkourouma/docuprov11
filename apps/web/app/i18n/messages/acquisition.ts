@@ -243,6 +243,30 @@ export default {
     ar: 'اكتمل الإدخال — جاهز لدفعة جديدة.',
   },
 
+  // --- Documents du lot hors de portée du compte ---
+  '{count} documents du lot ne vous sont pas accessibles': {
+    en: { one: '{count} document in the batch is not accessible to you', other: '{count} documents in the batch are not accessible to you' },
+    es: { one: '{count} documento del lote no es accesible para usted', other: '{count} documentos del lote no son accesibles para usted' },
+    ar: {
+      one: 'وثيقة واحدة من الدفعة غير متاحة لك',
+      two: 'وثيقتان من الدفعة غير متاحتين لك',
+      few: '{count} وثائق من الدفعة غير متاحة لك',
+      many: '{count} وثيقةً من الدفعة غير متاحة لك',
+      other: '{count} وثيقة من الدفعة غير متاحة لك',
+    },
+  },
+  'Valider les documents affichés': {
+    en: 'Validate the displayed documents',
+    es: 'Validar los documentos mostrados',
+    ar: 'اعتماد الوثائق المعروضة',
+  },
+  'Les documents affichés seront archivés. Continuer ?': {
+    en: 'The displayed documents will be archived. Continue?',
+    es: 'Los documentos mostrados se archivarán. ¿Continuar?',
+    ar: 'ستتم أرشفة الوثائق المعروضة. هل تريد المتابعة؟',
+  },
+  'Documents validés.': { en: 'Documents validated.', es: 'Documentos validados.', ar: 'تم اعتماد الوثائق.' },
+
   // --- Fenêtre d'indexation ---
   'Indexation du lot #{id} — {count} documents': {
     en: { one: 'Indexing batch #{id} — {count} document', other: 'Indexing batch #{id} — {count} documents' },
@@ -366,5 +390,27 @@ export default {
     en: 'Fields of document {current}/{total}',
     es: 'Campos del documento {current}/{total}',
     ar: 'حقول الوثيقة {current}/{total}',
+  },
+  '{count} intercalaires QR ignorés': {
+    en: { one: '{count} QR divider ignored', other: '{count} QR dividers ignored' },
+    es: { one: '{count} separador QR ignorado', other: '{count} separadores QR ignorados' },
+    ar: {
+      one: 'تم تجاهل فاصل QR واحد',
+      two: 'تم تجاهل فاصلَي QR',
+      few: 'تم تجاهل {count} فواصل QR',
+      many: 'تم تجاهل {count} فاصل QR',
+      other: 'تم تجاهل {count} فاصل QR',
+    },
+  },
+  'Intercalaire QR non reconnu : page traitée comme une page sans QR.': {
+    en: 'Unrecognised QR divider: the page was processed as a page without QR.',
+    es: 'Separador QR no reconocido: la página se trató como una página sin QR.',
+    ar: 'فاصل QR غير معروف: عولجت الصفحة كصفحة بلا رمز QR.',
+  },
+  'Fichier {file}, page {page}': { en: 'File {file}, page {page}', es: 'Archivo {file}, página {page}', ar: 'الملف {file}، الصفحة {page}' },
+  'Un document de ce lot est gelé, épuré ou en prêt : aucun document n’a été supprimé. La relance sera possible quand tous les documents du lot seront disponibles.': {
+    en: 'A document in this batch is frozen, purged or on loan: no document was deleted. You can restart once every document in the batch is available.',
+    es: 'Un documento de este lote está congelado, depurado o prestado: no se ha eliminado ningún documento. Podrá relanzar el tratamiento cuando todos los documentos del lote estén disponibles.',
+    ar: 'إحدى وثائق هذه الدفعة مجمَّدة أو متلَفة أو مُعارة: لم تُحذف أي وثيقة. يمكن إعادة المعالجة عندما تصبح كل وثائق الدفعة متاحة.',
   },
 } satisfies Messages;

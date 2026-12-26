@@ -42,6 +42,40 @@ export function dateFr(iso: string | null | undefined, locale: Locale = DEFAULT_
   return formatDate(locale, new Date(y!, m! - 1, d!), DATE_NUMERIQUE);
 }
 
+/** Marques de sens (LRM, RLM, ALM) qu'`Intl` glisse dans les dates et les nombres en arabe. */
+const MARQUES_DE_SENS = /[\u200e\u200f\u061c]/g;
+
+/**
+ * Date d'un axe ou d'une infobulle de graphique. Le dessin est en ltr (voir `GraphiqueLisible`) :
+ * les marques de sens de l'arabe y feraient permuter jour, mois et année (« 2026/12/03 » brouillé).
+ * À n'employer que là ; le texte HTML de la page garde `dateFr`.
+ */
+export function dateGraphique(iso: string | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
+  return dateFr(iso, locale).replace(MARQUES_DE_SENS, '');
+}
+
+/** Nombre d'un axe ou d'une infobulle de graphique, sans marque de sens (même raison). */
+export function entierGraphique(n: number | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
+  return entier(n, locale).replace(MARQUES_DE_SENS, '');
+}
+
+/**
+ * Graduations de l'axe des valeurs : des entiers distincts, au pas de 1, 2 ou 5 (× 10ⁿ). Les valeurs
+ * sont des comptes ; les graduations décimales de la bibliothèque (0 ; 0,2 ; 0,4…) une fois arrondies
+ * se lisaient « 0, 0, 0, 1, 1, 1 ».
+ */
+export function graduationsEntieres(min: number, max: number, nombre = 5): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
+  const bas = Math.min(min, max);
+  const haut = Math.max(min, max);
+  const brut = (haut - bas) / Math.max(1, nombre);
+  const puissance = 10 ** Math.floor(Math.log10(Math.max(1, brut)));
+  const pas = puissance * ([1, 2, 5].find((m) => m * puissance >= brut) ?? 10);
+  const graduations: number[] = [];
+  for (let v = Math.ceil(bas / pas) * pas; v <= haut; v += pas) graduations.push(v);
+  return graduations;
+}
+
 /** Texte d'une entrée de légende : « Contrat — 128 ». */
 export function libelleLegende(name: string, value: number, locale: Locale = DEFAULT_LOCALE): string {
   return `${name} — ${entier(value, locale)}`;

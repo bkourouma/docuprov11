@@ -8,6 +8,7 @@ import { PageHeader } from '../components/PageHeader';
 import { LinkButton } from '../components/LinkButton';
 import { HeroBanner } from '../components/HeroBanner';
 import { LoadFailure } from '../components/LoadFailure';
+import { AccessDenied } from '../components/AccessDenied';
 import { DashboardSkeleton } from '../components/skeletons';
 import { ModaleAjoutWidget } from '../components/dashboard/ModaleAjoutWidget';
 import { useConfirm, useNotify } from '../components/feedback';
@@ -36,7 +37,9 @@ import {
   deplacerWidget,
   fusionnerPositions,
   type SensDeplacement,
+  resserrerChiffresCles,
 } from './lib/agencement';
+import { estRefus } from './lib/acces';
 import { libellePeriode } from './lib/periode';
 
 // react-grid-layout mesure le DOM au montage : jamais de rendu serveur.
@@ -94,6 +97,8 @@ export default function DashboardsPage() {
   const [loading, setLoading] = useState(true);
   /** Dernière lecture des chiffres manquée (les données déjà affichées, s'il y en a, sont gardées). */
   const [failed, setFailed] = useState(false);
+  /** Le serveur a refusé une lecture (403) : ni panne, ni « Réessayer ». */
+  const [refuse, setRefuse] = useState(false);
   /** Instant de la dernière lecture réussie. */
   const [actualiseA, setActualiseA] = useState<Date | null>(null);
   /** Numéro de la dernière lecture lancée : une réponse plus ancienne est ignorée. */
@@ -114,7 +119,8 @@ export default function DashboardsPage() {
     setAgencementEchec(false);
     try {
       setAgencement(await fetchAgencement());
-    } catch {
+    } catch (e) {
+      if (estRefus(e)) setRefuse(true);
       // L'échec se dit dans l'écran (LoadFailure, avec « Réessayer ») : pas de message flottant en plus.
       setAgencementEchec(true);
     }
@@ -130,7 +136,9 @@ export default function DashboardsPage() {
   const AVEC_TITRE_PROPRE = ['type', 'dossier', 'plan', 'evolution'];
   const widgetsRendus = edition
     ? widgetsAffiches
-    : widgetsAffiches.map((w) => (AVEC_TITRE_PROPRE.includes(w.id) ? { ...w, titre: '' } : w));
+    : resserrerChiffresCles(widgetsAffiches).map((w) =>
+        AVEC_TITRE_PROPRE.includes(w.id) ? { ...w, titre: '' } : w,
+      );
 
   // --- Données -------------------------------------------------------------
   const charger = useCallback(async () => {
@@ -142,8 +150,9 @@ export default function DashboardsPage() {
       setData(resultat);
       setFailed(false);
       setActualiseA(new Date());
-    } catch {
+    } catch (e) {
       if (seq !== seqRef.current) return;
+      if (estRefus(e)) setRefuse(true);
       // L'échec se dit dans l'écran (tuiles « Non chargé », cartes, bandeau) : pas de message flottant.
       setFailed(true);
     } finally {
@@ -293,6 +302,15 @@ export default function DashboardsPage() {
     actualiseA,
     lang,
   );
+
+  if (refuse) {
+    return (
+      <div>
+        <PageHeader title={t('Tableaux de bord')} />
+        <AccessDenied />
+      </div>
+    );
+  }
 
   return (
     <div className="dash-readable" style={{ width: '100%' }}>

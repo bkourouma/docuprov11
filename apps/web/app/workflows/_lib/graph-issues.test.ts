@@ -13,6 +13,8 @@ import {
   summarizeIssues,
   validateLive,
 } from './graph-issues';
+import { createTranslator } from '../../i18n/translate';
+import { COST_PER_RUN_MAX, isValidCostPerRun } from './step-config';
 
 type StepInit = { key: string; type?: string; next?: Array<Record<string, unknown>>; [k: string]: unknown };
 
@@ -281,4 +283,47 @@ test('summarizeIssues et explainIssue (traduction en)', async () => {
   assert.equal(summarizeIssues([i('a'), i('a'), i('b')], en, enN), '3 issues on 2 steps');
   assert.equal(summarizeIssues([i('a'), i('a')], en, enN), '2 issues on 1 step');
   assert.equal(explainIssue(i('a'), undefined, { t: en }).title, 'A step points back to itself');
+});
+
+test('bornes du graphe : relance et coût hors limites expliqués dans les quatre langues', () => {
+  const graph = {
+    schemaVersion: 1,
+    start: 'a',
+    steps: [
+      { key: 'a', name: 'Saisie', type: 'formulaire', reminderAfterHours: 9000, next: [{ to: 'b' }] },
+      { key: 'b', name: 'Analyse', type: 'agent', agent: { ...agentSpec, maxCostPerRun: 1e10 }, next: [] },
+    ],
+  } as unknown as WfGraph;
+  const expected = {
+    fr: [/le délai de relance .*entre 1 et 8760/, /le coût maximal par exécution .*entre 0 et 9999999999/],
+    en: [/between 1 and 8760/, /between 0 and 9999999999/],
+    es: [/entre 1 y 8760/, /entre 0 y 9999999999/],
+    ar: [/بين 1 و8760/, /بين 0 و9999999999/],
+  } as const;
+  for (const locale of ['fr', 'en', 'es', 'ar'] as const) {
+    const { t } = createTranslator(locale);
+    const issues = validateLive(graph, { isLowRisk: false, t }).issues.filter((i) => i.code === 'SCHEMA_INVALID');
+    assert.equal(issues.length, 2, locale);
+    issues.forEach((issue, i) => {
+      const e = explainIssue(issue, graph, { t });
+      assert.match(e.explain, expected[locale][i] as RegExp, locale);
+    });
+  }
+});
+
+test('bornes du graphe : le message ne dépend pas du texte exact renvoyé par le validateur', () => {
+  const graph = { steps: [{ key: 'a', name: 'Saisie' }] } as unknown as WfGraph;
+  const e = explainIssue(
+    { code: 'SCHEMA_INVALID', message: 'Number must be greater than 0', path: ['steps', 0, 'reminderAfterHours'] },
+    graph,
+  );
+  assert.match(e.explain, /entre 1 et 8760/);
+});
+
+test('isValidCostPerRun : bornes comprises', () => {
+  assert.equal(isValidCostPerRun(0), true);
+  assert.equal(isValidCostPerRun(COST_PER_RUN_MAX), true);
+  assert.equal(isValidCostPerRun(COST_PER_RUN_MAX + 1), false);
+  assert.equal(isValidCostPerRun(-1), false);
+  assert.equal(isValidCostPerRun(Number.NaN), false);
 });

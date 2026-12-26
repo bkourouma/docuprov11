@@ -175,6 +175,7 @@ export default function ConnecteurDetailPage() {
   };
 
   const Check = icons.check;
+  const Disable = icons.disable;
   const Sync = icons.refresh;
   const Edit = icons.edit;
   const Back = icons.arrowLeft;
@@ -288,7 +289,15 @@ export default function ConnecteurDetailPage() {
         >
           {t('Tester')}
         </Button>
-        <Button loading={busy === `toggle:${cid}`} onClick={() => toggle(connector)}>
+        {/* Deux actions, deux boutons (`key`) : sans cela l'icône de chargement peut rester. */}
+        <Button
+          key={connector.isActive ? 'deactivate' : 'activate'}
+          icon={
+            connector.isActive ? <Disable size={iconDefaults.size} /> : <Check size={iconDefaults.size} />
+          }
+          loading={busy === `toggle:${cid}`}
+          onClick={() => toggle(connector)}
+        >
           {connector.isActive ? t('Désactiver') : t('Activer')}
         </Button>
         {/* Une seule action primaire : « Synchroniser » est le geste métier ; sans lui

@@ -662,7 +662,13 @@ export const complianceApi = {
   purged: (p: ListQuery = {}) => apiJson<ComplianceResult>(`/archives/purged${query({ ...p })}`),
   /** Bascule les documents à l'état « Épuré ». Les documents encore prêtés sont refusés. */
   purge: (documentIds: number[]) =>
-    apiJson<{ purged: number; blocked: Array<{ documentId: number; label: string }> }>(
+    apiJson<{
+      purged: number;
+      /** Encore communiqués. */
+      blocked: Array<{ documentId: number; label: string }>;
+      /** Gardés par un gel posé pendant la demande ; absent quand il n'y en a pas. */
+      frozen?: Array<{ documentId: number; label: string }>;
+    }>(
       '/archives/dua-expired/purge',
       { method: 'POST', body: JSON.stringify({ documentIds }) },
     ),

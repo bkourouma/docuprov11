@@ -48,6 +48,18 @@ export function mergeDraggedPositions(
   return next;
 }
 
+/** Reporte sur les nœuds redessinés les dimensions déjà mesurées : React Flow garde alors poignées et liaisons. */
+export function keepMeasured<T extends { id: string; measured?: { width?: number; height?: number } }>(
+  next: T[],
+  current: T[],
+): T[] {
+  const measured = new Map(current.map((n) => [n.id, n.measured]));
+  return next.map((n) => {
+    const known = measured.get(n.id);
+    return known ? { ...n, measured: known } : n;
+  });
+}
+
 /** Retire des transitions supprimées celles qui disparaissent déjà avec une étape supprimée (la page s'en charge). */
 export function edgesNotTouching<T extends { source: string; target: string }>(edges: T[], removedKeys: string[]): T[] {
   const removed = new Set(removedKeys);

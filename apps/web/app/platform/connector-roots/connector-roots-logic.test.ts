@@ -7,6 +7,7 @@ import {
   checkHostRoot,
   emptyRootForm,
   parseTenantNumber,
+  rootFilterError,
   rootFilterTenant,
   rootKindLabel,
   validateRootForm,
@@ -102,4 +103,12 @@ test('types de racine : libellés connus, inconnu laissé à l’appelant', () =
   assert.equal(rootKindLabel('folder'), 'Dossier partagé');
   assert.equal(rootKindLabel('host'), 'Hôte autorisé');
   assert.equal(rootKindLabel('autre'), null);
+});
+
+test('filtre par tenant : une saisie invalide est signalée, le vide n’est pas une erreur', () => {
+  assert.equal(rootFilterError(''), null);
+  assert.equal(rootFilterError('  '), null);
+  assert.equal(rootFilterError('12'), null);
+  assert.notEqual(rootFilterError('abc'), null);
+  assert.notEqual(rootFilterError('0'), null);
 });

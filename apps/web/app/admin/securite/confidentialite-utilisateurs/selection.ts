@@ -68,3 +68,25 @@ export function purgerSelection(selected: number[], existingIds: number[]): numb
   const garde = selected.filter((id) => existants.has(id));
   return garde.length === selected.length ? selected : garde;
 }
+
+/** Ce qu'il faut d'un compte pour savoir si l'acteur peut changer son niveau. */
+export interface CompteHabilitable {
+  userId: number;
+  isAdmin?: boolean;
+  role?: { isSystem?: boolean; isActive?: boolean } | null;
+}
+
+/**
+ * Comptes que seul un administrateur peut habiliter : les administrateurs et les titulaires du
+ * rôle système actif. Pour tout autre acteur, ils ne sont pas sélectionnables. Le rôle système est
+ * reconnu sur le compte lui-même (`GET /users`).
+ */
+export function comptesVerrouilles(
+  comptes: CompteHabilitable[],
+  acteurAdmin: boolean,
+): number[] {
+  if (acteurAdmin) return [];
+  return comptes
+    .filter((c) => c.isAdmin === true || (c.role?.isSystem === true && c.role.isActive !== false))
+    .map((c) => c.userId);
+}

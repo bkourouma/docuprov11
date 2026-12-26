@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Checkbox, Input, Modal, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { AccessDenied } from '../../../components/AccessDenied';
@@ -28,9 +28,11 @@ import {
   activeKeyCount,
   canCloseReveal,
   closeReveal,
+  createInFlightGuard,
   isKeyLimitReached,
   keyRowActions,
   keyStatus,
+  loadAfterFailure,
   revealIssued,
   validateKeyName,
   type KeyOrigin,
@@ -50,6 +52,8 @@ export default function ScanAgentKeysPage() {
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | undefined>();
   const [issuing, setIssuing] = useState(false);
+  const [stale, setStale] = useState(false);
+  const issueGuard = useRef(createInFlightGuard());
   // Seul endroit où la clé en clair est tenue ; remis à l'état fermé (sans clé) à la fermeture.
   const [reveal, setReveal] = useState<RevealState>(CLOSED_REVEAL);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -58,8 +62,10 @@ export default function ScanAgentKeysPage() {
     try {
       setList(await tenantAdminApi.listScanKeys());
       setLoad('ready');
+      setStale(false);
     } catch (e) {
-      setLoad(isForbidden(e) ? 'forbidden' : 'failed');
+      setLoad((current) => loadAfterFailure(current, isForbidden(e)));
+      setStale(true);
     }
   }, []);
 
@@ -82,23 +88,25 @@ export default function ScanAgentKeysPage() {
       setNameError(problem);
       return;
     }
-    setIssuing(true);
-    try {
-      const issued = await tenantAdminApi.issueScanKey(name.trim());
-      setIssueOpen(false);
-      setName('');
-      showIssued(issued, 'issued');
-      void read();
-    } catch (e) {
-      void message.error({
-        content: tenantAdminErrorMessage(e, t, t('Émission impossible.')),
-        duration: ERROR_MESSAGE_DURATION_S,
-      });
-      // Plafond atteint ailleurs entre-temps : la liste affichée est périmée.
-      void read();
-    } finally {
-      setIssuing(false);
-    }
+    await issueGuard.current(async () => {
+      setIssuing(true);
+      try {
+        const issued = await tenantAdminApi.issueScanKey(name.trim());
+        setIssueOpen(false);
+        setName('');
+        showIssued(issued, 'issued');
+        void read();
+      } catch (e) {
+        void message.error({
+          content: tenantAdminErrorMessage(e, t, t('Émission impossible.')),
+          duration: ERROR_MESSAGE_DURATION_S,
+        });
+        // Plafond atteint ailleurs entre-temps : la liste affichée est périmée.
+        void read();
+      } finally {
+        setIssuing(false);
+      }
+    });
   };
 
   const renew = (item: ScanAgentKeyItem) =>
@@ -109,7 +117,10 @@ export default function ScanAgentKeysPage() {
       ),
       okText: t('Renouveler'),
       onOk: async () => {
-        const issued = await tenantAdminApi.renewScanKey(item.id);
+        const issued = await tenantAdminApi.renewScanKey(item.id).catch((e: unknown) => {
+          void read();
+          throw e;
+        });
         showIssued(issued, 'renewed');
         void read();
       },
@@ -122,7 +133,10 @@ export default function ScanAgentKeysPage() {
       okText: t('Révoquer'),
       danger: true,
       onOk: async () => {
-        await tenantAdminApi.revokeScanKey(item.id);
+        await tenantAdminApi.revokeScanKey(item.id).catch((e: unknown) => {
+          void read();
+          throw e;
+        });
         notify.success(t('Clé révoquée'));
         void read();
       },
@@ -248,6 +262,7 @@ export default function ScanAgentKeysPage() {
     <div>
       {header}
       <Space direction="vertical" size={16} style={{ display: 'flex' }}>
+        {stale && <LoadFailure variant="inline" onRetry={read} />}
         {list.legacyKey.active && (
           <Alert
             type="info"
@@ -294,8 +309,11 @@ export default function ScanAgentKeysPage() {
         okText={t('Émettre')}
         cancelText={t('Annuler')}
         confirmLoading={issuing}
+        cancelButtonProps={{ disabled: issuing }}
         onOk={() => void issue()}
-        onCancel={() => setIssueOpen(false)}
+        onCancel={() => {
+          if (!issuing) setIssueOpen(false);
+        }}
         destroyOnHidden
       >
         <FormField

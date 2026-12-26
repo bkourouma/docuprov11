@@ -252,6 +252,7 @@ function BlocSla({ sla }: { sla: DelaisResponse['sla'] }) {
       </div>
 
       <Progress
+        aria-label={t('traités dans les délais')}
         percent={Math.round(taux * 100)}
         showInfo={false}
         strokeColor={taux >= 0.8 ? 'var(--ant-color-success)' : 'var(--ant-color-warning)'}
