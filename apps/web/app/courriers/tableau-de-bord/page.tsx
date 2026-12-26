@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Alert, Button, Skeleton, Space, Tooltip } from 'antd';
+import { Alert, Button, Card, Skeleton, Space, Tooltip } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
 import { LinkButton } from '../../components/LinkButton';
 import { HeroBanner } from '../../components/HeroBanner';
 import { DashboardSkeleton } from '../../components/skeletons';
 import { LoadFailure } from '../../components/LoadFailure';
+import { AccessDenied } from '../../components/AccessDenied';
 import { useConfirm, useNotify } from '../../components/feedback';
 import { ApiError } from '../../lib/api';
 import { useT } from '../../i18n/LocaleProvider';
@@ -87,6 +88,8 @@ export default function TableauDeBordCourriersPage() {
   const [agencement, setAgencement] = useState<AgencementResponse | null>(null);
   /** La lecture de l'agencement a échoué : on le dit (avec « Réessayer ») au lieu d'un squelette sans fin. */
   const [agencementEchec, setAgencementEchec] = useState(false);
+  /** Refus d'accès (403) sur une lecture : dit comme tel, sans « Réessayer » ni actions. */
+  const [accesRefuse, setAccesRefuse] = useState(false);
   /** Copie de travail du mode édition — le serveur n'est touché qu'à l'enregistrement. */
   const [brouillon, setBrouillon] = useState<WidgetResolu[] | null>(null);
   const [edition, setEdition] = useState(false);
@@ -118,8 +121,10 @@ export default function TableauDeBordCourriersPage() {
     try {
       setAgencement(await fetchAgencement());
       setAgencementEchec(false);
-    } catch {
+      setAccesRefuse(false);
+    } catch (e) {
       setAgencementEchec(true);
+      setAccesRefuse(e instanceof ApiError && e.status === 403);
       setChargement(false);
     }
   }, []);
@@ -172,7 +177,11 @@ export default function TableauDeBordCourriersPage() {
         const cle = requises[i];
         if (!cle) return;
         if (r.status === 'fulfilled') valeurs[cle] = r.value;
-        else manques[cle] = true;
+        else {
+          manques[cle] = true;
+          // Droit retiré en cours de session (le 403 attendu de `charge` est absorbé plus haut).
+          if (r.reason instanceof ApiError && r.reason.status === 403) setAccesRefuse(true);
+        }
       });
       setDonnees({ ...DONNEES_VIDES, ...valeurs } as DonneesWidgets);
       setEchecs(manques);
@@ -289,6 +298,18 @@ export default function TableauDeBordCourriersPage() {
     echecs,
     reessayer: chargerDonnees,
   };
+
+  // Refus d'accès : ce n'est pas une panne, ni bandeau, ni actions, ni « Réessayer ».
+  if (accesRefuse) {
+    return (
+      <div className="dash-readable" style={{ width: '100%' }}>
+        <PageHeader title={t('Tableau de bord courrier')} />
+        <Card>
+          <AccessDenied />
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="dash-readable" style={{ width: '100%' }}>

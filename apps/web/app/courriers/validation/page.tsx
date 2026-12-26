@@ -74,6 +74,12 @@ export default function ValidationPage() {
   const rowSelection: TableRowSelection<MailSummary> = {
     selectedRowKeys: selected,
     onChange: (keys) => setSelected(keys as number[]),
+    getTitleCheckboxProps: () => ({ 'aria-label': t('Sélectionner tous les courriers de la page') }),
+    // `aria-label` est transmis à la case, mais absent du type `CheckboxProps`.
+    getCheckboxProps: (r) =>
+      ({
+        'aria-label': t('Sélectionner le courrier {ref}', { ref: r.nReference ?? r.mailId }),
+      }) as object,
   };
 
   const count = selected.length;

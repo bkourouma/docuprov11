@@ -51,12 +51,13 @@ import {
   type RechercheCriteria,
   type RechercheSort,
 } from './rechercheQuery';
+import { autoDirCell } from '../../components/mail/textDirection';
 
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
 
 function RechercheCourrier() {
-  const { t, tn, format } = useT();
+  const { t, tn, dir, format } = useT();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -296,6 +297,7 @@ function RechercheCourrier() {
       sorter: true,
       sortOrder: sortOrder('title'),
       ellipsis: true,
+      onCell: autoDirCell(dir),
       render: (v: string, r) => <Link href={`/courriers/recherche/${r.mailId}`}>{v}</Link>,
     },
     {
@@ -316,6 +318,7 @@ function RechercheCourrier() {
       width: 190,
       responsive: ['sm'],
       ellipsis: true,
+      onCell: autoDirCell(dir),
       render: (v) => v || '—',
     },
     {
@@ -325,6 +328,7 @@ function RechercheCourrier() {
       width: 190,
       responsive: ['sm'],
       ellipsis: true,
+      onCell: autoDirCell(dir),
       render: (v) => v || '—',
     },
     {

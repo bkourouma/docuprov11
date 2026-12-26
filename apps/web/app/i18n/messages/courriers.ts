@@ -2,6 +2,7 @@ import type { Messages } from '../types';
 
 /** Traductions de la zone « courriers » : `'Texte français': { en: '…', es: '…', ar: '…' }`. Voir ../README.md. */
 export default {
+  'Racine': { en: 'Root', es: 'Raíz', ar: 'الجذر' },
   'Tableau de bord courrier': {
     en: 'Mail dashboard',
     es: 'Panel de correspondencia',
@@ -296,6 +297,26 @@ export default {
     en: 'Month',
     es: 'Mes',
     ar: 'شهر',
+  },
+  'Pas de temps': {
+    en: 'Time step',
+    es: 'Intervalo de tiempo',
+    ar: 'الفاصل الزمني',
+  },
+  'Dimension de répartition': {
+    en: 'Breakdown dimension',
+    es: 'Criterio de distribución',
+    ar: 'معيار التوزيع',
+  },
+  'Sélectionner tous les courriers de la page': {
+    en: 'Select all mail on this page',
+    es: 'Seleccionar toda la correspondencia de la página',
+    ar: 'تحديد جميع المراسلات في هذه الصفحة',
+  },
+  'Sélectionner le courrier {ref}': {
+    en: 'Select mail item {ref}',
+    es: 'Seleccionar la correspondencia {ref}',
+    ar: 'تحديد المراسلة {ref}',
   },
   'Entrées et sorties': {
     en: 'Inflow and outflow',
@@ -1811,5 +1832,20 @@ export default {
     en: { one: '{count} mail item marked as processed.', other: '{count} mail items marked as processed.' },
     es: { one: '{count} correspondencia marcada como tratada.', other: '{count} correspondencias marcadas como tratadas.' },
     ar: { zero: 'لم تُحدَّد أي مراسلة كمعالَجة.', one: 'تم تحديد مراسلة واحدة كمعالَجة.', two: 'تم تحديد مراسلتين كمعالَجتين.', few: 'تم تحديد {count} مراسلات كمعالَجة.', many: 'تم تحديد {count} مراسلة كمعالَجة.', other: 'تم تحديد {count} مراسلة كمعالَجة.' },
+  },
+  'Imputation non créée : {raison}': {
+    en: 'Assignment not created: {raison}',
+    es: 'Asignación no creada: {raison}',
+    ar: 'لم يتم إنشاء الإسناد: {raison}',
+  },
+  'Aucune imputation créée, {echecs} en échec : {raison}': {
+    en: 'No assignment created, {echecs} failed: {raison}',
+    es: 'Ninguna asignación creada, {echecs} con error: {raison}',
+    ar: 'لم يتم إنشاء أي إسناد، عدد الإخفاقات {echecs}: {raison}',
+  },
+  '{creees} imputation(s) créée(s), {echecs} en échec : {raison}': {
+    en: '{creees} assignment(s) created, {echecs} failed: {raison}',
+    es: '{creees} asignación(es) creada(s), {echecs} con error: {raison}',
+    ar: 'الإسنادات المنشأة: {creees}، الإخفاقات: {echecs}: {raison}',
   },
 } satisfies Messages;

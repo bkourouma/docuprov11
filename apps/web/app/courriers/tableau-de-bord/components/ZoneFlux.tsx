@@ -54,6 +54,7 @@ export function ZoneFlux({
           extra={
             <Segmented<Granularity>
               size="small"
+              aria-label={t('Pas de temps')}
               options={pas}
               value={granularity}
               onChange={onGranularityChange}

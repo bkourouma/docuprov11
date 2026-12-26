@@ -20,13 +20,14 @@ import {
 } from '../../../lib/courriers';
 import { ApiError } from '../../../lib/api';
 import { useT } from '../../../i18n/LocaleProvider';
+import { startSide } from '../../../components/mail/textDirection';
 
 /** Validation d'adresse alignée sur `z.string().email()` côté API — refus avant l'aller-retour. */
 const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
 export default function ExternalEntitiesPage() {
   const notify = useNotify();
-  const { t, tn } = useT();
+  const { t, tn, dir } = useT();
   const { confirm } = useConfirm();
   const typeFieldId = useId();
   const [rows, setRows] = useState<ExternalEntityRow[]>([]);
@@ -154,6 +155,8 @@ export default function ExternalEntitiesPage() {
       title: t('Nom'),
       dataIndex: 'label',
       key: 'label',
+      // Un nom long passe à la ligne au lieu d'élargir le tableau sans limite.
+      onCell: () => ({ style: { minWidth: 200, maxWidth: 280, whiteSpace: 'normal', overflowWrap: 'anywhere' } }),
       render: (_, r) => (
         <EditableText
           value={r.label}
@@ -180,7 +183,10 @@ export default function ExternalEntitiesPage() {
       dataIndex: 'email',
       key: 'email',
       width: 220,
-      onCell: () => ({ style: { maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }),
+      onCell: () => ({
+        dir: 'auto',
+        style: { textAlign: startSide(dir), maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      }),
       render: (_, r) => (
         <EditableText
           value={r.email}
@@ -204,6 +210,8 @@ export default function ExternalEntitiesPage() {
       title: '',
       key: 'actions',
       width: 56,
+      // Toujours visible, même quand le tableau défile en largeur.
+      fixed: 'right',
       align: 'center',
       // Densité production : la cellule rend son padding vertical au bouton, qui porte seul
       // la cible tactile de 40 px.

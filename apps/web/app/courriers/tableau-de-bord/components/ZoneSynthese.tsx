@@ -38,7 +38,7 @@ export function ZoneSynthese({
   return (
     <>
       <Row gutter={[16, 16]}>
-        <Col xs={12} lg={6}>
+        <Col xs={12} lg={6} data-testid="tdb-kpi-enregistres">
           <KpiCard
             icon="add"
             label={t('Enregistrés')}
@@ -49,7 +49,7 @@ export function ZoneSynthese({
             {...reprise}
           />
         </Col>
-        <Col xs={12} lg={6}>
+        <Col xs={12} lg={6} data-testid="tdb-kpi-archives">
           <KpiCard
             icon="validated"
             label={t('Archivés')}
@@ -60,7 +60,7 @@ export function ZoneSynthese({
             {...reprise}
           />
         </Col>
-        <Col xs={12} lg={6}>
+        <Col xs={12} lg={6} data-testid="tdb-kpi-en-cours">
           <KpiCard
             icon="pending"
             label={t('En cours')}
@@ -71,7 +71,7 @@ export function ZoneSynthese({
             {...reprise}
           />
         </Col>
-        <Col xs={12} lg={6}>
+        <Col xs={12} lg={6} data-testid="tdb-kpi-delai">
           <KpiCard
             icon="analytics"
             label={t('Délai de traitement')}

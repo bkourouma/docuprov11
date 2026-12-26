@@ -91,6 +91,7 @@ export default function RoleOrganigrammePage() {
             currentLabel={r.organigramme?.label ?? ''}
             options={tree}
             onSave={(v) => assign(r.roleId, v)}
+            emptyLabel={t('Non rattaché')}
           />
           {r.organigrammeId == null && (
             // Un rôle non rattaché produit des courriers sans organigramme : le tiret d'une

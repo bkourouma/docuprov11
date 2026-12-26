@@ -25,6 +25,7 @@ import {
   serializeWorklistQuery,
 } from './MailWorklist.query';
 import { MailStatusTag, MailTypeTag } from './tags';
+import { autoDirCell, startSide } from './textDirection';
 
 /**
  * Cible tactile ≥ 40 px sur les boutons d'action de ligne. Contrainte : ces boutons sont
@@ -130,7 +131,7 @@ export function MailWorklist({
   hideStatusColumn?: boolean;
   hideDeadlineColumn?: boolean;
 }) {
-  const { t, tn } = useT();
+  const { t, tn, dir } = useT();
   const router = useRouter();
   const pathname = usePathname();
   // `md === false` et non `!screens.md` : au premier rendu le point de rupture est inconnu,
@@ -233,7 +234,8 @@ export function MailWorklist({
       ellipsis: true,
       render: (v: string, r) => (
         <>
-          <span className="da-objet-line">
+          {/* `dir="auto"` : la troncature suit le sens du texte saisi, pas celui de l'interface. */}
+          <span className="da-objet-line" dir="auto" style={{ textAlign: startSide(dir) }}>
             {getHref ? (
               <Link href={getHref(r)}>{v}</Link>
             ) : onOpen ? (
@@ -242,6 +244,7 @@ export function MailWorklist({
               <Button
                 type="link"
                 className="da-objet-open"
+                dir="auto"
                 onClick={() => onOpen(r)}
                 style={{
                   padding: 0,
@@ -252,7 +255,7 @@ export function MailWorklist({
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
-                  textAlign: 'start',
+                  textAlign: startSide(dir),
                 }}
               >
                 {v}
@@ -285,6 +288,7 @@ export function MailWorklist({
       width: 144,
       responsive: ['sm' as const],
       ellipsis: true,
+      onCell: autoDirCell(dir),
       render: (_, r) => r.externalEntity?.label || '—',
     },
     {
@@ -293,6 +297,7 @@ export function MailWorklist({
       width: 140,
       responsive: ['sm' as const],
       ellipsis: true,
+      onCell: autoDirCell(dir),
       render: (_, r) => destinataireLabel(r),
     },
     ...(hideStatusColumn
