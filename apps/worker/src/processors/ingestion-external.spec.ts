@@ -39,6 +39,8 @@ function fakeDeps(overrides: Partial<ExternalIngestDeps> = {}) {
         };
       }),
       delete: jest.fn().mockResolvedValue({}),
+      findUnique: jest.fn().mockResolvedValue({ isFrozen: false, documentState: 1 }),
+      update: jest.fn().mockResolvedValue({}),
     },
     documentVersion: {
       findFirst: jest.fn().mockResolvedValue({ documentVersionId: 200, versionNumber: 1 }),
@@ -182,6 +184,19 @@ describe('ingestExternalFile', () => {
 });
 
 describe('addVersionFromSource', () => {
+  it.each([
+    ['gelé', { isFrozen: true, documentState: 1 }],
+    ['épuré', { isFrozen: false, documentState: 3 }],
+  ])('document %s : aucune nouvelle version', async (_nom, etat) => {
+    const { prisma, fileStore, deps } = fakeDeps();
+    prisma.document.findUnique.mockResolvedValue(etat);
+    await expect(
+      addVersionFromSource(100, { bytes: Buffer.from('v2'), name: 'a.txt', dossierId: null }, deps),
+    ).rejects.toThrow('aucune nouvelle version');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(fileStore.write).not.toHaveBeenCalled();
+  });
+
   it('décoche l’ancienne version avant de créer la nouvelle (numéro +1), puis écrit et scelle', async () => {
     const { prisma, fileStore, seal, deps, order } = fakeDeps();
     const bytes = Buffer.from('v2');
@@ -207,6 +222,11 @@ describe('addVersionFromSource', () => {
     });
     expect(created.files.create).toMatchObject({ hash: sha(bytes), fileExtension: '.txt' });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // L'état du document est repris par une écriture de la même transaction.
+    expect(prisma.document.update).toHaveBeenCalledWith({
+      where: { documentId: 100, isFrozen: false, documentState: { not: 3 } },
+      data: { modifiedAt: new Date('2026-11-20T10:00:00Z') },
+    });
     expect(order).toEqual(['version.updateMany', 'version.create', 'write', 'seal']);
     expect(fileStore.write).toHaveBeenCalledWith(301, '.txt', bytes);
     expect(seal).toHaveBeenCalledWith(100, '/coffre');

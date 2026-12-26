@@ -118,15 +118,16 @@ describeDb('rapport de QR rejetés sur PostgreSQL (multi-tenant)', () => {
     expect(batch?.status).toBe(1);
     const report = batch?.qrReport as { version: number; rejectedQr: Array<Record<string, unknown>> };
     expect(report.version).toBe(1);
-    expect(report.rejectedQr).toHaveLength(1);
-    expect(report.rejectedQr[0]).toMatchObject({
-      file: 1,
-      page: 2,
-      targetKind: 'DOSSIER',
-      reason: 'target_not_found',
-    });
-    expect(JSON.stringify(report)).not.toContain(String(dossierOfB) + ',');
-    expect(Object.keys(report.rejectedQr[0]!)).not.toContain('targetId');
+    // Entrée exacte : aucune propriété ne porte l'identifiant de la cible.
+    expect(report.rejectedQr).toEqual([
+      {
+        file: 1,
+        page: 2,
+        targetKind: 'DOSSIER',
+        reason: 'target_not_found',
+        recordedAt: expect.any(String),
+      },
+    ]);
 
     // Le tenant B ne voit pas le lot de A.
     const seenByB = await runAsTenant(tenantB, () =>

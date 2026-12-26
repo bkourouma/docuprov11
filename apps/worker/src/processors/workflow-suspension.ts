@@ -1,7 +1,8 @@
 // Docu-Flow, socle multi-tenant : briques communes aux planificateurs de workflow (minuteries et balayages).
 //
 //  - cadrage d'un tick : un job porte `tenantId` (traité pour CE tenant seulement) ou n'en porte pas (tick global :
-//    chaque tenant ACTIF est traité séquentiellement dans son propre contexte, la liste étant relue à chaque tick) ;
+//    chaque tenant ACTIF est traité séquentiellement dans son propre contexte, la liste étant relue à chaque tick et
+//    l'état de chaque tenant relu quand vient son tour) ;
 //  - suspension : un tenant suspendu n'est jamais traité ; les périodes de suspension passées sont relues dans
 //    l'historique de la plateforme pour repérer ce qui est arrivé à terme PENDANT la suspension ;
 //  - notification groupée des responsables (administrateurs du tenant).
@@ -64,7 +65,7 @@ export async function isTenantActive(prisma: PrismaClient, tenantId: number): Pr
 export interface TenantTickSummary {
   /** Tenants traités avec succès. */
   tenants: number;
-  /** Tenants ignorés (non actifs). */
+  /** Tenants ignorés (non actifs, ou suspendus avant que vienne leur tour). */
   skipped: number;
   /** Tenants en échec (tick global : l'échec n'arrête pas les autres). */
   failed: number;
@@ -73,7 +74,9 @@ export interface TenantTickSummary {
 /**
  * Cadre un tick. Avec `tenantId` dans la donnée : ce tenant seulement, relu (rien n'est fait s'il n'est plus actif,
  * y compris pour un job mis en attente avant la suspension) ; une erreur remonte au job. Sans : chaque tenant actif,
- * séquentiellement, dans son propre `runAsTenant`, avec un try/catch par tenant.
+ * séquentiellement, dans son propre `runAsTenant`, avec un try/catch par tenant. Un passage peut durer plusieurs
+ * secondes : l'état est relu juste avant de traiter chaque tenant. Cette relecture évite du travail inutile ; un
+ * traitement irréversible vérifie en plus l'état sous verrou, dans sa propre transaction.
  */
 export async function runTickForTenants<R>(
   prisma: PrismaClient,
@@ -95,6 +98,10 @@ export async function runTickForTenants<R>(
   }
   for (const tenantId of await listActiveTenantIds(prisma)) {
     try {
+      if (!(await isTenantActive(prisma, tenantId))) {
+        summary.skipped += 1;
+        continue;
+      }
       results.push(await runAsTenant(tenantId, () => run(tenantId)));
       summary.tenants += 1;
     } catch (err) {
@@ -112,22 +119,33 @@ export async function runTickForTenants<R>(
 // Périodes de suspension
 // ---------------------------------------------------------------------------
 
-/** Période [from, to[ pendant laquelle le tenant a été suspendu puis réactivé. */
+/** Période [from, to], bornes COMPRISES, pendant laquelle le tenant a pu être suspendu (voir `SUSPENSION_END_MARGIN_MS`). */
 export interface SuspensionWindow {
   from: Date;
   to: Date;
 }
 
 /**
+ * Marge ajoutée à la fin d'une période. L'historique et les échéances sont enregistrés à la seconde la plus proche, et
+ * la réactivation prend effet un peu après la date qu'elle porte (validation de la transaction). Une échéance
+ * enregistrée à la seconde qui suit la fin peut donc être tombée pendant la suspension : dans le doute, elle en fait partie.
+ */
+export const SUSPENSION_END_MARGIN_MS = 1000;
+
+/**
  * Périodes de suspension TERMINÉES du tenant courant, lues dans `tenant_suspension` (`action` = `suspend` puis
  * `reactivate`). Une suspension encore ouverte n'en fait pas partie (le tenant n'est alors pas traité).
+ * L'ordre est celui d'ÉCRITURE (les bascules d'un tenant sont sérialisées par son verrou) : les dates, arrondies et
+ * posées par des serveurs différents, peuvent être égales ou inversées ; la période couvre alors les deux dates.
  */
-export async function loadSuspensionWindows(prisma: PrismaClient): Promise<SuspensionWindow[]> {
+export async function loadSuspensionWindows(
+  prisma: Pick<PrismaClient, 'tenantSuspension'>,
+): Promise<SuspensionWindow[]> {
   const tenantId = currentTenantId();
   const rows = await runAsPlatform(() =>
     prisma.tenantSuspension.findMany({
       where: { tenantId },
-      orderBy: [{ createdAt: 'asc' }, { tenantSuspensionId: 'asc' }],
+      orderBy: { tenantSuspensionId: 'asc' },
       select: { action: true, createdAt: true },
     }),
   );
@@ -137,17 +155,18 @@ export async function loadSuspensionWindows(prisma: PrismaClient): Promise<Suspe
     if (row.action === 'suspend') {
       openedAt ??= row.createdAt;
     } else if (row.action === 'reactivate' && openedAt) {
-      if (row.createdAt.getTime() > openedAt.getTime()) windows.push({ from: openedAt, to: row.createdAt });
+      const [a, b] = [openedAt.getTime(), row.createdAt.getTime()];
+      windows.push({ from: new Date(Math.min(a, b)), to: new Date(Math.max(a, b) + SUSPENSION_END_MARGIN_MS) });
       openedAt = null;
     }
   }
   return windows;
 }
 
-/** `from <= date < to` pour l'une des périodes. */
+/** `from <= date <= to` pour l'une des périodes. */
 export function dateInWindows(date: Date, windows: readonly SuspensionWindow[]): boolean {
   const t = date.getTime();
-  return windows.some((w) => t >= w.from.getTime() && t < w.to.getTime());
+  return windows.some((w) => t >= w.from.getTime() && t <= w.to.getTime());
 }
 
 // ---------------------------------------------------------------------------

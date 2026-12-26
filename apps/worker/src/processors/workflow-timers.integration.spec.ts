@@ -6,7 +6,7 @@
 // Le journal `wf_event_log` est en ajout seul : les données créées ne sont pas nettoyées ; les tenants de test sont
 // suspendus en fin de spec pour que les ticks globaux suivants les ignorent.
 import { Prisma } from '@prisma/client';
-import { runAsPlatform, runAsTenant, sqlTenantFilter, type ExtendedPrismaClient } from '@archivage/db';
+import { currentTenantId, runAsPlatform, runAsTenant, sqlTenantFilter, type ExtendedPrismaClient } from '@archivage/db';
 import {
   claimDueTimers,
   createWorkflowTimersProcessor,
@@ -241,6 +241,39 @@ describeDb('minuteries du workflow sur PostgreSQL (multi-tenant)', () => {
     expect(held.payload).toMatchObject({ overdueDuringSuspension: true, heldForValidation: true });
     expect(await instanceStatus(S, row!.instanceId)).toBe(1); // l'effet irréversible n'est pas exécuté seul
     expect(await eventTypes(S, row!.instanceId)).toContain('timer.held');
+
+    // Validation (forme écrite par l'api), puis nouvelle suspension avant exécution : à valider de nouveau.
+    const release = (at: Date) =>
+      inTenant(S, () =>
+        db.wfTimer.update({
+          where: { wfTimerId: row!.timerId },
+          data: {
+            attempts: 0,
+            payload: {
+              ...(held.payload as Prisma.JsonObject),
+              heldForValidation: false,
+              validationReleasedAt: at.toISOString(),
+              validationReleasedBy: S.members[0]!.userGroupId,
+            },
+          },
+        }),
+      );
+    await release(new Date(Date.now() - HOUR / 2));
+    await runAsPlatform(async () => {
+      await db.tenantSuspension.create({
+        data: { tenantId: S.tenantId, action: 'suspend', reason: 'test', createdAt: wholeSeconds(Date.now() - HOUR / 3) },
+      });
+      await db.tenantSuspension.create({
+        data: { tenantId: S.tenantId, action: 'reactivate', reason: 'test', createdAt: wholeSeconds(Date.now() - HOUR / 6) },
+      });
+    });
+    expect(await makeProcessor('it:s4')({ tenantId: S.tenantId })).toMatchObject({ held: 1, expired: 0 });
+    expect((await timerRow(S, row!.timerId)).payload).not.toHaveProperty('validationReleasedAt');
+
+    await release(new Date());
+    expect(await makeProcessor('it:s5')({ tenantId: S.tenantId })).toMatchObject({ held: 0, expired: 1 });
+    expect((await timerRow(S, row!.timerId)).status).toBe(1);
+    expect(await instanceStatus(S, row!.instanceId)).toBe(5);
     await runAsPlatform(() => db.tenant.update({ where: { tenantId: S.tenantId }, data: { status: 'suspended' } }));
   });
 
@@ -295,6 +328,196 @@ describeDb('minuteries du workflow sur PostgreSQL (multi-tenant)', () => {
     expect((await notifications(W)).filter((n) => n.targetType === 'workflow_suspension_catchup')).toHaveLength(1);
     expect((await timerRow(W, held!.timerId)).attempts).toBe(1); // la minuterie retenue n'est plus réclamée
     expect(await eventTypes(W, escalated!.instanceId)).toEqual(eventsBefore);
+  });
+
+  describe('suspension du tenant à tout moment du passage', () => {
+    let n = 0;
+    const newTenant = async (): Promise<TestTenant> => {
+      const t = await createTestTenant(db, RUN, `susp${(n += 1)}`);
+      created.push(t.tenantId);
+      return t;
+    };
+    type Step = 'suspend' | 'reactivate';
+    /** Même séquence que l'api : verrou du tenant, statut, historique, dans une transaction. */
+    const transition = (t: TestTenant, action: Step, createdAt: Date, beforeCommit?: () => Promise<void>) =>
+      runAsPlatform(() =>
+        db.$transaction(
+          async (tx) => {
+            await tx.$queryRaw(Prisma.sql`SELECT status FROM tenant WHERE tenant_id = ${t.tenantId} FOR UPDATE`);
+            await tx.tenant.update({
+              where: { tenantId: t.tenantId },
+              data: { status: action === 'suspend' ? 'suspended' : 'active' },
+            });
+            await tx.tenantSuspension.create({ data: { tenantId: t.tenantId, action, reason: 'test', createdAt } });
+            await beforeCommit?.();
+          },
+          { timeout: 20_000 },
+        ),
+      );
+    const history = (t: TestTenant, rows: Array<[Step, Date]>) =>
+      runAsPlatform(async () => {
+        for (const [action, createdAt] of rows) {
+          await db.tenantSuspension.create({ data: { tenantId: t.tenantId, action, reason: 'test', createdAt } });
+        }
+      });
+    const ago = (seconds: number) => wholeSeconds(Date.now() - seconds * 1000);
+    const tick = (t: TestTenant, over: Parameters<typeof createWorkflowTimersProcessor>[1] = {}) =>
+      createWorkflowTimersProcessor(prisma, { workerId: 'it:susp', clock, ...over })({ tenantId: t.tenantId });
+    /** Écriture des notifications qui déclenche `action` une fois, au premier effet notifié dans le tenant `t`. */
+    const onFirstNotice = (t: TestTenant, action: () => Promise<unknown>) => {
+      let done = false;
+      return async () => {
+        if (done || currentTenantId() !== t.tenantId) return;
+        done = true;
+        await action();
+      };
+    };
+    const expectUntouched = async (t: TestTenant, row: { instanceId: bigint; timerId: bigint }) => {
+      expect(await timerRow(t, row.timerId)).toMatchObject({ status: 0, lockedBy: null, lockedUntil: null, attempts: 0 });
+      expect(await instanceStatus(t, row.instanceId)).toBe(1);
+      expect(await eventTypes(t, row.instanceId)).toEqual([]);
+    };
+    const expectHeld = async (t: TestTenant, row: { instanceId: bigint; timerId: bigint }) => {
+      expect((await timerRow(t, row.timerId)).payload).toMatchObject({ heldForValidation: true });
+      expect(await instanceStatus(t, row.instanceId)).toBe(1);
+      expect(await eventTypes(t, row.instanceId)).toEqual(['timer.held']);
+    };
+
+    it('tick global : un tenant suspendu après le début du passage n’est pas traité ; réactivé, l’expiration est retenue', async () => {
+      const first = await newTenant();
+      const second = await newTenant();
+      await seed(first, { name: 'avant', kind: 1, fireAt: ago(3600) });
+      const [row] = await seed(second, { name: 'suspendu-en-cours', fireAt: ago(2) });
+      const processor = createWorkflowTimersProcessor(prisma, {
+        workerId: 'it:susp',
+        clock,
+        notify: onFirstNotice(first, () => transition(second, 'suspend', ago(5))),
+      });
+
+      const res = await processor();
+      await expectUntouched(second, row!);
+      expect(res).toMatchObject({ tenantsFailed: 0, tenantsSkipped: 1 });
+
+      await transition(second, 'reactivate', ago(0));
+      expect(await tick(second)).toMatchObject({ markedOverdue: 1, held: 1, expired: 0 });
+      await expectHeld(second, row!);
+    });
+
+    it('suspension entre la réclamation et l’effet : la minuterie est rendue sans tentative perdue', async () => {
+      const t = await newTenant();
+      await seed(t, { name: 'relance', kind: 1, fireAt: ago(3600) });
+      const [row] = await seed(t, { name: 'expiration', fireAt: ago(2) });
+      const res = await tick(t, { notify: onFirstNotice(t, () => transition(t, 'suspend', ago(5))) });
+      expect(res).toMatchObject({ claimed: 2, reminded: 1, expired: 0, held: 0, skipped: 1 });
+      await expectUntouched(t, row!);
+
+      await transition(t, 'reactivate', ago(0));
+      expect(await tick(t)).toMatchObject({ markedOverdue: 1, held: 1, expired: 0 });
+      await expectHeld(t, row!);
+    });
+
+    it('suspension ET réactivation entre la réclamation et l’effet : retenue, responsables notifiés', async () => {
+      const t = await newTenant();
+      await seed(t, { name: 'relance', kind: 1, fireAt: ago(3600) });
+      const [row] = await seed(t, { name: 'expiration', fireAt: ago(2) });
+      const res = await tick(t, {
+        notify: onFirstNotice(t, async () => {
+          await transition(t, 'suspend', ago(5));
+          await transition(t, 'reactivate', ago(0));
+        }),
+      });
+      expect(res).toMatchObject({ expired: 0 });
+      expect(await tick(t)).toMatchObject({ markedOverdue: 1, held: 1, expired: 0 });
+      await expectHeld(t, row!);
+      const catchup = (await notifications(t)).filter((x) => x.targetType === 'workflow_suspension_catchup');
+      expect(catchup).toHaveLength(1);
+    });
+
+    it('suspension en cours d’écriture : l’effet attend son issue, puis n’a pas lieu', async () => {
+      const t = await newTenant();
+      const [row] = await seed(t, { name: 'expiration', fireAt: ago(2) });
+      let locked!: () => void;
+      let commit!: () => void;
+      const isLocked = new Promise<void>((r) => (locked = r));
+      const mayCommit = new Promise<void>((r) => (commit = r));
+      const suspending = transition(t, 'suspend', ago(5), async () => {
+        locked();
+        await mayCommit;
+      });
+      await isLocked;
+      let settled = false;
+      const running = tick(t).finally(() => (settled = true));
+      await new Promise((r) => setTimeout(r, 700));
+      expect(settled).toBe(false);
+      commit();
+      await suspending;
+      expect(await running).toMatchObject({ claimed: 1, expired: 0, held: 0, skipped: 1 });
+      await expectUntouched(t, row!);
+    });
+
+    // Suspension enregistrée de -60 s à -30 s ; dates arrondies à la seconde en base.
+    it.each([
+      ['une seconde avant le début', 61, false],
+      ['à la seconde du début', 60, true],
+      ['à la seconde de la fin', 30, true],
+      ['une seconde après la fin (arrondi)', 29, true],
+      ['deux secondes après la fin', 28, false],
+    ])('échéance %s (il y a %s s) : retenue = %s', async (_label, secondsAgo, held) => {
+      const t = await newTenant();
+      const now = Date.now();
+      const at = (s: number) => wholeSeconds(now - s * 1000);
+      await history(t, [['suspend', at(60)], ['reactivate', at(30)]]);
+      const [row] = await seed(t, { name: 'bordure', fireAt: at(secondsAgo) });
+      expect(await tick(t)).toMatchObject(held ? { held: 1, expired: 0 } : { held: 0, expired: 1 });
+      if (held) await expectHeld(t, row!);
+    });
+
+    it('suspension et réactivation dans la même seconde : l’échéance de cette seconde est retenue', async () => {
+      const t = await newTenant();
+      const at = ago(30);
+      await history(t, [['suspend', at], ['reactivate', at]]);
+      const [row] = await seed(t, { name: 'meme-seconde', fireAt: at });
+      expect(await tick(t)).toMatchObject({ held: 1, expired: 0 });
+      await expectHeld(t, row!);
+    });
+
+    it('réactivation datée avant la suspension (horloges décalées) : l’ordre d’écriture fait foi', async () => {
+      const t = await newTenant();
+      const now = Date.now();
+      const at = (s: number) => wholeSeconds(now - s * 1000);
+      await history(t, [['suspend', at(30)], ['reactivate', at(34)]]);
+      const [row] = await seed(t, { name: 'horloges', fireAt: at(32) });
+      expect(await tick(t)).toMatchObject({ held: 1, expired: 0 });
+      await expectHeld(t, row!);
+    });
+
+    it('validation suivie d’une suspension dans la même seconde : à valider de nouveau', async () => {
+      const t = await newTenant();
+      const now = Date.now();
+      const at = (s: number) => wholeSeconds(now - s * 1000);
+      await history(t, [['suspend', at(60)], ['reactivate', at(50)]]);
+      const [row] = await seed(t, { name: 'validee', fireAt: at(55) });
+      expect(await tick(t)).toMatchObject({ held: 1 });
+      const { payload } = await timerRow(t, row!.timerId);
+      await inTenant(t, () =>
+        db.wfTimer.update({
+          where: { wfTimerId: row!.timerId },
+          data: {
+            attempts: 0,
+            payload: {
+              ...(payload as Prisma.JsonObject),
+              heldForValidation: false,
+              validationReleasedAt: new Date(at(20).getTime() + 300).toISOString(),
+              validationReleasedBy: t.members[0]!.userGroupId,
+            },
+          },
+        }),
+      );
+      await history(t, [['suspend', at(20)], ['reactivate', at(20)]]);
+      expect(await tick(t)).toMatchObject({ held: 1, expired: 0 });
+      expect(await instanceStatus(t, row!.instanceId)).toBe(1);
+      expect((await timerRow(t, row!.timerId)).payload).not.toHaveProperty('validationReleasedAt');
+    });
   });
 
   it('deux workers concurrents : chaque minuterie est traitée exactement une fois', async () => {

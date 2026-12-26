@@ -105,7 +105,7 @@ export interface FakeStore {
   notifications: object[];
   /** Tenants de la plateforme ; défaut : le tenant 1, actif. */
   tenants: FakeTenant[];
-  /** Historique de suspension (`tenant_suspension`). */
+  /** Historique de suspension (`tenant_suspension`), dans l'ordre d'écriture. */
   suspensions: FakeSuspension[];
   /** Appelé juste après la réclamation (simule une course avec un autre worker, une suspension…). */
   afterClaim?: (store: FakeStore) => void;
@@ -178,6 +178,13 @@ function applyData(row: Row, data: Row): void {
       'increment' in (value as Row)
     ) {
       row[key] = (row[key] as number) + (value as { increment: number }).increment;
+    } else if (
+      value !== null &&
+      typeof value === 'object' &&
+      !(value instanceof Date) &&
+      'decrement' in (value as Row)
+    ) {
+      row[key] = (row[key] as number) - (value as { decrement: number }).decrement;
     } else {
       row[key] = value;
     }
@@ -216,7 +223,7 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
           return (
             own(t) &&
             t.status === 0 &&
-            windows.some(([from, to]) => t.fireAt >= from && t.fireAt < to) &&
+            windows.some(([from, to]) => t.fireAt >= from && t.fireAt <= to) &&
             payload.overdueDuringSuspension !== true &&
             inst !== undefined &&
             own(inst) &&
@@ -229,6 +236,19 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
             overdueDuringSuspension: true,
             overdueMarkedAt: marker,
           };
+        });
+        return hit.map((t) => ({ wf_timer_id: t.wfTimerId }));
+      }
+      if (query.sql.includes('UPDATE "wf_timer"') && query.sql.includes('validationReleasedAt')) {
+        // Annulation des validations antérieures à la fin de la dernière suspension.
+        const lastEnd = query.values.find((v): v is Date => v instanceof Date)!;
+        const hit = store.timers.filter((t) => {
+          const released = (t.payload as Row | null)?.validationReleasedAt;
+          return own(t) && t.status === 0 && typeof released === 'string' && new Date(released) <= lastEnd;
+        });
+        hit.forEach((t) => {
+          const { validationReleasedAt: _at, validationReleasedBy: _by, ...rest } = t.payload as Row;
+          t.payload = rest;
         });
         return hit.map((t) => ({ wf_timer_id: t.wfTimerId }));
       }
@@ -272,6 +292,7 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
           task_id: t.taskId,
           step_key: t.stepKey,
           kind: t.kind,
+          fire_at: t.fireAt,
           attempts: t.attempts,
           payload: t.payload,
         }));
@@ -291,6 +312,11 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
               },
             ]
           : [];
+      }
+      if (query.sql.includes('FROM "tenant"') && query.sql.includes('FOR SHARE')) {
+        return store.tenants
+          .filter((t) => t.tenantId === currentTenantId())
+          .map((t) => ({ status: t.status }));
       }
       throw new Error(`SQL inattendu : ${query.sql}`);
     },
@@ -437,7 +463,6 @@ export function makeFakePrisma(store: FakeStore): PrismaClient {
       findMany: async ({ where }: { where: { tenantId: number } }) =>
         store.suspensions
           .filter((x) => x.tenantId === where.tenantId)
-          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
           .map((x) => ({ action: x.action, createdAt: x.createdAt })),
     },
     $transaction: async <T>(fn: (tx: unknown) => Promise<T>) => {
