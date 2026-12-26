@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Input, Select, TreeSelect, Typography } from 'antd';
 import { icons } from '../theme/icons';
 import { radii } from '../theme/tokens';
@@ -294,6 +294,8 @@ export function EditableLocation({
   const { t } = useT();
   const [open, setOpen] = useState(true);
   const { saving, savingRef, run } = useGuardedSave();
+  // AntD annonce une liste « <id>_list » que l'arbre ne pose pas : la référence doit exister.
+  const treeId = useId();
 
   if (!editing) {
     return (
@@ -311,6 +313,8 @@ export function EditableLocation({
   return (
     <TreeSelect
       autoFocus
+      id={treeId}
+      popupRender={(tree) => <div id={`${treeId}_list`}>{tree}</div>}
       aria-label={t('Modifier la valeur')}
       open={open}
       style={{ minWidth: 220 }}

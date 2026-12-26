@@ -1353,3 +1353,10 @@ a:not([href]) {
   }
 }
 /* ==== Socle (lot 1 UI/UX) : fin ==== */
+
+/* Ligne de mesure des tableaux AntD (hauteur nulle, `aria-hidden`) : elle recopie les en-têtes, case
+   « tout sélectionner » comprise. Invisible, elle garde ses largeurs et sort du clavier comme du
+   lecteur d'écran. */
+.ant-table-measure-row {
+  visibility: hidden;
+}

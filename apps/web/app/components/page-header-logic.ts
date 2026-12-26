@@ -140,3 +140,26 @@ export function splitActions(actions: readonly ReactNode[]): {
     overflow: actions.filter((_, i) => i !== keep),
   };
 }
+
+/**
+ * Le fil d'Ariane de la page répète-t-il la fin de celui de la barre ? Même écran en dernier, et
+ * chacun de ses libellés déjà dans la barre, dans l'ordre. Un fil identique est toujours redondant ;
+ * un fil plus court reste affiché s'il porte un lien (la barre n'en a aucun).
+ */
+export function breadcrumbRepeatsBar(
+  page: readonly { label: string; href?: string }[],
+  bar: readonly string[],
+): boolean {
+  const norm = (label: string) => label.trim().toLocaleLowerCase();
+  const own = page.map((c) => norm(c.label));
+  const shown = bar.map(norm);
+  if (own.length === 0 || shown.length === 0 || own[own.length - 1] !== shown[shown.length - 1]) return false;
+  if (own.length === shown.length && own.every((label, i) => label === shown[i])) return true;
+  if (page.slice(0, -1).some((c) => c.href)) return false;
+  let from = 0;
+  return own.every((label) => {
+    const at = shown.indexOf(label, from);
+    from = at + 1;
+    return at >= 0;
+  });
+}

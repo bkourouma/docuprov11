@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
   clearOperatorMustChangePwd,
   operatorMustChangePwd,
   handleForeignTokenChange,
   handleRestoredPage,
+  watchRestoredPage,
   CAN_OPEN_PLATFORM_KEY,
   canOpenPlatform,
   closeSession,
@@ -169,4 +171,34 @@ test('page reprise du cache d’historique : rechargée seulement si le jeton a 
   assert.equal(w().sessionStorage.getItem('filtres'), null);
   // Le jeton de la nouvelle session, partagé entre onglets, n'est pas touché.
   assert.equal(w().localStorage.getItem('token'), 'B');
+});
+
+test('abonnement pageshow : jetons lus à l’événement, désabonnement effectif', () => {
+  const target = new EventTarget();
+  let builtWith = 'A';
+  let current = 'A';
+  let reloads = 0;
+  const stop = watchRestoredPage(target, () => builtWith, () => current, () => {
+    reloads += 1;
+  });
+  const show = (persisted: boolean) => target.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+  show(true);
+  current = 'B';
+  show(false);
+  assert.equal(reloads, 0);
+  show(true);
+  assert.equal(reloads, 1);
+  builtWith = 'B';
+  show(true);
+  assert.equal(reloads, 1);
+  stop();
+  current = 'C';
+  show(true);
+  assert.equal(reloads, 1);
+});
+
+test('la coque branche le retour arrière sur la fenêtre, avec le jeton de l’identité affichée', () => {
+  const shell = readFileSync(new URL('../components/AuthShell.tsx', import.meta.url), 'utf8');
+  assert.match(shell, /return watchRestoredPage\(window, \(\) => builtWithRef\.current, readToken,/);
+  assert.match(shell, /builtWithRef\.current = read\.stamp\.token;/);
 });
