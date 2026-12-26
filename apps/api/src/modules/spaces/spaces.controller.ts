@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Query,
@@ -34,6 +33,7 @@ import {
   type UpdateMemberDto,
   type UpdateSpaceDto,
 } from './spaces.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /**
  * Espaces GED (menu « Espaces »).
@@ -78,13 +78,13 @@ export class SpacesController {
   }
 
   @Get(':id')
-  getDetail(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  getDetail(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.spaces.getDetail(id, user);
   }
 
   @Patch(':id')
   update(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateSpaceSchema)) body: UpdateSpaceDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -92,20 +92,20 @@ export class SpacesController {
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  remove(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.spaces.remove(id, user);
   }
 
   // ---- Membres ------------------------------------------------------------
 
   @Get(':id/members')
-  listMembers(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  listMembers(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.spaces.listMembers(id, user);
   }
 
   @Post(':id/members')
   addMember(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(addMemberSchema)) body: AddMemberDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -114,8 +114,8 @@ export class SpacesController {
 
   @Patch(':id/members/:memberId')
   updateMember(
-    @Param('id', ParseIntPipe) id: number,
-    @Param('memberId', ParseIntPipe) memberId: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('memberId', ParseIdPipe) memberId: number,
     @Body(new ZodValidationPipe(updateMemberSchema)) body: UpdateMemberDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -124,8 +124,8 @@ export class SpacesController {
 
   @Delete(':id/members/:memberId')
   removeMember(
-    @Param('id', ParseIntPipe) id: number,
-    @Param('memberId', ParseIntPipe) memberId: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('memberId', ParseIdPipe) memberId: number,
     @CurrentUser() user: AuthUser,
   ) {
     return this.spaces.removeMember(id, memberId, user);
@@ -135,7 +135,7 @@ export class SpacesController {
 
   @Get(':id/documents')
   listDocuments(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Query(new ZodValidationPipe(listDocumentsQuerySchema)) query: ListDocumentsQueryDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -144,7 +144,7 @@ export class SpacesController {
 
   @Post(':id/documents')
   attachDocument(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(attachDocumentSchema)) body: AttachDocumentDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -153,8 +153,8 @@ export class SpacesController {
 
   @Delete(':id/documents/:documentId')
   detachDocument(
-    @Param('id', ParseIntPipe) id: number,
-    @Param('documentId', ParseIntPipe) documentId: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('documentId', ParseIdPipe) documentId: number,
     @CurrentUser() user: AuthUser,
   ) {
     return this.spaces.detachDocument(id, documentId, user);
@@ -166,7 +166,7 @@ export class SpacesController {
   @Post(':id/publish')
   @HttpCode(200)
   publish(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(publishSpaceSchema)) body: PublishSpaceDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -175,7 +175,7 @@ export class SpacesController {
 
   @Post(':id/unpublish')
   @HttpCode(200)
-  unpublish(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  unpublish(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.spaces.unpublish(id, user);
   }
 }

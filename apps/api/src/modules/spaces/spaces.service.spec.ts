@@ -11,7 +11,7 @@ import { REQUIRE_MENU_KEY } from '../auth/require-menu.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { SpacesController } from './spaces.controller';
 import { SPACES_MENU } from './spaces.menus';
-import { SpacesService } from './spaces.service';
+import { NOT_ARCHIVED_MESSAGE, SpacesService } from './spaces.service';
 
 // ---------------------------------------------------------------------------------------------
 // Faux Prisma EN MÉMOIRE : il applique réellement les filtres que le service construit (membres
@@ -71,6 +71,8 @@ interface DocFx {
   documentDate: Date | null;
   confidentialiteId: number | null;
   typeLabel: string | null;
+  /** Absent : archivé (validé). `false` : document en attente. */
+  isArchived?: boolean;
 }
 
 type Where = Record<string, unknown>;
@@ -218,11 +220,10 @@ class FakeDb {
         ),
       },
       document: {
-        findFirst: jest.fn(async ({ where }: { where: { documentId: number } }) =>
-          this.docs.some((d) => d.documentId === where.documentId)
-            ? { documentId: where.documentId }
-            : null,
-        ),
+        findFirst: jest.fn(async ({ where }: { where: { documentId: number } }) => {
+          const d = this.docs.find((x) => x.documentId === where.documentId);
+          return d ? { documentId: d.documentId, isArchived: d.isArchived ?? true } : null;
+        }),
       },
       role: {
         findUnique: jest.fn(async ({ where }: { where: { roleId: number } }) => {
@@ -516,6 +517,14 @@ function seed(db: FakeDb) {
       confidentialiteId: null,
       typeLabel: null,
     },
+    {
+      documentId: 504,
+      label: 'Doc en attente de validation',
+      documentDate: null,
+      confidentialiteId: null,
+      typeLabel: null,
+      isArchived: false,
+    },
   ];
   const ln = (spaceId: number, documentId: number): LinkFx => ({
     spaceId,
@@ -529,7 +538,7 @@ function seed(db: FakeDb) {
 /** Verdict `DocumentsService.canAccess` simulé : documents accessibles par personne. */
 const ACCESSIBLE: Record<number, number[]> = {
   1: [500, 501, 502, 503],
-  2: [500, 501, 503], // B ne peut pas ouvrir 502
+  2: [500, 501, 503, 504], // B ne peut pas ouvrir 502
   3: [500, 501, 502, 503],
   5: [500, 501, 502],
 };
@@ -733,6 +742,21 @@ describe('SpacesService', () => {
         NotFoundException,
       );
       expect(db.links.filter((l) => l.spaceId === 2)).toHaveLength(2);
+    });
+
+    it('rattacher : 409 si le document n’est pas archivé, sans lien ni audit', async () => {
+      await expect(service.attachDocument(2, { documentId: 504 }, B)).rejects.toThrow(
+        new ConflictException(NOT_ARCHIVED_MESSAGE),
+      );
+      expect(db.links.some((l) => l.documentId === 504)).toBe(false);
+      expect(audit.dataChange).not.toHaveBeenCalled();
+    });
+
+    it('rattacher un document non archivé et non accessible : 404, comme un document inconnu', async () => {
+      // D est propriétaire de l'espace 5, mais 504 ne lui est pas accessible : 404, pas 409.
+      await expect(service.attachDocument(5, { documentId: 504 }, D)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
     });
 
     it('rattacher : 409 si déjà rattaché', async () => {
