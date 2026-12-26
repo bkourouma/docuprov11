@@ -172,10 +172,10 @@ export default {
     es: 'Se ha alcanzado el límite de uso del asistente. Inténtelo de nuevo más tarde.',
     ar: 'تم بلوغ حد استخدام المساعد. أعد المحاولة لاحقًا.',
   },
-  'L’assistant est indisponible pour le moment (désactivé ou arrêt d’urgence).': {
-    en: 'The assistant is currently unavailable (disabled or emergency stop).',
-    es: 'El asistente no está disponible por el momento (desactivado o parada de emergencia).',
-    ar: 'المساعد غير متاح حاليًا (معطّل أو إيقاف طارئ).',
+  'L’assistant est indisponible pour le moment. Réessayez plus tard.': {
+    en: 'The assistant is currently unavailable. Try again later.',
+    es: 'El asistente no está disponible por el momento. Inténtelo de nuevo más tarde.',
+    ar: 'المساعد غير متاح حاليًا. أعد المحاولة لاحقًا.',
   },
   'Votre demande n’a pas pu être traitée. Vérifiez la saisie et réessayez.': {
     en: 'Your request could not be processed. Check your input and try again.',

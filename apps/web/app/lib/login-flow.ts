@@ -88,8 +88,8 @@ export function destinationAfterLogin(decision: LoginDecision, search: string): 
   return null;
 }
 
-/** Destination après un changement de tenant en cours de session : toujours le tableau de bord. */
-export const AFTER_SWITCH_PATH = '/dashboards';
+/** Destination après un changement de tenant en cours de session : toujours l'accueil. */
+export const AFTER_SWITCH_PATH = '/';
 
 /**
  * Pose la session d'une décision d'entrée : `openSession` PURGE d'abord tout l'état de la session

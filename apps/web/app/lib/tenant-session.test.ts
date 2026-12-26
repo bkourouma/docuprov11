@@ -4,6 +4,7 @@ import {
   clearOperatorMustChangePwd,
   operatorMustChangePwd,
   handleForeignTokenChange,
+  handleRestoredPage,
   CAN_OPEN_PLATFORM_KEY,
   canOpenPlatform,
   closeSession,
@@ -151,4 +152,21 @@ test('exploitant : l’obligation de changer le mot de passe suit la session et 
   assert.equal(operatorMustChangePwd(), false);
   openSession('tenant');
   assert.equal(operatorMustChangePwd(), false);
+});
+
+test('page reprise du cache d’historique : rechargée seulement si le jeton a changé', () => {
+  let reloads = 0;
+  const reload = () => {
+    reloads += 1;
+  };
+  w().localStorage.setItem('token', 'B');
+  w().sessionStorage.setItem('filtres', 'ancien');
+  assert.equal(handleRestoredPage({ persisted: false }, 'A', 'B', reload), false);
+  assert.equal(handleRestoredPage({ persisted: true }, 'B', 'B', reload), false);
+  assert.equal(w().sessionStorage.getItem('filtres'), 'ancien');
+  assert.equal(handleRestoredPage({ persisted: true }, 'A', 'B', reload), true);
+  assert.equal(reloads, 1);
+  assert.equal(w().sessionStorage.getItem('filtres'), null);
+  // Le jeton de la nouvelle session, partagé entre onglets, n'est pas touché.
+  assert.equal(w().localStorage.getItem('token'), 'B');
 });

@@ -16,6 +16,7 @@ export default {
   'Ajouter un widget': { en: 'Add a widget', es: 'Añadir un widget', ar: 'إضافة أداة' },
   'Analyse QR + OCR': { en: 'QR + OCR analysis', es: 'Análisis QR + OCR', ar: 'تحليل QR + OCR' },
   'Annuler': { en: 'Cancel', es: 'Cancelar', ar: 'إلغاء' },
+  'Aucun rattachement': { en: 'No assignment', es: 'Sin asignación', ar: 'بدون ربط' },
   'Aucun droit': { en: 'No rights', es: 'Ningún derecho', ar: 'لا توجد حقوق' },
   'Aucune communication en cours': { en: 'No releases in progress', es: 'Ninguna comunicación en curso', ar: 'لا توجد إتاحات جارية' },
   'Aucune communication terminée': { en: 'No completed releases', es: 'Ninguna comunicación finalizada', ar: 'لا توجد إتاحات منتهية' },

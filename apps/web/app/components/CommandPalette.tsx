@@ -126,7 +126,7 @@ export function CommandPalette({
 }: {
   open: boolean;
   onClose: () => void;
-  /** Clés de menu autorisées (null = pas de filtrage). L'accueil reste toujours accessible. */
+  /** Clés de menu autorisées (null = pas de filtrage). */
   allowedKeys?: string[] | null;
   /** Déconnexion ; la commande « Déconnexion » n'apparaît que si elle est fournie. */
   onLogout?: () => void;

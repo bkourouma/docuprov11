@@ -37,7 +37,7 @@ export function readSessionToken(): string | null {
 }
 
 /** Destination après connexion quand aucun `next` valide n'est fourni. */
-export const DEFAULT_AFTER_LOGIN = '/dashboards';
+export const DEFAULT_AFTER_LOGIN = '/';
 
 const MAX_NEXT_LENGTH = 2048;
 
@@ -120,9 +120,9 @@ export function parseLoginReason(search: string): SessionReason | null {
 }
 
 /**
- * Où aller une fois connecté : le `next` validé de la requête, sinon `/dashboards`.
+ * Où aller une fois connecté : le `next` validé de la requête, sinon l'accueil (`/`).
  *
- * @example postLoginPath('?next=%2F%2Fevil.example') // '/dashboards'
+ * @example postLoginPath('?next=%2F%2Fevil.example') // '/'
  */
 export function postLoginPath(search: string): string {
   return parseLoginParams(search).next ?? DEFAULT_AFTER_LOGIN;

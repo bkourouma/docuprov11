@@ -88,6 +88,19 @@ function isShowable(text: string): boolean {
   return text.length <= MAX_SERVER_MESSAGE && !TECHNICAL_TEXT.test(text) && FRENCH_TEXT.test(text);
 }
 
+/** Message traduit par le serveur (dictionnaire) : seule la longueur est encore bornée. */
+function isShort(text: string): boolean {
+  return text.length <= MAX_SERVER_MESSAGE;
+}
+
+/** Préfixe « champ: » (ou « (root): ») des messages de validation : nom technique, jamais affiché. */
+const FIELD_PATH_PREFIX = /^(?:\(root\)|[a-z_]\w*(?:\.\w+)*): (?=\S)/;
+
+/** Message de validation sans le nom technique du champ (le détail reste dans `serverMessages`). */
+export function stripFieldPath(message: string): string {
+  return message.replace(FIELD_PATH_PREFIX, '');
+}
+
 /** Phrase lisible : majuscule initiale, ponctuation finale. */
 function sentence(text: string): string {
   const t = text.charAt(0).toUpperCase() + text.slice(1);
@@ -99,12 +112,12 @@ function sentence(text: string): string {
  *
  * - 401, 413, 429 et 5xx : phrase fixe, le texte du serveur n'est jamais repris.
  * - 400, 403, 404, 409, 422 et autres 4xx : le message du serveur s'il est en français et sans
- *   détail technique (un tableau class-validator est joint, une phrase après l'autre) ; sinon
- *   la phrase du statut.
+ *   détail technique (les messages d'un tableau sont joints par « ; ») ; sinon la phrase du statut.
  * - Statut sans phrase connue : `fallback`, ou la phrase générique.
  *
  * `fallback` est déjà traduit par l'appelant ; `t` (facultatif, défaut français) traduit les
- * phrases de statut et les messages produits par le client.
+ * phrases de statut et les messages produits par le client. `localized` : le serveur a annoncé
+ * (`Content-Language`) des messages déjà dans la langue de l'utilisateur, repris tels quels.
  *
  * @example httpErrorMessage(409, 'Ce nom est déjà utilisé.') // 'Ce nom est déjà utilisé.'
  */
@@ -113,6 +126,7 @@ export function httpErrorMessage(
   serverMessage?: unknown,
   fallback?: string,
   t: TFunction = frT,
+  localized = false,
 ): string {
   const generic = fallback ?? t(GENERIC_ERROR_MESSAGE);
   if (status === 0) return t(NETWORK_ERROR_MESSAGE);
@@ -120,14 +134,21 @@ export function httpErrorMessage(
   if (status === 413) return t(STATUS_MESSAGES[413]);
   if (status === 429) return t(STATUS_MESSAGES[429]);
   if (status >= 500) return t(STATUS_MESSAGES[5]);
-  const messages = toMessages(serverMessage);
+  const received = toMessages(serverMessage);
+  const messages = status === 400 ? received.map(stripFieldPath) : received;
   if (status === 404 && messages.some((m) => /^(Route|Cannot) [A-Z]+ /.test(m))) {
     return t(ROUTE_UNAVAILABLE_MESSAGE);
   }
-  const showable = [...new Set(messages.filter(isShowable))];
+  const showable = [...new Set(messages.filter(localized ? isShort : isShowable))];
   // `t` ne change que les phrases connues du dictionnaire (messages produits par le client) ;
   // un message français brut du serveur, absent du dictionnaire, reste tel quel.
-  if (showable.length > 0) return showable.map((m) => t(sentence(m))).join(' ');
+  if (showable.length > 0) {
+    // Le point final n'est gardé que sur le dernier message.
+    return showable
+      .map((m) => t(sentence(m)))
+      .map((m, i) => (i < showable.length - 1 ? m.replace(/[.。]$/, '') : m))
+      .join(t(' ; '));
+  }
   if (status === 400 || status === 403 || status === 404 || status === 409 || status === 422) {
     return t(STATUS_MESSAGES[status]);
   }
@@ -219,7 +240,8 @@ export function loginErrorMessage(
 function fieldErrorsOf(messages: string[]): Record<string, string[]> | undefined {
   const out: Record<string, string[]> = {};
   for (const m of messages) {
-    const field = /^([A-Za-z_][\w.[\]]{0,60})\s/.exec(m)?.[1];
+    // « email must be an email » (class-validator) ou « email: … » (validation par schéma).
+    const field = /^([A-Za-z_][\w.[\]]{0,60}):?\s/.exec(m)?.[1];
     if (field) (out[field] ??= []).push(m);
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -245,13 +267,22 @@ export class ApiError extends Error {
   readonly issues?: unknown[];
   /** En-tête `Retry-After` brut d'un 429, s'il existe. */
   readonly retryAfter?: string | null;
+  /** Les messages du serveur sont déjà dans la langue de l'utilisateur. */
+  readonly localized: boolean;
 
   constructor(
     status: number,
-    init: { message?: unknown; code?: string; issues?: unknown[]; retryAfter?: string | null } = {},
+    init: {
+      message?: unknown;
+      code?: string;
+      issues?: unknown[];
+      retryAfter?: string | null;
+      localized?: boolean;
+    } = {},
   ) {
     const serverMessages = toMessages(init.message);
-    super(httpErrorMessage(status, serverMessages));
+    super(httpErrorMessage(status, serverMessages, undefined, frT, init.localized === true));
+    this.localized = init.localized === true;
     this.name = 'ApiError';
     this.status = status;
     this.code = init.code;
@@ -279,7 +310,7 @@ function hasNumericStatus(e: unknown): e is { status: number; message?: unknown 
  */
 export function errorMessage(e: unknown, fallback?: string, t: TFunction = frT): string {
   const generic = fallback ?? t(GENERIC_ERROR_MESSAGE);
-  if (e instanceof ApiError) return httpErrorMessage(e.status, e.serverMessages, fallback, t);
+  if (e instanceof ApiError) return httpErrorMessage(e.status, e.serverMessages, fallback, t, e.localized);
   if (typeof e === 'string') return isShowable(e.trim()) ? t(sentence(e.trim())) : generic;
   const text = e instanceof Error ? e.message : hasNumericStatus(e) ? e.message : undefined;
   const raw = typeof text === 'string' ? text.trim() : '';
@@ -354,6 +385,7 @@ export async function apiErrorFromResponse(
     code,
     issues: Array.isArray(body.issues) ? body.issues : undefined,
     retryAfter: res.headers?.get?.('Retry-After') ?? null,
+    localized: !!res.headers?.get?.('Content-Language'),
   });
 }
 

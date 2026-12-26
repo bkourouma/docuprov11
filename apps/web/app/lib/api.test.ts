@@ -7,6 +7,7 @@ import {
   apiErrorFromResponse,
   apiFetch,
   apiJson,
+  apiUpload,
   authHeaders,
   errorMessage,
   filenameFromDisposition,
@@ -37,7 +38,7 @@ test('errorMessage : tableau class-validator anglais → phrase française, jama
 
 test('errorMessage : tableau de messages français joint lisiblement', () => {
   const e = new ApiError(400, { message: ['Le nom est obligatoire', 'La date est invalide.'] });
-  assert.equal(errorMessage(e), 'Le nom est obligatoire. La date est invalide.');
+  assert.equal(errorMessage(e), 'Le nom est obligatoire ; La date est invalide.');
 });
 
 test('errorMessage : 401, 403, 404, 409, 413, 422, 429, 500 → phrases françaises fixes', () => {
@@ -226,6 +227,22 @@ test('apiJson : statut non-2xx → ApiError au message français ; 204 → undef
   }
 });
 
+test('apiUpload : le corps d’erreur est lu, messages en tableau joints par « ; »', async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ message: ['Le fichier est vide.', 'Le format est refusé.'] }), {
+      status: 400,
+    })) as typeof fetch;
+  try {
+    await assert.rejects(apiUpload('/x', new FormData()), (e: unknown) => {
+      assert.ok(e instanceof ApiError);
+      assert.equal(e.message, 'Le fichier est vide ; Le format est refusé.');
+      return true;
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('authHeaders : hors navigateur, jeton -> Authorization seul ; sans jeton -> {}', () => {
   assert.deepEqual(authHeaders('abc'), { Authorization: 'Bearer abc' });
   assert.deepEqual(authHeaders(null), {});
@@ -240,4 +257,34 @@ test('authHeaders : en navigateur, la langue part avec ou sans jeton', () => {
   } finally {
     delete g.document;
   }
+});
+
+test('message annoncé traduit par le serveur (Content-Language) : repris tel quel, dans la langue', async () => {
+  const message = 'This name is already used.';
+  const refus = (headers: Record<string, string>) =>
+    apiErrorFromResponse(
+      new Response(JSON.stringify({ code: 409, message }), { status: 409, headers }),
+      null,
+    );
+  const traduit = await refus({ 'Content-Language': 'en' });
+  assert.equal(errorMessage(traduit), message);
+  assert.equal(traduit.message, message);
+  // Sans l'annonce, un texte non français reste écarté.
+  assert.notEqual(errorMessage(await refus({})), message);
+});
+
+test('400 de validation : le nom technique du champ n’est jamais affiché, le détail par champ reste', () => {
+  const e = new ApiError(400, {
+    message: ['confidentialityId: Une valeur obligatoire est manquante', '(root): Valeur invalide'],
+  });
+  assert.equal(e.message, 'Une valeur obligatoire est manquante ; Valeur invalide.');
+  assert.equal(errorMessage(e), e.message);
+  assert.deepEqual(Object.keys(e.fieldErrors ?? {}), ['confidentialityId']);
+  assert.equal(e.serverMessages.length, 2);
+  // Même message pour plusieurs champs : affiché une fois.
+  const twice = ['title: Valeur invalide', 'steps.0.name: Valeur invalide'];
+  assert.equal(httpErrorMessage(400, twice), 'Valeur invalide.');
+  // Traduit par le serveur : même règle.
+  const en = new ApiError(400, { message: ['name: A required value is missing'], localized: true });
+  assert.equal(en.message, 'A required value is missing.');
 });

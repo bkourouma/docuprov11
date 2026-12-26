@@ -34,6 +34,7 @@ export async function publicJson<T>(path: string, init: { method?: string; body?
       code,
       issues: Array.isArray(body.issues) ? body.issues : undefined,
       retryAfter: res.headers.get('Retry-After'),
+      localized: !!res.headers.get('Content-Language'),
     });
   }
   if (res.status === 204) return undefined as T;

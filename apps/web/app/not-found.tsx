@@ -11,7 +11,7 @@ export default function NotFound() {
     <EmptyState
       icon="search"
       title={t('Cette page n’existe pas')}
-      action={<LinkButton href="/dashboards">{t('Retour à l’accueil')}</LinkButton>}
+      action={<LinkButton href="/">{t('Retour à l’accueil')}</LinkButton>}
     />
   );
 }

@@ -39,6 +39,9 @@ export function LogoIcon({ size = 32, style }: { size?: number; style?: CSSPrope
     <span
       aria-label="DocuPro"
       role="img"
+      // Le recadrage garde le bord GAUCHE du lockup : en RTL, l’image serait calée à droite
+      // et le pictogramme (à gauche) sortirait du cadre. Un logo latin ne se retourne pas.
+      dir="ltr"
       style={{
         display: 'inline-flex',
         alignItems: 'center',

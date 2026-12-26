@@ -6,7 +6,7 @@ import { icons } from '../theme/icons';
 import { radii } from '../theme/tokens';
 import { useT } from '../i18n/LocaleProvider';
 import { useNotify } from './feedback';
-import { decideTextCommit } from './editable-logic';
+import { decideTextCommit, selectedIdOf, withEmptyOption } from './editable-logic';
 
 /**
  * Cellules « cliquer pour modifier » partagées par les pages de référentiels
@@ -246,6 +246,7 @@ export function EditableSelect({
   return (
     <Select
       autoFocus
+      aria-label={t('Modifier la valeur')}
       open={open}
       style={{ minWidth: 180 }}
       size="small"
@@ -277,11 +278,17 @@ export function EditableLocation({
   currentLabel,
   options,
   onSave,
+  allowEmpty = true,
+  emptyLabel,
 }: {
   currentId: number | null;
   currentLabel: string;
   options: TreeOption[];
   onSave: (v: number | null) => Promise<void>;
+  /** Propose l'option « aucun » (enregistre `null`) quand une valeur est posée. */
+  allowEmpty?: boolean;
+  /** Libellé déjà traduit de cette option (défaut : « Aucun rattachement »). */
+  emptyLabel?: string;
 }) {
   const [editing, setEditing] = useState(false);
   const { t } = useT();
@@ -304,11 +311,14 @@ export function EditableLocation({
   return (
     <TreeSelect
       autoFocus
+      aria-label={t('Modifier la valeur')}
       open={open}
       style={{ minWidth: 220 }}
       size="small"
       defaultValue={currentId ?? undefined}
-      treeData={options}
+      treeData={
+        allowEmpty ? withEmptyOption(options, currentId, emptyLabel ?? t('Aucun rattachement')) : options
+      }
       showSearch
       treeNodeFilterProp="title"
       placeholder={t('Sélectionner')}
@@ -319,7 +329,7 @@ export function EditableLocation({
         // Le sélecteur reste affiché (chargement) jusqu'au bout de l'enregistrement ; en cas
         // d'échec la valeur d'avant reste celle affichée (le toast dit pourquoi).
         setOpen(false);
-        void run(() => onSave((v as number | undefined) ?? null)).then(() => setEditing(false));
+        void run(() => onSave(selectedIdOf(v))).then(() => setEditing(false));
       }}
       onOpenChange={(o) => {
         if (savingRef.current) return;

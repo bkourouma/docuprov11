@@ -9,10 +9,20 @@ import { getBadges, type BadgeCounts } from '../lib/courriers';
 import { apiJson } from '../lib/api';
 import type { Me } from '../lib/auth';
 import { loginUrlForCurrentPage, postLoginPath } from '../lib/session';
-import { closeSession, handleForeignTokenChange } from '../lib/tenant-session';
+import { closeSession, handleForeignTokenChange, handleRestoredPage } from '../lib/tenant-session';
 import { isPlatformToken } from '../lib/token-claims';
 import { icons } from '../theme/icons';
-import { ADMIN_ONLY_KEYS, getModules, activeItem, moduleOfPath, type NavItem, type NavModule } from './nav';
+import {
+  allowedNavKeys,
+  getModules,
+  activeItem,
+  isNavItemAllowed,
+  isRouteDenied,
+  moduleOfPath,
+  type NavItem,
+  type NavModule,
+} from './nav';
+import { AccessDenied } from './AccessDenied';
 import { useT } from '../i18n/LocaleProvider';
 import type { TFunction } from '../i18n/types';
 import { Logo, LogoIcon } from './BrandMark';
@@ -70,11 +80,9 @@ function countOf(item: NavItem, badges: BadgeCounts | null): number {
 
 /**
  * Modules visibles pour l'utilisateur : chaque groupe ne garde que les écrans autorisés
- * (`allowed`, `null` = aucun filtrage), les groupes puis les modules vides disparaissent.
- * Le tableau de bord (« /dashboards ») reste toujours visible. Même règle qu'avant le passage
- * en modules : une permission de périmètre restreint (`altKeys`) ouvre le même écran.
+ * (`isNavItemAllowed`), les groupes puis les modules vides disparaissent.
  */
-function useVisibleModules(allowed: Set<string> | null, t: TFunction, isAdmin = false): NavModule[] {
+function useVisibleModules(me: Me | null, t: TFunction): NavModule[] {
   return useMemo(
     () =>
       getModules(t).map((module) => ({
@@ -82,18 +90,11 @@ function useVisibleModules(allowed: Set<string> | null, t: TFunction, isAdmin = 
         groups: module.groups
           .map((group) => ({
             ...group,
-            items: group.items.filter(
-              (item) =>
-                !allowed ||
-                item.key === '/dashboards' ||
-                (item.adminOnly === true && isAdmin) ||
-                allowed.has(item.key) ||
-                item.altKeys?.some((k) => allowed.has(k)),
-            ),
+            items: group.items.filter((item) => isNavItemAllowed(item, me)),
           }))
           .filter((group) => group.items.length > 0),
       })).filter((module) => module.groups.length > 0),
-    [allowed, t, isAdmin],
+    [me, t],
   );
 }
 
@@ -252,11 +253,11 @@ export function AuthShell({ children }: { children: ReactNode }) {
   const isLogin = pathname === '/login';
   const isBare = isLogin || isPublic;
 
-  // Ensemble des menus autorisés (null tant que /auth/me n'a pas répondu ou si le
-  // backend ne renvoie pas encore menuKeys => on n'applique aucun filtre).
-  const allowed = useMemo(() => (me?.menuKeys ? new Set(me.menuKeys) : null), [me]);
   const [badges, setBadges] = useState<BadgeCounts | null>(null);
-  const modules = useVisibleModules(allowed, t, me?.isAdmin === true);
+  const modules = useVisibleModules(me, t);
+  const paletteKeys = useMemo(() => allowedNavKeys(me), [me]);
+  // Écran de menu sans droit : la page n'est pas montée.
+  const denied = isRouteDenied(pathname, me);
 
   // Module affiché dans le panneau. Initialisé sur celui de la route courante — sinon on
   // arriverait sur un panneau qui ne montre pas où l'on est. Cliquer un autre module du rail
@@ -319,6 +320,19 @@ export function AuthShell({ children }: { children: ReactNode }) {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Retour arrière vers une page gardée en mémoire par le navigateur : elle a manqué l'événement
+  // `storage`. Jeton de référence : celui du montage, puis celui avec lequel l'identité affichée a été
+  // lue (jamais celui du départ de la page : une bascule l'a déjà remplacé).
+  const builtWithRef = useRef<string | null>(null);
+  useEffect(() => {
+    builtWithRef.current = readToken();
+    const onPageShow = (e: PageTransitionEvent) => {
+      handleRestoredPage(e, builtWithRef.current, readToken(), () => window.location.reload());
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
   // Auth guard : jeton absent ou écran de connexion (comportement conservé à l'identique).
@@ -390,6 +404,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
         if (f === 'reread') setMeAttempt((n) => n + 1);
         if (f !== 'apply') return;
         identityGenRef.current = read.stamp.generation;
+        builtWithRef.current = read.stamp.token;
         setMe(data);
         setReady(true);
       })
@@ -569,7 +584,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
     <div className="da-panel">
       <div className="da-panel-brand">
         <Link
-          href="/dashboards"
+          href="/"
           onClick={() => setDrawerOpen(false)}
           aria-label={t('Accueil')}
           style={{ display: 'inline-flex' }}
@@ -619,7 +634,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
           <Content>
             <div id="contenu" ref={contentRef} tabIndex={-1} className="da-page da-main-target">
               <SuspensionNotice />
-              {children}
+              {denied ? <AccessDenied /> : children}
             </div>
           </Content>
         </Layout>
@@ -650,7 +665,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
         <CommandPalette
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
-          allowedKeys={me?.menuKeys ? (me.isAdmin ? [...me.menuKeys, ...ADMIN_ONLY_KEYS] : me.menuKeys) : null}
+          allowedKeys={paletteKeys}
           onLogout={logout}
           onOpenAssistant={assistantEnabled ? () => setAssistantOpen(true) : undefined}
         />
