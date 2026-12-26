@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Button, Dropdown, Popconfirm, Popover, Tooltip } from 'antd';
 import {
   OVERFLOW_ACTIVATABLE_SELECTOR,
+  breadcrumbRepeatsBar,
   flattenActions,
   overflowClickOutcome,
   overflowPopupSelectors,
@@ -234,4 +235,24 @@ test('contrat antd : marques réelles posées sur les déclencheurs', () => {
   const tip = classesOf(createElement(Tooltip, { title: 'Aide', open: true }, button('Modifier')));
   assert.equal(tip.has('ant-tooltip-open'), true);
   assert.equal(matches(sel.open, tip) || matches(sel.trigger, tip), false);
+});
+
+test('fil de page : masqué quand il répète la fin de celui de la barre', () => {
+  const bar = ['Administration', 'Paramétrage Courrier', 'Confidentialités'];
+  const of = (...labels: string[]) => labels.map((label) => ({ label }));
+  assert.equal(breadcrumbRepeatsBar(of('Paramétrage Courrier', 'Confidentialités'), bar), true);
+  assert.equal(breadcrumbRepeatsBar(of('Administration', 'Confidentialités'), bar), true);
+  assert.equal(breadcrumbRepeatsBar(of(...bar), bar), true);
+  // Un autre écran, un ordre différent ou un libellé absent de la barre : le fil informe, il reste.
+  assert.equal(breadcrumbRepeatsBar(of('Confidentialités', 'Détail'), bar), false);
+  assert.equal(breadcrumbRepeatsBar(of('Courrier', 'Confidentialités'), bar), false);
+  assert.equal(breadcrumbRepeatsBar(of('Paramétrage Courrier'), bar), false);
+  assert.equal(breadcrumbRepeatsBar([], bar), false);
+  assert.equal(breadcrumbRepeatsBar(of('Confidentialités'), []), false);
+});
+
+test('fil de page plus court avec un lien : gardé, la barre n’offre pas ce lien', () => {
+  const bar = ['Docu-Archives', 'Retrouver', 'Recherche'];
+  const lien = [{ label: 'Docu-Archives', href: '/search' }, { label: 'Recherche' }];
+  assert.equal(breadcrumbRepeatsBar(lien, bar), false);
 });

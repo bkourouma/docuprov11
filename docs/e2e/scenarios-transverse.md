@@ -33,3 +33,4 @@ Chemins relatifs à `apps/e2e/`. La table des routes balayées est
 | TRV-42 | Fiche non bloquée par la garde du menu | Courrier créé ; compte sans le menu | Ouvrir `/courriers/suivi/{id}` | La page lit la fiche, l’API reste seule juge | P2 | `tests/transverse/acces-refuse.spec.ts` |
 | TRV-43 | « Boîte de tâches » pour tout profil | Compte neuf sans le menu visé | Ouvrir l’entrée depuis le rail | Écran ouvert sans refus | P2 | `tests/transverse/acces-refuse.spec.ts` |
 | TRV-44 | Arrivée après connexion sans tableau de bord | Compte neuf avec la seule recherche | Se connecter | La racine mène à `/search` | P1 | `tests/transverse/acces-refuse.spec.ts` |
+| TRV-45 | Un seul fil d’Ariane quand la page répète la barre | Administrateur | Ouvrir l’écran à 1280 px puis à 390 px | Fil de page masqué, puis revenu ; fil de la barre lisible au survol | P2 | `tests/transverse/composants-communs.spec.ts` |

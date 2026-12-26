@@ -35,7 +35,7 @@ colors:
   chrome-edge: "#D2DED6"
   text: "#12201B"
   text-secondary: "#4D5E56"
-  text-tertiary: "#5F6F67"
+  text-tertiary: "#5E6E66"
   text-quaternary: "#A9B5AE"
   sidebar-label: "#22332C"
   chart-1-vert: "#17855E"
@@ -253,7 +253,7 @@ Une palette à une seule teinte de marque, sombre et froide, complétée par des
 - **Filet de chrome** (`chrome-edge`, #D2DED6) : limite entre panneau, barre et page.
 - **Encre** (`text`, #12201B) : texte, filet sous les en-têtes de table et au-dessus des totaux, fond des infobulles.
 - **Encre secondaire** (`text-secondary`, #4D5E56 — 6,2:1 sur le fond de page) : en-têtes de colonne, titres de groupe, compteurs du panneau, fil d'Ariane, état neutre.
-- **Encre tertiaire** (`text-tertiary`, #5F6F67 — 5,3:1 sur blanc, 4,8:1 sur le fond de page : glyphe d'un état vide, icône d'une tuile ou d'une carte d'indicateur) et **quaternaire** (`text-quaternary`, #A9B5AE — 2,1:1, jamais porteuse de texte utile).
+- **Encre tertiaire** (`text-tertiary`, #5E6E66 — 5,4:1 sur blanc, 4,8:1 sur le fond de page : glyphe d'un état vide, icône d'une tuile ou d'une carte d'indicateur) et **quaternaire** (`text-quaternary`, #A9B5AE — 2,1:1, jamais porteuse de texte utile).
 - **Libellé de panneau** (`sidebar-label`, #22332C) : entrées du panneau des écrans.
 
 ### Named Rules

@@ -62,6 +62,8 @@ function buildToken(c: ColorScheme, mode: Mode): ThemeConfig['token'] {
     colorTextSecondary: c.textSecondary,
     colorTextTertiary: c.textTertiary,
     colorTextQuaternary: c.textQuaternary,
+    // Invite des champs et des listes : AntD la tire du gris le plus pâle (2,1:1 sur blanc).
+    colorTextPlaceholder: mode === 'dark' ? c.textSecondary : c.textTertiary,
 
     fontFamily: fonts.sans,
     fontFamilyCode: fonts.mono,
@@ -237,7 +239,12 @@ function buildComponents(c: ColorScheme, mode: Mode): ThemeConfig['components'] 
     Alert: { borderRadiusLG: radii.card },
     Progress: { defaultColor: c.primary },
     Badge: { borderRadiusSM: radii.base },
-    Avatar: { borderRadius: radii.base },
+    // Pastille sans couleur propre : initiales blanches à 4,5:1 au moins (en sombre, le gris
+    // d'invite est trop clair pour du blanc).
+    Avatar: {
+      borderRadius: radii.base,
+      colorTextPlaceholder: mode === 'dark' ? c.textQuaternary : c.textTertiary,
+    },
     Layout: {
       bodyBg: c.bgLayout,
       headerBg: c.topbarBg,

@@ -136,6 +136,24 @@ export function handleRestoredPage(
   return true;
 }
 
+/**
+ * Câblage de `handleRestoredPage` sur `pageshow` : les deux jetons sont lus AU MOMENT de l'événement.
+ *
+ * @returns le désabonnement.
+ */
+export function watchRestoredPage(
+  target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
+  builtWith: () => string | null,
+  current: () => string | null,
+  reload: () => void,
+): () => void {
+  const onPageShow = (e: Event) => {
+    handleRestoredPage(e as Event & { persisted: boolean }, builtWith(), current(), reload);
+  };
+  target.addEventListener('pageshow', onPageShow);
+  return () => target.removeEventListener('pageshow', onPageShow);
+}
+
 /** Ce que la connexion (ou le changement de tenant) apporte au-delà du jeton. */
 export interface OpenSessionOptions {
   /** Le compte peut aussi ouvrir la console exploitant. */

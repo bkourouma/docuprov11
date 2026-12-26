@@ -46,7 +46,7 @@ export const colors = {
   text: '#12201B', // encre
   textStrong: '#12201B',
   textSecondary: '#4D5E56', // 6,2:1 sur le fond de page
-  textTertiary: '#5F6F67', // 4,8:1 sur le fond de page, 5,3:1 sur blanc
+  textTertiary: '#5E6E66', // 4,8:1 sur le fond de page, 4,5:1 sur une ligne survolée
   textQuaternary: '#A9B5AE',
   sidebarLabel: '#22332C', // libellés du panneau de navigation
 

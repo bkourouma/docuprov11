@@ -93,12 +93,28 @@ function isShort(text: string): boolean {
   return text.length <= MAX_SERVER_MESSAGE;
 }
 
-/** Préfixe « champ: » (ou « (root): ») des messages de validation : nom technique, jamais affiché. */
-const FIELD_PATH_PREFIX = /^(?:\(root\)|[a-z_]\w*(?:\.\w+)*): (?=\S)/;
+/*
+ * Préfixe « champ: » (ou « (root): ») des messages de validation : nom technique, jamais affiché.
+ * Dans le doute le chemin reste visible : mieux vaut cela qu'une phrase coupée. Aucune espace devant
+ * les deux-points (en français, une phrase en met une).
+ */
+/** Reçu SEUL, un message est une phrase : seul « (root) », sans équivoque, en est retiré. */
+const ROOT_PREFIX = /^\(root\): (?=\S)/;
+const WORD = '[\\p{L}\\p{M}\\p{N}_’\'-]+';
+/**
+ * Dans une LISTE de messages (validation) : chemin technique, accentué, à tiret ou commençant par un
+ * chiffre ; libellé à espaces seulement derrière un chemin et commençant par une majuscule
+ * (« metadata.Date de signature »). La racine commence par une minuscule ou un chiffre : une phrase
+ * française, anglaise, espagnole ou arabe n'est pas prise.
+ */
+const LISTED_PATH_PREFIX = new RegExp(
+  `^(?=[^:]{1,80}: )(?:\\(root\\)|[\\p{Ll}\\p{N}_][\\p{L}\\p{M}\\p{N}_-]*(?:\\.(?:\\p{Lu}[\\p{L}\\p{M}\\p{N}_’'-]*(?: ${WORD}){0,5}|${WORD}))*): (?=\\S)`,
+  'u',
+);
 
 /** Message de validation sans le nom technique du champ (le détail reste dans `serverMessages`). */
-export function stripFieldPath(message: string): string {
-  return message.replace(FIELD_PATH_PREFIX, '');
+export function stripFieldPath(message: string, inList = true): string {
+  return message.replace(inList ? LISTED_PATH_PREFIX : ROOT_PREFIX, '');
 }
 
 /** Phrase lisible : majuscule initiale, ponctuation finale. */
@@ -135,7 +151,8 @@ export function httpErrorMessage(
   if (status === 429) return t(STATUS_MESSAGES[429]);
   if (status >= 500) return t(STATUS_MESSAGES[5]);
   const received = toMessages(serverMessage);
-  const messages = status === 400 ? received.map(stripFieldPath) : received;
+  const messages =
+    status === 400 ? received.map((m) => stripFieldPath(m, Array.isArray(serverMessage))) : received;
   if (status === 404 && messages.some((m) => /^(Route|Cannot) [A-Z]+ /.test(m))) {
     return t(ROUTE_UNAVAILABLE_MESSAGE);
   }
@@ -263,12 +280,19 @@ export class ApiError extends Error {
   readonly fieldErrors?: Record<string, string[]>;
   /** Messages bruts du serveur, tels que reçus. */
   readonly serverMessages: string[];
+  /** Le serveur a envoyé une LISTE (validation) et non une phrase seule. */
+  private readonly listed: boolean;
   /** `issues` additifs d'un refus 4xx (ex. cause exacte d'un refus d'ouverture de tenant), tels que reçus. */
   readonly issues?: unknown[];
   /** En-tête `Retry-After` brut d'un 429, s'il existe. */
   readonly retryAfter?: string | null;
   /** Les messages du serveur sont déjà dans la langue de l'utilisateur. */
   readonly localized: boolean;
+
+  /** Les messages du serveur sous leur forme reçue : liste, ou phrase seule. */
+  get received(): string[] | string {
+    return this.listed ? this.serverMessages : (this.serverMessages[0] ?? '');
+  }
 
   constructor(
     status: number,
@@ -281,7 +305,8 @@ export class ApiError extends Error {
     } = {},
   ) {
     const serverMessages = toMessages(init.message);
-    super(httpErrorMessage(status, serverMessages, undefined, frT, init.localized === true));
+    super(httpErrorMessage(status, init.message, undefined, frT, init.localized === true));
+    this.listed = Array.isArray(init.message);
     this.localized = init.localized === true;
     this.name = 'ApiError';
     this.status = status;
@@ -310,7 +335,7 @@ function hasNumericStatus(e: unknown): e is { status: number; message?: unknown 
  */
 export function errorMessage(e: unknown, fallback?: string, t: TFunction = frT): string {
   const generic = fallback ?? t(GENERIC_ERROR_MESSAGE);
-  if (e instanceof ApiError) return httpErrorMessage(e.status, e.serverMessages, fallback, t, e.localized);
+  if (e instanceof ApiError) return httpErrorMessage(e.status, e.received, fallback, t, e.localized);
   if (typeof e === 'string') return isShowable(e.trim()) ? t(sentence(e.trim())) : generic;
   const text = e instanceof Error ? e.message : hasNumericStatus(e) ? e.message : undefined;
   const raw = typeof text === 'string' ? text.trim() : '';

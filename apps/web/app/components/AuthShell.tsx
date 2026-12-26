@@ -9,7 +9,7 @@ import { getBadges, type BadgeCounts } from '../lib/courriers';
 import { apiJson } from '../lib/api';
 import type { Me } from '../lib/auth';
 import { loginUrlForCurrentPage, postLoginPath } from '../lib/session';
-import { closeSession, handleForeignTokenChange, handleRestoredPage } from '../lib/tenant-session';
+import { closeSession, handleForeignTokenChange, watchRestoredPage } from '../lib/tenant-session';
 import { isPlatformToken } from '../lib/token-claims';
 import { icons } from '../theme/icons';
 import {
@@ -328,11 +328,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
   const builtWithRef = useRef<string | null>(null);
   useEffect(() => {
     builtWithRef.current = readToken();
-    const onPageShow = (e: PageTransitionEvent) => {
-      handleRestoredPage(e, builtWithRef.current, readToken(), () => window.location.reload());
-    };
-    window.addEventListener('pageshow', onPageShow);
-    return () => window.removeEventListener('pageshow', onPageShow);
+    return watchRestoredPage(window, () => builtWithRef.current, readToken, () => window.location.reload());
   }, []);
 
   // Auth guard : jeton absent ou écran de connexion (comportement conservé à l'identique).

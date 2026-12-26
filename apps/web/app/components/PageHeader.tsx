@@ -20,6 +20,7 @@ import { colors, fontSize, radii, shadows } from '../theme/tokens';
 import { resolveBreadcrumb } from './nav';
 import {
   OVERFLOW_ACTIVATABLE_SELECTOR,
+  breadcrumbRepeatsBar,
   flattenActions,
   overflowClickOutcome,
   overflowPopupSelectors,
@@ -168,12 +169,9 @@ export function PageHeader({
     if (!collapse) setMoreOpen(false);
   }, [collapse]);
 
-  // Fil d'Ariane de page identique à celui de la barre (visible dès 992 px) : redondant.
+  // Fil d'Ariane de page qui répète la fin de celui de la barre (visible dès 992 px) : redondant.
   const barCrumbs = screens.lg === true ? resolveBreadcrumb(pathname, t) : [];
-  const repeatsBar =
-    !!breadcrumb &&
-    barCrumbs.length === breadcrumb.length &&
-    barCrumbs.every((label, i) => label === breadcrumb[i]?.label);
+  const repeatsBar = !!breadcrumb && breadcrumbRepeatsBar(breadcrumb, barCrumbs);
   const showBreadcrumb = !!breadcrumb && breadcrumb.length > 0 && !repeatsBar;
 
   return (
