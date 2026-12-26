@@ -382,6 +382,9 @@ importers:
       '@archivage/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@archivage/exports':
+        specifier: workspace:*
+        version: link:../../packages/exports
       '@types/node':
         specifier: ^22.10.2
         version: 22.19.21
