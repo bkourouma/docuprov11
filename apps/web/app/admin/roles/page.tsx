@@ -417,7 +417,7 @@ export default function RolesAdminPage() {
                     style={{ fontSize: fontSize.xs, display: 'block', marginTop: 10 }}
                   >
                     {t(
-                      'Le tableau de bord (accueil) reste toujours visible. Les administrateurs voient tous les menus.',
+                      'La page d’accueil reste toujours visible. Les administrateurs voient tous les menus.',
                     )}
                   </Typography.Text>
                 </div>

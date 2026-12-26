@@ -65,3 +65,10 @@ test('compte à adresse prouvée : rien à valider', () => {
     {},
   );
 });
+
+test('mot de passe bordé d’espaces : refusé (la connexion les retire)', () => {
+  assert.equal(
+    validateUserForm({ ...valid, password: 'secret1 ' }).password,
+    'Le mot de passe ne doit ni commencer ni finir par un espace.',
+  );
+});

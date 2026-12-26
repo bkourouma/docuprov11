@@ -8,10 +8,12 @@ import { useChartTheme } from '../../theme/charts';
 import { fontSize, radii, space } from '../../theme/tokens';
 import { useHauteurDisponible } from './ChartCard';
 import {
-  dateFr,
+  dateGraphique,
   decrireCroissance,
   decrireRepartition,
   entier,
+  entierGraphique,
+  graduationsEntieres,
   hauteurGraphique,
   libelleLegende,
   tableauCroissance,
@@ -191,17 +193,18 @@ export function CumulativeArea({
       animate={false}
       style={{ fill: theme.primary, fillOpacity: 0.5 }}
       axis={{
-        x: { labelFormatter: (v: string) => dateFr(v, locale), labelFill: theme.label, labelFontFamily: theme.fontFamily },
+        x: { labelFormatter: (v: string) => dateGraphique(v, locale), labelFill: theme.label, labelFontFamily: theme.fontFamily },
         y: {
-          labelFormatter: (v: number) => entier(v, locale),
+          tickMethod: graduationsEntieres,
+          labelFormatter: (v: number) => entierGraphique(v, locale),
           title: t('Fonds cumulé'),
           labelFill: theme.label, labelFontFamily: theme.fontFamily,
           titleFill: theme.label, titleFontFamily: theme.fontFamily,
         },
       }}
       tooltip={{
-        title: (d: TimelinePoint) => dateFr(d.bucket, locale),
-        items: [{ channel: 'y', name: t('Fonds cumulé'), valueFormatter: (v: number) => entier(v, locale) }],
+        title: (d: TimelinePoint) => dateGraphique(d.bucket, locale),
+        items: [{ channel: 'y', name: t('Fonds cumulé'), valueFormatter: (v: number) => entierGraphique(v, locale) }],
       }}
       legend={false}
     />
@@ -249,7 +252,7 @@ export function TypeDonut({
       autoFit
       animate={false}
       scale={{ color: { range: theme.palette } }}
-      tooltip={{ items: [{ channel: 'y', valueFormatter: (v: number) => entier(v, locale) }] }}
+      tooltip={{ items: [{ channel: 'y', valueFormatter: (v: number) => entierGraphique(v, locale) }] }}
       legend={
         etroit
           ? false
@@ -328,9 +331,9 @@ export function DistributionBars({
           labelFormatter: (v: string) => (etroit ? tronquerLibelle(v, LIBELLE_BARRE_ETROIT) : v),
           labelFill: theme.label, labelFontFamily: theme.fontFamily,
         },
-        y: { labelFormatter: (v: number) => entier(v, locale), labelFill: theme.label, labelFontFamily: theme.fontFamily },
+        y: { tickMethod: graduationsEntieres, labelFormatter: (v: number) => entierGraphique(v, locale), labelFill: theme.label, labelFontFamily: theme.fontFamily },
       }}
-      tooltip={{ items: [{ channel: 'y', name: t('Documents'), valueFormatter: (v: number) => entier(v, locale) }] }}
+      tooltip={{ items: [{ channel: 'y', name: t('Documents'), valueFormatter: (v: number) => entierGraphique(v, locale) }] }}
       legend={false}
     />
     </GraphiqueLisible>

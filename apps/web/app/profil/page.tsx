@@ -29,11 +29,9 @@ import { shouldShowRoleTag } from '../components/profile-tags';
 import { IdentityBlock } from './IdentityBlock';
 import { EmailProofBlock } from './EmailProofBlock';
 import { showEmailProof } from './profil-logic';
+import { newPasswordError } from '../login/password-policy';
 
 const { Text } = Typography;
-
-/** Longueur minimale imposée par le serveur (`MIN_PASSWORD_LENGTH`, `login.dto.ts`). */
-const MIN_PASSWORD = 6;
 
 /** Largeur maximale de la colonne du formulaire — au-delà, la ligne devient trop longue. */
 const FORM_MAX = 460;
@@ -294,8 +292,10 @@ export default function ProfilPage() {
                   rules={[
                     { required: true, message: t('Le nouveau mot de passe est obligatoire') },
                     {
-                      min: MIN_PASSWORD,
-                      message: t('Le mot de passe doit faire au moins {min} caractères', { min: MIN_PASSWORD }),
+                      validator: (_, value: string | undefined) => {
+                        const problem = newPasswordError(value, t);
+                        return problem ? Promise.reject(new Error(problem)) : Promise.resolve();
+                      },
                     },
                   ]}
                 >

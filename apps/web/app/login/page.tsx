@@ -8,6 +8,9 @@ import { postLogin } from '../lib/login-api';
 import { loginFailureMessage, SELECTION_EXPIRED_MESSAGE } from '../lib/login-errors';
 import { startSession, type LoginDecision } from '../lib/login-flow';
 import { reloadInto } from '../lib/tenant-session';
+import { loginDestination } from '../home-route';
+import { entryStep } from './first-login';
+import { FirstLoginStep } from './FirstLoginStep';
 import { SessionNotice } from './SessionNotice';
 import { SelectionStep } from './SelectionStep';
 import { Logo } from '../components/BrandMark';
@@ -158,8 +161,49 @@ export default function LoginPage() {
     issuedAt: number;
   } | null>(null);
 
+  // Mot de passe provisoire : la session n'est PAS ouverte tant qu'il n'est pas changé ; le jeton et
+  // le mot de passe saisi ne vivent qu'en mémoire.
+  const [pending, setPending] = useState<{
+    decision: Extract<LoginDecision, { kind: 'enter' }>;
+    password: string;
+  } | null>(null);
+  // Mot de passe saisi, gardé le temps du choix d'organisation.
+  const [typedPassword, setTypedPassword] = useState('');
+
+  const open = useCallback(
+    (decision: LoginDecision) => {
+      // Session de tenant ou d'exploitant : `startSession` purge l'état précédent puis pose le
+      // jeton (et l'avis de suspension éventuel) ; retour à la page d'où la session a expiré
+      // (`?next=` validé), sinon la racine, qui choisit l'écran d'arrivée. Navigation par DOCUMENT : aucun état d'un autre
+      // tenant ne survit (et en dev, aucune transition client avalée par le rebuild HMR).
+      const search = window.location.search;
+      const target = startSession(decision, search, loginDestination(search));
+      if (target === null) {
+        setError(loginErrorMessage(0, null, Date.now(), t, tn));
+        return;
+      }
+      reloadInto(target);
+    },
+    [t, tn],
+  );
+
+  /** Entrée dans l'application, ou d'abord le changement du mot de passe provisoire. */
+  const enter = useCallback(
+    (decision: LoginDecision, password: string) => {
+      if (decision.kind === 'enter' && entryStep(decision) === 'change-password') {
+        setSelection(null);
+        setPending({ decision, password });
+        return;
+      }
+      open(decision);
+    },
+    [open],
+  );
+
   const backToForm = useCallback(
     (message: string | null) => {
+      setPending(null);
+      setTypedPassword('');
       setSelection(null);
       setError(message);
     },
@@ -175,19 +219,11 @@ export default function LoginPage() {
     try {
       const decision = await postLogin(values.username.trim(), values.password.trim());
       if (decision.kind === 'select') {
+        setTypedPassword(values.password.trim());
         setSelection({ decision, issuedAt: Date.now() });
         return;
       }
-      // Session de tenant ou d'exploitant : `startSession` purge l'état précédent puis pose le
-      // jeton (et l'avis de suspension éventuel) ; retour à la page d'où la session a expiré
-      // (`?next=` validé), sinon /dashboards. Navigation par DOCUMENT : aucun état d'un autre
-      // tenant ne survit (et en dev, aucune transition client avalée par le rebuild HMR).
-      const target = startSession(decision, window.location.search);
-      if (target === null) {
-        setError(loginErrorMessage(0, null, Date.now(), t, tn));
-        return;
-      }
-      reloadInto(target);
+      enter(decision, values.password.trim());
     } catch (e) {
       const failure = e instanceof ApiError ? e : new ApiError(0);
       setError(loginFailureMessage(failure, Date.now(), t, tn));
@@ -266,12 +302,20 @@ export default function LoginPage() {
             }}
           >
             <motion.div variants={fadeUp} initial="hidden" animate="show">
-              {selection ? (
+              {pending ? (
+                <FirstLoginStep
+                  accessToken={pending.decision.token}
+                  provisionalPassword={pending.password}
+                  onDone={() => open(pending.decision)}
+                  onCancel={() => backToForm(null)}
+                />
+              ) : selection ? (
                 <SelectionStep
                   decision={selection.decision}
                   issuedAt={selection.issuedAt}
                   onExpired={onSelectionExpired}
                   onCancel={onSelectionCancel}
+                  onEnter={(decision) => enter(decision, typedPassword)}
                 />
               ) : (
                 <>

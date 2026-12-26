@@ -23,6 +23,9 @@ export type EmailTemplatePayload = Partial<
 
 const BASE = '/parametres/email-template';
 
+/** URL absolue http(s), miroir de l'API : la règle `type: 'url'` acceptait aussi `ftp://…`. */
+export const WEBSITE_URL_PATTERN = /^https?:\/\/\S+$/i;
+
 export const getEmailTemplate = (): Promise<EmailTemplateSetting> =>
   apiJson<EmailTemplateSetting>(BASE);
 
@@ -72,9 +75,15 @@ export function emailSettingsState(input: {
 }
 
 /**
- * URL d'aperçu du logo pour l'écran de paramétrage (l'admin qui visualise sa config). Les e-mails,
- * eux, embarquent le logo et n'utilisent pas cette route. Le paramètre anti-cache force le
- * rafraîchissement après un remplacement, la route étant mise en cache une heure.
+ * URL publique du logo de l'organisation (`logo/<identifiant court>`), pour l'aperçu de l'écran
+ * de paramétrage : une balise `img` charge l'image sans session. Les e-mails, eux, embarquent le
+ * logo. Le paramètre anti-cache force le rafraîchissement après un remplacement, la route étant mise
+ * en cache une heure. `null` tant que l'identifiant court n'est pas connu.
  */
-export const emailLogoPreviewUrl = (cacheBuster: string | number): string =>
-  `${API_BASE}${BASE}/logo?v=${encodeURIComponent(String(cacheBuster))}`;
+export const emailLogoPreviewUrl = (
+  slug: string | null | undefined,
+  cacheBuster: string | number,
+): string | null =>
+  slug
+    ? `${API_BASE}${BASE}/logo/${encodeURIComponent(slug)}?v=${encodeURIComponent(String(cacheBuster))}`
+    : null;

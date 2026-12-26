@@ -1,6 +1,6 @@
 'use client';
 
-import { DatePicker, Segmented } from 'antd';
+import { DatePicker, Grid, Segmented, Select } from 'antd';
 import dayjs from 'dayjs';
 import { useT } from '../../i18n/LocaleProvider';
 import type { TFunction } from '../../i18n/types';
@@ -27,7 +27,11 @@ function periodOptions(t: TFunction): { label: string; value: PeriodPreset; titl
     { label: t('Mois'), value: 'month', title: t('Depuis le début du mois') },
     { label: t('Trimestre'), value: 'quarter', title: t('Depuis le début du trimestre') },
     { label: t('Année'), value: 'year', title: t('Depuis le début de l’année') },
-    { label: t('Personnalisée'), value: 'custom', title: t('Choisir les dates de début et de fin') },
+    {
+      label: t('Personnalisée'),
+      value: 'custom',
+      title: t('Choisir les dates de début et de fin'),
+    },
   ];
 }
 
@@ -64,38 +68,61 @@ export function PeriodFilter({
   onChange: (v: PeriodState) => void;
 }) {
   const { t } = useT();
+  // Sous 576 px, les sept choix ne tiennent pas côte à côte : une liste remplace la barre.
+  const etroit = Grid.useBreakpoint().sm === false;
+  const choisir = (p: PeriodPreset) =>
+    onChange(
+      p === 'custom'
+        ? { preset: 'custom', period: value.period }
+        : { preset: p, period: presetToPeriod(p) },
+    );
   return (
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', maxWidth: '100%' }}>
-      {/* Étroit (390 px), les sept choix ne tiennent pas côte à côte : le sélecteur défile
-          horizontalement dans son propre cadre au lieu d'être rogné par la page. */}
-      <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
-        <Segmented<PeriodPreset>
+    <div
+      style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', maxWidth: '100%' }}
+    >
+      {etroit ? (
+        <Select<PeriodPreset>
           aria-label={t('Période affichée')}
           options={periodOptions(t)}
           value={value.preset}
-          onChange={(p) =>
-            onChange(
-              p === 'custom'
-                ? { preset: 'custom', period: value.period }
-                : { preset: p, period: presetToPeriod(p) },
-            )
-          }
+          onChange={choisir}
+          style={{ width: 200, maxWidth: '100%' }}
         />
-      </div>
+      ) : (
+        // La barre défile dans son propre cadre si la place manque encore.
+        <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
+          <Segmented<PeriodPreset>
+            aria-label={t('Période affichée')}
+            options={periodOptions(t)}
+            value={value.preset}
+            onChange={choisir}
+          />
+        </div>
+      )}
       {value.preset === 'custom' && (
-        <RangePicker
-          format="DD/MM/YYYY"
-          allowClear={false}
-          value={[dayjs(value.period.from), dayjs(value.period.to)]}
-          onChange={(vals) => {
-            if (vals?.[0] && vals?.[1]) {
-              onChange({
-                preset: 'custom',
-                period: { from: vals[0].format(ISO), to: vals[1].format(ISO) },
-              });
-            }
-          }}
-        />
+        <>
+          {/* Chaque champ de la plage porte son propre nom : sans lui, ils sont anonymes. */}
+          <label htmlFor="periode-debut" className="da-sr-only">
+            {t('Date de début')}
+          </label>
+          <label htmlFor="periode-fin" className="da-sr-only">
+            {t('Date de fin')}
+          </label>
+          <RangePicker
+            id={{ start: 'periode-debut', end: 'periode-fin' }}
+            format="DD/MM/YYYY"
+            allowClear={false}
+            value={[dayjs(value.period.from), dayjs(value.period.to)]}
+            onChange={(vals) => {
+              if (vals?.[0] && vals?.[1]) {
+                onChange({
+                  preset: 'custom',
+                  period: { from: vals[0].format(ISO), to: vals[1].format(ISO) },
+                });
+              }
+            }}
+          />
+        </>
       )}
     </div>
   );

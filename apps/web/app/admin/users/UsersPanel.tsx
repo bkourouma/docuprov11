@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Col, Dropdown, Input, Modal, Row, Select, Space, Table, Typography } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Alert, App, Button, Card, Col, Dropdown, Grid, Input, Modal, Row, Select, Space, Table, Typography } from 'antd';
 import type { InputRef, MenuProps, TableColumnsType } from 'antd';
 import { apiJson } from '../../lib/api';
 import { getMe, type Me } from '../../lib/auth';
@@ -30,6 +30,7 @@ import { useConfirm } from '../../components/feedback';
 import { ERROR_MESSAGE_DURATION_S } from '../../components/notify-config';
 import { useT } from '../../i18n/LocaleProvider';
 import { icons } from '../../theme/icons';
+import { actionsColumnPin } from './table-layout';
 import { PASSWORD_MIN, firstInvalidField, validateUserForm, type UserFormField } from './user-form';
 
 /** Compte super-admin protégé : ni modifiable ni supprimable. */
@@ -56,10 +57,24 @@ const FIELD_IDS: Record<UserFormField, string> = {
   password: 'user-password',
 };
 
+/** Valeur longue coupée à la largeur de la colonne ; le texte complet s'affiche au survol. */
+function Tronque({ texte, className, children }: { texte: string; className?: string; children?: ReactNode }) {
+  return (
+    <div
+      title={texte}
+      className={className}
+      style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+    >
+      {children ?? texte}
+    </div>
+  );
+}
+
 export function UsersPanel() {
   const { t, tn, dir, format } = useT();
   const { message } = App.useApp();
   const { confirm } = useConfirm();
+  const screens = Grid.useBreakpoint();
   const [rows, setRows] = useState<AdminUser[]>([]);
   const [roles, setRoles] = useState<RoleOption[]>([]);
   const [groups, setGroups] = useState<GroupOption[]>([]);
@@ -355,11 +370,11 @@ export function UsersPanel() {
       key: 'username',
       render: (v: string, r) => (
         <div>
-          <span className="da-mono">{v}</span>
+          <Tronque texte={v} className="da-mono" />
           {r.fullName && (
-            <div>
+            <Tronque texte={r.fullName}>
               <Typography.Text type="secondary">{r.fullName}</Typography.Text>
-            </div>
+            </Tronque>
           )}
         </div>
       ),
@@ -375,20 +390,25 @@ export function UsersPanel() {
       dataIndex: 'email',
       key: 'email',
       render: (v: string | null) =>
-        v?.trim() ? v : <StateMark tone="neutral">{t('Aucune — pas de notification')}</StateMark>,
+        v?.trim() ? (
+          <Tronque texte={v} />
+        ) : (
+          <StateMark tone="neutral">{t('Aucune — pas de notification')}</StateMark>
+        ),
     },
     {
       title: t('Rôle'),
       dataIndex: 'role',
       key: 'role',
       render: (r: AdminUser['role']) =>
-        r?.name ? r.name : <Typography.Text type="secondary">—</Typography.Text>,
+        r?.name ? <Tronque texte={r.name} /> : <Typography.Text type="secondary">—</Typography.Text>,
     },
     {
       title: t('État'),
       key: 'state',
+      // Empilé : l'avertissement et son bouton ne s'allongent pas sous la colonne d'actions.
       render: (_, r) => (
-        <Space size={6} wrap>
+        <Space direction="vertical" size={4} align="start">
           <StateMark tone={r.state === 'active' ? 'success' : 'neutral'}>
             {r.state === 'active' ? t('Actif') : t('Désactivé')}
           </StateMark>
@@ -396,6 +416,11 @@ export function UsersPanel() {
             <StateMark tone="warning" icon={<icons.alert size={14} aria-hidden />}>
               {t('Aucun groupe affecté')}
             </StateMark>
+          )}
+          {hasNoGroup(r) && (
+            <Button size="small" onClick={() => openGroup(r)}>
+              {t('Affecter un groupe')}
+            </Button>
           )}
         </Space>
       ),
@@ -410,19 +435,14 @@ export function UsersPanel() {
       title: '',
       key: 'actions',
       width: 120,
-      // Colonne d'actions épinglée côté fin : visible sans défilement horizontal, même à 1440 px.
-      fixed: dir === 'rtl' ? 'left' : 'right',
+      // Épinglée côté fin sur grand écran seulement : en vue étroite elle masquait le tableau.
+      fixed: actionsColumnPin(!!screens.md, dir),
       align: dir === 'rtl' ? 'left' : 'right',
       render: (_, r) => {
         const a = rowActions(r, { isSelf: !!me && me.username === r.username, actorIsAdmin: !!me?.isAdmin });
         const items = menuFor(r);
         return (
           <Space size={4}>
-            {hasNoGroup(r) && (
-              <Button size="small" onClick={() => openGroup(r)}>
-                {t('Affecter un groupe')}
-              </Button>
-            )}
             {a.edit && (
               <Button
                 type="text"
@@ -518,9 +538,11 @@ export function UsersPanel() {
             <Table<AdminUser>
               rowKey="userId"
               dataSource={visibleRows}
-              columns={columns.map((c) => ({ ...c, onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' as const } }) }))}
+              columns={columns}
               size="middle"
-              scroll={{ x: 'max-content' }}
+              // En grand écran le tableau se replie dans la page : rien ne passe sous la colonne
+              // d'actions. Plus étroit, il défile.
+              scroll={screens.xl ? undefined : { x: 'max-content' }}
               rowClassName={(r) => (r.userId === highlightId ? 'da-row-flash' : '')}
               locale={{
                 emptyText: failed ? (
@@ -704,7 +726,7 @@ export function UsersPanel() {
         onCancel={() => setResetTarget(null)}
         onOk={() => void submitTemporary()}
         okText={t('Définir le mot de passe')}
-        okButtonProps={{ disabled: tempPassword.length < PASSWORD_MIN }}
+        okButtonProps={{ disabled: tempPassword.length < PASSWORD_MIN || tempPassword !== tempPassword.trim() }}
         confirmLoading={busy}
         title={t('Réinitialiser le mot de passe de « {name} »', { name: resetTarget?.username ?? '' })}
         destroyOnHidden
@@ -713,6 +735,11 @@ export function UsersPanel() {
           label={t('Mot de passe provisoire ({min} caractères min.)', { min: PASSWORD_MIN })}
           required
           help={t('La personne devra le changer à sa prochaine connexion.')}
+          error={
+            tempPassword !== tempPassword.trim()
+              ? t('Le mot de passe ne doit ni commencer ni finir par un espace.')
+              : null
+          }
         >
           <Input.Password
             id="user-temp-password"

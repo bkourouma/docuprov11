@@ -5,6 +5,7 @@ import {
   agencementValide,
   deplacerWidget,
   fusionnerPositions,
+  resserrerChiffresCles,
   type Place,
 } from './agencement';
 
@@ -112,4 +113,27 @@ test('fusionnerPositions : reporte positions et tailles, garde le reste, ignore 
   assert.notEqual(r, liste);
   assert.deepEqual(r[0], liste[0]);
   assert.deepEqual(r[1], { id: 'b', x: 0, y: 4, w: 12, h: 3, titre: 'B' });
+});
+
+test('resserrerChiffresCles : hauteur du contenu, ce qui est dessous remonte', () => {
+  const widgets = [
+    { id: 'kpis', x: 0, y: 0, w: 12, h: 5 },
+    { id: 'type', x: 0, y: 5, w: 6, h: 9 },
+    { id: 'evolution', x: 0, y: 14, w: 12, h: 9 },
+  ];
+  assert.deepEqual(
+    resserrerChiffresCles(widgets).map((w) => [w.id, w.y, w.h]),
+    [
+      ['kpis', 0, 1],
+      ['type', 1, 9],
+      ['evolution', 10, 9],
+    ],
+  );
+});
+
+test('resserrerChiffresCles : sans effet en demi-largeur ou agrandi par l’utilisateur', () => {
+  const demi = [{ id: 'kpis', x: 0, y: 0, w: 6, h: 5 }];
+  const grand = [{ id: 'kpis', x: 0, y: 0, w: 12, h: 8 }];
+  assert.equal(resserrerChiffresCles(demi), demi);
+  assert.equal(resserrerChiffresCles(grand), grand);
 });
