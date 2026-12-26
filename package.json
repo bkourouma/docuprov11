@@ -12,6 +12,7 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "e2e": "pnpm --filter @archivage/e2e e2e",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,json,md}\""
   },
@@ -24,5 +25,10 @@
     "turbo": "^2.3.0",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.0"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "next@15.5.19": "patches/next@15.5.19.patch"
+    }
   }
 }
