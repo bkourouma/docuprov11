@@ -10,6 +10,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
 import { currentTenantId } from '@archivage/db';
+import { DocumentState } from '@archivage/types';
+import { t } from '../../i18n';
 import { PrismaService } from '../prisma/prisma.service';
 import { HierarchyService } from '../../common/hierarchy.service';
 import { AuditService } from '../audit/audit.service';
@@ -50,7 +52,9 @@ export class AcquisitionService {
     }
 
     if (input.planId != null) {
-      const plan = await this.prisma.classificationPlan.findUnique({ where: { planId: input.planId } });
+      const plan = await this.prisma.classificationPlan.findUnique({
+        where: { planId: input.planId },
+      });
       if (!plan) throw new BadRequestException('Plan de classement introuvable');
     }
 
@@ -119,6 +123,36 @@ export class AcquisitionService {
     const path = this.hierarchy.childPath(parentPath, created.dossierId);
     await this.prisma.dossier.update({ where: { dossierId: created.dossierId }, data: { path } });
     return created.dossierId;
+  }
+
+  /**
+   * Un nouveau traitement remplace les documents du lot : il faut pouvoir les ouvrir tous (sinon le
+   * lot est « introuvable » pour l'appelant), et aucun n'est gelé, épuré ou en prêt (409). Le
+   * worker reprend le contrôle d'état au moment de remplacer.
+   */
+  async assertReplaceable(batchId: number, canOpen: (documentId: number) => Promise<boolean>) {
+    const batch = await this.prisma.acquisitionBatch.findUnique({ where: { batchId } });
+    if (!batch) throw new NotFoundException('Lot introuvable');
+    const docs = await this.prisma.document.findMany({
+      where: { batchId },
+      select: {
+        documentId: true,
+        isFrozen: true,
+        documentState: true,
+        lendingDetails: { where: { returnedDate: null }, select: { documentId: true }, take: 1 },
+      },
+    });
+    for (const d of docs) {
+      if (!(await canOpen(d.documentId))) throw new NotFoundException('Lot introuvable');
+    }
+    const locked = docs.some(
+      (d) => d.isFrozen || d.documentState === DocumentState.Epure || d.lendingDetails.length > 0,
+    );
+    if (locked) {
+      throw new ConflictException(
+        t('Ce lot ne peut pas être retraité : un de ses documents est gelé, épuré ou en prêt.'),
+      );
+    }
   }
 
   /**
@@ -204,6 +238,9 @@ export class AcquisitionService {
       fileCount: batch.fileCount,
       documentCount: batch.documentCount,
       processedFiles: batch.processedFiles,
+      ...(batch.status === 2 && isLockedFailure(batch.qrReport)
+        ? { failureReason: 'locked-documents' as const }
+        : {}),
       useIntercalaires: batch.useIntercalaires,
       qrIncidentCount: qrReport.rejectedQr.length,
       qrReport,
@@ -218,6 +255,15 @@ export class AcquisitionService {
     await this.queue.add('process', { batchId, tenantId: currentTenantId(), reprocess: true });
     return { batchId, requeued: true };
   }
+}
+
+/** Échec dû à un document du lot gelé, épuré ou en prêt (posé par le worker). */
+function isLockedFailure(raw: unknown): boolean {
+  return (
+    !!raw &&
+    typeof raw === 'object' &&
+    (raw as { failure?: unknown }).failure === 'locked-documents'
+  );
 }
 
 /** Incident de QR rejeté, tel qu'exposé : page, type de cible, raison générique (jamais d'identifiant de cible). */
