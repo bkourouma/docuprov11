@@ -5,12 +5,23 @@ export const TENANT_LOCALES = ['fr', 'en', 'es', 'ar'] as const;
 /** Forme d'une adresse e-mail : un identifiant libre n'en a jamais la forme (FR-023). */
 const ADDRESS_FORM = /^[^\s@]+@[^\s@]+$/;
 
-const trimmed = (max: number, min = 1) => z.string().trim().min(min).max(max);
-const optionalText = (max: number) =>
+/** Messages des champs, en français (clés de l'i18n) : jamais le texte anglais par défaut de zod. */
+export const FIELD_MESSAGES = {
+  email: 'Adresse e-mail invalide : vérifiez sa forme (exemple : nom@domaine.fr), sans caractère accentué avant le @',
+  emailLength: "L'adresse e-mail ne peut pas dépasser 200 caractères",
+  tenantName: 'Le nom de l’organisation doit faire entre 2 et 200 caractères',
+  adminName: 'Le nom de l’administrateur doit faire entre 1 et 101 caractères',
+  login: "L'identifiant doit faire entre 3 et 100 caractères",
+  firstName: 'Le prénom doit faire entre 1 et 50 caractères',
+  lastName: 'Le nom doit faire entre 1 et 50 caractères',
+} as const;
+
+const trimmed = (max: number, message: string, min = 1) => z.string().trim().min(min, message).max(max, message);
+const optionalText = (max: number, message: string) =>
   z
     .string()
     .trim()
-    .max(max)
+    .max(max, message)
     .nullish()
     .transform((v) => (v && v.length > 0 ? v : null));
 
@@ -31,17 +42,17 @@ export const slugSchema = z
   .regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, 'Identifiant court invalide (minuscules, chiffres et tirets)');
 
 export const tenantIdentityFields = {
-  legalName: optionalText(300),
+  legalName: optionalText(300, 'La raison sociale ne peut pas dépasser 300 caractères'),
   contactEmail: z
     .string()
     .trim()
     .toLowerCase()
-    .max(200)
-    .email()
+    .max(200, FIELD_MESSAGES.emailLength)
+    .email(FIELD_MESSAGES.email)
     .nullish()
     .transform((v) => (v && v.length > 0 ? v : null)),
-  contactPhone: optionalText(60),
-  address: optionalText(500),
+  contactPhone: optionalText(60, 'Le téléphone ne peut pas dépasser 60 caractères'),
+  address: optionalText(500, 'L’adresse ne peut pas dépasser 500 caractères'),
   country: z
     .string()
     .trim()
@@ -56,18 +67,18 @@ const firstAdminSchema = z.discriminatedUnion('mode', [
   z
     .object({
       mode: z.literal('invitation'),
-      name: trimmed(101),
-      email: z.string().trim().toLowerCase().max(200).email(),
+      name: trimmed(101, FIELD_MESSAGES.adminName),
+      email: z.string().trim().toLowerCase().max(200, FIELD_MESSAGES.emailLength).email(FIELD_MESSAGES.email),
     })
     .strict(),
   z
     .object({
       mode: z.literal('direct'),
-      login: trimmed(100, 3).refine((v) => !ADDRESS_FORM.test(v) && !/\s/.test(v), {
+      login: trimmed(100, FIELD_MESSAGES.login, 3).refine((v) => !ADDRESS_FORM.test(v) && !/\s/.test(v), {
         message: "L'identifiant ne doit ni contenir d'espace ni avoir la forme d'une adresse e-mail",
       }),
-      firstName: trimmed(50),
-      lastName: trimmed(50),
+      firstName: trimmed(50, FIELD_MESSAGES.firstName),
+      lastName: trimmed(50, FIELD_MESSAGES.lastName),
     })
     .strict(),
 ]);
@@ -79,11 +90,12 @@ const firstAdminSchema = z.discriminatedUnion('mode', [
  */
 export const createTenantSchema = z
   .object({
-    name: trimmed(200, 2),
+    // Espaces en trop réunis, comme à la modification : « A  B » et « A B » sont le même nom.
+    name: trimmed(200, FIELD_MESSAGES.tenantName, 2).transform((v) => v.replace(/\s+/g, ' ')),
     slug: slugSchema,
     ...tenantIdentityFields,
     locale: z.enum(TENANT_LOCALES).default('fr'),
-    timeZone: trimmed(64).refine(isValidTimeZone, { message: 'Fuseau horaire inconnu' }).default('UTC'),
+    timeZone: trimmed(64, 'Fuseau horaire inconnu').refine(isValidTimeZone, { message: 'Fuseau horaire inconnu' }).default('UTC'),
     creationKey: z.string().trim().min(8).max(100).optional(),
     firstAdmin: firstAdminSchema,
   })

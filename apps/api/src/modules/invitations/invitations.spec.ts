@@ -1,5 +1,5 @@
 import { runAsTenant } from '@archivage/db';
-import { ForbiddenException, GoneException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, GoneException, UnauthorizedException } from '@nestjs/common';
 import { generateSecureToken, hashSecureToken } from '../account/secure-token';
 import type { AuthUser } from '../auth/auth.types';
 import { InvitationAcceptanceService } from './invitation-acceptance.service';
@@ -18,6 +18,7 @@ import {
   provenAddressMatches,
 } from './invitation-rules';
 import { acceptInvitationSchema, createInvitationSchema } from './invitations.dto';
+import { TenantAdminInvitationAdapter } from './tenant-admin-invitation.adapter';
 import { InvitationsService } from './invitations.service';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -160,6 +161,19 @@ describe('services (sans base)', () => {
       service.invite(user({ isAdmin: false }), { email: 'a@exemple.test', isAdmin: true }),
     ).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ForbiddenException);
+  });
+
+  it('compte direct : un identifiant déjà pris avec une autre casse est refusé', async () => {
+    const account = { findFirst: jest.fn().mockResolvedValue({ accountId: 2 }), create: jest.fn() };
+    const adapter = new TenantAdminInvitationAdapter({ account } as never, untouchable);
+    const error = await adapter
+      .createDirectAdmin({ tenantId: 1, login: 'Admin', firstName: 'A', lastName: 'B', roleId: 1, groupId: 1, createdByAccountId: 9 })
+      .catch((e: unknown) => e);
+    expect((error as ConflictException).getResponse()).toMatchObject({ code: 'ADMIN_LOGIN_TAKEN' });
+    expect(account.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { login: { equals: 'Admin', mode: 'insensitive' } } }),
+    );
+    expect(account.create).not.toHaveBeenCalled();
   });
 
   it('un jeton mal formé donne 410 sans interroger la base', async () => {

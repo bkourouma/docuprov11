@@ -28,6 +28,16 @@ export default {
     es: 'Solo un administrador puede actuar sobre un administrador o conceder esta condición.',
     ar: 'يمكن للمسؤول وحده التصرف في حساب مسؤول أو منح هذه الصفة.',
   },
+  'Seul un administrateur peut attribuer le rôle système.': {
+    en: 'Only an administrator can assign the system role.',
+    es: 'Solo un administrador puede asignar el rol de sistema.',
+    ar: 'يمكن للمسؤول وحده إسناد دور النظام.',
+  },
+  'Le mot de passe ne doit ni commencer ni finir par un espace.': {
+    en: 'The password must not start or end with a space.',
+    es: 'La contraseña no debe empezar ni terminar con un espacio.',
+    ar: 'يجب ألا تبدأ كلمة المرور بمسافة أو تنتهي بها.',
+  },
   "L'identité de ce compte ne peut pas être modifiée ici.": {
     en: "This account's identity cannot be changed here.",
     es: 'La identidad de esta cuenta no se puede modificar aquí.',

@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   UseGuards,
@@ -20,6 +19,7 @@ import {
   type CreateRoleDto,
   type UpdateRoleDto,
 } from './roles.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 // Gestion des rôles : accessible au menu « /admin/roles » (ou admin).
 @UseGuards(MenuPermissionGuard)
@@ -54,14 +54,14 @@ export class RolesController {
 
   @Patch(':id')
   update(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateRoleSchema)) body: UpdateRoleDto,
   ) {
     return this.service.updateRole(id, body);
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
+  remove(@Param('id', ParseIdPipe) id: number) {
     return this.service.deleteRole(id);
   }
 }

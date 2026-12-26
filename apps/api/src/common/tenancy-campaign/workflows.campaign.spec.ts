@@ -193,6 +193,53 @@ describeCampaign(
       });
     }, 'http');
 
+    c.scenario('ecriture', 'minuteries retenues : liste et validation cloisonnées, une seule fois', async (s) => {
+      await both(s);
+      const prisma = s.capp.prisma;
+      const hold = (t: TenantWorld) =>
+        s.asTenant(t, async () => {
+          const timer = await prisma.wfTimer.create({
+            data: {
+              instanceId: BigInt(sd(t).instanceId),
+              stepKey: 'saisie',
+              kind: 0,
+              fireAt: new Date(Date.now() - 1000),
+              payload: { overdueDuringSuspension: true, heldForValidation: true, heldAt: new Date().toISOString() },
+            },
+          });
+          return timer.wfTimerId.toString();
+        });
+      const held = new Map<number, string>();
+      for (const t of [s.world.A, s.world.B]) held.set(t.tenantId, await hold(t));
+      await s.bothWays(async ({ self, other }) => {
+        const token = s.token(self);
+        const mine = sd(self).instanceId;
+        const mineTimer = held.get(self.tenantId)!;
+        const otherTimer = Number(held.get(other.tenantId));
+        const list = await s.http.get(`/workflows/instances/${mine}/held-timers`, token).expect(200);
+        s.noLeak(list.body, other, 'minuteries retenues');
+        s.check();
+        expect((list.body as { items: Array<{ timerId: string }> }).items.map((i) => i.timerId)).toEqual([mineTimer]);
+        // au second sens, la minuterie de l'autre tenant est déjà validée : on compare avant / après
+        const before = await s.asTenant(other, () => prisma.wfTimer.findUniqueOrThrow({ where: { wfTimerId: BigInt(otherTimer) } }));
+        await expectIndistinguishableHttp((id) => s.http.get(`/workflows/instances/${id}/held-timers`, token), instanceNo(other));
+        await expectIndistinguishableHttp((id) => s.http.post(`/workflows/instances/${id}/held-timers/${otherTimer}/release`, token), instanceNo(other));
+        await expectIndistinguishableHttp((id) => s.http.post(`/workflows/instances/${mine}/held-timers/${id}/release`, token), otherTimer);
+        const intact = await s.asTenant(other, () => prisma.wfTimer.findUniqueOrThrow({ where: { wfTimerId: BigInt(otherTimer) } }));
+        s.check();
+        expect(intact.payload).toEqual(before.payload);
+
+        const url = `/workflows/instances/${mine}/held-timers/${mineTimer}/release`;
+        const both2 = await Promise.all([s.http.post(url, token), s.http.post(url, token)]);
+        s.check(3);
+        expect(both2.map((r) => r.status)).toEqual([200, 200]);
+        expect(both2.map((r) => (r.body as { released: boolean }).released).sort()).toEqual([false, true]);
+        expect(
+          await s.asTenant(self, () => prisma.wfEventLog.count({ where: { instanceId: BigInt(mine), eventType: 'timer.released' } })),
+        ).toBe(1);
+      });
+    }, 'http');
+
     c.scenario('ecriture', 'boîte de tâches : prise, clôture, rejet et délégation d’un élément d’un autre tenant', async (s) => {
       await both(s);
       const inbox = s.get(InboxService);

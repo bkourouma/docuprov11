@@ -41,9 +41,8 @@ jest.mock(
       collectSourceText: jest.fn(),
     };
   },
-  { virtual: true },
 );
-jest.mock('./drafting-context.service', () => ({ DraftingContextService: class {} }), { virtual: true });
+jest.mock('./drafting-context.service', () => ({ DraftingContextService: class {} }));
 
 const mockedPrompt = prompt as unknown as {
   buildDraftRequest: jest.Mock;

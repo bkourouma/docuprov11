@@ -68,6 +68,15 @@ describe('Exploitant : changement de son propre mot de passe', () => {
     spy.mockRestore();
   });
 
+  it('refuse un nouveau mot de passe identique à l’actuel, sans rien écrire', async () => {
+    const hash = await bcrypt.hash(CURRENT, 4);
+    const { service, updates } = setup({ passwordHash: hash, isOperator: true, isDisabled: false });
+    await expect(service.changeOwnPassword({ currentPassword: CURRENT, newPassword: CURRENT }, actor)).rejects.toThrow(
+      'Le nouveau mot de passe doit être différent de l’actuel.',
+    );
+    expect(updates).toHaveLength(0);
+  });
+
   it('refuse un mot de passe actuel incorrect, sans rien écrire', async () => {
     const hash = await bcrypt.hash(CURRENT, 4);
     const { service, updates } = setup({ passwordHash: hash, isOperator: true, isDisabled: false });

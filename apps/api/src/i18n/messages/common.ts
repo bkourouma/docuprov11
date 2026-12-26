@@ -4,8 +4,8 @@ import type { Messages } from '../types';
  * Zone « common » : textes transverses (filtre d'exceptions, validation, limiteur de débit).
  * Voir ../README.md (clé = texte français exact).
  *
- * Les clés en anglais sont les messages PAR DÉFAUT de zod v3 (le pipe de validation les reconnaît par
- * le code de l'issue et reconstruit la clé paramétrée) : sans traduction, le texte d'origine reste.
+ * Les dernières phrases remplacent les messages PAR DÉFAUT de zod (en anglais) : le pipe de validation
+ * les choisit d'après le code de l'issue. « Internal server error » reste la seule clé en anglais.
  */
 export default {
   'Trop d’essais de connexion. Réessayez plus tard.': {
@@ -23,84 +23,109 @@ export default {
     es: 'Elemento no encontrado',
     ar: 'العنصر غير موجود',
   },
-  Required: {
-    en: 'Required',
-    es: 'Obligatorio',
-    ar: 'مطلوب',
+  'Identifiant invalide': {
+    en: 'Invalid identifier',
+    es: 'Identificador no válido',
+    ar: 'معرّف غير صالح',
   },
-  'Invalid input': {
-    en: 'Invalid input',
-    es: 'Entrada no válida',
-    ar: 'مُدخل غير صالح',
+  'Valeur invalide': {
+    en: 'Invalid value',
+    es: 'Valor no válido',
+    ar: 'قيمة غير صالحة',
   },
-  Invalid: {
-    en: 'Invalid',
-    es: 'No válido',
-    ar: 'غير صالح',
+  'Une valeur n’a pas le format attendu': {
+    en: 'A value does not have the expected format',
+    es: 'Un valor no tiene el formato esperado',
+    ar: 'إحدى القيم ليست بالصيغة المتوقعة',
   },
-  'Invalid email': {
-    en: 'Invalid email',
-    es: 'Correo electrónico no válido',
-    ar: 'بريد إلكتروني غير صالح',
+  'La date n’est pas valide': {
+    en: 'The date is not valid',
+    es: 'La fecha no es válida',
+    ar: 'التاريخ غير صالح',
   },
-  'Invalid url': {
-    en: 'Invalid URL',
-    es: 'URL no válida',
-    ar: 'عنوان URL غير صالح',
+  'Une valeur ne fait pas partie des choix possibles': {
+    en: 'A value is not one of the possible choices',
+    es: 'Un valor no está entre las opciones posibles',
+    ar: 'إحدى القيم ليست من الخيارات المتاحة',
   },
-  'Invalid uuid': {
-    en: 'Invalid UUID',
-    es: 'UUID no válido',
-    ar: 'معرّف UUID غير صالح',
+  'Une valeur obligatoire est manquante': {
+    en: 'A required value is missing',
+    es: 'Falta un valor obligatorio',
+    ar: 'توجد قيمة مطلوبة ناقصة',
   },
-  'Expected {expected}, received {received}': {
-    en: 'Expected {expected}, received {received}',
-    es: 'Se esperaba {expected}, se recibió {received}',
-    ar: 'المتوقع {expected}، والمستلم {received}',
+  'Un nombre entier est attendu': {
+    en: 'A whole number is expected',
+    es: 'Se espera un número entero',
+    ar: 'المطلوب عدد صحيح',
   },
-  "Invalid enum value. Expected {expected}, received '{received}'": {
-    en: "Invalid enum value. Expected {expected}, received '{received}'",
-    es: "Valor de enumeración no válido. Se esperaba {expected}, se recibió '{received}'",
-    ar: "قيمة غير صالحة. المتوقع {expected}، والمستلم '{received}'",
+  'L’adresse e-mail n’est pas valide': {
+    en: 'The e-mail address is not valid',
+    es: 'La dirección de correo electrónico no es válida',
+    ar: 'عنوان البريد الإلكتروني غير صالح',
   },
-  'String must contain at least {min} character(s)': {
-    en: 'Must contain at least {min} character(s)',
-    es: 'Debe contener al menos {min} carácter(es)',
-    ar: 'يجب أن يحتوي على {min} حرف على الأقل',
+  'L’adresse web n’est pas valide': {
+    en: 'The web address is not valid',
+    es: 'La dirección web no es válida',
+    ar: 'عنوان الويب غير صالح',
   },
-  'String must contain at most {max} character(s)': {
-    en: 'Must contain at most {max} character(s)',
-    es: 'Debe contener como máximo {max} carácter(es)',
-    ar: 'يجب ألا يتجاوز {max} حرفًا',
+  'Une valeur doit contenir exactement {n} caractère(s)': {
+    en: 'A value must be exactly {n} character(s) long',
+    es: 'Un valor debe tener exactamente {n} carácter(es)',
+    ar: 'يجب أن تتكون إحدى القيم من {n} حرف بالضبط',
   },
-  'Number must be greater than or equal to {min}': {
-    en: 'Number must be greater than or equal to {min}',
-    es: 'El número debe ser mayor o igual que {min}',
-    ar: 'يجب أن يكون الرقم أكبر من {min} أو مساويًا له',
+  'Une valeur est trop courte ({min} caractère(s) au minimum)': {
+    en: 'A value is too short (at least {min} character(s))',
+    es: 'Un valor es demasiado corto ({min} carácter(es) como mínimo)',
+    ar: 'إحدى القيم قصيرة جدًا ({min} حرف على الأقل)',
   },
-  'Number must be less than or equal to {max}': {
-    en: 'Number must be less than or equal to {max}',
-    es: 'El número debe ser menor o igual que {max}',
-    ar: 'يجب أن يكون الرقم أصغر من {max} أو مساويًا له',
+  'Une valeur est trop longue ({max} caractère(s) au maximum)': {
+    en: 'A value is too long (at most {max} character(s))',
+    es: 'Un valor es demasiado largo ({max} carácter(es) como máximo)',
+    ar: 'إحدى القيم طويلة جدًا ({max} حرف على الأكثر)',
   },
-  'Number must be greater than {min}': {
-    en: 'Number must be greater than {min}',
-    es: 'El número debe ser mayor que {min}',
-    ar: 'يجب أن يكون الرقم أكبر من {min}',
+  'Une liste doit contenir exactement {n} élément(s)': {
+    en: 'A list must contain exactly {n} item(s)',
+    es: 'Una lista debe contener exactamente {n} elemento(s)',
+    ar: 'يجب أن تحتوي القائمة على {n} عنصر بالضبط',
   },
-  'Number must be less than {max}': {
-    en: 'Number must be less than {max}',
-    es: 'El número debe ser menor que {max}',
-    ar: 'يجب أن يكون الرقم أصغر من {max}',
-  },
-  'Array must contain at least {min} element(s)': {
-    en: 'List must contain at least {min} item(s)',
-    es: 'La lista debe contener al menos {min} elemento(s)',
+  'Une liste doit contenir au moins {min} élément(s)': {
+    en: 'A list must contain at least {min} item(s)',
+    es: 'Una lista debe contener al menos {min} elemento(s)',
     ar: 'يجب أن تحتوي القائمة على {min} عنصر على الأقل',
   },
-  'Array must contain at most {max} element(s)': {
-    en: 'List must contain at most {max} item(s)',
-    es: 'La lista debe contener como máximo {max} elemento(s)',
+  'Une liste doit contenir au plus {max} élément(s)': {
+    en: 'A list must contain at most {max} item(s)',
+    es: 'Una lista debe contener como máximo {max} elemento(s)',
     ar: 'يجب ألا تتجاوز القائمة {max} عنصرًا',
+  },
+  'Un nombre doit être supérieur ou égal à {min}': {
+    en: 'A number must be greater than or equal to {min}',
+    es: 'Un número debe ser mayor o igual que {min}',
+    ar: 'يجب أن يكون الرقم أكبر من {min} أو مساويًا له',
+  },
+  'Un nombre doit être supérieur à {min}': {
+    en: 'A number must be greater than {min}',
+    es: 'Un número debe ser mayor que {min}',
+    ar: 'يجب أن يكون الرقم أكبر من {min}',
+  },
+  'Un nombre doit être inférieur ou égal à {max}': {
+    en: 'A number must be less than or equal to {max}',
+    es: 'Un número debe ser menor o igual que {max}',
+    ar: 'يجب أن يكون الرقم أصغر من {max} أو مساويًا له',
+  },
+  'Un nombre doit être inférieur à {max}': {
+    en: 'A number must be less than {max}',
+    es: 'Un número debe ser menor que {max}',
+    ar: 'يجب أن يكون الرقم أصغر من {max}',
+  },
+  'La demande contient une information non prévue': {
+    en: 'The request contains unexpected information',
+    es: 'La solicitud contiene información no prevista',
+    ar: 'يحتوي الطلب على معلومة غير متوقعة',
+  },
+  'Un nombre doit être un multiple de {step}': {
+    en: 'A number must be a multiple of {step}',
+    es: 'Un número debe ser múltiplo de {step}',
+    ar: 'يجب أن يكون الرقم من مضاعفات {step}',
   },
 } satisfies Messages;

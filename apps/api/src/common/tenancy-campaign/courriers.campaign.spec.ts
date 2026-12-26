@@ -484,9 +484,7 @@ describeCampaign({ module: 'courriers', title: 'courriers', modules: [CourriersM
       const foreign = await s.asTenant(self, () => docs.listForMail(sd(s, other).arriveeId));
       s.check();
       expect(foreign).toEqual([]);
-      const gone = await s.asTenant(self, () => docs.unlink(sd(s, other).arriveeId, other.docs.alpha.documentId));
-      s.check();
-      expect(gone.unlinked).toBe(0);
+      await expectIndistinguishable((id) => s.asTenant(self, () => docs.unlink(id, other.docs.alpha.documentId)), sd(s, other).arriveeId);
       await s.asTenant(self, () => docs.unlink(mine.arriveeId, self.docs.alpha.documentId));
     });
   });

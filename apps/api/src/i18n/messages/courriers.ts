@@ -34,6 +34,27 @@ export default {
     ar: 'الملف غير موجود في خزنة القرص',
   },
 
+  'La décharge ne s’intègre que sur un courrier départ': {
+    en: 'A discharge can only be attached to outgoing mail',
+    es: 'El descargo solo puede integrarse en una correspondencia de salida',
+    ar: 'لا يمكن إدراج الإبراء إلا في مراسلة صادرة',
+  },
+  'Courrier hors de votre périmètre de suivi': {
+    en: 'This mail item is outside your monitoring scope',
+    es: 'Esta correspondencia está fuera de su ámbito de seguimiento',
+    ar: 'هذه المراسلة خارج نطاق متابعتكم',
+  },
+  'Date inexistante (AAAA-MM-JJ attendu)': {
+    en: 'Nonexistent date (YYYY-MM-DD expected)',
+    es: 'Fecha inexistente (se esperaba AAAA-MM-DD)',
+    ar: 'تاريخ غير موجود (الصيغة المتوقعة YYYY-MM-DD)',
+  },
+  '{champ} : date invalide (format AAAA-MM-JJ attendu)': {
+    en: '{champ}: invalid date (YYYY-MM-DD format expected)',
+    es: '{champ}: fecha no válida (se esperaba el formato AAAA-MM-DD)',
+    ar: '{champ}: تاريخ غير صالح (الصيغة المتوقعة YYYY-MM-DD)',
+  },
+
   // ---- Imputations ----------------------------------------------------------------------------
   'Imputation introuvable': {
     en: 'Assignment not found',
@@ -51,6 +72,11 @@ export default {
     en: 'Scanned document not found',
     es: 'Documento escaneado no encontrado',
     ar: 'الوثيقة الممسوحة ضوئيًا غير موجودة',
+  },
+  'Ce document scanné a déjà été enregistré.': {
+    en: 'This scanned document has already been registered.',
+    es: 'Este documento escaneado ya ha sido registrado.',
+    ar: 'سبق تسجيل هذه الوثيقة الممسوحة ضوئيًا.',
   },
   'Aucun fichier reçu': {
     en: 'No file received',
@@ -249,6 +275,16 @@ export default {
     en: 'Organization chart node not found',
     es: 'Nodo del organigrama no encontrado',
     ar: 'عقدة الهيكل التنظيمي غير موجودة',
+  },
+  'Nœud parent désactivé': {
+    en: 'Parent node is deactivated',
+    es: 'El nodo padre está desactivado',
+    ar: 'العقدة الأصل معطّلة',
+  },
+  'Nœud d’organigramme désactivé': {
+    en: 'Organization chart node is deactivated',
+    es: 'El nodo del organigrama está desactivado',
+    ar: 'عقدة الهيكل التنظيمي معطّلة',
   },
   'Un nœud ne peut être son propre parent': {
     en: 'A node cannot be its own parent',

@@ -440,6 +440,8 @@ export const ROUTE_INVENTORY: readonly InventoryRoute[] = [
   { cls: 'tenant', http: 'POST', path: '/workflows/instances', handler: 'InstancesController.launch' },
   { cls: 'tenant', http: 'GET', path: '/workflows/instances/:id', handler: 'InstancesController.detail' },
   { cls: 'tenant', http: 'POST', path: '/workflows/instances/:id/cancel', handler: 'InstancesController.cancel' },
+  { cls: 'tenant', http: 'GET', path: '/workflows/instances/:id/held-timers', handler: 'InstancesController.heldTimers' },
+  { cls: 'tenant', http: 'POST', path: '/workflows/instances/:id/held-timers/:timerId/release', handler: 'InstancesController.releaseHeldTimer' },
   { cls: 'tenant', http: 'POST', path: '/workflows/instances/:id/resume', handler: 'InstancesController.resume' },
   { cls: 'tenant', http: 'POST', path: '/workflows/instances/:id/suspend', handler: 'InstancesController.suspend' },
   { cls: 'tenant', http: 'GET', path: '/workflows/templates', handler: 'TemplatesController.list' },

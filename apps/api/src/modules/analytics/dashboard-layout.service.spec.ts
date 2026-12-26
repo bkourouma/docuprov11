@@ -150,7 +150,7 @@ describe('DashboardLayoutService (Docu-Archives)', () => {
 
       await service.save(user, [{ id: 'kpis', x: 99, y: -5, w: 1, h: 1 }]);
 
-      expect(enregistre()[0]).toEqual({ id: 'kpis', x: 11, y: 0, w: 6, h: 4 });
+      expect(enregistre()[0]).toEqual({ id: 'kpis', x: 6, y: 0, w: 6, h: 4 });
     });
 
     it('dédoublonne : un même widget ne peut être placé deux fois', async () => {

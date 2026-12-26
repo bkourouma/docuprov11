@@ -85,6 +85,14 @@ describe('TenantAiOperatorService', () => {
     expect(audit.record).not.toHaveBeenCalled();
   });
 
+  it('premier enregistrement envoyé deux fois : réessaie au lieu d’échouer', async () => {
+    const { service, gedAiSetting, store } = setup();
+    gedAiSetting.upsert.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('unique'), { code: 'P2002' })));
+    await service.update(1, parse({ provider: 'openai' }), actor);
+    expect(gedAiSetting.upsert).toHaveBeenCalledTimes(2);
+    expect(store.get(1)).toMatchObject({ provider: 'openai' });
+  });
+
   it('crée la ligne du tenant avec les valeurs de départ', async () => {
     const { service, store } = setup();
     const view = await service.update(1, parse({ provider: 'openai', endpoint: 'https://api.openai.com', apiKeyRef: 'GED_AI_API_KEY' }), actor);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { tenantIdentityFields } from '../provisioning/create-tenant.dto';
+import { FIELD_MESSAGES, tenantIdentityFields } from '../provisioning/create-tenant.dto';
 
 /**
  * Profil modifiable par l'administrateur du tenant : nom, raison sociale, contact, adresse, pays.
@@ -8,7 +8,7 @@ import { tenantIdentityFields } from '../provisioning/create-tenant.dto';
  */
 export const updateTenantProfileSchema = z
   .object({
-    name: z.string().trim().min(2).max(200).optional(),
+    name: z.string().trim().min(2, FIELD_MESSAGES.tenantName).max(200, FIELD_MESSAGES.tenantName).optional(),
     legalName: tenantIdentityFields.legalName.optional(),
     contactEmail: tenantIdentityFields.contactEmail.optional(),
     contactPhone: tenantIdentityFields.contactPhone.optional(),

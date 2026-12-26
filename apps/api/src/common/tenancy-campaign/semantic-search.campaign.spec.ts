@@ -101,7 +101,7 @@ describeCampaign(
     c.scenario('recherche', 'requête vectorielle : filtre tenant sur chaque table et exécution filtrée', async (s) => {
       const prisma = s.capp.prisma;
       const vector = new Array(GED_EMBEDDING_DIMENSION).fill(0);
-      // Segments factices dans les deux tenants (colonne `text` dans la base jetable).
+      // Segments factices dans les deux tenants, à la dimension de la colonne `vector`.
       for (const tenant of [s.world.A, s.world.B]) {
         await runAsTenant(tenant.tenantId, async () => {
           for (const doc of [tenant.docs.alpha, tenant.docs.beta]) {
@@ -109,7 +109,7 @@ describeCampaign(
               INSERT INTO ged_document_chunk (tenant_id, document_id, document_version_id, chunk_index, content,
                                               content_hash, embedding, embedding_model)
               VALUES (${tenant.tenantId}, ${doc.documentId}, ${doc.versionId}, 0, ${`segment ${tenant.marker}`},
-                      ${String(doc.documentId).padStart(64, 'a')}, '[0]', ${MODEL})`);
+                      ${String(doc.documentId).padStart(64, 'a')}, ${JSON.stringify(vector)}::vector, ${MODEL})`);
           }
         });
       }

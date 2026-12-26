@@ -171,7 +171,9 @@ export class ConnectorRootsService {
       this.prisma.$transaction(async (tx) => {
         const root = await tx.connectorRoot.findUnique({ where: { connectorRootId: id }, select: SELECT });
         if (!root) throw new NotFoundException(t('Racine introuvable'));
-        await tx.connectorRoot.delete({ where: { connectorRootId: id } });
+        // `deleteMany` : une suppression simultanée (double clic) donne « introuvable », pas une erreur.
+        const { count } = await tx.connectorRoot.deleteMany({ where: { connectorRootId: id } });
+        if (count === 0) throw new NotFoundException(t('Racine introuvable'));
         await this.audit.record(
           {
             actorAccountId: actor.accountId,

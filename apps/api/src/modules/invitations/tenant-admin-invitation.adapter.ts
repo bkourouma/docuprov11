@@ -38,6 +38,7 @@ import type {
   TenantAdminInvitationPort,
 } from '../tenants/tenants.contracts';
 import { buildInvitationEmail } from './invitation-email';
+import { isLegitimateInvitation, LEGITIMACY_SELECT } from './invitation-legitimacy';
 import { invitationExpiry, normalizeInvitationEmail } from './invitation-rules';
 
 /** Forme d'une adresse : un identifiant libre ne peut pas l'avoir (FR-054). */
@@ -106,16 +107,20 @@ export class TenantAdminInvitationAdapter implements TenantAdminInvitationPort {
   }
 
   async resend(tenantId: number, invitationId: number, actorAccountId: number): Promise<PreparedInvitation> {
+    // L'émetteur enregistré ne change pas : le renvoi par l'exploitant (tracé au journal de la
+    // plateforme) n'ajoute aucune habilitation à une invitation émise dans le tenant.
     void actorAccountId;
     const { token, tokenHash } = generateSecureToken();
     const expiresAt = invitationExpiry();
     const email = await runAsPlatform(async () => {
       const current = await this.prisma.tenantInvitation.findFirst({
         where: { tenantInvitationId: invitationId, tenantId },
-        select: { email: true, status: true },
+        select: { ...LEGITIMACY_SELECT, email: true, status: true },
       });
       if (!current) throw notFound();
       if (current.status !== 'pending' && current.status !== 'expired') throw this.notPending();
+      // Contrôlé avant tout changement : seul un lien que la personne invitée peut accepter repart.
+      if (!(await isLegitimateInvitation(this.prisma, current))) throw this.reissueRequired();
       // Garde sur l'état dans l'écriture : une acceptation concurrente ne se fait pas écraser.
       let count: number;
       try {
@@ -163,6 +168,14 @@ export class TenantAdminInvitationAdapter implements TenantAdminInvitationPort {
     // Haché avant tout contrôle de conflit : temps comparables, libre ou pris.
     const provisionalPassword = generateProvisionalPassword();
     const passwordHash = await bcrypt.hash(provisionalPassword, BCRYPT_ROUNDS);
+    // Identifiants comparés sans tenir compte de la casse : « Admin » et « admin » n'en font qu'un.
+    const clash = await runAsPlatform(() =>
+      client.account.findFirst({
+        where: { login: { equals: login, mode: 'insensitive' } },
+        select: { accountId: true },
+      }),
+    );
+    if (clash) throw this.loginTaken();
     let accountId: number;
     try {
       const account = await runAsPlatform(() =>
@@ -174,11 +187,7 @@ export class TenantAdminInvitationAdapter implements TenantAdminInvitationPort {
       accountId = account.accountId;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException({
-          code: 'ADMIN_LOGIN_TAKEN',
-          message: t('Cet identifiant est déjà utilisé'),
-          issues: [{ field: 'login', code: 'ADMIN_LOGIN_TAKEN' }],
-        });
+        throw this.loginTaken();
       }
       throw error;
     }
@@ -207,6 +216,23 @@ export class TenantAdminInvitationAdapter implements TenantAdminInvitationPort {
       return created;
     });
     return { accountId, userId: user.userId, login, provisionalPassword };
+  }
+
+  private loginTaken(): ConflictException {
+    return new ConflictException({
+      code: 'ADMIN_LOGIN_TAKEN',
+      message: t('Cet identifiant est déjà utilisé'),
+      issues: [{ field: 'login', code: 'ADMIN_LOGIN_TAKEN' }],
+    });
+  }
+
+  private reissueRequired(): ConflictException {
+    return new ConflictException({
+      code: 'INVITATION_REISSUE_REQUIRED',
+      message: t(
+        "Cette invitation ne peut pas être renvoyée : la personne qui l'a émise n'est plus habilitée à inviter. Émettez une nouvelle invitation si la fiche de l'organisation le permet ; sinon, un administrateur de l'organisation doit la renvoyer ou la remplacer.",
+      ),
+    });
   }
 
   private notPending(): ConflictException {

@@ -100,6 +100,14 @@ describe('ImputationCourrierApplier', () => {
     expect(courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 110 }]))).toMatchObject({ mailId: 5 });
   });
 
+  itT('échéance à la seconde entière (colonne sans millisecondes : jamais arrondie vers le haut)', async () => {
+    const { courrier, ctx, tx } = setup();
+    const late = { ...ctx, now: new Date('2026-11-22T09:00:00.987Z') };
+    await courrier.apply(late, courrier.parse(args([{ userGroupId: 30, mailInputationTypeId: 110, delayDays: 1 }])));
+    const data = (tx.mailInputation.create.mock.calls[0][0] as { data: { deadline: Date } }).data;
+    expect(data.deadline.toISOString()).toBe('2026-11-23T09:00:00.000Z');
+  });
+
   itT('écrit par ctx.tx : imputation (auteur = valideur, échéances) puis notification in-app, effets sans contenu', async () => {
     const { courrier, ctx, tx, rights, writes } = setup();
     const res = await courrier.apply(

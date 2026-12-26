@@ -5,11 +5,11 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 import { AdminGuard } from '../auth/admin.guard';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -39,13 +39,13 @@ export class ScanAgentKeysController {
   }
 
   @Post(':id/renew')
-  renew(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+  renew(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number) {
     return this.service.renew(user, id);
   }
 
   @Delete(':id')
   @HttpCode(204)
-  revoke(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+  revoke(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number) {
     return this.service.revoke(user, id);
   }
 }

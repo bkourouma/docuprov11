@@ -174,6 +174,8 @@ describe('UsersService — liste (FR-039)', () => {
     expect(select).not.toHaveProperty('passwordHash');
     expect(select).not.toHaveProperty('accountId');
     expect(select.account.select).not.toHaveProperty('passwordHash');
+    // L'écran de confidentialité reconnaît les porteurs du rôle système sur la liste elle-même.
+    expect(select.role.select).toEqual({ roleId: true, name: true, isSystem: true, isActive: true });
   });
 
   it('compte sans adresse prouvée : identifiant libre, état actif', async () => {
@@ -724,11 +726,11 @@ describe('UsersService — confidentialité en masse et profils', () => {
   it('niveau absent de ce tenant : introuvable ; aucune exclusion par identifiant codé en dur', async () => {
     const missing = build();
     missing.prisma.confidentialite.findFirst.mockResolvedValue(null);
-    expect(await outcome(missing.service.setConfidentialite([7], 99))).toBeInstanceOf(NotFoundException);
+    expect(await outcome(missing.service.setConfidentialite(ADMIN, [7], 99))).toBeInstanceOf(NotFoundException);
     expect(missing.prisma.appUser.updateMany).not.toHaveBeenCalled();
 
     const { service, prisma } = build();
-    await expect(service.setConfidentialite([7, 8], 4)).resolves.toEqual({ updated: 1 });
+    await expect(service.setConfidentialite(ADMIN, [7, 8], 4)).resolves.toEqual({ updated: 1 });
     expect(prisma.appUser.updateMany).toHaveBeenCalledWith({
       where: { userId: { in: [7, 8] } },
       data: { confidentialiteId: 4 },
@@ -739,7 +741,7 @@ describe('UsersService — confidentialité en masse et profils', () => {
     const { service, prisma } = build();
     prisma.appUser.findUnique.mockResolvedValue({ userId: 7 });
     prisma.appGroup.findFirst.mockResolvedValue(null);
-    expect(await outcome(service.assignGroup(7, 99, true))).toBeInstanceOf(NotFoundException);
+    expect(await outcome(service.assignGroup(ADMIN, 7, 99, true))).toBeInstanceOf(NotFoundException);
     expect(prisma.appUserGroup.upsert).not.toHaveBeenCalled();
   });
 
@@ -752,7 +754,7 @@ describe('UsersService — confidentialité en masse et profils', () => {
         { userGroupId: 1, isDefault: false },
         { userGroupId: 2, isDefault: true },
       ]);
-    await changed.service.assignGroup(7, 3, true);
+    await changed.service.assignGroup(ADMIN, 7, 3, true);
     expect(changed.prisma.appUser.update).toHaveBeenCalledWith({
       where: { userId: 7 },
       data: { sessionEpoch: { increment: 1 } },
@@ -762,7 +764,7 @@ describe('UsersService — confidentialité en masse et profils', () => {
     const same = build();
     same.prisma.appUser.findUnique.mockResolvedValue({ userId: 7 });
     same.prisma.appUserGroup.findMany.mockResolvedValue([{ userGroupId: 1, isDefault: true }]);
-    await same.service.assignGroup(7, 3, false);
+    await same.service.assignGroup(ADMIN, 7, 3, false);
     expect(same.prisma.appUser.update).not.toHaveBeenCalled();
   });
 });
@@ -777,7 +779,7 @@ describe('UsersService — appartenance hors du tenant courant : « introuvable 
     ['closeSessions', (s) => s.closeSessions(ADMIN, 99)],
     ['resetPassword', (s) => s.resetPassword(ADMIN, 99, 'provisoire-123')],
     ['deleteUser', (s) => s.deleteUser(ADMIN, 99)],
-    ['assignGroup', (s) => s.assignGroup(99, 3, true)],
+    ['assignGroup', (s) => s.assignGroup(ADMIN, 99, 3, true)],
   ];
   it.each(calls)('%s', async (_name, call) => {
     const { service, prisma } = build();

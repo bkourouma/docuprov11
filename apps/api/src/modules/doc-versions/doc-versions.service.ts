@@ -121,6 +121,15 @@ export class DocVersionsService {
       orderBy: { versionNumber: 'desc' },
       include: ROW_INCLUDE,
     });
+    if (rows.length === 0) {
+      // `canAccess` ne prouve pas l'existence pour un administrateur : une liste vide n'est rendue
+      // que pour un document du tenant courant, sinon même 404 que la fiche et ses autres onglets.
+      const exists = await this.prisma.document.findUnique({
+        where: { documentId },
+        select: { documentId: true },
+      });
+      if (!exists) throw new NotFoundException('Document introuvable');
+    }
     return rows.map((r) => this.toRow(r));
   }
 

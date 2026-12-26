@@ -88,6 +88,11 @@ export default {
     es: 'El plazo de conformidad no puede ser anterior al plazo de utilidad administrativa',
     ar: 'لا يمكن أن يسبق أجل المطابقة أجل الفائدة الإدارية',
   },
+  'La date de fin doit être postérieure ou égale à la date de début': {
+    en: 'The end date must be on or after the start date',
+    es: 'La fecha de fin debe ser igual o posterior a la fecha de inicio',
+    ar: 'يجب أن يكون تاريخ الانتهاء مساويًا لتاريخ البدء أو بعده',
+  },
   'Date attendue au format AAAA-MM-JJ': {
     en: 'Date expected in YYYY-MM-DD format',
     es: 'Fecha esperada en formato AAAA-MM-DD',
@@ -157,6 +162,21 @@ export default {
     en: 'File content of version v{version} not found in the disk vault (file {fileId})',
     es: 'Contenido de la versión v{version} no encontrado en la bóveda de disco (archivo {fileId})',
     ar: 'محتوى الإصدار v{version} غير موجود في خزنة القرص (الملف {fileId})',
+  },
+  'Document gelé : suppression impossible': {
+    en: 'Frozen document: it cannot be deleted',
+    es: 'Documento congelado: no se puede eliminar',
+    ar: 'وثيقة مجمّدة: لا يمكن حذفها',
+  },
+  'Document en prêt : suppression impossible': {
+    en: 'Document on loan: it cannot be deleted',
+    es: 'Documento prestado: no se puede eliminar',
+    ar: 'وثيقة مُعارة: لا يمكن حذفها',
+  },
+  'Document gelé : les informations déjà enregistrées ne peuvent pas être modifiées': {
+    en: 'Frozen document: information already recorded cannot be changed',
+    es: 'Documento congelado: la información ya registrada no se puede modificar',
+    ar: 'وثيقة مجمّدة: لا يمكن تعديل المعلومات المسجّلة سابقًا',
   },
   'Document gelé : versions non modifiables': {
     en: 'Frozen document: versions cannot be modified',
@@ -229,6 +249,16 @@ export default {
     en: 'Server seal applied',
     es: 'Sello del servidor aplicado',
     ar: 'تم وضع ختم الخادم',
+  },
+  'Version {version} créée': {
+    en: 'Version {version} created',
+    es: 'Versión {version} creada',
+    ar: 'تم إنشاء الإصدار {version}',
+  },
+  'Version {source} restaurée (devenue la version {version})': {
+    en: 'Version {source} restored (now version {version})',
+    es: 'Versión {source} restaurada (ahora es la versión {version})',
+    ar: 'تمت استعادة الإصدار {source} (أصبح الإصدار {version})',
   },
   'Cachet serveur renouvelé': {
     en: 'Server seal renewed',

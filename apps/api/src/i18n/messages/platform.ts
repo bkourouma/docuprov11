@@ -35,6 +35,11 @@ export default {
     es: 'Esta invitación ya no está pendiente',
     ar: 'لم تعد هذه الدعوة في انتظار الرد',
   },
+  "Cette invitation ne peut pas être renvoyée : la personne qui l'a émise n'est plus habilitée à inviter. Émettez une nouvelle invitation si la fiche de l'organisation le permet ; sinon, un administrateur de l'organisation doit la renvoyer ou la remplacer.": {
+    en: 'This invitation cannot be resent: the person who issued it is no longer allowed to invite. Issue a new invitation if the organization record allows it; otherwise, an administrator of the organization must resend or replace it.',
+    es: 'Esta invitación no se puede volver a enviar: la persona que la emitió ya no está autorizada a invitar. Emita una nueva invitación si la ficha de la organización lo permite; si no, un administrador de la organización debe volver a enviarla o sustituirla.',
+    ar: 'يتعذّر إعادة إرسال هذه الدعوة: الشخص الذي أصدرها لم يعد مخوّلًا بالدعوة. أصدر دعوة جديدة إذا كانت بطاقة المؤسسة تسمح بذلك، وإلا فعلى مسؤول في المؤسسة إعادة إرسالها أو استبدالها.',
+  },
   "La référence de l'accord écrit du contact est obligatoire": {
     en: "The reference of the contact's written agreement is required",
     es: 'La referencia del acuerdo escrito del contacto es obligatoria',
@@ -335,5 +340,71 @@ export default {
     en: 'The path contains a name reserved by Windows (CON, NUL, COM1…).',
     es: 'La ruta contiene un nombre reservado por Windows (CON, NUL, COM1…).',
     ar: 'يحتوي المسار على اسم محجوز في ويندوز (CON وNUL وCOM1…).',
+  },
+  // ---- Validation des formulaires de la console et de l’organisation --------------------------
+  'Identifiant invalide': {
+    en: 'Invalid identifier',
+    es: 'Identificador no válido',
+    ar: 'معرّف غير صالح',
+  },
+  'Adresse e-mail invalide : vérifiez sa forme (exemple : nom@domaine.fr), sans caractère accentué avant le @': {
+    en: 'Invalid email address: check its format (for example name@domain.com), with no accented characters before the @',
+    es: 'Dirección de correo electrónico no válida: compruebe su formato (ejemplo: nombre@dominio.es), sin caracteres acentuados antes de la @',
+    ar: 'عنوان بريد إلكتروني غير صالح: تحقّق من صيغته (مثال: name@domain.com)، دون حروف مشكولة أو ذات علامات قبل @',
+  },
+  "L'adresse e-mail ne peut pas dépasser 200 caractères": {
+    en: 'The email address cannot exceed 200 characters',
+    es: 'La dirección de correo electrónico no puede superar los 200 caracteres',
+    ar: 'لا يمكن أن يتجاوز عنوان البريد الإلكتروني 200 حرف',
+  },
+  'Le nom de l’organisation doit faire entre 2 et 200 caractères': {
+    en: 'The organization name must be between 2 and 200 characters',
+    es: 'El nombre de la organización debe tener entre 2 y 200 caracteres',
+    ar: 'يجب أن يتراوح طول اسم المؤسسة بين 2 و200 حرف',
+  },
+  'Le nom de l’administrateur doit faire entre 1 et 101 caractères': {
+    en: 'The administrator name must be between 1 and 101 characters',
+    es: 'El nombre del administrador debe tener entre 1 y 101 caracteres',
+    ar: 'يجب أن يتراوح طول اسم المسؤول بين 1 و101 حرف',
+  },
+  "L'identifiant doit faire entre 3 et 100 caractères": {
+    en: 'The identifier must be between 3 and 100 characters',
+    es: 'El identificador debe tener entre 3 y 100 caracteres',
+    ar: 'يجب أن يتراوح طول المعرّف بين 3 و100 حرف',
+  },
+  'La raison sociale ne peut pas dépasser 300 caractères': {
+    en: 'The legal name cannot exceed 300 characters',
+    es: 'La razón social no puede superar los 300 caracteres',
+    ar: 'لا يمكن أن يتجاوز الاسم القانوني 300 حرف',
+  },
+  'Le téléphone ne peut pas dépasser 60 caractères': {
+    en: 'The phone number cannot exceed 60 characters',
+    es: 'El teléfono no puede superar los 60 caracteres',
+    ar: 'لا يمكن أن يتجاوز رقم الهاتف 60 حرفًا',
+  },
+  'L’adresse ne peut pas dépasser 500 caractères': {
+    en: 'The address cannot exceed 500 characters',
+    es: 'La dirección no puede superar los 500 caracteres',
+    ar: 'لا يمكن أن يتجاوز العنوان 500 حرف',
+  },
+  'Le motif doit faire entre 3 et 1000 caractères': {
+    en: 'The reason must be between 3 and 1000 characters',
+    es: 'El motivo debe tener entre 3 y 1000 caracteres',
+    ar: 'يجب أن يتراوح طول السبب بين 3 و1000 حرف',
+  },
+  'La référence de l’accord écrit doit faire entre 10 et 300 caractères': {
+    en: 'The written consent reference must be between 10 and 300 characters',
+    es: 'La referencia del acuerdo escrito debe tener entre 10 y 300 caracteres',
+    ar: 'يجب أن يتراوح طول مرجع الموافقة الخطية بين 10 و300 حرف',
+  },
+  'Le mot de passe doit faire entre 12 et 72 caractères': {
+    en: 'The password must be between 12 and 72 characters',
+    es: 'La contraseña debe tener entre 12 y 72 caracteres',
+    ar: 'يجب أن يتراوح طول كلمة المرور بين 12 و72 حرفًا',
+  },
+  'Le nouveau mot de passe doit être différent de l’actuel.': {
+    en: 'The new password must be different from the current one.',
+    es: 'La nueva contraseña debe ser distinta de la actual.',
+    ar: 'يجب أن تختلف كلمة المرور الجديدة عن الحالية.',
   },
 } satisfies Messages;

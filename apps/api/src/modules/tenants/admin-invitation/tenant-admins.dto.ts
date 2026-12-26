@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { FIELD_MESSAGES } from '../provisioning/create-tenant.dto';
 
 /** Forme d'une adresse e-mail : un identifiant libre n'en a jamais la forme. */
 const ADDRESS_FORM = /^[^\s@]+@[^\s@]+$/;
 
-const trimmed = (max: number, min = 1) => z.string().trim().min(min).max(max);
+const trimmed = (max: number, message: string, min = 1) => z.string().trim().min(min, message).max(max, message);
 
 /**
  * Invitation d'un administrateur. `supportConsentRef` : référence de l'accord écrit de l'adresse de
@@ -11,9 +12,9 @@ const trimmed = (max: number, min = 1) => z.string().trim().min(min).max(max);
  */
 export const inviteTenantAdminSchema = z
   .object({
-    email: z.string().trim().toLowerCase().max(200).email(),
-    name: trimmed(101).optional(),
-    supportConsentRef: trimmed(300, 10).optional(),
+    email: z.string().trim().toLowerCase().max(200, FIELD_MESSAGES.emailLength).email(FIELD_MESSAGES.email),
+    name: trimmed(101, FIELD_MESSAGES.adminName).optional(),
+    supportConsentRef: trimmed(300, 'La référence de l’accord écrit doit faire entre 10 et 300 caractères', 10).optional(),
   })
   .strict();
 
@@ -22,11 +23,11 @@ export type InviteTenantAdminDto = z.infer<typeof inviteTenantAdminSchema>;
 /** Administrateur direct : identifiant libre (pas une adresse), mot de passe généré par le système. */
 export const createDirectTenantAdminSchema = z
   .object({
-    login: trimmed(100, 3).refine((v) => !ADDRESS_FORM.test(v) && !/\s/.test(v), {
+    login: trimmed(100, FIELD_MESSAGES.login, 3).refine((v) => !ADDRESS_FORM.test(v) && !/\s/.test(v), {
       message: "L'identifiant ne doit ni contenir d'espace ni avoir la forme d'une adresse e-mail",
     }),
-    firstName: trimmed(50),
-    lastName: trimmed(50),
+    firstName: trimmed(50, FIELD_MESSAGES.firstName),
+    lastName: trimmed(50, FIELD_MESSAGES.lastName),
   })
   .strict();
 

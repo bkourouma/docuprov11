@@ -51,9 +51,10 @@ function setup(opts: { vault?: string | undefined; realpath?: (p: string) => str
       events.push('create');
       return Promise.resolve({ ...row });
     }),
-    delete: jest.fn(({ where }: { where: { connectorRootId: number } }) => {
-      rows.splice(rows.findIndex((r) => r.connectorRootId === where.connectorRootId), 1);
-      return Promise.resolve();
+    deleteMany: jest.fn(({ where }: { where: { connectorRootId: number } }) => {
+      const index = rows.findIndex((r) => r.connectorRootId === where.connectorRootId);
+      if (index >= 0) rows.splice(index, 1);
+      return Promise.resolve({ count: index >= 0 ? 1 : 0 });
     }),
   };
   const prisma: Record<string, unknown> = {
@@ -211,6 +212,16 @@ describe('ConnectorRootsService.list / remove', () => {
       expect.anything(),
     );
     await expect(service.remove(created.connectorRootId, actor)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('double suppression simultanée : 404, sans seconde trace', async () => {
+    const { service, audit, prisma } = setup({ vault: VAULT });
+    const created = await service.create(folder(1, '/data/a'), actor);
+    const root = prisma.connectorRoot as { deleteMany: jest.Mock };
+    root.deleteMany.mockResolvedValueOnce({ count: 0 });
+    audit.record.mockClear();
+    await expect(service.remove(created.connectorRootId, actor)).rejects.toBeInstanceOf(NotFoundException);
+    expect(audit.record).not.toHaveBeenCalled();
   });
 });
 

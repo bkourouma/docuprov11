@@ -113,7 +113,11 @@ export async function outcomeOf(call: () => PromiseLike<unknown> | unknown): Pro
   }
 }
 
-/** Remplace les identifiants donnés par `<id>` dans la forme sérialisée d'une issue. */
+/**
+ * Remplace les identifiants donnés par `<id>` dans la forme sérialisée d'une issue. Les deux issues
+ * comparées reçoivent la MÊME liste (étranger et inexistant) : un identifiant court coïncide souvent
+ * avec une date ou un compteur du corps, et une substitution d'un seul côté inventait un écart.
+ */
 function normalize(outcome: unknown, ids: number[]): string {
   let text = JSON.stringify(outcome, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)) ?? 'undefined';
   for (const id of ids) text = text.replace(new RegExp(`(?<![0-9])${id}(?![0-9])`, 'g'), '<id>');
@@ -143,8 +147,9 @@ export async function expectIndistinguishable(
   const missing = await outcomeOf(() => call(missingId));
   recorder.check(2);
 
-  const a = normalize(foreign.kind === 'ok' ? { kind: 'ok', value: foreign.value } : foreign, [foreignId]);
-  const b = normalize(missing.kind === 'ok' ? { kind: 'ok', value: missing.value } : missing, [missingId]);
+  const ids = [foreignId, missingId];
+  const a = normalize(foreign.kind === 'ok' ? { kind: 'ok', value: foreign.value } : foreign, ids);
+  const b = normalize(missing.kind === 'ok' ? { kind: 'ok', value: missing.value } : missing, ids);
   if (a !== b) {
     recorder.leak();
     throw new Error(
@@ -223,8 +228,9 @@ export async function expectIndistinguishableHttp(
   const foreign = await request(foreignId);
   const missing = await request(missingId);
   recorder.check(2);
-  const a = normalize(httpShape(foreign), [foreignId]);
-  const b = normalize(httpShape(missing), [missingId]);
+  const ids = [foreignId, missingId];
+  const a = normalize(httpShape(foreign), ids);
+  const b = normalize(httpShape(missing), ids);
   if (a !== b) {
     recorder.leak();
     throw new Error(

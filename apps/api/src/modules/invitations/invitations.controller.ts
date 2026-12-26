@@ -4,12 +4,12 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 import { AllowTenantSelection } from '../auth/allow-tenant-selection.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -34,7 +34,8 @@ import { InvitationsService } from './invitations.service';
 
 /**
  * Invitations émises par l'administrateur du tenant (menu « Utilisateurs », comme les comptes).
- * Inviter un administrateur exige d'être soi-même administrateur.
+ * Émettre, renvoyer ou révoquer une invitation d'administrateur, ou portant le rôle système, exige
+ * d'être soi-même administrateur.
  */
 @UseGuards(MenuPermissionGuard)
 @RequireMenu('/admin/users')
@@ -57,13 +58,13 @@ export class InvitationsController {
 
   @Post(':id/resend')
   @HttpCode(200)
-  resend(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  resend(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.service.resend(user, id);
   }
 
   @Post(':id/revoke')
   @HttpCode(200)
-  revoke(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  revoke(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     return this.service.revoke(user, id);
   }
 }

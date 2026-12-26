@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Put } from '@nestjs/common';
+import { Body, Controller, Get, Param, Put } from '@nestjs/common';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { PlatformRoute } from '../auth/platform-route.decorator';
 import type { AuthUser } from '../auth/auth.types';
@@ -18,13 +19,13 @@ export class TenantAiOperatorController {
   constructor(private readonly service: TenantAiOperatorService) {}
 
   @Get()
-  get(@Param('tenantId', ParseIntPipe) tenantId: number): Promise<OperatorAiSettingsView> {
+  get(@Param('tenantId', ParseIdPipe) tenantId: number): Promise<OperatorAiSettingsView> {
     return this.service.get(tenantId);
   }
 
   @Put()
   update(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
     @Body(new ZodValidationPipe(updateOperatorAiSettingsSchema)) dto: UpdateOperatorAiSettingsDto,
     @CurrentUser() user: AuthUser,
   ): Promise<OperatorAiSettingsView> {

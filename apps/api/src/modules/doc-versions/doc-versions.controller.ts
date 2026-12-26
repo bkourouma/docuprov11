@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   Post,
   StreamableFile,
   UploadedFile,
@@ -23,6 +22,8 @@ import {
   type RestoreVersionDto,
 } from './doc-versions.dto';
 import { DocVersionsService, type UploadedVersionFile } from './doc-versions.service';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
+import { UTF8_FILENAMES } from '../../common/upload-options';
 
 @Controller('documents')
 export class DocVersionsController {
@@ -30,16 +31,19 @@ export class DocVersionsController {
 
   @Get(':id/versions')
   list(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @CurrentUser() user: AuthUser,
   ): Promise<GedDocumentVersionRow[]> {
     return this.versions.list(id, user);
   }
 
   @Post(':id/versions')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_VERSION_UPLOAD_BYTES } }))
+  @UseInterceptors(FileInterceptor('file', {
+      ...UTF8_FILENAMES,
+      limits: { fileSize: MAX_VERSION_UPLOAD_BYTES },
+    }))
   create(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @UploadedFile() file: UploadedVersionFile | undefined,
     @Body(new ZodValidationPipe(createVersionSchema)) body: CreateVersionDto,
     @CurrentUser() user: AuthUser,
@@ -50,8 +54,8 @@ export class DocVersionsController {
   @Post(':id/versions/:versionId/restore')
   @HttpCode(201)
   restore(
-    @Param('id', ParseIntPipe) id: number,
-    @Param('versionId', ParseIntPipe) versionId: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('versionId', ParseIdPipe) versionId: number,
     @Body(new ZodValidationPipe(restoreVersionSchema)) body: RestoreVersionDto,
     @CurrentUser() user: AuthUser,
   ): Promise<GedDocumentVersionRow> {
@@ -60,9 +64,9 @@ export class DocVersionsController {
 
   @Get(':id/versions/:versionId/files/:fileId/content')
   content(
-    @Param('id', ParseIntPipe) id: number,
-    @Param('versionId', ParseIntPipe) versionId: number,
-    @Param('fileId', ParseIntPipe) fileId: number,
+    @Param('id', ParseIdPipe) id: number,
+    @Param('versionId', ParseIdPipe) versionId: number,
+    @Param('fileId', ParseIdPipe) fileId: number,
     @CurrentUser() user: AuthUser,
   ): Promise<StreamableFile> {
     return this.versions.openFileContent(id, versionId, fileId, user);

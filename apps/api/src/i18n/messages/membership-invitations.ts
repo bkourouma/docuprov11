@@ -17,6 +17,16 @@ export default {
     es: 'Solo un administrador puede gestionar una invitación de administrador',
     ar: 'يمكن للمسؤول وحده إدارة دعوة مسؤول',
   },
+  'Seul un administrateur peut attribuer le rôle système.': {
+    en: 'Only an administrator can assign the system role.',
+    es: 'Solo un administrador puede asignar el rol de sistema.',
+    ar: 'يمكن للمسؤول وحده إسناد دور النظام.',
+  },
+  'Seul un administrateur peut gérer une invitation portant le rôle système.': {
+    en: 'Only an administrator can manage an invitation that carries the system role.',
+    es: 'Solo un administrador puede gestionar una invitación con el rol de sistema.',
+    ar: 'يمكن للمسؤول وحده إدارة دعوة تتضمن دور النظام.',
+  },
   'Cette adresse est déjà membre de cette organisation': {
     en: 'This address is already a member of this organization',
     es: 'Esta dirección ya es miembro de esta organización',

@@ -77,6 +77,11 @@ export default {
     es: 'Reservado al propietario o al gestor de un espacio compartido',
     ar: 'مخصّص لمالك المساحة المشتركة أو مديرها',
   },
+  'Seuls les documents archivés (validés) peuvent être rattachés à un espace': {
+    en: 'Only archived (validated) documents can be attached to a space',
+    es: 'Solo los documentos archivados (validados) pueden vincularse a un espacio',
+    ar: 'لا يمكن أن تُربط بمساحة إلا الوثائق المؤرشفة (المعتمدة)',
+  },
   'Document introuvable': {
     en: 'Document not found',
     es: 'Documento no encontrado',

@@ -297,6 +297,16 @@ export default {
     es: 'Solo quien la inició o un administrador de flujos de trabajo puede actuar sobre esta instancia.',
     ar: 'لا يمكن لأحد التصرف في هذا المثيل سوى من شغّله أو مسؤول سير العمل.',
   },
+  'Minuterie introuvable.': {
+    en: 'Timer not found.',
+    es: 'Temporizador no encontrado.',
+    ar: 'المؤقّت غير موجود.',
+  },
+  'Seul un administrateur des workflows peut valider une minuterie retenue.': {
+    en: 'Only a workflow administrator can approve a held timer.',
+    es: 'Solo un administrador de flujos de trabajo puede validar un temporizador retenido.',
+    ar: 'لا يمكن لأحد اعتماد مؤقّت محتجز سوى مسؤول سير العمل.',
+  },
   'Instance introuvable.': {
     en: 'Instance not found.',
     es: 'Instancia no encontrada.',
@@ -2175,5 +2185,15 @@ export default {
       many: 'تنبيه: يتبقى {count} عنصرًا للإكمال قبل النشر: {what}.',
       other: 'تنبيه: يتبقى {count} عنصر للإكمال قبل النشر: {what}.',
     },
+  },
+  'Bénéficiaire introuvable à l’étape « {step} » : désignez une personne, un groupe ou un rôle existant.': {
+    en: 'Assignee not found at step “{step}”: choose an existing person, group or role.',
+    es: 'Destinatario no encontrado en el paso «{step}»: designe una persona, un grupo o un rol existente.',
+    ar: 'المستفيد غير موجود في الخطوة «{step}»: حدّد شخصًا أو مجموعة أو دورًا موجودًا.',
+  },
+  "Type d'imputation par défaut introuvable : aucune imputation n'a été appliquée.": {
+    en: 'Default assignment type not found: no assignment was applied.',
+    es: 'Tipo de imputación predeterminado no encontrado: no se aplicó ninguna imputación.',
+    ar: 'نوع الإحالة الافتراضي غير موجود: لم تُطبَّق أي إحالة.',
   },
 } satisfies Messages;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  FIELD_MESSAGES,
   isValidTimeZone,
   tenantIdentityFields,
   TENANT_LOCALES,
@@ -28,7 +29,7 @@ export type ListTenantsQuery = z.infer<typeof listTenantsQuerySchema>;
  */
 export const updateTenantSchema = z
   .object({
-    name: z.string().trim().min(2).max(200).optional(),
+    name: z.string().trim().min(2, FIELD_MESSAGES.tenantName).max(200, FIELD_MESSAGES.tenantName).optional(),
     legalName: tenantIdentityFields.legalName.optional(),
     contactEmail: tenantIdentityFields.contactEmail.optional(),
     contactPhone: tenantIdentityFields.contactPhone.optional(),
@@ -38,8 +39,8 @@ export const updateTenantSchema = z
     timeZone: z
       .string()
       .trim()
-      .min(1)
-      .max(64)
+      .min(1, 'Fuseau horaire inconnu')
+      .max(64, 'Fuseau horaire inconnu')
       .refine(isValidTimeZone, { message: 'Fuseau horaire inconnu' })
       .optional(),
   })
@@ -53,7 +54,11 @@ export type UpdateTenantDto = z.infer<typeof updateTenantSchema>;
 /** Suspension ou réactivation : le motif est obligatoire et conservé au journal. */
 export const tenantTransitionSchema = z
   .object({
-    reason: z.string().trim().min(3).max(1000),
+    reason: z
+      .string()
+      .trim()
+      .min(3, 'Le motif doit faire entre 3 et 1000 caractères')
+      .max(1000, 'Le motif doit faire entre 3 et 1000 caractères'),
   })
   .strict();
 

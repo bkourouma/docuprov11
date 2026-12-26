@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { PlatformRoute } from '../auth/platform-route.decorator';
@@ -40,13 +41,13 @@ export class OperatorsController {
 
   @Post(':accountId/deactivate')
   @HttpCode(200)
-  deactivate(@Param('accountId', ParseIntPipe) accountId: number, @CurrentUser() user: AuthUser) {
+  deactivate(@Param('accountId', ParseIdPipe) accountId: number, @CurrentUser() user: AuthUser) {
     return this.operators.deactivate(accountId, operatorActorOf(user));
   }
 
   @Post(':accountId/reactivate')
   @HttpCode(200)
-  reactivate(@Param('accountId', ParseIntPipe) accountId: number, @CurrentUser() user: AuthUser) {
+  reactivate(@Param('accountId', ParseIdPipe) accountId: number, @CurrentUser() user: AuthUser) {
     return this.operators.reactivate(accountId, operatorActorOf(user));
   }
 }

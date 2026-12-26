@@ -6,12 +6,12 @@ import {
   Headers,
   HttpCode,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { PlatformRoute } from '../auth/platform-route.decorator';
@@ -68,13 +68,13 @@ export class TenantsController {
   }
 
   @Get(':tenantId')
-  get(@Param('tenantId', ParseIntPipe) tenantId: number) {
+  get(@Param('tenantId', ParseIdPipe) tenantId: number) {
     return this.tenants.get(tenantId);
   }
 
   @Patch(':tenantId')
   update(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
     @Body(new ZodValidationPipe(updateTenantSchema)) body: UpdateTenantDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -84,7 +84,7 @@ export class TenantsController {
   @Post(':tenantId/suspend')
   @HttpCode(200)
   suspend(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
     @Body(new ZodValidationPipe(tenantTransitionSchema)) body: TenantTransitionDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -94,7 +94,7 @@ export class TenantsController {
   @Post(':tenantId/reactivate')
   @HttpCode(200)
   reactivate(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
     @Body(new ZodValidationPipe(tenantTransitionSchema)) body: TenantTransitionDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -104,18 +104,18 @@ export class TenantsController {
   // ── Administrateurs et invitations (voie dédiée et étroite) ────────────────────────────────
 
   @Get(':tenantId/admins')
-  listAdmins(@Param('tenantId', ParseIntPipe) tenantId: number) {
+  listAdmins(@Param('tenantId', ParseIdPipe) tenantId: number) {
     return this.admins.listAdmins(tenantId);
   }
 
   @Get(':tenantId/invitations')
-  listInvitations(@Param('tenantId', ParseIntPipe) tenantId: number) {
+  listInvitations(@Param('tenantId', ParseIdPipe) tenantId: number) {
     return this.admins.listPendingInvitations(tenantId);
   }
 
   @Post(':tenantId/invitations')
   invite(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
     @Body(new ZodValidationPipe(inviteTenantAdminSchema)) body: InviteTenantAdminDto,
     @CurrentUser() user: AuthUser,
   ) {
@@ -125,8 +125,8 @@ export class TenantsController {
   @Post(':tenantId/invitations/:invitationId/resend')
   @HttpCode(200)
   resend(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
-    @Param('invitationId', ParseIntPipe) invitationId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
+    @Param('invitationId', ParseIdPipe) invitationId: number,
     @CurrentUser() user: AuthUser,
   ) {
     return this.admins.resendInvitation(tenantId, invitationId, operatorActorOf(user));
@@ -135,8 +135,8 @@ export class TenantsController {
   @Delete(':tenantId/invitations/:invitationId')
   @HttpCode(204)
   revoke(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
-    @Param('invitationId', ParseIntPipe) invitationId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
+    @Param('invitationId', ParseIdPipe) invitationId: number,
     @CurrentUser() user: AuthUser,
   ) {
     return this.admins.revokeInvitation(tenantId, invitationId, operatorActorOf(user));
@@ -145,7 +145,7 @@ export class TenantsController {
   /** Compte direct du premier administrateur d'un tenant jamais utilisé (mot de passe provisoire généré, montré une fois). */
   @Post(':tenantId/first-admin')
   createDirectAdmin(
-    @Param('tenantId', ParseIntPipe) tenantId: number,
+    @Param('tenantId', ParseIdPipe) tenantId: number,
     @Body(new ZodValidationPipe(createDirectTenantAdminSchema)) body: CreateDirectTenantAdminDto,
     @CurrentUser() user: AuthUser,
   ) {
