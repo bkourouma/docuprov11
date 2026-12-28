@@ -22,7 +22,8 @@ const TARGET_STATUS = { suspend: 'suspended', reactivate: 'active' } as const;
 /**
  * Suspension et réactivation d'un tenant (FR-005..FR-007). L'état est verrouillé le temps de la
  * transition : deux demandes simultanées s'enchaînent, la dernière l'emporte et les deux sont
- * journalisées. `sessionEpoch` n'est pas touché : une réactivation rend l'accès sans reconnexion.
+ * journalisées. La date enregistrée est prise une fois le verrou obtenu : l'attente n'est jamais
+ * comptée, et les dates suivent l'ordre des transitions (le worker en déduit les échéances à retenir). `sessionEpoch` n'est pas touché : une réactivation rend l'accès sans reconnexion.
  */
 @Injectable()
 export class TenantLifecycleService {
@@ -54,7 +55,6 @@ export class TenantLifecycleService {
     actor: OperatorActor,
   ): Promise<TenantTransitionResult> {
     const target = TARGET_STATUS[kind];
-    const at = new Date();
 
     const outcome = await runAsPlatform(() =>
       this.prisma.$transaction(async (tx) => {
@@ -63,6 +63,7 @@ export class TenantLifecycleService {
         );
         const row = rows[0];
         if (!row) throw new NotFoundException(t('Organisation introuvable'));
+        const at = new Date();
 
         const changed = row.status !== target;
         let suspendedAt: Date | null = null;
@@ -97,17 +98,18 @@ export class TenantLifecycleService {
           },
           tx,
         );
-        return { changed, suspendedAt };
+        return { changed, suspendedAt, at };
       }),
     );
 
     // Effet immédiat sur cette instance ; les autres appliquent le changement à l'expiration du cache.
     invalidateAuthCache();
 
-    if (outcome.changed) {
-      await this.notify(kind, { tenantId, suspendedAt: outcome.suspendedAt, at, actorAccountId: actor.accountId });
+    const { changed, suspendedAt, at } = outcome;
+    if (changed) {
+      await this.notify(kind, { tenantId, suspendedAt, at, actorAccountId: actor.accountId });
     }
-    return { tenantId, status: target, changed: outcome.changed, at };
+    return { tenantId, status: target, changed, at };
   }
 
   /** Un abonné en erreur n'annule pas la transition et n'empêche pas les suivants. */

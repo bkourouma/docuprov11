@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PageHeader } from '../../../components/PageHeader';
+import { EmptyState } from '../../../components/EmptyState';
 import {
   FormAbovePanel,
   FormAboveTrigger,
@@ -41,6 +42,7 @@ import {
   type PlanOption,
 } from '../../../lib/archives';
 import { isForbidden } from '../../../components/archives/forbidden';
+import { selectionLabels } from '../../../components/archives/selection';
 import type { Locale } from '../../../i18n/config';
 import { useT } from '../../../i18n/LocaleProvider';
 
@@ -545,10 +547,15 @@ export default function DocumentTypeSettingsPage() {
               columns={columns}
               size="middle"
               rowSelection={{
+                ...selectionLabels<DocumentTypeSettingRow>(t, (r) => r.documentType.label),
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys as number[]),
               }}
-              locale={{ emptyText: t('Aucun paramétrage pour le moment') }}
+              locale={{
+                emptyText: (
+                  <EmptyState compact icon="document" title={t('Aucun paramétrage pour le moment')} />
+                ),
+              }}
               pagination={{
                 pageSize: 10,
                 showSizeChanger: true,

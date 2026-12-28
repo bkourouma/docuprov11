@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   Post,
   Query,
   UseGuards,
@@ -13,6 +12,7 @@ import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { ArchivesComplianceService } from './archives-compliance.service';
 import { ArchivesLendingService } from './archives-lending.service';
@@ -31,6 +31,7 @@ import {
   type PurgeDocumentsDto,
   type PurgedQueryDto,
 } from './archives.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /**
  * Menu « Docu-Archives » (opérationnel) : DUA expirés, documents épurés et communication de
@@ -45,6 +46,7 @@ export class ArchivesController {
   constructor(
     private readonly compliance: ArchivesComplianceService,
     private readonly lending: ArchivesLendingService,
+    private readonly access: DocumentsService,
   ) {}
 
   // ---- §1 DUA Expirés -----------------------------------------------------
@@ -62,8 +64,11 @@ export class ArchivesController {
   @RequireMenu(ARCHIVES_MENUS.duaExpired)
   @Post('dua-expired/purge')
   @HttpCode(200)
-  purge(@Body(new ZodValidationPipe(purgeDocumentsSchema)) body: PurgeDocumentsDto) {
-    return this.compliance.purge(body.documentIds);
+  purge(
+    @Body(new ZodValidationPipe(purgeDocumentsSchema)) body: PurgeDocumentsDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.compliance.purge(body.documentIds, (id) => this.access.canAccess(id, user));
   }
 
   // ---- §2 Documents Épurés ------------------------------------------------
@@ -79,7 +84,7 @@ export class ArchivesController {
   /** Documents communicables d'un dossier — lookup du formulaire de communication. */
   @RequireMenu(ARCHIVES_MENUS.communicate)
   @Get('lendings/dossiers/:dossierId/documents')
-  lendableDocuments(@Param('dossierId', ParseIntPipe) dossierId: number) {
+  lendableDocuments(@Param('dossierId', ParseIdPipe) dossierId: number) {
     return this.lending.listLendableDocuments(dossierId);
   }
 
@@ -89,7 +94,7 @@ export class ArchivesController {
     @Body(new ZodValidationPipe(createLendingSchema)) body: CreateLendingDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.lending.createLending(body, user.userGroupId);
+    return this.lending.createLending(body, user.userGroupId, (id) => this.access.canAccess(id, user));
   }
 
   // ---- §4 Documents Communiqués -------------------------------------------
@@ -128,8 +133,8 @@ export class ArchivesController {
   @RequireMenu(ARCHIVES_MENUS.lentDocuments, ARCHIVES_MENUS.myLentDocuments)
   @Post('lendings/details/:id/return')
   @HttpCode(200)
-  returnDetail(@Param('id', ParseIntPipe) id: number) {
-    return this.lending.returnDetail(id);
+  async returnDetail(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.lending.returnDetail(id, await this.lending.restrictionFor(user, 'return'));
   }
 
   @RequireMenu(
@@ -138,16 +143,21 @@ export class ArchivesController {
     ARCHIVES_MENUS.lendingHistory,
   )
   @Get('lendings/:id')
-  getLending(@Param('id', ParseIntPipe) id: number) {
-    return this.lending.getLending(id);
+  async getLending(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.lending.getLending(id, await this.lending.restrictionFor(user, 'read'));
   }
 
   @RequireMenu(ARCHIVES_MENUS.lentDocuments, ARCHIVES_MENUS.myLentDocuments)
   @Post('lendings/comments')
-  addComment(
+  async addComment(
     @Body(new ZodValidationPipe(lendingCommentSchema)) body: LendingCommentDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.lending.addComment(body.lendingDocumentId, body.comments, user.userGroupId);
+    return this.lending.addComment(
+      body.lendingDocumentId,
+      body.comments,
+      user.userGroupId,
+      await this.lending.restrictionFor(user, 'comment'),
+    );
   }
 }

@@ -1,5 +1,6 @@
 import { WF_GRAPH_MAX_STEPS, getWorkflowGraphAgentSteps, listWorkflowGraphStepKeys, validateWorkflowGraph } from './wf-graph';
 import type { WfGraphIssueCode } from './wf-graph';
+import { upsertWfAgentConfigSchema } from './wf-dto';
 
 type StepIn = Record<string, unknown>;
 
@@ -160,5 +161,22 @@ describe('validateWorkflowGraph', () => {
   it('DECISION_NEEDS_BRANCHES', () => {
     const c = codes(graph('a', [step('a', 'decision', [{ to: 'b' }]), step('b', 'formulaire')]));
     expect(c).toEqual(['DECISION_NEEDS_BRANCHES']);
+  });
+});
+
+describe('bornes des champs numériques d’une étape', () => {
+  const codesFor = (extra: StepIn) => codes(graph('a', [step('a', (extra.type as string) ?? 'formulaire', [], extra)]));
+  const agentStep = (maxCostPerRun: number): StepIn => ({ type: 'agent', agent: { ...agentSpec(), maxCostPerRun } });
+
+  it('reminderAfterHours : au plus 8760', () => {
+    expect(codesFor({ reminderAfterHours: 8760 })).toEqual([]);
+    expect(codesFor({ reminderAfterHours: 8761 })).toEqual(['SCHEMA_INVALID']);
+  });
+
+  it('maxCostPerRun : au plus 9999999999', () => {
+    expect(codesFor(agentStep(9_999_999_999))).toEqual([]);
+    expect(codesFor(agentStep(10_000_000_000))).toEqual(['SCHEMA_INVALID']);
+    expect(upsertWfAgentConfigSchema.safeParse({ maxCostPerRun: 9_999_999_999 }).success).toBe(true);
+    expect(upsertWfAgentConfigSchema.safeParse({ maxCostPerRun: 10_000_000_000 }).success).toBe(false);
   });
 });

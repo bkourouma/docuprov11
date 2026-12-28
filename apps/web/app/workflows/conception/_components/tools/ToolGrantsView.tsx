@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card } from 'antd';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -71,6 +71,9 @@ export function ToolGrantsView() {
   const [auto, setAuto] = useState<Auto | null>(null);
 
   const canAdminister = access?.canAdminister === true;
+  // Le chargement lit la langue ici : en dépendre rechargerait l'écran (cases perdues) à chaque changement.
+  const tRef = useRef(t);
+  tRef.current = t;
   const editorHref = definitionId === null ? '/workflows/conception' : `/workflows/conception/${definitionId}`;
 
   const loadAll = useCallback(async () => {
@@ -93,7 +96,7 @@ export function ToolGrantsView() {
       if (number === null) {
         setGraph(null);
         setGraphNote(
-          t('Ce workflow ne contient aucune version : les outils utilisés par les étapes ne peuvent pas être repérés.'),
+          tRef.current('Ce workflow ne contient aucune version : les outils utilisés par les étapes ne peuvent pas être repérés.'),
         );
       } else {
         try {
@@ -104,8 +107,8 @@ export function ToolGrantsView() {
           setGraph(null);
           setGraphFailedVersion(number);
           setGraphNote(
-            t('Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. {message}', {
-              message: workflowErrorMessage(e, t),
+            tRef.current('Les étapes du workflow n’ont pas pu être lues, les outils utilisés ne sont pas repérés. {message}', {
+              message: workflowErrorMessage(e, tRef.current),
             }),
           );
         }
@@ -114,9 +117,9 @@ export function ToolGrantsView() {
     } catch (e) {
       const status = (e as { status?: number } | null)?.status;
       if (status === 403) setLoad({ kind: 'forbidden' });
-      else setLoad({ kind: 'error', message: workflowErrorMessage(e, t) });
+      else setLoad({ kind: 'error', message: workflowErrorMessage(e, tRef.current) });
     }
-  }, [definitionId, t]);
+  }, [definitionId]);
 
   /** Relit seulement le graphe (les autorisations en cours d'édition ne sont pas touchées). */
   const retryGraph = useCallback(async () => {
@@ -302,16 +305,6 @@ export function ToolGrantsView() {
         description={
           <div className="wft-help">
             <p>{grantsExplanation(t)}</p>
-            <p>
-              {t(
-                'Le code AGENT_TOOL_NOT_GRANTED signifie qu’un outil figure dans une étape agent mais n’est pas autorisé pour ce workflow : la publication est alors refusée. L’autorisation est une règle de sécurité propre à chaque workflow.',
-              )}
-            </p>
-            <p>
-              {t(
-                'Retirer une autorisation après la publication rend l’outil indisponible à l’exécution des instances de ce workflow.',
-              )}
-            </p>
           </div>
         }
       />
@@ -343,7 +336,7 @@ export function ToolGrantsView() {
           <Alert
             type="warning"
             showIcon
-            message={t('Des outils utilisés ne sont pas autorisés : la publication sera refusée avec AGENT_TOOL_NOT_GRANTED')}
+            message={t('Des outils utilisés ne sont pas autorisés : la publication sera refusée.')}
             description={
               <ul className="wft-missing-list">
                 {missing.map((m) => (

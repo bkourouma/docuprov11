@@ -122,6 +122,24 @@ describe('tick des balayages — cloisonnement par tenant', () => {
     expect(new Set(w.triggerReads)).toEqual(new Set([1]));
   });
 
+  it('un tenant suspendu pendant le passage, avant son tour, n’est pas balayé', async () => {
+    const w = world({
+      tenants: [{ tenantId: 1, status: 'active' }, { tenantId: 2, status: 'active' }],
+      triggers: {
+        1: { 'deadline.reached': [deadlineTrigger(1)] },
+        2: { 'deadline.reached': [deadlineTrigger(2)] },
+      },
+      rows: (q) => (q.sql.includes('FROM mail m') ? [mailRow(q.tenant * 10, new Date(NOW.getTime() - 1000))] : []),
+    });
+    const emittedIn: number[] = [];
+    const res = await tick(w, () => {
+      emittedIn.push(currentTenantId());
+      w.tenants[1]!.status = 'suspended';
+    })();
+    expect(emittedIn).toEqual([1]);
+    expect(res).toMatchObject({ tenants: 1, tenantsSkipped: 1, tenantsFailed: 0 });
+  });
+
   it('l’échec d’un tenant n’arrête pas les autres ; compteurs agrégés, journal sans donnée métier', async () => {
     const w = world({
       tenants: [{ tenantId: 1, status: 'active' }, { tenantId: 2, status: 'active' }],

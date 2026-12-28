@@ -9,7 +9,7 @@ import { icons, iconDefaults } from '../../../theme/icons';
 import { useT } from '../../../i18n/LocaleProvider';
 import type { WfAccess } from '../../_lib/access';
 import { formatDateTime } from '../../_lib/format';
-import { allowedActions, entryDueAt, isOpenEntry, noActionReason, proposalAsResult } from '../../_lib/inbox-logic';
+import { allowedActions, entryDueAt, isOpenEntry, noActionReason, proposalAsResult, withDetailState } from '../../_lib/inbox-logic';
 import { ABANDON_CONTENT, ABANDON_OK, ABANDON_TITLE, shouldConfirmDrawerClose } from '../../_lib/inbox-dirty';
 import { stepTypeLabel } from '../../_lib/labels';
 import { DueTag, InboxStatusTag, PriorityTag } from '../../_components/StatusTags';
@@ -81,6 +81,8 @@ export function InboxDrawer({
   // Configuration d'étape déjà lue (clé : définition + version) : évite de relire à chaque actualisation.
   const versionCache = useRef(new Map<string, unknown>());
   const loadedFor = useRef<string | null>(null);
+  // Après un refus, la version de ligne affichée est périmée tant que l'instance n'est pas relue : clôture suspendue.
+  const [rereading, setRereading] = useState(false);
 
   // Nouvel élément : on repart d'un tiroir propre.
   useEffect(() => {
@@ -93,6 +95,7 @@ export function InboxDrawer({
     setDetailError(null);
     setConfig(null);
     setConfigKnown(false);
+    setRereading(false);
     loadedFor.current = null;
   }, [itemId]);
 
@@ -118,12 +121,14 @@ export function InboxDrawer({
         // Une actualisation qui échoue ne retire pas un détail déjà affiché (la clôture reste possible,
         // le serveur arbitrera avec expectedRowVersion).
         if (alive && loadedFor.current !== itemId) setDetailError(workflowErrorMessage(e, t));
+        if (alive) setRereading(false);
         return;
       }
       if (!alive) return;
       loadedFor.current = itemId;
       setDetail(d);
       setDetailError(null);
+      setRereading(false);
       if (!canDesign) {
         setConfig(null);
         setConfigKnown(false);
@@ -153,9 +158,18 @@ export function InboxDrawer({
   }, [open, itemId, instanceId, stepKey, updatedAt, canDesign, reloadKey]);
 
   const run = useCallback(
-    async (fn: () => Promise<string | null>, onError: (m: string) => void): Promise<string | null> => {
+    async (
+      fn: () => Promise<string | null>,
+      onError: (m: string) => void,
+      rereadAlways = false,
+    ): Promise<string | null> => {
       const failure = await fn();
       if (failure) onError(failure);
+      // Refus du serveur ou prise en charge : la version de ligne affichée est périmée, on relit l'instance.
+      if (failure || rereadAlways) {
+        setRereading(true);
+        setReloadKey((k) => k + 1);
+      }
       return failure;
     },
     [],
@@ -163,9 +177,10 @@ export function InboxDrawer({
 
   if (!entry) return null;
 
-  const { item, task } = entry;
-  const allowed = allowedActions(entry);
-  const reason = noActionReason(entry, t);
+  const current = withDetailState(entry, detail);
+  const { item, task } = current;
+  const allowed = allowedActions(current);
+  const reason = noActionReason(current, t);
   const rowVersion = detail?.instance.rowVersion ?? null;
   const taskInput = detail?.tasks.find((tk) => tk.wfTaskId === task.wfTaskId)?.input ?? null;
   const isAgent = item.kind === 1;
@@ -173,11 +188,11 @@ export function InboxDrawer({
   const busy = pending !== null;
   const stepType = WF_TASK_TYPE_KEYS[task.taskType] ?? 'agent';
   const genericConfigNote = !configKnown && (task.taskType === 0 || task.taskType === 2 || task.taskType === 5);
-  const completeBlocked = rowVersion === null;
+  const completeBlocked = rowVersion === null || rereading;
 
   /** Fermeture du tiroir (Échap, masque, croix) : confirmation seulement si une saisie modifiée serait perdue. */
   const requestClose = () => {
-    if (!shouldConfirmDrawerClose(mode !== 'closed', formDirty)) {
+    if (!shouldConfirmDrawerClose(mode !== 'closed' && allowed.complete, formDirty)) {
       onClose();
       return;
     }
@@ -219,7 +234,7 @@ export function InboxDrawer({
                   icon={<icons.lock {...iconDefaults} />}
                   loading={pending === 'claim'}
                   disabled={busy && pending !== 'claim'}
-                  onClick={() => void run(actions.onClaim, setActionError)}
+                  onClick={() => void run(actions.onClaim, setActionError, true)}
                 >
                   {t('Prendre en charge')}
                 </Button>
@@ -259,7 +274,7 @@ export function InboxDrawer({
                 </Button>
               )}
               {allowed.reject && (
-                <Button danger icon={<icons.close {...iconDefaults} />} disabled={busy} onClick={() => setModal('reject')}>
+                <Button danger icon={<icons.close {...iconDefaults} />} disabled={busy || rereading} onClick={() => setModal('reject')}>
                   {t('Rejeter')}
                 </Button>
               )}
@@ -328,6 +343,8 @@ export function InboxDrawer({
           {!detail && !detailError && allowed.complete && <Skeleton active paragraph={{ rows: 1 }} title={false} />}
 
           {actionError && <Alert type="error" showIcon message={actionError} />}
+          {/* La saisie a disparu (tâche close ailleurs) : son message d'erreur reste lisible. */}
+          {!allowed.complete && formError && <Alert type="error" showIcon message={formError} />}
 
           {mode !== 'closed' && allowed.complete && (
             <section
@@ -351,7 +368,7 @@ export function InboxDrawer({
                 config={config}
                 taskInput={taskInput}
                 submitting={pending === 'complete'}
-                disabled={busy}
+                disabled={busy || rereading}
                 serverError={formError}
                 submitLabel={mode === 'modify' ? t('Valider ma version') : t('Terminer la tâche')}
                 onSubmit={(r) => void submitForm(r)}

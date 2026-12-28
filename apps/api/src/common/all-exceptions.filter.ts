@@ -8,9 +8,11 @@ import {
 } from '@nestjs/common';
 import { TenantForeignKeyError } from '@archivage/db';
 import { currentLocale, translateKey } from '../i18n';
+import { isLocalized } from './localized-error';
 
 interface MinimalResponse {
   status(code: number): { json(body: unknown): void };
+  setHeader?(name: string, value: string): void;
 }
 
 const ERROR_CODE_MAX = 100;
@@ -73,6 +75,15 @@ function translateMessage(message: unknown): unknown {
 }
 
 /**
+ * Vrai si TOUT le texte renvoyé vient du dictionnaire de la langue demandée (jamais en français, langue
+ * des clés). La réponse porte alors `Content-Language` : le web peut afficher le message tel quel.
+ */
+function isTranslated(message: unknown): boolean {
+  const list: unknown[] = Array.isArray(message) ? message : [message];
+  return list.length > 0 && list.every((m) => typeof m === 'string' && translateKey(currentLocale(), m) !== null);
+}
+
+/**
  * Converts any thrown error into the { code, message } shape (see contracts/openapi.yaml), plus the optional
  * `errorCode` / `issues` fields when a 4xx exception carries them.
  */
@@ -103,6 +114,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     // 4xx : message traduit ; 5xx : seul le message générique par défaut l'est (jamais un détail interne).
     if (status < HttpStatus.INTERNAL_SERVER_ERROR || message === GENERIC_SERVER_MESSAGE) {
+      if (isLocalized(exception) || isTranslated(message)) response.setHeader?.('Content-Language', currentLocale());
       message = translateMessage(message);
     }
 

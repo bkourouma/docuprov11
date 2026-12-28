@@ -40,9 +40,9 @@ export const MENU_SUIVI = '/courriers/suivi';
 export const MENU_SUIVI_DC = '/courriers/suivi-dc';
 
 /**
- * Tableau de bord Docu-Courriers. Permission **assignable normale**, contrairement à
- * `/dashboards` (Docu-Archives) qui est forcé visible pour tous : le tableau de bord courrier
- * expose des volumes et des délais, et son contenu s'adapte au périmètre `MailScope`.
+ * Tableau de bord Docu-Courriers. Permission assignable, comme `/dashboards` (Docu-Archives) : sans
+ * elle, ni l'écran ni ses endpoints. Le tableau de bord courrier expose des volumes et des délais, et
+ * son contenu s'adapte au périmètre `MailScope`.
  */
 export const MENU_DASHBOARD_COURRIERS = '/courriers/tableau-de-bord';
 

@@ -25,7 +25,11 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { AuthService, type LoginResult } from '../auth/auth.service';
 import type { EmailService } from '../notifications/email.service';
+import { PlatformAuditService } from '../platform/platform-audit.service';
 import type { PrismaService } from '../prisma/prisma.service';
+import { TenantAdminsService } from '../tenants/admin-invitation/tenant-admins.service';
+import { createTenantSchema } from '../tenants/provisioning/create-tenant.dto';
+import { TenantProvisioningService } from '../tenants/provisioning/tenant-provisioning.service';
 import { InvitationAcceptanceService } from './invitation-acceptance.service';
 import { InvitationsService } from './invitations.service';
 import { TenantAdminInvitationAdapter } from './tenant-admin-invitation.adapter';
@@ -440,7 +444,13 @@ suite(title, () => {
       const inv = await runAsPlatform(
         () =>
           prisma.tenantInvitation.create({
-            data: { tenantId: A, email, tokenHash, expiresAt: new Date(Date.now() + DAY) },
+            data: {
+              tenantId: A,
+              email,
+              tokenHash,
+              invitedByAccountId: adminA.accountId,
+              expiresAt: new Date(Date.now() + DAY),
+            },
           }),
         unscoped,
       );
@@ -665,6 +675,71 @@ suite(title, () => {
     expect((await rowOf(adminInvite.id)).status).toBe('revoked');
   });
 
+  it('rôle système : émission, renvoi et révocation réservés à un administrateur', async () => {
+    const role = await inA(() =>
+      prisma.role.create({ data: { name: `${TAG} systeme`, isSystem: true }, select: { roleId: true } }),
+    );
+    const notAdmin = { ...adminA, isAdmin: false };
+    const refused = await outcome(inA(() => service.invite(notAdmin, { email: addr('sys'), roleId: role.roleId })));
+    expect(refused).toBeInstanceOf(ForbiddenException);
+    expect(body(refused)).toMatchObject({ code: 'ADMIN_REQUIRED' });
+
+    const inv = await inA(() => service.invite(adminA, { email: addr('sys'), roleId: role.roleId }));
+    const before = await rowOf(inv.id);
+    for (const attempt of [() => service.resend(notAdmin, inv.id), () => service.revoke(notAdmin, inv.id)]) {
+      expect(body(await outcome(inA(attempt)))).toMatchObject({ code: 'ADMIN_REQUIRED' });
+    }
+    expect(await rowOf(inv.id)).toEqual(before);
+    expect(await inA(() => service.resend(adminA, inv.id))).toMatchObject({ status: 'pending' });
+  });
+
+  it('acceptation : l’émetteur est toujours habilité, sinon 410 et l’invitation reste en attente ; un renvoi la rétablit', async () => {
+    const role = await inA(() =>
+      prisma.role.create({ data: { name: `${TAG} systeme 2`, isSystem: true }, select: { roleId: true } }),
+    );
+    const issuerRow = await inA(() =>
+      prisma.appUser.create({
+        data: { username: `${TAG}-emetteur`, firstName: 'Ancien', lastName: 'Admin', isAdmin: true },
+        select: { userId: true, accountId: true },
+      }),
+    );
+    const issuer: AuthUser = { ...adminA, userId: issuerRow.userId, accountId: issuerRow.accountId, username: `${TAG}-emetteur` };
+    const setIssuer = (data: { isAdmin?: boolean; isDisabled?: boolean }) =>
+      inA(() => prisma.appUser.update({ where: { userId: issuer.userId }, data, select: { userId: true } }));
+
+    const plainEmail = addr('leg-plain');
+    const systemEmail = addr('leg-system');
+    const plain = await inA(() => service.invite(issuer, { email: plainEmail }));
+    const system = await inA(() => service.invite(issuer, { email: systemEmail, roleId: role.roleId }));
+    const accountId = await provenAccount(systemEmail);
+    const unknown = await outcome(acceptance.inspect({ token: generateSecureToken().token }));
+    const acceptNew = (email: string) =>
+      acceptance.acceptNewAccount({ token: lastToken(email), firstName: 'Awa', lastName: 'Test', password: PASSWORD });
+
+    // Plus administrateur : l'invitation ordinaire vaut toujours, pas celle à rôle système.
+    await setIssuer({ isAdmin: false });
+    expect(await acceptance.inspect({ token: lastToken(plainEmail) })).toMatchObject({ email: plainEmail });
+    const joined = await outcome(acceptance.acceptAuthenticated(asUser(accountId), { token: lastToken(systemEmail) }));
+    expect(joined).toBeInstanceOf(GoneException);
+    expect(body(joined)).toEqual(body(unknown));
+    expect((await rowOf(system.id)).status).toBe('pending');
+    expect(await membership(A, accountId)).toBeNull();
+
+    // Appartenance désactivée : l'invitation ordinaire ne vaut plus.
+    await setIssuer({ isDisabled: true });
+    expect(body(await outcome(acceptNew(plainEmail)))).toEqual(body(unknown));
+    expect((await rowOf(plain.id)).status).toBe('pending');
+    expect(await accountsOf(plainEmail)).toHaveLength(0);
+
+    // Renvoyées par un administrateur en poste : il devient l'émetteur.
+    await inA(() => service.resend(adminA, plain.id));
+    await inA(() => service.resend(adminA, system.id));
+    expect((await rowOf(plain.id)).invitedByAccountId).toBe(adminA.accountId);
+    await acceptNew(plainEmail);
+    await acceptance.acceptAuthenticated(asUser(accountId), { token: lastToken(systemEmail) });
+    expect(await membership(A, accountId)).toMatchObject({ roleId: role.roleId });
+  });
+
   it('un compte exploitant n’entre dans aucun tenant par une invitation (réponse identique à une adresse différente)', async () => {
     const email = addr('oper');
     const accountId = await provenAccount(email);
@@ -705,12 +780,134 @@ suite(title, () => {
       );
       expect(again.invitationId).toBe(first.invitationId);
       await again.deliver();
+      // Trace écrite par la console dans la même transaction que l'invitation.
+      await runAsPlatform(
+        () =>
+          prisma.platformAudit.create({
+            data: {
+              actorAccountId: operatorId,
+              action: 'tenant.admin_invite',
+              objectType: 'tenant_invitation',
+              objectId: String(again.invitationId),
+              tenantId: A,
+            },
+          }),
+        unscoped,
+      );
       expect(lastToken(email)).not.toBe(firstToken);
       expect(await outcome(acceptance.inspect({ token: firstToken }))).toBeInstanceOf(GoneException);
 
       await acceptance.acceptNewAccount({ token: lastToken(email), firstName: 'Premier', lastName: 'Admin', password: PASSWORD });
       const [account] = await accountsOf(email);
       expect(await membership(A, account!.accountId)).toMatchObject({ isAdmin: true });
+    });
+
+    it('premier administrateur par la console : acceptable après création, puis après une nouvelle émission, même si l’exploitant a changé', async () => {
+      const audit = new PlatformAuditService(asService(prisma));
+      const provisioning = new TenantProvisioningService(asService(prisma), audit, adapter);
+      const admins = new TenantAdminsService(asService(prisma), audit, adapter, {
+        sendInvitation: async () => true,
+        notifyContact: async () => true,
+      });
+      const operator = { accountId: await provenAccount(addr('console')), label: 'Exploitant' };
+      const created: number[] = [];
+      const open = async (label: string) => {
+        const email = addr(label);
+        const slug = `${TAG}-${label}`;
+        const { tenantId } = await provisioning.create(
+          createTenantSchema.parse({ name: `${TAG} ${label}`, slug, firstAdmin: { mode: 'invitation', name: 'Awa Test', email } }),
+          operator,
+        );
+        created.push(tenantId);
+        return { tenantId, email };
+      };
+      const accept = async (tenantId: number, email: string) => {
+        await acceptance.acceptNewAccount({ token: lastToken(email), firstName: 'Awa', lastName: 'Test', password: PASSWORD });
+        const [account] = await accountsOf(email);
+        expect(await membership(tenantId, account!.accountId)).toMatchObject({ isAdmin: true });
+      };
+      try {
+        // Le compte émetteur n'a pas (ou plus) la qualité d'exploitant : le journal fait foi.
+        const first = await open('ouverture');
+        await accept(first.tenantId, first.email);
+
+        const second = await open('reprise');
+        const other = addr('reprise-bis');
+        await admins.inviteAdmin(second.tenantId, { email: other }, operator);
+        await accept(second.tenantId, other);
+        // Renvoi par la console : l'invitation d'origine reste acceptable.
+        const pending = (await admins.listPendingInvitations(second.tenantId)).find((i) => i.email === second.email)!;
+        await admins.resendInvitation(second.tenantId, pending.invitationId, operator);
+        await accept(second.tenantId, second.email);
+      } finally {
+        // Base jetable : jeu de départ et journal en ajout seul supprimés sans contraintes ni déclencheurs.
+        await runAsPlatform(
+          () =>
+            prisma.$transaction(async (tx) => {
+              await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+              const tables = await tx.$queryRawUnsafe<{ table_name: string }[]>(
+                `SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
+                  WHERE table_schema = 'public' AND column_name = 'tenant_id' AND table_type = 'BASE TABLE'`,
+              );
+              for (const { table_name } of tables) {
+                await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::int[])`, created);
+              }
+            }),
+          unscoped,
+        );
+      }
+    }, 60_000);
+
+    it('renvoi d’une invitation dont l’émetteur n’est plus habilité : 409 sans rien changer ; une nouvelle émission ou un administrateur la rétablit', async () => {
+      const issuerRow = await inA(() =>
+        prisma.appUser.create({
+          data: { username: `${TAG}-emetteur-console`, firstName: 'Ancien', lastName: 'Admin', isAdmin: true },
+          select: { userId: true, accountId: true },
+        }),
+      );
+      const issuer: AuthUser = { ...adminA, userId: issuerRow.userId, accountId: issuerRow.accountId, username: `${TAG}-emetteur-console` };
+      const reissued = addr('reissue-console');
+      const replaced = addr('reissue-admin');
+      const first = await inA(() => service.invite(issuer, { email: reissued }));
+      const other = await inA(() => service.invite(issuer, { email: replaced }));
+      await inA(() => prisma.appUser.update({ where: { userId: issuer.userId }, data: { isDisabled: true }, select: { userId: true } }));
+
+      const before = await rowOf(first.id);
+      const mails = sent.length;
+      const refused = await outcome(adapter.resend(A, first.id, operatorId));
+      expect(refused).toBeInstanceOf(ConflictException);
+      expect(body(refused)).toMatchObject({ code: 'INVITATION_REISSUE_REQUIRED' });
+      expect(await rowOf(first.id)).toEqual(before);
+      expect(sent).toHaveLength(mails);
+
+      // Nouvelle émission par la console : même ligne, trace de la plateforme, lien acceptable.
+      const prepared = await runAsPlatform(
+        () => adapter.prepare({ tenantId: A, email: reissued, roleId: null, kind: 'member', invitedByAccountId: operatorId }),
+        { reason: 'test' },
+      );
+      expect(prepared.invitationId).toBe(first.id);
+      await runAsPlatform(
+        () =>
+          prisma.platformAudit.create({
+            data: {
+              actorAccountId: operatorId,
+              action: 'tenant.admin_invite',
+              objectType: 'tenant_invitation',
+              objectId: String(prepared.invitationId),
+              tenantId: A,
+            },
+          }),
+        unscoped,
+      );
+      await prepared.deliver();
+      expect(await acceptance.inspect({ token: lastToken(reissued) })).toMatchObject({ email: reissued });
+
+      // Renvoi par un administrateur de l'organisation : il devient l'émetteur, la console peut renvoyer.
+      await inA(() => service.resend(adminA, other.id));
+      const resent = await adapter.resend(A, other.id, operatorId);
+      await resent.deliver();
+      expect(await acceptance.inspect({ token: lastToken(replaced) })).toMatchObject({ email: replaced });
+      expect((await rowOf(other.id)).invitedByAccountId).toBe(adminA.accountId);
     });
 
     it('invitation de dépannage : l’accord écrit est obligatoire ; renvoi, révocation et 404 d’un autre tenant', async () => {

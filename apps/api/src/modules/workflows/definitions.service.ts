@@ -41,6 +41,7 @@ import {
 } from './definitions-agents';
 import type { WfTaskExecutorRegistry } from './engine/engine.types';
 import { WF_EXECUTOR_REGISTRY } from './workflows.tokens';
+import { WF_MAX_COST_PER_RUN } from './definitions.dto';
 import type {
   ListWfDefinitionsQuery,
   UpdateWfDraftInput,
@@ -458,7 +459,7 @@ export class DefinitionsService {
           confidenceThreshold: parsedStep.confidenceThreshold,
           model: parsedStep.model ?? null,
           maxSteps: parsedStep.maxSteps ?? 10,
-          maxCostPerRun: parsedStep.maxCostPerRun ?? null,
+          maxCostPerRun: parsedStep.maxCostPerRun === undefined ? null : Math.min(parsedStep.maxCostPerRun, WF_MAX_COST_PER_RUN),
         };
         const timeoutSeconds = input.timeoutSeconds ?? existing?.timeoutSeconds;
         const evalSetId = input.evalSetId !== undefined ? input.evalSetId : (existing?.evalSetId ?? null);

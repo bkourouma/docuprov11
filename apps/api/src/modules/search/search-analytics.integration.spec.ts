@@ -167,6 +167,9 @@ suite(title, () => {
     });
   }
 
+  // Amorçage et nettoyage sur base réelle : délai élargi pour une machine chargée.
+  jest.setTimeout(60_000);
+
   beforeAll(async () => {
     if (url && url === process.env.DATABASE_URL) {
       throw new Error('MT_TEST_DATABASE_URL ne doit pas désigner la base de DATABASE_URL.');

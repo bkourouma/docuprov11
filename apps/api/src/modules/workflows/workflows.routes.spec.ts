@@ -73,6 +73,13 @@ describe('routes workflows : accès refusé par défaut', () => {
     expect(noMenu).toEqual([...inbox, 'InstancesController.detail'].sort());
   });
 
+  it('minuteries retenues : menu ADMIN uniquement', () => {
+    const byHandler = Object.fromEntries(routesOf(InstancesController).map((r) => [r.handler, r]));
+    for (const h of ['heldTimers', 'releaseHeldTimer']) {
+      expect(byHandler[h]?.menus).toEqual([WORKFLOWS_MENUS.admin]);
+    }
+  });
+
   it('le lancement exige LANCER ; annuler / suspendre / reprendre : LANCER ou ADMIN', () => {
     const byHandler = Object.fromEntries(routesOf(InstancesController).map((r) => [r.handler, r]));
     expect(byHandler.launch?.menus).toEqual([WORKFLOWS_MENUS.launch]);

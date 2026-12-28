@@ -6,6 +6,7 @@ import { useListePlafonnee } from '../../../components/dashboard/VoirTout';
 import { useT } from '../../../i18n/LocaleProvider';
 import { fontSize, space } from '../../../theme/tokens';
 import type { AgentCharge, ChargeResponse, ServiceCharge } from '../lib/api';
+import { autoDirCell, textDirection } from '../../../components/mail/textDirection';
 
 /**
  * Zone 7 — charge de travail, en restitution nominative (arbitrage du commanditaire).
@@ -69,10 +70,16 @@ export function ZoneCharge({
             // Largeur minimale du tableau : en dessous (téléphone), il défile en largeur dans sa
             // carte au lieu d'élargir la page. Pas de hauteur imposée (`scroll.y`) : toutes les
             // lignes affichées sont visibles.
-            scroll={{ x: 600 }}
+            scroll={{ x: 520 }}
             dataSource={agents.visibles}
             columns={[
-              { title: t('Agent'), dataIndex: 'label', ellipsis: true },
+              {
+                title: t('Agent'),
+                dataIndex: 'label',
+                ellipsis: true,
+                // Nom complet au survol ; il reste entier dans la page (troncature visuelle seule).
+                onCell: (r) => ({ ...autoDirCell(dir)(), title: r.label }),
+              },
               {
                 title: t('Ouvertes'),
                 dataIndex: 'ouvertes',
@@ -161,9 +168,10 @@ function LigneService({ service, max }: { service: ServiceCharge; max: number })
     <div style={{ marginBottom: space.md, paddingInlineStart: service.depth * space.lg }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: space.sm }}>
         <Typography.Text
-          style={{ fontSize: fontSize.xs }}
           type={nonRattache ? 'secondary' : undefined}
           ellipsis={{ tooltip: libelle }}
+          // Style et non `dir` : la feuille RTL de Typography l'emporterait sur l'attribut.
+          style={{ fontSize: fontSize.xs, direction: textDirection(libelle) }}
         >
           {libelle}
         </Typography.Text>
@@ -172,6 +180,7 @@ function LigneService({ service, max }: { service: ServiceCharge; max: number })
         </span>
       </div>
       <Progress
+        aria-label={libelle}
         percent={Math.round((service.ouvertes / max) * 100)}
         showInfo={false}
         size="small"

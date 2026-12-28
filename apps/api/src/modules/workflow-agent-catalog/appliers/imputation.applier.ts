@@ -170,7 +170,8 @@ export async function applyImputation(
         userId: r.userGroupId,
         mailInputationTypeId: r.mailInputationTypeId,
         instructions: r.instructions ?? null,
-        deadline: delayDays === undefined ? null : new Date(now.getTime() + delayDays * DAY_MS),
+        // Colonne TIMESTAMPTZ(0) : troncature à la seconde (PostgreSQL arrondirait les millisecondes).
+          deadline: delayDays === undefined ? null : new Date(Math.floor((now.getTime() + delayDays * DAY_MS) / 1000) * 1000),
         createdBy: validatorId,
         createdAt: now,
       },

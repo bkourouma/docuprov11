@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select } from 'antd';
 import { WF_BUDGET_PERIOD_KIND_LABELS, WF_BUDGET_PERIOD_KIND_VALUES, type WfBudgetDto } from '@archivage/types';
 import { useT } from '../../../../i18n/LocaleProvider';
+import type { Locale } from '../../../../i18n/config';
 import { workflowErrorMessage, workflowsApi } from '../../../../lib/workflows-api';
 import { buildBudgetUpdate, type BudgetForm } from '../../../_lib/budget-logic';
 import { capBlockWarning, capBlocksImmediately, fieldErrors, formFromRow, type FieldErrors } from './budget-view-logic';
@@ -18,8 +19,8 @@ export interface EditTarget {
   initial: BudgetForm;
 }
 
-export function editTargetFromRow(row: WfBudgetDto, title: string): EditTarget {
-  return { definitionId: row.definitionId, title, row, initial: formFromRow(row) };
+export function editTargetFromRow(row: WfBudgetDto, title: string, locale?: Locale): EditTarget {
+  return { definitionId: row.definitionId, title, row, initial: formFromRow(row, locale) };
 }
 
 export function BudgetEditModal({

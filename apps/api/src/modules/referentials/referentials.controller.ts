@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Query,
@@ -47,6 +46,7 @@ import {
   type UpdateLocationDto,
   type UpdatePlanDto,
 } from './referentials.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /** Whitelist the export format from the query string; anything else falls back to Excel. */
 function exportFormat(format?: string): ExportFormat {
@@ -83,7 +83,7 @@ export class ReferentialsController {
   @RequireMenu('/admin/document-types')
   @Patch('document-types/:id')
   updateDocumentType(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateDocumentTypeSchema)) body: UpdateDocumentTypeDto,
   ) {
     return this.service.updateDocumentType(id, body);
@@ -91,7 +91,7 @@ export class ReferentialsController {
 
   @RequireMenu('/admin/document-types')
   @Delete('document-types/:id')
-  deactivateDocumentType(@Param('id', ParseIntPipe) id: number) {
+  deactivateDocumentType(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateDocumentType(id);
   }
 
@@ -146,7 +146,7 @@ export class ReferentialsController {
   @RequireMenu('/admin/classification-plans')
   @Patch('plans/:id')
   updatePlan(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updatePlanSchema)) body: UpdatePlanDto,
   ) {
     return this.service.updatePlan(id, body);
@@ -154,7 +154,7 @@ export class ReferentialsController {
 
   @RequireMenu('/admin/classification-plans')
   @Delete('plans/:id')
-  deactivatePlan(@Param('id', ParseIntPipe) id: number) {
+  deactivatePlan(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivatePlan(id);
   }
 
@@ -181,7 +181,7 @@ export class ReferentialsController {
   @RequireMenu('/admin/geolocalisation')
   @Patch('locations/:id')
   updateLocation(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateLocationSchema)) body: UpdateLocationDto,
   ) {
     return this.service.updateLocation(id, body);
@@ -189,7 +189,7 @@ export class ReferentialsController {
 
   @RequireMenu('/admin/geolocalisation')
   @Delete('locations/:id')
-  deactivateLocation(@Param('id', ParseIntPipe) id: number) {
+  deactivateLocation(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateLocation(id);
   }
 
@@ -219,7 +219,7 @@ export class ReferentialsController {
   @RequireMenu('/admin/dossiers')
   @Patch('dossiers/:id')
   updateDossier(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateDossierSchema)) body: UpdateDossierDto,
   ) {
     return this.service.updateDossier(id, body);
@@ -227,24 +227,25 @@ export class ReferentialsController {
 
   @RequireMenu('/admin/dossiers')
   @Delete('dossiers/:id')
-  deactivateDossier(@Param('id', ParseIntPipe) id: number) {
+  deactivateDossier(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateDossier(id);
   }
 
   @RequireMenu('/admin/dossiers')
   @Patch('dossiers/:id/parent')
   reparentDossier(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(reparentSchema)) body: ReparentDto,
   ) {
     return this.service.reparentDossier(id, body.parentId);
   }
 
   /**
-   * Octroi d'un droit sur UN document — ouvert comme les droits par type (voir le `DELETE` plus
-   * bas). Attention : ce n'est PAS ce qu'appelle l'onglet « Accès » d'une fiche document, qui passe
-   * par `POST documents/:id/permissions` et son propre garde-fou (niveau 4 « Administration »).
+   * Octroi d'un droit sur UN document — réservé aux administrateurs. Ce n'est PAS ce qu'appelle
+   * l'onglet « Accès » d'une fiche document, qui passe par `POST documents/:id/permissions` et sa
+   * propre règle (pouvoir ouvrir le document) ; aucun écran n'appelle cette route-ci.
    */
+  @RequireAdmin()
   @Post('document-permissions')
   grantDocumentPermission(
     @Body(new ZodValidationPipe(grantDocumentPermissionSchema)) body: GrantDocumentPermissionDto,
@@ -253,11 +254,11 @@ export class ReferentialsController {
   }
 
   /**
-   * Octroi d'un droit par type — SANS décorateur, comme le `DELETE` plus bas : l'écran de gestion
-   * (« Sécurité type document par utilisateur / par profil ») est le seul filtre. Voir le commentaire
-   * du retrait pour la décision et sa portée. Ne pas confondre avec `POST document-permissions`
-   * juste au-dessus, qui porte sur UN document et reste, lui, réservé aux administrateurs.
+   * Octroi d'un droit par TYPE — réservé aux titulaires des écrans « Sécurité type document par
+   * utilisateur / par profil ». Ne pas confondre avec `POST document-permissions` juste au-dessus,
+   * qui porte sur UN document.
    */
+  @RequireMenu(SECURITY_MENUS.typeSecurityByUser, SECURITY_MENUS.typeSecurityByRole)
   @Post('document-type-permissions')
   grantTypePermission(
     @Body(new ZodValidationPipe(grantTypePermissionSchema)) body: GrantTypePermissionDto,
@@ -266,21 +267,20 @@ export class ReferentialsController {
   }
 
   /** Sécurité Documentaire — droits par TYPE, lecture partagée par les 3 écrans « par utilisateur »/« par rôle »/« par classification ». */
+  @RequireMenu(
+    SECURITY_MENUS.typeSecurityByUser,
+    SECURITY_MENUS.typeSecurityByRole,
+    SECURITY_MENUS.securityByClassification,
+  )
   @Get('document-type-permissions')
   listTypePermissions() {
     return this.service.listTypePermissions();
   }
 
-  /**
-   * Retrait d'un droit par type — délibérément SANS décorateur : tout utilisateur authentifié peut
-   * retirer une ligne, comme il peut déjà toutes les lire (le `GET` ci-dessus n'est pas gardé non
-   * plus). L'accès à l'écran fait seul office de filtre, côté barre latérale. Décision du
-   * propriétaire du produit (2026-08-05), après deux refus successifs : `@RequireAdmin()` puis
-   * `@RequireMenu(typeSecurityByUser, typeSecurityByRole)`. L'octroi (`POST`) a été ouvert de
-   * la même façon, pour que l'écran soit cohérent de bout en bout.
-   */
+  /** Retrait d'un droit par type — même règle que l'octroi. */
+  @RequireMenu(SECURITY_MENUS.typeSecurityByUser, SECURITY_MENUS.typeSecurityByRole)
   @Delete('document-type-permissions/:id')
-  revokeTypePermission(@Param('id', ParseIntPipe) id: number) {
+  revokeTypePermission(@Param('id', ParseIdPipe) id: number) {
     return this.service.revokeTypePermission(id);
   }
 
@@ -301,7 +301,7 @@ export class ReferentialsController {
   @RequireMenu(SECURITY_MENUS.confidentialites)
   @Patch('confidentialites/:id')
   updateConfidentialite(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateConfidentialiteSchema)) body: UpdateConfidentialiteDto,
   ) {
     return this.service.updateConfidentialite(id, body);
@@ -309,7 +309,7 @@ export class ReferentialsController {
 
   @RequireMenu(SECURITY_MENUS.confidentialites)
   @Delete('confidentialites/:id')
-  deactivateConfidentialite(@Param('id', ParseIntPipe) id: number) {
+  deactivateConfidentialite(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateConfidentialite(id);
   }
 }

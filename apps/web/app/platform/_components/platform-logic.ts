@@ -3,7 +3,7 @@
  * erreurs par code, validations, clé d'idempotence, mot de passe montré une seule fois.
  * Sans React : testable sous Node. Les textes sont des clés françaises traduites par `t()`.
  */
-import { ApiError, errorMessage } from '../../lib/api';
+import { ApiError, errorMessage, stripFieldPath } from '../../lib/api';
 import { isPlatformToken } from '../../lib/token-claims';
 import type { TFunction } from '../../i18n/types';
 import type {
@@ -79,6 +79,9 @@ export const PLATFORM_ERROR_KEYS: Readonly<Record<string, string>> = {
   TENANT_HAS_MEMBERS: 'Ce tenant a déjà des membres : la création directe est réservée à un tenant neuf.',
   TENANT_STARTER_PACK_MISSING: 'Le jeu de départ de ce tenant est incomplet : rôle ou groupe d’administration introuvable.',
   INVITATION_NOT_PENDING: 'Cette invitation n’est plus en attente.',
+  INVITATION_PENDING: 'Une invitation est déjà en attente pour cette adresse.',
+  INVITATION_REISSUE_REQUIRED:
+    'Renvoi impossible : la personne qui a émis cette invitation n’est plus habilitée à inviter. Émettez une nouvelle invitation depuis cette fiche si elle le permet ; sinon, un administrateur de ce tenant doit la renvoyer ou la remplacer.',
   NAME_UNAVAILABLE: 'Ce nom n’est pas disponible.',
 };
 
@@ -93,6 +96,12 @@ export const ISSUE_FIELD_KEYS: Readonly<Record<string, string>> = {
 };
 
 const MAX_ISSUE_LINES = 20;
+
+/** Retire du détail les lignes qui répètent mot pour mot le titre (au point final près). */
+export function distinctIssueLines(lines: string[], headline: string): string[] {
+  const bare = (s: string) => s.trim().replace(/\.$/, '');
+  return lines.filter((line) => bare(line) !== bare(headline));
+}
 
 /** Texte d'écran d'une erreur : traduit par code connu, sinon texte français du client (`errorMessage`). */
 export function platformErrorText(e: unknown, t: TFunction, fallback?: string): string {
@@ -109,6 +118,13 @@ function issueParts(issue: unknown): { field: string | null; code: string | null
     field: typeof field === 'string' && field !== '' ? field : null,
     code: typeof code === 'string' && code !== '' ? code : null,
   };
+}
+
+/** Messages de validation du serveur, sans le nom technique du champ ; une phrase reçue seule reste entière. */
+export function serverMessageLines(e: ApiError): string[] {
+  const received = e.received;
+  if (Array.isArray(received)) return received.map((m) => stripFieldPath(m));
+  return received === '' ? [] : [stripFieldPath(received, false)];
 }
 
 /**
@@ -134,7 +150,7 @@ export function issueLines(e: unknown, t: TFunction): string[] {
       : issue.field;
     lines.push(cause === '' ? label : t('{champ} : {cause}', { champ: label, cause }));
   }
-  if (lines.length === 0 && e.status === 400) lines.push(...e.serverMessages);
+  if (lines.length === 0 && e.status === 400) lines.push(...serverMessageLines(e));
   return [...new Set(lines)].slice(0, MAX_ISSUE_LINES);
 }
 
@@ -679,6 +695,29 @@ export function noteCounters(details: unknown): { key: string; value: number }[]
     if (out.length >= 10) break;
   }
   return out;
+}
+
+/**
+ * Carte « Administrateurs et invitations » : une lecture en échec sans donnée déjà affichée n'est
+ * jamais montrée comme une liste vide (`failed`) ; avec des données, elles restent (`stale`).
+ */
+export function adminsCardView(failed: boolean, loaded: boolean): 'loading' | 'failed' | 'stale' | 'ready' {
+  if (!loaded) return failed ? 'failed' : 'loading';
+  return failed ? 'stale' : 'ready';
+}
+
+/** Copie dans le presse-papiers ; `false` s'il est absent (page non sécurisée) ou refuse. */
+export async function copyText(
+  text: string,
+  clipboard: { writeText: (value: string) => Promise<void> } | undefined,
+): Promise<boolean> {
+  if (!clipboard) return false;
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Page d'une liste vide après suppression ou changement de filtre : borne dans [1, dernière page]. */

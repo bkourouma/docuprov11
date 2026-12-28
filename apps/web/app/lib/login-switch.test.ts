@@ -66,7 +66,7 @@ test('changement de tenant : purge l’ancien état, pose le nouveau jeton, rech
   assert.equal(w().localStorage.getItem('workflow-positions:1'), null);
   assert.equal(w().sessionStorage.getItem('filtre'), null);
   assert.equal(w().localStorage.getItem(CAN_OPEN_PLATFORM_KEY), '1');
-  assert.deepEqual(reloads, ['/dashboards']);
+  assert.deepEqual(reloads, ['/']);
 });
 
 test('changement de tenant refusé : la session en place est intacte', async () => {

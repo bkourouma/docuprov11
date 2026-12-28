@@ -26,7 +26,12 @@ export const INVITATION_ERROR = {
   ALREADY_MEMBER: 'ALREADY_MEMBER',
   INVITATION_PENDING: 'INVITATION_PENDING',
   INVITATION_CLOSED: 'INVITATION_CLOSED',
+  /** Même code que la gestion des collaborateurs : seul le texte précise le motif. */
+  ADMIN_REQUIRED: 'ADMIN_REQUIRED',
 } as const;
+
+const adminRequired = (message: string) =>
+  new ForbiddenException({ code: INVITATION_ERROR.ADMIN_REQUIRED, message });
 
 /** Violation d'unicité Prisma (`P2002`), dont l'index unique partiel des invitations en attente. */
 export function isUniqueViolation(error: unknown): boolean {
@@ -107,15 +112,22 @@ export class InvitationsService {
   /**
    * Invite une adresse. La réponse et les requêtes émises sont les mêmes que l'adresse ait ou non un
    * compte, ou appartienne à un autre tenant (FR-032) ; seuls refus : déjà membre de CE tenant
-   * (adresse PROUVÉE seulement, FR-054) et invitation déjà en attente dans CE tenant.
+   * (adresse PROUVÉE seulement, FR-054) et invitation déjà en attente dans CE tenant. Inviter un
+   * administrateur ou attribuer le rôle système est réservé à un administrateur.
    */
   async invite(actor: AuthUser, input: CreateInvitationDto): Promise<InvitationWriteResult> {
     const tenantId = currentTenantId();
     if (input.isAdmin === true && !actor.isAdmin) {
-      throw new ForbiddenException('Seul un administrateur peut inviter un administrateur');
+      throw adminRequired('Seul un administrateur peut inviter un administrateur');
     }
     const roleId = input.roleId ?? null;
-    if (roleId !== null) await this.assertRoleExists(roleId);
+    if (roleId !== null) {
+      const role = await this.findRole(roleId);
+      if (!role) throw new NotFoundException('Rôle introuvable');
+      if (role.isSystem && !actor.isAdmin) {
+        throw adminRequired('Seul un administrateur peut attribuer le rôle système.');
+      }
+    }
 
     const tenant = await this.loadTenant(tenantId);
     if (await this.isMember(input.email)) {
@@ -172,12 +184,13 @@ export class InvitationsService {
 
   /**
    * Nouveau jeton et nouvelle échéance de 7 jours SUR LA MÊME LIGNE : l'empreinte précédente
-   * disparaît, l'ancien lien cesse donc de fonctionner à l'instant.
+   * disparaît, l'ancien lien cesse donc de fonctionner à l'instant. La personne qui renvoie devient
+   * l'émetteur : c'est son habilitation qui sera relue à l'acceptation.
    */
   async resend(actor: AuthUser, id: number): Promise<InvitationWriteResult> {
     const tenantId = currentTenantId();
     const current = await this.findOwn(tenantId, id);
-    this.assertCanManageAdminInvitation(actor, current);
+    await this.assertCanManage(actor, current);
     if (current.kind !== 'member') {
       throw new ConflictException({
         code: INVITATION_ERROR.INVITATION_CLOSED,
@@ -192,8 +205,16 @@ export class InvitationsService {
     try {
       ({ count } = await runAsPlatform(() =>
         this.prisma.tenantInvitation.updateMany({
-          where: { tenantInvitationId: id, tenantId, kind: 'member', status: { in: ['pending', 'expired'] } },
-          data: { tokenHash, expiresAt, status: 'pending' },
+          // Les droits contrôlés ci-dessus sont ceux de la ligne écrite.
+          where: {
+            tenantInvitationId: id,
+            tenantId,
+            kind: 'member',
+            isAdmin: current.isAdmin,
+            roleId: current.roleId,
+            status: { in: ['pending', 'expired'] },
+          },
+          data: { tokenHash, expiresAt, status: 'pending', invitedByAccountId: actor.accountId ?? null },
         }),
       ));
     } catch (error) {
@@ -211,10 +232,17 @@ export class InvitationsService {
   /** Révoque : statut `revoked`, lien invalidé aussitôt. Sans effet (idempotent) sur une invitation déjà révoquée. */
   async revoke(actor: AuthUser, id: number): Promise<InvitationView> {
     const tenantId = currentTenantId();
-    this.assertCanManageAdminInvitation(actor, await this.findOwn(tenantId, id));
+    const current = await this.findOwn(tenantId, id);
+    await this.assertCanManage(actor, current);
     const { count } = await runAsPlatform(() =>
       this.prisma.tenantInvitation.updateMany({
-        where: { tenantInvitationId: id, tenantId, status: { in: ['pending', 'expired'] } },
+        where: {
+          tenantInvitationId: id,
+          tenantId,
+          isAdmin: current.isAdmin,
+          roleId: current.roleId,
+          status: { in: ['pending', 'expired'] },
+        },
         data: { status: 'revoked' },
       }),
     );
@@ -229,10 +257,17 @@ export class InvitationsService {
 
   // ── Internes ──────────────────────────────────────────────────────────────────────────────
 
-  /** Renvoyer ou révoquer une invitation d'administrateur exige d'être administrateur (comme l'émission). */
-  private assertCanManageAdminInvitation(actor: AuthUser, row: Pick<InvitationRow, 'isAdmin'>): void {
-    if (row.isAdmin && !actor.isAdmin) {
-      throw new ForbiddenException('Seul un administrateur peut gérer une invitation d’administrateur');
+  /**
+   * Renvoyer ou révoquer une invitation d'administrateur, ou portant le rôle système, exige d'être
+   * administrateur (comme l'émission).
+   */
+  private async assertCanManage(actor: AuthUser, row: Pick<InvitationRow, 'isAdmin' | 'roleId'>): Promise<void> {
+    if (actor.isAdmin) return;
+    if (row.isAdmin) {
+      throw adminRequired('Seul un administrateur peut gérer une invitation d’administrateur');
+    }
+    if (row.roleId !== null && (await this.findRole(row.roleId))?.isSystem) {
+      throw adminRequired('Seul un administrateur peut gérer une invitation portant le rôle système.');
     }
   }
 
@@ -260,9 +295,8 @@ export class InvitationsService {
   }
 
   /** Rôle relu dans le contexte tenant (R1) : un rôle d'un autre tenant est « introuvable ». */
-  private async assertRoleExists(roleId: number): Promise<void> {
-    const role = await this.prisma.role.findFirst({ where: { roleId }, select: { roleId: true } });
-    if (!role) throw new NotFoundException('Rôle introuvable');
+  private findRole(roleId: number): Promise<{ isSystem: boolean } | null> {
+    return this.prisma.role.findFirst({ where: { roleId }, select: { isSystem: true } });
   }
 
   private async roleNames(roleIds: (number | null)[]): Promise<Map<number, string>> {

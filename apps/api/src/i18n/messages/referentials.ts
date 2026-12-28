@@ -120,4 +120,26 @@ export default {
     es: 'Elemento principal',
     ar: 'العنصر الأصل',
   },
+  // ---- Contrôles de saisie (référentiels, accès, rôles) ---------------------------------------
+  'Date inexistante': { en: 'This date does not exist', es: 'Esta fecha no existe', ar: 'هذا التاريخ غير موجود' },
+  'La date de fin précède la date de début': {
+    en: 'The end date is earlier than the start date',
+    es: 'La fecha de fin es anterior a la fecha de inicio',
+    ar: 'تاريخ النهاية يسبق تاريخ البداية',
+  },
+  'Le niveau « Denied » ne peut pas être demandé': {
+    en: 'The “Denied” level cannot be requested',
+    es: 'El nivel «Denied» no se puede solicitar',
+    ar: 'لا يمكن طلب المستوى «Denied»',
+  },
+  'Le nom du rôle est obligatoire': {
+    en: 'The role name is required',
+    es: 'El nombre del rol es obligatorio',
+    ar: 'اسم الدور مطلوب',
+  },
+  'Suppression impossible : des courriers sont adressés à ce rôle. Désactivez-le plutôt.': {
+    en: 'Deletion not possible: mail items are addressed to this role. Deactivate it instead.',
+    es: 'No se puede eliminar: hay correspondencia dirigida a este rol. Desactívelo en su lugar.',
+    ar: 'يتعذّر الحذف: توجد مراسلات موجّهة إلى هذا الدور. عطّله بدلًا من ذلك.',
+  },
 } satisfies Messages;

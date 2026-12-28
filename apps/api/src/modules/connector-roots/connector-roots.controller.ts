@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { PlatformRoute } from '../auth/platform-route.decorator';
@@ -33,7 +34,7 @@ export class ConnectorRootsController {
 
   @Delete(':id')
   @HttpCode(204)
-  async remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser): Promise<void> {
+  async remove(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser): Promise<void> {
     await this.roots.remove(id, operatorActorOf(user));
   }
 }

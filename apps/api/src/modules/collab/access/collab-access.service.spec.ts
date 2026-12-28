@@ -50,13 +50,23 @@ interface FakeDoc {
   documentState: number;
 }
 
+interface FakeAccount {
+  isAdmin: boolean;
+  isDisabled: boolean;
+}
+
 /**
  * Doublure à deux tenants : les documents sont rangés par (tenant, identifiant) et ne se lisent QUE
  * dans un contexte tenant ouvert (comme l'extension Prisma, qui refuse sans contexte et filtre).
  */
-function setupTenants(byTenant: Record<number, Record<number, FakeDoc>>, access: Partial<TenantAccess> = {}) {
+function setupTenants(
+  byTenant: Record<number, Record<number, FakeDoc>>,
+  access: Partial<TenantAccess> = {},
+  account: FakeAccount | null = { isAdmin: false, isDisabled: false },
+) {
   const calls: string[] = [];
   const seenTenants: number[] = [];
+  const accountTenants: number[] = [];
   const docOf = (documentId: number): FakeDoc | undefined => {
     const tenantId = currentTenantId(); // jette hors contexte tenant
     seenTenants.push(tenantId);
@@ -80,6 +90,12 @@ function setupTenants(byTenant: Record<number, Record<number, FakeDoc>>, access:
         return doc ? { isFrozen: doc.isFrozen, documentState: doc.documentState } : null;
       }),
     },
+    appUser: {
+      findUnique: jest.fn(async (_args: { where: { userId: number }; select: unknown }) => {
+        accountTenants.push(currentTenantId()); // jette hors contexte tenant
+        return account ? { ...account } : null;
+      }),
+    },
   };
   const authAccess = {
     resolveBearer: jest.fn(
@@ -101,12 +117,12 @@ function setupTenants(byTenant: Record<number, Record<number, FakeDoc>>, access:
     config,
     authAccess as unknown as AuthAccessService,
   );
-  return { service, documents, prisma, calls, seenTenants, authAccess };
+  return { service, documents, prisma, calls, seenTenants, accountTenants, authAccess };
 }
 
 /** Un seul document (identifiant 5) dans le tenant 1. */
-function setup(doc: FakeDoc | null, access: Partial<TenantAccess> = {}) {
-  return setupTenants({ 1: doc ? { 5: doc } : {} }, access);
+function setup(doc: FakeDoc | null, access: Partial<TenantAccess> = {}, account?: FakeAccount | null) {
+  return setupTenants({ 1: doc ? { 5: doc } : {} }, access, account);
 }
 
 const base: FakeDoc = {
@@ -215,6 +231,65 @@ describe('CollabAccessService : état d’accès du tenant et de l’appartenanc
     const { service, authAccess } = setup(base);
     authAccess.resolveBearer.mockRejectedValueOnce(new Error('base indisponible'));
     await expect(service.checkSession(token(PAYLOAD), ALICE)).rejects.toThrow('base indisponible');
+  });
+});
+
+describe('CollabAccessService : utilisateur relu en base', () => {
+  it('compte actif : même projection que le jeton, lecture par userId dans le tenant du jeton', async () => {
+    const { service, prisma, accountTenants } = setup(base);
+    const raw = token(PAYLOAD);
+    const verified = service.verifyToken(raw);
+    await expect(service.confirmAccount(raw, verified)).resolves.toEqual(verified);
+    expect(prisma.appUser.findUnique).toHaveBeenCalledWith({
+      where: { userId: 7 },
+      select: { isAdmin: true, isDisabled: true },
+    });
+    expect(accountTenants).toEqual([1]);
+    expect(getTenantContext()).toBeUndefined();
+  });
+
+  it('jeton d’un autre tenant : lecture dans CE tenant', async () => {
+    const { service, accountTenants } = setup(base, { tenantId: 4 });
+    await expect(service.authenticate(token({ ...PAYLOAD, tenantId: 4 }))).resolves.toMatchObject({ tenantId: 4 });
+    expect(accountTenants).toEqual([4]);
+  });
+
+  it.each([
+    ['désactivé', { isAdmin: false, isDisabled: true }],
+    ['administrateur désactivé', { isAdmin: true, isDisabled: true }],
+    ['supprimé', null],
+  ] as Array<[string, FakeAccount | null]>)('compte %s : refus muet', async (_label, account) => {
+    const { service } = setup(base, {}, account);
+    const error = await service.authenticate(token(PAYLOAD)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CollabAuthError);
+    expect((error as Error).message).toBe('Jeton invalide');
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])('isAdmin : jeton %p, base %p => la base fait foi', async (inToken, inDb) => {
+    const { service } = setup(base, {}, { isAdmin: inDb, isDisabled: false });
+    await expect(service.authenticate(token({ ...PAYLOAD, isAdmin: inToken }))).resolves.toMatchObject({
+      isAdmin: inDb,
+    });
+  });
+
+  it('jeton invalide ou session inactive : refus sans lecture de l’utilisateur', async () => {
+    const invalid = setup(base);
+    await expect(invalid.service.authenticate('pas.un.jwt')).rejects.toBeInstanceOf(CollabAuthError);
+    expect(invalid.prisma.appUser.findUnique).not.toHaveBeenCalled();
+    const inactive = setup(base, { state: 'tenant_suspended' });
+    await expect(inactive.service.authenticate(token(PAYLOAD))).rejects.toBeInstanceOf(CollabAuthError);
+    expect(inactive.prisma.appUser.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('panne de la base : l’erreur remonte telle quelle, distincte d’un refus', async () => {
+    const { service, prisma } = setup(base);
+    prisma.appUser.findUnique.mockRejectedValueOnce(new Error('base indisponible'));
+    const error = await service.authenticate(token(PAYLOAD)).catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(CollabAuthError);
+    expect((error as Error).message).toBe('base indisponible');
   });
 });
 

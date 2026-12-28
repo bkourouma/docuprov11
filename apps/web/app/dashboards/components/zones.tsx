@@ -6,6 +6,7 @@ import { useT } from '../../i18n/LocaleProvider';
 import { ChartCard } from './ChartCard';
 import { CumulativeArea, DistributionBars, TypeDonut } from './charts';
 import type { AnalyticsOverview } from '../lib/api';
+import { translateSlices } from '../lib/tranches';
 
 /**
  * Zones du tableau de bord Docu-Archives — une par widget du catalogue serveur
@@ -102,7 +103,7 @@ export function ZoneType({ data, loading, failed, onRetry }: PropsZone) {
       loading={loading}
       empty={!data?.byType.length}
     >
-      {data && <TypeDonut data={data.byType} height={230} titre={t('Par type de document')} />}
+      {data && <TypeDonut data={translateSlices(data.byType, t)} height={230} titre={t('Par type de document')} />}
     </ChartCard>
   );
 }
@@ -120,7 +121,7 @@ export function ZoneDossier({ data, loading, failed, onRetry }: PropsZone) {
       loading={loading}
       empty={!data?.byDossier.length}
     >
-      {data && <DistributionBars data={data.byDossier} height={230} titre={t('Par dossier')} />}
+      {data && <DistributionBars data={translateSlices(data.byDossier, t)} height={230} titre={t('Par dossier')} />}
     </ChartCard>
   );
 }
@@ -137,7 +138,7 @@ export function ZonePlan({ data, loading, failed, onRetry }: PropsZone) {
       loading={loading}
       empty={!data?.byPlan.length}
     >
-      {data && <DistributionBars data={data.byPlan} height={230} titre={t('Par plan de classement')} />}
+      {data && <DistributionBars data={translateSlices(data.byPlan, t)} height={230} titre={t('Par plan de classement')} />}
     </ChartCard>
   );
 }

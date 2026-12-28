@@ -124,6 +124,12 @@ const AWARENESS_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const REVALIDATION_CONCURRENCY = 16;
 /** Passes maximales d'attente des tâches d'une salle dans `resetRoom` (tâches qui en créent d'autres). */
 const RESET_WAIT_PASSES = 5;
+/**
+ * Marge gardée sur le délai d'authentification quand une connexion attend la fin d'une restauration :
+ * au-delà, elle est fermée en `Reload` (le client réessaie) AVANT que la minuterie d'authentification
+ * ne la ferme en `Unauthorized` (que le client lirait comme un refus).
+ */
+const ROOM_HOLD_AUTH_MARGIN_MS = 500;
 /** Verrou de validation structurelle rendu au plus tard après ce délai (filet, jamais atteint). */
 const STRUCTURE_LOCK_TIMEOUT_MS = 5_000;
 
@@ -188,6 +194,11 @@ interface RoomState {
   detach: () => void;
 }
 
+/** Barrière de chargement d'un salon (voir `CollabServerService.holdRoomLoads`). */
+interface LoadBarrier {
+  released: Promise<void>;
+}
+
 /** Résultats partagés d'un balayage de réévaluation (un seul calcul par jeton, par salon et utilisateur). */
 interface RevalidationCache {
   modes: Map<string, Promise<CollabMode | null>>;
@@ -204,6 +215,9 @@ class CollabRefusal extends Error {}
 
 /** Refus pour dépassement d'une limite de connexions (après un accès accordé). */
 class CollabLimitRefusal extends Error {}
+
+/** Salle suspendue (restauration en cours) : le client doit se reconnecter plus tard (`Reload`). */
+class CollabReloadRefusal extends Error {}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -255,7 +269,18 @@ export class CollabServerService
   private readonly ipCounts = new Map<string, number>();
   private readonly rooms = new WeakMap<Y.Doc, RoomState>();
   private readonly unloadingRooms = new Map<string, RoomState>();
-  private readonly pendingLoads = new Map<string, { loaded: CollabLoadResult; at: number }>();
+  /**
+   * État lu pendant l'authentification, réutilisé par `onLoadDocument`. `generation` : valeur de
+   * `loadGeneration` AVANT la lecture ; toute barrière posée ou levée depuis la rend caduque.
+   */
+  private readonly pendingLoads = new Map<
+    string,
+    { loaded: CollabLoadResult; at: number; generation: number }
+  >();
+  /** Barrières de chargement par salon (restauration en cours), voir `holdRoomLoads`. */
+  private readonly loadBarriers = new Map<string, Set<LoadBarrier>>();
+  /** Incrémenté à chaque pose ou levée de barrière (invalide les états lus avant). */
+  private loadGeneration = 0;
   private readonly pendingTasks = new Set<Promise<unknown>>();
   /** Tâches de persistance en cours par salon (attendues par `resetRoom`). */
   private readonly roomTasks = new Map<string, Set<Promise<void>>>();
@@ -538,6 +563,57 @@ export class CollabServerService
       unloading.pendingMentions.clear();
     }
     await this.waitRoomTasks(name);
+  }
+
+  /**
+   * Suspend tout (re)chargement de la salle de `documentId` (tenant de l'appel) jusqu'à l'appel de la
+   * fonction renvoyée (idempotente, utilisable hors contexte tenant). À poser AVANT `resetRoom` et à
+   * lever APRÈS le remplacement de l'état persisté : `resetRoom` ferme les connexions en `Reload` et
+   * les clients se reconnectent aussitôt ; la barrière garantit qu'ils chargent le nouvel état.
+   *
+   * Pendant la barrière :
+   *  - `onAuthenticate` ATTEND sa levée (dans la limite du délai d'authentification, sinon fermeture
+   *    `Reload` : le client réessaie) avant de lire l'état à charger ;
+   *  - `onLoadDocument` REFUSE de charger (fermeture `Reload` des sockets en attente) : il ne peut pas
+   *    attendre, car `resetRoom` attend lui-même les chargements engagés (interblocage) ;
+   *  - un état lu pendant l'authentification avant ou pendant la barrière n'est jamais réutilisé
+   *    (génération de chargement, voir `pendingLoads`).
+   * Des barrières peuvent se chevaucher : la salle reste suspendue jusqu'à la levée de la dernière.
+   */
+  holdRoomLoads(documentId: number): () => void {
+    const name = this.roomNameOf(documentId);
+    let resolve!: () => void;
+    const barrier: LoadBarrier = { released: new Promise<void>((r) => (resolve = r)) };
+    const held = this.loadBarriers.get(name) ?? new Set<LoadBarrier>();
+    held.add(barrier);
+    this.loadBarriers.set(name, held);
+    this.loadGeneration += 1;
+    return () => {
+      if (!held.delete(barrier)) return;
+      if (held.size === 0) this.loadBarriers.delete(name);
+      this.loadGeneration += 1;
+      resolve();
+    };
+  }
+
+  /** Attend la levée de toutes les barrières du salon ; `false` si le délai est dépassé avant. */
+  private async waitRoomLoads(roomName: string, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const held = this.loadBarriers.get(roomName);
+      if (!held) return true;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return false;
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.all([...held].map((b) => b.released)),
+        new Promise<void>((r) => {
+          timer = setTimeout(r, remaining);
+          timer.unref();
+        }),
+      ]);
+      clearTimeout(timer);
+    }
   }
 
   // ----------------------------------------------------------------------------- upgrade HTTP
@@ -992,12 +1068,13 @@ export class CollabServerService
       if (verified.user.tenantId !== ref.tenantId || state.tenantId !== ref.tenantId) {
         throw new CollabRefusal('tenant du jeton différent de celui du salon');
       }
-      // Appartenance active, tenant non suspendu, époques de session : comme l'API HTTP.
+      // Appartenance active, tenant non suspendu, époques de session (comme l'API HTTP), puis
+      // utilisateur relu en base : absent ou désactivé, refusé ; `isAdmin` vient de la base.
       try {
-        await this.access.assertSessionActive(payload.token, verified.user);
+        verified = await this.access.confirmAccount(payload.token, verified);
       } catch (error) {
-        if (error instanceof CollabAuthError) throw new CollabRefusal('session inactive');
-        throw error;
+        if (error instanceof CollabAuthError) throw new CollabRefusal('session ou compte inactif');
+        throw error; // panne de la base : erreur interne, même refus uniforme côté client
       }
 
       // Toute lecture ou écriture de la base se fait dans le tenant de la connexion.
@@ -1012,14 +1089,23 @@ export class CollabServerService
           const mode = await this.access.resolveMode(ref.documentId, verified.user);
           if (!mode) throw new CollabRefusal('accès refusé');
 
+          // Restauration en cours : attendre qu'elle ait remplacé l'état persisté AVANT de le lire.
+          // Attente bornée par le délai d'authentification restant (voir `holdRoomLoads`).
+          const budget =
+            this.options.authTimeoutMs - (Date.now() - state.openedAt) - ROOM_HOLD_AUTH_MARGIN_MS;
+          if (!(await this.waitRoomLoads(payload.documentName, budget))) {
+            throw new CollabReloadRefusal();
+          }
+
           // Document non texte (ou disparu) : MÊME refus. Une salle vivante prouve déjà le contraire.
           if (!this.hocuspocus.documents.has(payload.documentName)) {
+            const generation = this.loadGeneration;
             const loaded = await this.persistence.loadDocument(ref.documentId);
             if (!loaded) throw new CollabRefusal('document non texte ou inconnu');
             if (loaded.state && loaded.state.byteLength > this.options.maxStateBytes) {
               throw new CollabRefusal('état persisté trop volumineux');
             }
-            this.pendingLoads.set(payload.documentName, { loaded, at: Date.now() });
+            this.pendingLoads.set(payload.documentName, { loaded, at: Date.now(), generation });
             staged = true;
           }
           if (state.closed) throw new CollabRefusal('socket fermé');
@@ -1066,6 +1152,15 @@ export class CollabServerService
     } catch (error) {
       // Un état chargé pour une connexion refusée ne doit pas servir plus tard (risque de périmé).
       if (staged && roomName !== null) this.pendingLoads.delete(roomName);
+      if (error instanceof CollabReloadRefusal) {
+        // Fermeture IMMÉDIATE (détache Hocuspocus avant sa trame « permission refusée ») : le client
+        // lit `Reload` et se reconnecte, au lieu de conclure à un document inaccessible.
+        this.logger.warn(
+          `Connexion collaborative différée : restauration en cours (document=${documentId} utilisateur=${userId})`,
+        );
+        if (state) this.closeSocket(state, CollabCloseCode.Reload, CLOSE_REASON.reload);
+        throw rejection(CollabCloseCode.Reload, CLOSE_REASON.reload);
+      }
       if (error instanceof CollabLimitRefusal) {
         this.logger.warn(
           `Connexion collaborative refusée : trop de connexions (document=${documentId} utilisateur=${userId})`,
@@ -1086,7 +1181,7 @@ export class CollabServerService
     const state = this.socketOf(payload.context);
     try {
       if (!state?.user) throw new Error('non authentifié');
-      const verified = this.access.verifyToken(payload.token);
+      let verified = this.access.verifyToken(payload.token);
       if (verified.user.userId !== state.user.userId) throw new Error('changement d’utilisateur');
       // Une connexion ne change jamais de tenant (ni de compte).
       if (
@@ -1095,17 +1190,24 @@ export class CollabServerService
       ) {
         throw new Error('changement de tenant');
       }
+      // Mêmes contrôles qu'à l'ouverture (session, utilisateur relu en base).
       try {
-        await this.access.assertSessionActive(payload.token, verified.user);
+        verified = await this.access.confirmAccount(payload.token, verified);
       } catch (error) {
-        // Refus d'accès : fermeture. Panne de la base : jeton accepté, l'état d'accès sera réévalué au balayage.
         if (error instanceof CollabAuthError) throw error;
-        this.logger.warn(`État d'accès non vérifié au renouvellement : ${errorMessage(error)}`);
+        // Panne passagère de la base : ni coupure ni prolongation. La connexion garde le jeton et
+        // l'échéance déjà vérifiés ; le prochain renouvellement (ou la reconnexion) retentera.
+        this.logger.warn(
+          `Renouvellement de jeton non vérifiable (document=${state.documentId ?? '-'} utilisateur=${state.user.userId}) : ${errorMessage(error)}`,
+        );
+        return;
       }
       state.expiresAt = Math.max(state.expiresAt, verified.expiresAt);
       state.token = payload.token;
+      // Même objet que `connection.context.user` : la réévaluation qui suit voit le statut à jour.
+      state.user.isAdmin = verified.user.isAdmin;
     } catch {
-      this.logRefusal('renouvellement de jeton invalide', state?.documentId ?? null, state?.user?.userId ?? null, state?.ip ?? null);
+      this.logRefusal('renouvellement de jeton invalide ou compte inactif', state?.documentId ?? null, state?.user?.userId ?? null, state?.ip ?? null);
       this.scheduleClose(state, CollabCloseCode.Unauthorized, CLOSE_REASON.unauthorized);
       throw rejection(CollabCloseCode.Unauthorized, COLLAB_DENIED_REASON);
     }
@@ -1324,11 +1426,16 @@ export class CollabServerService
     const documentId = ref?.documentId ?? null;
     try {
       if (ref === null || documentId === null) throw new Error('Salle invalide');
+      // Restauration en cours : ne PAS charger. Pas d'attente ici, `resetRoom` attend les chargements
+      // engagés (interblocage) ; les sockets fermés en `Reload` attendront dans `onAuthenticate`.
+      if (this.loadBarriers.has(payload.documentName)) throw new CollabReloadRefusal();
       const pending = this.pendingLoads.get(payload.documentName);
       this.pendingLoads.delete(payload.documentName);
       // Chargement dans le tenant du salon (aucun contexte hérité : hook du serveur).
       const loaded =
-        pending && Date.now() - pending.at <= PENDING_LOAD_TTL_MS
+        pending &&
+        pending.generation === this.loadGeneration &&
+        Date.now() - pending.at <= PENDING_LOAD_TTL_MS
           ? pending.loaded
           : await runAsTenant(ref.tenantId, () => this.persistence.loadDocument(documentId));
       if (!loaded) throw new Error('Document introuvable');
@@ -1405,6 +1512,16 @@ export class CollabServerService
       };
       this.rooms.set(doc, room);
     } catch (error) {
+      if (error instanceof CollabReloadRefusal) {
+        this.logger.warn(`Chargement collaboratif différé : restauration en cours (document=${documentId})`);
+        // Fermeture IMMÉDIATE en `Reload` (avant la trame « permission refusée » de Hocuspocus).
+        for (const state of [...this.sockets.values()]) {
+          if (state.roomName === payload.documentName && state.authenticated && !state.connected) {
+            this.closeSocket(state, CollabCloseCode.Reload, CLOSE_REASON.reload);
+          }
+        }
+        throw error;
+      }
       this.logger.error(
         `Chargement collaboratif impossible (document=${documentId ?? '-'}) : ${errorMessage(error)}`,
       );

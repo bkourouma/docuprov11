@@ -111,6 +111,8 @@ export function TopBar({
                       </li>
                     )}
                     <li
+                      // Libellé coupé sur les écrans étroits : le texte entier reste au survol.
+                      title={label}
                       className={last ? 'da-crumb-here' : undefined}
                       aria-current={last ? 'page' : undefined}
                     >

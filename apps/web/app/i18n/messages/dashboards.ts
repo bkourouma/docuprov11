@@ -163,4 +163,7 @@ export default {
     es: 'No se ha podido cargar la disposición del panel.',
     ar: 'تعذر تحميل تخطيط لوحة المعلومات.',
   },
+  '— Sans type —': { en: '— No type —', es: '— Sin tipo —', ar: '— بلا نوع —' },
+  '— Sans dossier —': { en: '— No folder —', es: '— Sin carpeta —', ar: '— بلا مجلد —' },
+  '— Sans plan —': { en: '— No plan —', es: '— Sin plan —', ar: '— بلا خطة —' },
 } satisfies Messages;

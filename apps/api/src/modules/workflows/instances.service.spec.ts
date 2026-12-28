@@ -33,6 +33,7 @@ function setup(opts: { adminMenu?: boolean; principalOverride?: WfPrincipal } = 
   const principals = {
     buildPrincipal: jest.fn().mockResolvedValue(opts.principalOverride ?? principal),
     hasAdminMenu: jest.fn().mockResolvedValue(opts.adminMenu ?? false),
+    describeActors: jest.fn().mockResolvedValue({ users: { 50: 'Awa Diallo' }, groups: {}, roles: {} }),
   };
   const events = new WorkflowEventsPublisher();
   const publish = jest.spyOn(events, 'publish');
@@ -167,6 +168,31 @@ describe('InstancesService.detail (droits de lecture)', () => {
   });
 });
 
+describe('InstancesService.detail (noms affichés)', () => {
+  it('nomme les seuls identifiants cités par l’instance, sans doublon', async () => {
+    const t = setup();
+    t.engine.getInstanceDetail.mockResolvedValue({
+      ...detail({ startedBy: 50, tasks: [{ assigneeGroupId: 2, completedBy: 51 }, { assigneeRoleId: 8 }] }),
+      events: [{ actorUserGroupId: 50, validatedBy: 52 }, { actorUserGroupId: null }],
+      inboxItems: [{ assigneeUserGroupId: 53, claimedBy: 54, resolvedBy: 51 }],
+    });
+    const out = await t.svc.detail(user, '1');
+    expect(out.labels?.users).toEqual({ 50: 'Awa Diallo' });
+    expect(t.principals.describeActors).toHaveBeenCalledWith({
+      userGroupIds: [50, 53, 51, 54, 52],
+      groupIds: [2],
+      roleIds: [8],
+    });
+  });
+
+  it('sans droit de lecture : 404, aucun nom lu', async () => {
+    const t = setup();
+    t.engine.getInstanceDetail.mockResolvedValue(detail({ startedBy: 77 }));
+    await expect(t.svc.detail(user, '1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(t.principals.describeActors).not.toHaveBeenCalled();
+  });
+});
+
 describe('InstancesService annuler / suspendre / reprendre', () => {
   it('le lanceur peut annuler : acteur = lui, événements publiés', async () => {
     const t = setup();
@@ -209,5 +235,35 @@ describe('InstancesService annuler / suspendre / reprendre', () => {
     t.engine.cancelInstance.mockRejectedValue(new WfEngineError('INVALID_STATE', 'déjà terminée'));
     await expect(t.svc.cancel(user, '1')).rejects.toBeInstanceOf(ConflictException);
     expect(t.publish).not.toHaveBeenCalled();
+  });
+});
+
+describe('InstancesService, minuteries retenues', () => {
+  const held = () => {
+    const t = setup({ adminMenu: true });
+    const engine = t.engine as unknown as Record<string, jest.Mock>;
+    engine.listHeldTimers = jest.fn().mockResolvedValue([]);
+    engine.releaseHeldTimer = jest.fn().mockResolvedValue({ released: true });
+    return { ...t, held: engine };
+  };
+
+  it('administrateur des workflows : liste, et validation à son nom', async () => {
+    const t = held();
+    await expect(t.svc.listHeldTimers(user, '1')).resolves.toEqual({ items: [] });
+    await expect(t.svc.releaseHeldTimer(user, '1', '7')).resolves.toEqual({ released: true });
+    expect(t.held.releaseHeldTimer).toHaveBeenCalledWith({
+      instanceId: '1',
+      timerId: '7',
+      actor: { kind: 'user', userGroupId: 50 },
+    });
+  });
+
+  it('sans le menu d’administration : refus avant toute lecture', async () => {
+    const t = held();
+    t.principals.hasAdminMenu.mockResolvedValue(false);
+    await expect(t.svc.listHeldTimers(user, '1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(t.svc.releaseHeldTimer(user, '1', '7')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.held.listHeldTimers).not.toHaveBeenCalled();
+    expect(t.held.releaseHeldTimer).not.toHaveBeenCalled();
   });
 });

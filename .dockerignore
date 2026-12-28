@@ -24,3 +24,10 @@ DocuPro.backup
 *.backup
 apps/web/public/pdfjs
 
+# Pile et artefacts des tests de bout en bout
+apps/e2e/.tmp
+apps/e2e/.auth
+**/test-results
+**/playwright-report
+**/blob-report
+**/.next-e2e*

@@ -9,6 +9,7 @@ import { LOCALES, LOCALE_NAMES } from '../../i18n/config';
 import { useT } from '../../i18n/LocaleProvider';
 import { createTenant } from '../../lib/platform-api';
 import { ErrorPanel } from './ErrorPanel';
+import { RequiredLabel } from './RequiredLabel';
 import { PasswordRevealModal } from './PasswordRevealModal';
 import {
   CLOSED_REVEAL,
@@ -148,7 +149,7 @@ export function CreateTenantForm() {
             />
           </FormField>
           <FormField label={t('Téléphone')} optional error={err('contactPhone')}>
-            <Input value={form.contactPhone} maxLength={60} onChange={(e) => set('contactPhone', e.target.value)} />
+            <Input value={form.contactPhone} maxLength={60} onChange={(e) => set('contactPhone', e.target.value)} style={{ direction: 'ltr' }} />
           </FormField>
           <FormField label={t('Adresse')} optional error={err('address')}>
             <Input.TextArea
@@ -166,7 +167,7 @@ export function CreateTenantForm() {
               style={{ maxWidth: 120, direction: 'ltr' }}
             />
           </FormField>
-          <FormField label={t('Langue du tenant')} required>
+          <FormField label={<RequiredLabel>{t('Langue du tenant')}</RequiredLabel>}>
             <Select
               value={form.locale}
               onChange={(value) => set('locale', value)}
@@ -174,7 +175,7 @@ export function CreateTenantForm() {
               style={{ maxWidth: 240 }}
             />
           </FormField>
-          <FormField label={t('Fuseau horaire')} required error={err('timeZone')}>
+          <FormField label={<RequiredLabel>{t('Fuseau horaire')}</RequiredLabel>} error={err('timeZone')}>
             <Select
               showSearch
               value={form.timeZone}

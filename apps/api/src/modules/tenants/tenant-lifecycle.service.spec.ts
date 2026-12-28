@@ -61,7 +61,7 @@ function setup(rows: { tenantId: number; status: string; sessionEpoch?: number }
     }),
   };
   const service = new TenantLifecycleService(prisma as never, audit as never);
-  return { service, suspensions, audits, scopes, statusWrites, rows };
+  return { service, suspensions, audits, scopes, statusWrites, rows, tx };
 }
 
 describe('TenantLifecycleService', () => {
@@ -114,6 +114,24 @@ describe('TenantLifecycleService', () => {
     expect(suspensions.map((s) => s.action)).toEqual(['suspend', 'reactivate']);
     expect(audits.map((a) => a.action)).toEqual(['tenant.suspend', 'tenant.reactivate']);
     expect(onReactivated).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 1, suspendedAt: suspended.at }));
+  });
+
+  it('la date enregistrée est celle de l’obtention du verrou, pas celle de la demande', async () => {
+    const { service, suspensions, tx } = setup([{ tenantId: 1, status: 'suspended' }]);
+    const requestedAt = new Date('2026-11-21T10:00:00.000Z');
+    const lockedAt = new Date('2026-11-21T10:00:04.000Z');
+    jest.useFakeTimers({ now: requestedAt });
+    try {
+      tx.$queryRaw.mockImplementationOnce(() => {
+        jest.setSystemTime(lockedAt); // le verrou a été attendu quatre secondes
+        return Promise.resolve([{ status: 'suspended' }]);
+      });
+      const res = await service.reactivate(1, 'Régularisé', actor);
+      expect(res.at).toEqual(lockedAt);
+      expect(suspensions[0]).toMatchObject({ action: 'reactivate', createdAt: lockedAt });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('reactivate sur un tenant actif : aucun changement, trace conservée', async () => {

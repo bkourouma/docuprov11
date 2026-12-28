@@ -107,6 +107,9 @@ export default function BoitePage() {
     setError(null);
     setMoreError(null);
     setRefreshFailed(null);
+    // Ce chargement remplace les autres : leurs indicateurs ne seront plus remis à zéro par eux.
+    setRefreshing(false);
+    setLoadingMore(false);
     try {
       const r = await fetchPages(statuses, Math.max(INBOX_PAGE_SIZE, restoreCount.current));
       if (id !== requestId.current) return;
@@ -155,6 +158,7 @@ export default function BoitePage() {
     async (opts: { announce: boolean }) => {
       const id = ++requestId.current;
       setRefreshing(true);
+      setLoadingMore(false);
       try {
         const r = await fetchPages(statuses, itemsRef.current.length);
         if (id !== requestId.current) return;
@@ -218,6 +222,7 @@ export default function BoitePage() {
   const loadMore = async () => {
     const id = ++requestId.current;
     setLoadingMore(true);
+    setRefreshing(false);
     setMoreError(null);
     try {
       const page = await workflowsApi.listInbox({ statuses, limit: INBOX_PAGE_SIZE, offset: itemsRef.current.length });

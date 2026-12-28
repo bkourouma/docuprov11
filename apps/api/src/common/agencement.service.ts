@@ -70,13 +70,17 @@ export class AgencementService {
     placements: PlacementWidget[],
     options: OptionsAgencement<D>,
   ): Promise<void> {
-    const retenus = this.apparier(placements, options).map(({ placement, def }) => ({
-      id: placement.id,
-      x: borne(placement.x, 0, GRILLE_COLONNES - 1),
-      y: Math.max(0, Math.trunc(placement.y)),
-      w: borne(placement.w, def.minW, GRILLE_COLONNES),
-      h: Math.max(def.minH, Math.trunc(placement.h)),
-    }));
+    const retenus = this.apparier(placements, options).map(({ placement, def }) => {
+      const w = borne(placement.w, def.minW, GRILLE_COLONNES);
+      return {
+        id: placement.id,
+        // Le widget entier tient dans la grille : la borne de x dépend de sa largeur retenue.
+        x: borne(placement.x, 0, GRILLE_COLONNES - w),
+        y: Math.max(0, Math.trunc(placement.y)),
+        w,
+        h: Math.max(def.minH, Math.trunc(placement.h)),
+      };
+    });
 
     // Dédoublonnage : un même widget deux fois afficherait deux blocs identiques et rendrait
     // l'identifiant ambigu comme clé de grille.

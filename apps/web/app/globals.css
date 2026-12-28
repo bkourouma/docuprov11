@@ -199,6 +199,19 @@ html[lang='ar'] body * {
   border-radius: 4px;
 }
 
+/* Zone défilante d'un tableau (DomAccessibility) : anneau tracé vers l'intérieur, pour ne pas
+   être rogné par le conteneur. */
+.ant-table-content[tabindex]:focus-visible,
+.ant-table-body[tabindex]:focus-visible {
+  outline: 2px solid var(--ant-color-primary, #0e3b2e);
+  outline-offset: -2px;
+}
+
+/* Texte d'un tableau vide : AntD le peint comme un élément désactivé, sous le contraste requis. */
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-placeholder.ant-table-placeholder {
+  color: var(--ant-color-text-tertiary, #5e6e66);
+}
+
 /* =========================================================================
    Barre supérieure : fil d'Ariane, recherche, cloche, utilisateur. Posée sur le
    fond de page ; le filet bas porte seul la limite. Les popovers (cloche, menu
@@ -255,6 +268,8 @@ html[lang='ar'] body * {
   height: 100vh;
   position: sticky;
   top: 0;
+  /* Au-dessus de la barre du haut (20) : le menu utilisateur s'ouvre à l'intérieur. */
+  z-index: 30;
 }
 .da-nav.da-nav-drawer {
   height: 100%;
@@ -306,6 +321,16 @@ html[lang='ar'] body * {
 .da-rail-btn:focus-visible {
   outline: 2px solid var(--da-on-brand);
   outline-offset: 2px;
+}
+/* « Correspondencia » ne tient pas dans la largeur commune : libellé plus étroit en espagnol. */
+:lang(es) .da-rail-btn {
+  width: 78px;
+  font-stretch: 72%;
+  letter-spacing: -0.01em;
+}
+/* Le bouton remplit le rail : l'anneau de focus se dessine vers l'intérieur. */
+:lang(es) .da-rail-btn:focus-visible {
+  outline-offset: -2px;
 }
 /* Cumul des compteurs d'un module : sans lui, quitter le module masquerait l'alerte. */
 .da-rail-count {
@@ -1353,3 +1378,10 @@ a:not([href]) {
   }
 }
 /* ==== Socle (lot 1 UI/UX) : fin ==== */
+
+/* Ligne de mesure des tableaux AntD (hauteur nulle, `aria-hidden`) : elle recopie les en-têtes, case
+   « tout sélectionner » comprise. Invisible, elle garde ses largeurs et sort du clavier comme du
+   lecteur d'écran. */
+.ant-table-measure-row {
+  visibility: hidden;
+}

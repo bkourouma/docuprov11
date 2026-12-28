@@ -12,14 +12,11 @@ describeCampaign({ module: 'doc-versions', title: 'versions de documents', modul
       s.noLeak(own, other, 'versions');
       s.check();
       expect(own.map((v) => v.versionNumber)).toEqual([2, 1]);
-      // Un administrateur obtient une liste VIDE, identique pour un identifiant inexistant.
-      const out = await expectIndistinguishable(
+      // Même pour un administrateur : « introuvable », identique pour un identifiant inexistant.
+      await expectIndistinguishable(
         (id) => s.asTenant(self, () => versions.list(id, self.users.admin.auth)),
         other.docs.alpha.documentId,
-        { status: 'ok' },
       );
-      s.check();
-      expect(out.value).toEqual([]);
       await expectIndistinguishable(
         (id) => s.asTenant(self, () => versions.list(id, self.users.member.auth), 'member'),
         other.docs.alpha.documentId,

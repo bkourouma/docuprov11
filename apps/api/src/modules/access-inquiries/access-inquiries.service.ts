@@ -40,6 +40,10 @@ export class AccessInquiriesService {
       where: { permissionLevelId: input.permissionLevelId },
     });
     if (!level) throw new BadRequestException('Niveau de permission inconnu');
+    // Demande impossible à accepter (`grantPermission` refuse ce niveau) : refusée à la source.
+    if (input.permissionLevelId === 1) {
+      throw new BadRequestException('Le niveau « Denied » ne peut pas être demandé');
+    }
 
     return this.prisma.documentAccessInquiry.create({
       data: {

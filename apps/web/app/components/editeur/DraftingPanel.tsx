@@ -239,6 +239,7 @@ export function DraftingPanel({ editor, documentId, readOnly }: Props) {
                 <span className={styles.hint}>{tpl.description}</span>
                 <div>
                   <Button
+                    icon={<icons.add size={16} />}
                     disabled={readOnly}
                     loading={skeletonBusy === tpl.id}
                     aria-label={t('Insérer le modèle vide « {libelle} » au curseur', { libelle: tpl.label })}

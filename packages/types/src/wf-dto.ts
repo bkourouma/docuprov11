@@ -20,7 +20,7 @@ import type {
 import { WF_AUTONOMY_KEYS, WF_DEFINITION_SOURCE_VALUES } from './wf-enums';
 import { WF_EVENT_TYPE_MAX_LENGTH, WF_KEY_PATTERN } from './wf-events';
 import type { WfGraph } from './wf-graph';
-import { wfGraphSchema } from './wf-graph';
+import { WF_MAX_COST_PER_RUN, wfGraphSchema } from './wf-graph';
 
 // Docu-Flow — DTO de base. Dates en chaîne ISO UTC ; identifiants BigInt exposés en `string`,
 // identifiants Int en `number` ; montants et ratios `Decimal` exposés en `string` (comme Prisma les
@@ -375,7 +375,7 @@ export const upsertWfAgentConfigSchema = z
     model: z.string().trim().min(1).max(200).nullable().optional(),
     maxSteps: z.number().int().min(1).max(50).optional(),
     /** null = pas de plafond de coût par exécution. */
-    maxCostPerRun: z.number().min(0).nullable().optional(),
+    maxCostPerRun: z.number().min(0).max(WF_MAX_COST_PER_RUN).nullable().optional(),
     timeoutSeconds: z.number().int().min(1).max(3600).optional(),
     /** null = délier le jeu d'évaluation. */
     evalSetId: z.number().int().positive().nullable().optional(),

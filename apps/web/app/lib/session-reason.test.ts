@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { apiErrorFromResponse, sessionReasonFor } from './api';
-import { handleSessionExpired, isSessionReason, loginUrl, parseLoginParams, parseLoginReason } from './session';
+import {
+  handleSessionExpired,
+  isSessionReason,
+  loginUrl,
+  loginUrlForCurrentPage,
+  parseLoginParams,
+  parseLoginReason,
+} from './session';
+import { openSession } from './tenant-session';
 
 interface FakeWindow {
   localStorage: Storage;
@@ -102,4 +110,22 @@ test('403 sans code de session et 401 sans code : comportement inchangé', async
   await apiErrorFromResponse(reply(401), 'jeton-a');
   assert.equal(win.localStorage.getItem('token'), null);
   assert.equal(win.location.href, '/login?next=%2Fdocuments&expired=1');
+});
+
+test('rechargement pendant la sortie : le motif est encore rendu, jusqu’à la session suivante', () => {
+  const win = install('/admin/organisation');
+  handleSessionExpired('jeton-a', 'suspended');
+  // La page est rechargée avant que l'écran de connexion ne s'affiche : plus de jeton.
+  assert.equal(loginUrlForCurrentPage(), '/login?next=%2Fadmin%2Forganisation&expired=1&reason=suspended');
+  // Un appel parti sans jeton ne fait pas oublier le motif.
+  handleSessionExpired(null);
+  assert.ok(win.location.href.endsWith('&reason=suspended'));
+  openSession('jeton-b');
+  assert.equal(loginUrlForCurrentPage(), '/login?next=%2Fadmin%2Forganisation');
+});
+
+test('sortie sans motif : rien n’est gardé', () => {
+  install('/courriers/suivi');
+  handleSessionExpired('jeton-a');
+  assert.equal(loginUrlForCurrentPage(), '/login?next=%2Fcourriers%2Fsuivi');
 });

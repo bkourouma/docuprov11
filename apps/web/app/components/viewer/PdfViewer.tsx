@@ -701,7 +701,14 @@ export function PdfViewer({
           </div>
         )}
 
-        <div className="da-pdf__scroll" ref={scrollRef}>
+        {/* Zone défilante : atteignable au clavier pour faire défiler sans souris. */}
+        <div
+          className="da-pdf__scroll"
+          ref={scrollRef}
+          tabIndex={0}
+          role="region"
+          aria-label={t('Aperçu du document')}
+        >
           {busy || !doc ? (
             <div className="da-pdf__state">
               {docError ? (

@@ -15,7 +15,9 @@ import { invalidateAuthCache } from '../auth/auth-cache';
 import type { AuthUser } from '../auth/auth.types';
 import { AuthService, type LoginResult } from '../auth/auth.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { STARTER_ADMIN_GROUP_NAME } from '../tenants/provisioning/tenant-starter-pack';
 import { recordInvitationEvent } from './invitation-journal';
+import { isLegitimateInvitation, LEGITIMACY_SELECT, type LegitimacyDb } from './invitation-legitimacy';
 import {
   isAcceptable,
   normalizeInvitationEmail,
@@ -35,7 +37,10 @@ export const ACCEPT_ERROR = {
   INVITATION_NOT_FOR_ACCOUNT: 'INVITATION_NOT_FOR_ACCOUNT',
 } as const;
 
-/** Réponse UNIQUE d'un lien mal formé, inconnu, expiré, révoqué, déjà utilisé ou d'un tenant suspendu. */
+/**
+ * Réponse UNIQUE d'un lien mal formé, inconnu, expiré, révoqué, déjà utilisé, d'un tenant suspendu ou
+ * dont l'émetteur n'est plus habilité.
+ */
 const gone = () =>
   new GoneException({
     code: ACCEPT_ERROR.INVITATION_INVALID,
@@ -68,11 +73,8 @@ const notForAccount = () =>
   });
 
 const INVITATION_SELECT = {
-  tenantInvitationId: true,
-  tenantId: true,
+  ...LEGITIMACY_SELECT,
   email: true,
-  roleId: true,
-  isAdmin: true,
   status: true,
   expiresAt: true,
 } satisfies Prisma.TenantInvitationSelect;
@@ -106,7 +108,9 @@ export interface JoinedTenant {
  * Le jeton n'est jamais conservé : on ne manipule que son empreinte. Un jeton qui n'est plus valable,
  * quelle qu'en soit la raison, donne la même réponse (410). Une invitation d'un tenant SUSPENDU est
  * traitée de même tant qu'il l'est : par prudence, aucune appartenance n'est créée dans un tenant
- * suspendu (la réactivation rend les accès sans nouvelle invitation, FR-007).
+ * suspendu (la réactivation rend les accès sans nouvelle invitation, FR-007). Il en va de même quand
+ * l'émetteur n'est plus habilité (`isLegitimateInvitation`) : l'invitation n'est pas consommée, un
+ * administrateur peut la renvoyer ou la révoquer.
  */
 @Injectable()
 export class InvitationAcceptanceService {
@@ -150,6 +154,7 @@ export class InvitationAcceptanceService {
       accountId = await runAsPlatform(() =>
         this.prisma.$transaction(async (tx) => {
           await this.consume(tx, tokenHash);
+          await this.assertLegitimate(tx, invitation);
 
           const existing = await tx.account.findUnique({ where: { email }, select: { accountId: true } });
           if (existing) throw accountExists();
@@ -238,6 +243,7 @@ export class InvitationAcceptanceService {
       await runAsPlatform(() =>
         this.prisma.$transaction(async (tx) => {
           await this.consume(tx, tokenHash);
+          await this.assertLegitimate(tx, invitation);
           const already = await runAsTenant(invitation.tenantId, () =>
             tx.appUser.findFirst({ where: { accountId }, select: { userId: true } }),
           );
@@ -274,7 +280,7 @@ export class InvitationAcceptanceService {
 
   // ── Internes ──────────────────────────────────────────────────────────────────────────────
 
-  /** Invitation encore acceptable d'un tenant actif, ou 410 uniforme. */
+  /** Invitation encore acceptable et légitime d'un tenant actif, ou 410 uniforme. */
   private async loadOpen(token: string): Promise<OpenContext> {
     if (!isWellFormedToken(token)) throw gone();
     const tokenHash = hashSecureToken(token);
@@ -289,7 +295,21 @@ export class InvitationAcceptanceService {
       }),
     );
     if (!tenant || tenant.status !== 'active') throw gone();
+    await this.assertLegitimate(this.prisma, invitation);
     return { invitation, tenant, tokenHash, email: normalizeInvitationEmail(invitation.email) };
+  }
+
+  /**
+   * Émetteur toujours habilité, sinon la même réponse 410. Contrôlé à la lecture du lien, puis dans la
+   * transaction d'acceptation (dont l'échec laisse l'invitation en attente). Le motif n'est écrit que
+   * dans les journaux du serveur.
+   */
+  private async assertLegitimate(db: LegitimacyDb, invitation: OpenInvitation): Promise<void> {
+    if (await isLegitimateInvitation(db, invitation)) return;
+    this.logger.warn(
+      `Invitation ${invitation.tenantInvitationId} (tenant ${invitation.tenantId}) non acceptable : son émetteur n'est plus habilité`,
+    );
+    throw gone();
   }
 
   /**
@@ -326,7 +346,7 @@ export class InvitationAcceptanceService {
         invitation.roleId === null
           ? null
           : await tx.role.findFirst({ where: { roleId: invitation.roleId }, select: { roleId: true } });
-      await tx.appUser.create({
+      const user = await tx.appUser.create({
         data: {
           accountId: identity.accountId,
           username: identity.username,
@@ -342,6 +362,28 @@ export class InvitationAcceptanceService {
         },
         select: { userId: true },
       });
+      if (invitation.isAdmin) await this.attachAdminGroup(tx, invitation.tenantId, user.userId);
+    });
+  }
+
+  /**
+   * Profil par défaut d'un administrateur invité, comme à la création directe : sans lui, rien de ce qui
+   * porte un auteur (espace, workflow, courrier départ) ne peut être créé. Groupe introuvable (renommé,
+   * installation reprise) : l'acceptation n'est pas bloquée.
+   */
+  private async attachAdminGroup(tx: Prisma.TransactionClient, tenantId: number, userId: number): Promise<void> {
+    const group = await tx.appGroup.findFirst({
+      where: { name: STARTER_ADMIN_GROUP_NAME },
+      orderBy: { groupId: 'asc' },
+      select: { groupId: true },
+    });
+    if (!group) {
+      this.logger.warn(`Profil d'administration introuvable : administrateur sans profil par défaut (tenant ${tenantId})`);
+      return;
+    }
+    await tx.appUserGroup.create({
+      data: { userId, groupId: group.groupId, isDefault: true },
+      select: { userGroupId: true },
     });
   }
 

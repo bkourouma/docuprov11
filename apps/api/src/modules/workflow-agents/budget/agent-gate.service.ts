@@ -172,14 +172,14 @@ export class AgentGateService implements WfAgentGate {
     if ((await this.incrementIfAllowed(tx, definitionId, cost, tokens)).length > 0) return true;
 
     // 0 ligne : la ligne n'existe pas, ou arrêt d'urgence, ou plafond dépassé.
-    let diag = await this.diagnose(tx, definitionId);
-    if (!diag && definitionId === null) {
-      // Création paresseuse de la ligne globale du tenant (ON CONFLICT : sans effet si une transaction
-      // concurrente du même tenant l'a créée entre-temps), puis UN nouvel essai.
+    if (definitionId === null) {
+      // Création paresseuse de la ligne globale du tenant (ON CONFLICT : sans effet si elle existe), puis UN
+      // nouvel essai AVANT tout diagnostic : une transaction concurrente a pu valider la ligne entre le débit et
+      // sa lecture, et ce n'est pas un plafond atteint.
       await ensureTenantGlobalBudgetRow(tx);
       if ((await this.incrementIfAllowed(tx, null, cost, tokens)).length > 0) return true;
-      diag = await this.diagnose(tx, null);
     }
+    const diag = await this.diagnose(tx, definitionId);
     if (!diag) {
       if (definitionId === null) {
         throw new AgentBlockedError('budget_unavailable', t('Ligne budgétaire globale introuvable.'));

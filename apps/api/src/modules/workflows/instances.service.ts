@@ -3,6 +3,7 @@ import type { WfInstanceDto } from '@archivage/types';
 import type { AuthUser } from '../auth/auth.types';
 import type {
   WfActorRef,
+  WfHeldTimer,
   WfInstanceDetail,
   WfPrincipal,
   WfTransitionResult,
@@ -26,6 +27,25 @@ type VisibleInstance = {
   isStarter: boolean;
   isAdminMenu: boolean;
 };
+
+/** Identifiants d'acteurs, de groupes et de rôles cités par le détail d'une instance (sans doublon). */
+function citedActors(d: WfInstanceDetail): { userGroupIds: number[]; groupIds: number[]; roleIds: number[] } {
+  const assigned = [...d.tasks, ...d.inboxItems];
+  const distinct = (values: Array<number | null | undefined>) => [
+    ...new Set(values.filter((v): v is number => typeof v === 'number')),
+  ];
+  return {
+    userGroupIds: distinct([
+      d.instance.startedBy,
+      ...assigned.map((a) => a.assigneeUserGroupId),
+      ...d.tasks.map((t) => t.completedBy),
+      ...d.inboxItems.flatMap((i) => [i.claimedBy, i.resolvedBy]),
+      ...d.events.flatMap((e) => [e.actorUserGroupId, e.validatedBy]),
+    ]),
+    groupIds: distinct(assigned.map((a) => a.assigneeGroupId)),
+    roleIds: distinct(assigned.map((a) => a.assigneeRoleId)),
+  };
+}
 
 /**
  * Instances de workflow : lancement, lecture, annulation / suspension / reprise.
@@ -83,7 +103,9 @@ export class InstancesService {
   }
 
   async detail(user: AuthUser, instanceId: string): Promise<WfInstanceDetail> {
-    return (await this.loadVisible(user, instanceId)).detail;
+    const { detail } = await this.loadVisible(user, instanceId);
+    // Après le contrôle d'accès : seuls les identifiants cités par CETTE instance sont nommés.
+    return { ...detail, labels: await this.principals.describeActors(citedActors(detail)) };
   }
 
   cancel(user: AuthUser, instanceId: string, reason?: string): Promise<WfTransitionResult> {
@@ -100,6 +122,30 @@ export class InstancesService {
 
   resume(user: AuthUser, instanceId: string): Promise<WfTransitionResult> {
     return this.transition(user, instanceId, (actor) => this.engine.resumeInstance({ instanceId, actor }));
+  }
+
+  async listHeldTimers(user: AuthUser, instanceId: string): Promise<{ items: WfHeldTimer[] }> {
+    await this.assertAdminMenu(user);
+    return { items: await withEngineErrors(() => this.engine.listHeldTimers(instanceId)) };
+  }
+
+  async releaseHeldTimer(user: AuthUser, instanceId: string, timerId: string): Promise<{ released: boolean }> {
+    await this.assertAdminMenu(user);
+    const principal = await this.principals.buildPrincipal(user);
+    return withEngineErrors(() =>
+      this.engine.releaseHeldTimer({
+        instanceId,
+        timerId,
+        actor: { kind: 'user', userGroupId: principal.userGroupId },
+      }),
+    );
+  }
+
+  /** Vérifié AVANT toute lecture de l'instance : un refus ne dit rien de son existence. */
+  private async assertAdminMenu(user: AuthUser): Promise<void> {
+    if (!(await this.principals.hasAdminMenu(user))) {
+      throw new ForbiddenException('Seul un administrateur des workflows peut valider une minuterie retenue.');
+    }
   }
 
   private async transition(

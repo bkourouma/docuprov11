@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Input, Modal, Table, Typography } from 'antd';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, App, Button, Card, Input, Modal, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { FormField } from '../../components/FieldLabel';
 import { LoadFailure } from '../../components/LoadFailure';
 import { StateMark } from '../../components/StateMark';
 import { useConfirm, useNotify } from '../../components/feedback';
+import { ERROR_MESSAGE_DURATION_S } from '../../components/notify-config';
 import { useT } from '../../i18n/LocaleProvider';
 import {
   createFirstAdmin,
@@ -20,14 +21,18 @@ import {
   type TenantDetail,
 } from '../../lib/platform-api';
 import { ErrorPanel } from './ErrorPanel';
+import { LongText } from './LongText';
 import { PasswordRevealModal } from './PasswordRevealModal';
+import { useReturnFocus } from './return-focus';
 import {
   CLOSED_REVEAL,
   CONSENT_MAX,
+  adminsCardView,
   buildInviteBody,
   canCreateDirectAdmin,
   inviteAvailability,
   openReveal,
+  platformErrorText,
   splitDirectAdminResult,
   validateInviteForm,
   validateLogin,
@@ -44,6 +49,7 @@ import {
 export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; onChanged: () => void }) {
   const { t, format } = useT();
   const notify = useNotify();
+  const { message } = App.useApp();
   const { confirm } = useConfirm();
   const tenantId = detail.tenantId;
   const [admins, setAdmins] = useState<TenantAdminSummary[] | null>(null);
@@ -52,7 +58,11 @@ export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [directOpen, setDirectOpen] = useState(false);
   const [reveal, setReveal] = useState<PasswordReveal>(CLOSED_REVEAL);
+  const [resendingId, setResendingId] = useState<number | null>(null);
+  const resending = useRef(false);
   const availability = inviteAvailability(detail);
+  // Le mot de passe provisoire prolonge la création directe : le focus revient après sa fermeture.
+  const rememberTrigger = useReturnFocus(inviteOpen || directOpen || reveal.password !== null);
 
   const load = useCallback(async () => {
     try {
@@ -74,14 +84,28 @@ export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; 
     onChanged();
   };
 
+  const view = adminsCardView(failed, admins !== null && invitations !== null);
+
   const resend = async (row: PendingInvitation) => {
+    // Un seul renvoi à la fois : chaque renvoi remplace le lien précédent et envoie un message.
+    if (resending.current) return;
+    resending.current = true;
+    setResendingId(row.invitationId);
     try {
       const result = await resendTenantInvitation(tenantId, row.invitationId);
       if (result.deliveryStatus === 'sent') notify.success(t('Invitation renvoyée.'));
       else notify.warning(t('Invitation renouvelée, mais le message n’a pas pu être envoyé.'));
       changed();
     } catch (e) {
-      notify.error(e, 'Renvoi impossible.');
+      void message.error({
+        content: platformErrorText(e, t, t('Renvoi impossible.')),
+        duration: ERROR_MESSAGE_DURATION_S,
+      });
+      // L'invitation a pu changer entre-temps : la liste est relue.
+      changed();
+    } finally {
+      resending.current = false;
+      setResendingId(null);
     }
   };
 
@@ -92,15 +116,30 @@ export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; 
       okText: 'Révoquer',
       danger: true,
       onOk: async () => {
-        await revokeTenantInvitation(tenantId, row.invitationId);
+        try {
+          await revokeTenantInvitation(tenantId, row.invitationId);
+        } catch (e) {
+          changed();
+          throw e;
+        }
         notify.success(t('Invitation révoquée.'));
         changed();
       },
     });
 
   const adminColumns: TableColumnsType<TenantAdminSummary> = [
-    { title: t('Identifiant'), dataIndex: 'login', key: 'login' },
-    { title: t('Nom'), dataIndex: 'fullName', key: 'fullName', render: (v: string | null) => v ?? '—' },
+    {
+      title: t('Identifiant'),
+      dataIndex: 'login',
+      key: 'login',
+      render: (v: string) => <LongText maxWidth={240}>{v}</LongText>,
+    },
+    {
+      title: t('Nom'),
+      dataIndex: 'fullName',
+      key: 'fullName',
+      render: (v: string | null) => <LongText maxWidth={240}>{v ?? '—'}</LongText>,
+    },
     {
       title: t('Connexion possible'),
       key: 'state',
@@ -122,7 +161,12 @@ export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; 
   ];
 
   const invitationColumns: TableColumnsType<PendingInvitation> = [
-    { title: t('Adresse e-mail'), dataIndex: 'email', key: 'email' },
+    {
+      title: t('Adresse e-mail'),
+      dataIndex: 'email',
+      key: 'email',
+      render: (v: string) => <LongText maxWidth={280}>{v}</LongText>,
+    },
     {
       title: t('Type'),
       dataIndex: 'kind',
@@ -141,7 +185,12 @@ export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; 
       key: 'actions',
       render: (_: unknown, row) => (
         <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button size="small" onClick={() => void resend(row)}>
+          <Button
+            size="small"
+            loading={resendingId === row.invitationId}
+            disabled={resendingId !== null}
+            onClick={() => void resend(row)}
+          >
             {t('Renvoyer')}
           </Button>
           <Button size="small" danger onClick={() => revoke(row)}>
@@ -154,14 +203,28 @@ export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; 
 
   return (
     <Card
+      styles={{ header: { paddingBlock: 12 }, title: { whiteSpace: 'normal', minWidth: 160 } }}
       title={t('Administrateurs et invitations')}
       extra={
         <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
           {canCreateDirectAdmin(detail) && (
-            <Button onClick={() => setDirectOpen(true)}>{t('Créer un compte direct')}</Button>
+            <Button
+              onClick={() => {
+                rememberTrigger();
+                setDirectOpen(true);
+              }}
+            >
+              {t('Créer un compte direct')}
+            </Button>
           )}
           {availability.mode !== 'blocked' && (
-            <Button type="primary" onClick={() => setInviteOpen(true)}>
+            <Button
+              type="primary"
+              onClick={() => {
+                rememberTrigger();
+                setInviteOpen(true);
+              }}
+            >
               {availability.mode === 'support' ? t('Inviter un administrateur de dépannage') : t('Inviter le premier compte administrateur')}
             </Button>
           )}
@@ -184,31 +247,37 @@ export function TenantAdminsCard({ detail, onChanged }: { detail: TenantDetail; 
           message={t('Aucun administrateur ne peut se connecter : une invitation de dépannage est possible, avec l’accord écrit du contact du tenant. Cet accès est tracé au journal.')}
         />
       )}
-      {failed && <LoadFailure variant="inline" onRetry={load} />}
-      <Typography.Title level={5}>{t('Administrateurs')}</Typography.Title>
-      <Table<TenantAdminSummary>
-        rowKey="userId"
-        size="small"
-        columns={adminColumns}
-        dataSource={admins ?? []}
-        loading={admins === null && !failed}
-        pagination={false}
-        locale={{ emptyText: t('Aucun administrateur.') }}
-        scroll={{ x: 'max-content' }}
-      />
-      <Typography.Title level={5} style={{ marginTop: 24 }}>
-        {t('Invitations en attente')}
-      </Typography.Title>
-      <Table<PendingInvitation>
-        rowKey="invitationId"
-        size="small"
-        columns={invitationColumns}
-        dataSource={invitations ?? []}
-        loading={invitations === null && !failed}
-        pagination={false}
-        locale={{ emptyText: t('Aucune invitation en attente.') }}
-        scroll={{ x: 'max-content' }}
-      />
+      {view === 'failed' ? (
+        <LoadFailure compact onRetry={load} />
+      ) : (
+        <>
+          {view === 'stale' && <LoadFailure variant="inline" onRetry={load} />}
+          <Typography.Title level={5}>{t('Administrateurs')}</Typography.Title>
+          <Table<TenantAdminSummary>
+            rowKey="userId"
+            size="small"
+            columns={adminColumns}
+            dataSource={admins ?? []}
+            loading={view === 'loading'}
+            pagination={false}
+            locale={{ emptyText: <Typography.Text type="secondary">{t('Aucun administrateur.')}</Typography.Text> }}
+            scroll={{ x: 'max-content' }}
+          />
+          <Typography.Title level={5} style={{ marginTop: 24 }}>
+            {t('Invitations en attente')}
+          </Typography.Title>
+          <Table<PendingInvitation>
+            rowKey="invitationId"
+            size="small"
+            columns={invitationColumns}
+            dataSource={invitations ?? []}
+            loading={view === 'loading'}
+            pagination={false}
+            locale={{ emptyText: <Typography.Text type="secondary">{t('Aucune invitation en attente.')}</Typography.Text> }}
+            scroll={{ x: 'max-content' }}
+          />
+        </>
+      )}
       {inviteOpen && availability.mode !== 'blocked' && (
         <InviteModal
           tenantId={tenantId}

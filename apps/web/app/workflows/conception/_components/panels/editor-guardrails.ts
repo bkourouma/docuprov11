@@ -93,7 +93,7 @@ export const TOOL_NOT_GRANTED_CODE: WfDefinitionIssueCode = 'AGENT_TOOL_NOT_GRAN
 
 /** Version française, conservée pour la compatibilité ; `toolGrantNotice` fournit le texte traduit. */
 export const DESIGNER_TOOL_NOTICE =
-  'Un administrateur doit autoriser cet outil pour ce workflow (code AGENT_TOOL_NOT_GRANTED).';
+  'Un administrateur doit autoriser cet outil pour ce workflow.';
 
 export interface ToolGrantNotice {
   kind: 'admin' | 'designer';
@@ -124,13 +124,13 @@ export function toolGrantNotice(
     if (input.issueNotGranted) {
       return {
         kind: 'admin',
-        text: t('Un outil de cette étape n’est pas autorisé pour ce workflow (code AGENT_TOOL_NOT_GRANTED).'),
+        text: t('Un outil de cette étape n’est pas autorisé pour ce workflow.'),
         showLink: true,
       };
     }
     return null;
   }
-  return input.issueNotGranted ? { kind: 'designer', text: t('Un administrateur doit autoriser cet outil pour ce workflow (code AGENT_TOOL_NOT_GRANTED).'), showLink: false } : null;
+  return input.issueNotGranted ? { kind: 'designer', text: t('Un administrateur doit autoriser cet outil pour ce workflow.'), showLink: false } : null;
 }
 
 /** Outils non autorisés d'UNE étape ; `grantedKeys` nul (autorisations non chargées) => aucune liste. */

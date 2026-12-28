@@ -161,3 +161,5 @@
   .wfc-outline .ant-btn, .wfc-issues .ant-btn { min-height: 44px; }
   .wfc-outline .ant-select-selector { min-height: 44px !important; align-items: center; }
 }
+
+.wfc-canvas .react-flow__attribution a { color: var(--ant-color-text-secondary); }

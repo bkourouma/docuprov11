@@ -56,10 +56,12 @@ export function workflowDisplayName(
 }
 
 /** Valeurs initiales du formulaire à partir d'une ligne de budget (plafond vide = pas de plafond). */
-export function formFromRow(row: RowLike): BudgetForm {
+export function formFromRow(row: RowLike, locale: Locale = 'fr'): BudgetForm {
+  // Séparateur décimal de la langue : « 1,125 » prérempli en anglais serait relu comme un millier.
+  const decimal = locale === 'en' || locale === 'ar' ? '.' : ',';
   return {
     definitionId: row.definitionId,
-    capRaw: row.capAmount === null ? '' : String(Number(row.capAmount)).replace('.', ','),
+    capRaw: row.capAmount === null ? '' : String(Number(row.capAmount)).replace('.', decimal),
     periodKind: row.periodKind,
     thresholdRaw: thresholdToPercentText(row.alertThreshold),
     currencyRaw: row.currency,

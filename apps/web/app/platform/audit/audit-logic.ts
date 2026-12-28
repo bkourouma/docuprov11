@@ -3,6 +3,7 @@
  * par curseur, et présentation des détails (JSON affiché en texte, tronqué, sans champ de type
  * secret). Aucun HTML n'est jamais construit : l'écran n'affiche que du texte.
  */
+import type { TFunction } from '../../i18n/types';
 import { AUDIT_ACTION_MAX, AUDIT_PAGE_SIZE, type AuditQuery } from '../../lib/platform-ops-api';
 
 // ---------------------------------------------------------------------------
@@ -157,6 +158,20 @@ export const hasDetails = (details: unknown): boolean => detailsText(details, 1)
 export function shortText(value: string | null | undefined, max = 200): string {
   const flat = (value ?? '').replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+
+export const OBJECT_KEYS: Readonly<Record<string, string>> = {
+  account: 'Compte n° {id}',
+  tenant: 'Tenant n° {id}',
+  connector_root: 'Racine n° {id}',
+  tenant_invitation: 'Invitation n° {id}',
+};
+
+/** Objet concerné à l'écran : libellé traduit pour un type connu, sinon le code brut (`objectLabel`). */
+export function objectText(objectType: string | null, objectId: string | null, t: TFunction): string {
+  const id = shortText(objectId, 60);
+  const key = objectType !== null && Object.prototype.hasOwnProperty.call(OBJECT_KEYS, objectType) ? OBJECT_KEYS[objectType] : undefined;
+  return key && id !== '' ? t(key, { id }) : objectLabel(objectType, objectId);
 }
 
 /** Objet concerné, « type n° » : `''` si le journal n'en dit rien. */

@@ -24,6 +24,7 @@ import {
   validateAiForm,
   type AiFormValues,
 } from './ai-logic';
+import { icons, iconDefaults } from '../../../theme/icons';
 
 type Load = 'loading' | 'ready' | 'failed' | 'forbidden';
 
@@ -90,7 +91,13 @@ export default function TenantAiSettingsPage() {
       breadcrumb={[{ label: t('Administration') }, { label: t('Réglages IA') }]}
       actions={
         load === 'ready' ? (
-          <Button type="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>
+          <Button
+            type="primary"
+            icon={<icons.check size={iconDefaults.size} />}
+            loading={saving}
+            disabled={!dirty}
+            onClick={() => void save()}
+          >
             {t('Enregistrer')}
           </Button>
         ) : undefined

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   WF_DEFINITION_STATUS_VALUES,
+  upsertWfAgentConfigSchema,
   wfGraphSchema,
   type WfDefinitionDto,
   type WfDefinitionVersionDto,
@@ -15,6 +16,19 @@ export const wfDefinitionIdSchema = z.coerce.number().int().positive().max(2_147
 
 /** Numéro de version dans le chemin. */
 export const wfVersionNumberSchema = z.coerce.number().int().positive().max(2_147_483_647);
+
+/** Plus grand coût par exécution représentable (colonne DECIMAL(14,4) : 10 chiffres entiers). */
+export const WF_MAX_COST_PER_RUN = 9_999_999_999;
+
+/** Configuration d'agent : schéma partagé, puis bornes des colonnes SQL. */
+export const upsertAgentConfigBodySchema = upsertWfAgentConfigSchema.pipe(
+  z
+    .object({
+      evalSetId: z.number().max(2_147_483_647).nullable().optional(),
+      maxCostPerRun: z.number().max(WF_MAX_COST_PER_RUN).nullable().optional(),
+    })
+    .passthrough(),
+);
 
 export const listWfDefinitionsQuerySchema = z.object({
   status: z.coerce

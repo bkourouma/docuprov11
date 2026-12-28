@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Card, Grid, Input, Select, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import Link from 'next/link';
@@ -64,16 +64,22 @@ export function DefinitionsList() {
 
   const allowed = access?.canDesign ?? null;
 
+  // Seule la dernière demande met à jour l'écran (filtre de statut changé pendant un chargement).
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
-      setItems(await workflowsApi.listDefinitions(status));
+      const list = await workflowsApi.listDefinitions(status);
+      if (seq !== loadSeq.current) return;
+      setItems(list);
       setError(null);
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       if (e instanceof WorkflowApiError && e.forbidden) setForbidden(true);
       else setError(workflowErrorMessage(e, t));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [status]);
 

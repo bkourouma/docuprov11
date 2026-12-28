@@ -1,12 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { App } from 'antd';
 import type { Dayjs } from 'dayjs';
+import { MailType } from '@archivage/types';
 import { ApiError } from '../../lib/api';
 import { getMe } from '../../lib/auth';
 import { useConfirm, useNotify } from '../feedback';
+import { ERROR_MESSAGE_DURATION_S } from '../notify-config';
 import { useT } from '../../i18n/LocaleProvider';
 import { personName } from './mailFormat';
+import { imputationOutcomeMessage, summarizeImputations } from './mailErrors';
 import {
   archiver,
   createInputation,
@@ -69,6 +73,7 @@ export function useMailWorkflow({
   onChanged?: () => void;
 }) {
   const notify = useNotify();
+  const { message } = App.useApp();
   const confirm = useConfirm();
   const { t } = useT();
   const [mail, setMail] = useState<MailDetail | null>(null);
@@ -236,32 +241,51 @@ export function useMailWorkflow({
     [mailId, load, notify, onChanged, t],
   );
 
+  /**
+   * Une imputation par destinataire. `allSettled` et non `all` : avec plusieurs destinataires, un
+   * échec ne doit ni masquer celles déjà créées, ni les faire recréer au nouvel essai.
+   *  - tout réussi : message de succès, formulaire vidé ;
+   *  - échec partiel ou total : bilan, saisie conservée, et seuls les destinataires en échec
+   *    restent sélectionnés ;
+   *  - dès qu'au moins une imputation est créée, le courrier est relu pour la montrer.
+   */
   const submitInputation = async () => {
     if (mailId == null || impActors.length === 0 || impType == null) return;
-    const ok = await act(
-      'imputer',
-      () =>
-        Promise.all(
-          impActors.map((userGroupId) =>
-            createInputation({
-              mailId,
-              userGroupId,
-              mailInputationTypeId: impType,
-              instructions: impInstr.trim() || undefined,
-              deadline: impDeadline?.toISOString(),
-            }),
-          ),
+    const targets = [...impActors];
+    setBusy('imputer');
+    try {
+      const results = await Promise.allSettled(
+        targets.map((userGroupId) =>
+          createInputation({
+            mailId,
+            userGroupId,
+            mailInputationTypeId: impType,
+            instructions: impInstr.trim() || undefined,
+            deadline: impDeadline?.toISOString(),
+          }),
         ),
-      impActors.length > 1 ? t('Imputations créées.') : t('Imputation créée.'),
-    );
-    // Échec : la saisie est conservée (rôle, imputés, type, instructions, échéance) pour réessayer.
-    if (!ok) return;
-    setImpOpen(false);
-    setImpRole(null);
-    setImpActors([]);
-    setImpType(null);
-    setImpInstr('');
-    setImpDeadline(null);
+      );
+      const outcome = summarizeImputations(targets, results, t);
+      const failure = imputationOutcomeMessage(outcome, t);
+      if (failure) {
+        void message[failure.level]({ content: failure.text, duration: ERROR_MESSAGE_DURATION_S });
+        setImpActors(outcome.failedIds);
+      } else {
+        notify.success(targets.length > 1 ? t('Imputations créées.') : t('Imputation créée.'));
+        setImpOpen(false);
+        setImpRole(null);
+        setImpActors([]);
+        setImpType(null);
+        setImpInstr('');
+        setImpDeadline(null);
+      }
+      if (outcome.created > 0) {
+        await load(mailId);
+        onChanged?.();
+      }
+    } finally {
+      setBusy(null);
+    }
   };
 
   /**
@@ -325,7 +349,8 @@ export function useMailWorkflow({
               },
             },
           mail.valider &&
-            !mail.decharge && {
+            !mail.decharge &&
+            mail.mailType === MailType.Depart && {
               key: 'decharge',
               label: t('Décharger'),
               run: () => dechargeCourrier(mail.mailId),

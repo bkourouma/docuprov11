@@ -13,6 +13,7 @@ import { useConfirm, useFeedback, useNotify } from '../../../components/feedback
 import { LoadFailure } from '../../../components/LoadFailure';
 import { StateMark } from '../../../components/StateMark';
 import { CardsSkeleton } from '../../../components/skeletons';
+import { getMe } from '../../../lib/auth';
 import { useLeaveGuard } from '../../../lib/useLeaveGuard';
 import { useT } from '../../../i18n/LocaleProvider';
 import type { TFunction } from '../../../i18n/types';
@@ -26,6 +27,7 @@ import {
   mergeLogoOnly,
   saveEmailTemplate,
   uploadEmailLogo,
+  WEBSITE_URL_PATTERN,
   type EmailTemplatePayload,
   type EmailTemplateSetting,
 } from '../../../lib/parametres';
@@ -90,6 +92,8 @@ export default function ParametrageEmailPage() {
   // Change à chaque remplacement du logo : la route publique est mise en cache une heure, sans quoi
   // l'aperçu continuerait d'afficher l'ancienne image.
   const [logoVersion, setLogoVersion] = useState(0);
+  // Identifiant court de l'organisation : il désigne le logo à afficher dans l'aperçu.
+  const [orgSlug, setOrgSlug] = useState<string | null>(null);
   // Le bouton « Enregistrer » vit dans l'en-tête de page, loin des champs : sans repère, on quitte
   // l'écran en croyant avoir enregistré. Suivi de la saisie via `isFieldsTouched`.
   const [dirty, setDirty] = useState(false);
@@ -124,6 +128,13 @@ export default function ParametrageEmailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    // Identité illisible : l'écran reste utilisable, sans image d'aperçu.
+    getMe()
+      .then((me) => setOrgSlug(me.tenant?.slug ?? null))
+      .catch(() => setOrgSlug(null));
+  }, []);
 
   // Garde de sortie : rechargement, fermeture d'onglet ou clic sur un lien interne avec une saisie
   // en attente.
@@ -201,6 +212,7 @@ export default function ParametrageEmailPage() {
     });
 
   const hasLocalLogo = !!setting?.logoFileName;
+  const logoUrl = hasLocalLogo ? emailLogoPreviewUrl(orgSlug, logoVersion) : null;
 
   // Aperçu tenu à jour à la frappe : c'est tout l'intérêt, on réglait jusqu'ici à l'aveugle.
   const orgName = Form.useWatch('orgName', form);
@@ -213,11 +225,11 @@ export default function ParametrageEmailPage() {
         orgName: norm(orgName),
         // Le vrai envoi embarque le logo en pièce jointe (CID) ; ici il faut une URL
         // ABSOLUE : le document de l'iframe n'a pas d'origine pour résoudre un chemin.
-        logoUrl: hasLocalLogo ? absolutise(emailLogoPreviewUrl(logoVersion)) : null,
+        logoUrl: logoUrl ? absolutise(logoUrl) : null,
         contactEmail: norm(contactEmail),
         websiteUrl: norm(websiteUrl),
       }),
-    [orgName, contactEmail, websiteUrl, hasLocalLogo, logoVersion, t, format],
+    [orgName, contactEmail, websiteUrl, logoUrl, t, format],
   );
 
   return (
@@ -282,7 +294,7 @@ export default function ParametrageEmailPage() {
                   <Form.Item
                     name="websiteUrl"
                     label={t('Site web')}
-                    rules={[{ type: 'url', message: t('URL absolue attendue (https://…)') }]}
+                    rules={[{ pattern: WEBSITE_URL_PATTERN, message: t('URL absolue attendue (https://…)') }]}
                   >
                     <Input placeholder="https://exemple.ci" maxLength={300} />
                   </Form.Item>
@@ -306,18 +318,22 @@ export default function ParametrageEmailPage() {
                     background: `var(--ant-color-fill-quaternary, ${colors.bgLayout})`,
                   }}
                 >
-                  {hasLocalLogo ? (
+                  {logoUrl ? (
                     // `<img>` et non `next/image` : la source est un endpoint de l'API, servi
                     // sous un jeton de version pour casser le cache après un dépôt. L'optimiseur
                     // exigerait de déclarer cet hôte en `remotePatterns` et remettrait sa propre
                     // couche de cache entre le dépôt et l'aperçu — l'inverse du but recherché.
                     <img
-                      src={emailLogoPreviewUrl(logoVersion)}
+                      src={logoUrl}
                       alt={t('Logo des e-mails')}
                       style={{ maxHeight: 72, maxWidth: '100%' }}
                     />
                   ) : (
-                    <Typography.Text type="secondary">{t('Aucun logo déposé')}</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {hasLocalLogo
+                        ? (setting?.logoOriginalName ?? setting?.logoFileName)
+                        : t('Aucun logo déposé')}
+                    </Typography.Text>
                   )}
                 </div>
 

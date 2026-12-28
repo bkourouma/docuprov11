@@ -52,8 +52,9 @@ export function EmailProofBlock() {
       {notice && <Alert type="success" showIcon style={{ marginBottom: 12 }} message={notice} />}
       {error && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={error} />}
       <Form layout="vertical" onFinish={() => void submit()} requiredMark style={{ maxWidth: 460 }}>
-        <Form.Item label={t('Adresse e-mail')} validateStatus={errors.email ? 'error' : undefined} help={errors.email}>
+        <Form.Item htmlFor="email-proof-email" label={t('Adresse e-mail')} validateStatus={errors.email ? 'error' : undefined} help={errors.email}>
           <Input
+            id="email-proof-email"
             type="email"
             value={values.email}
             onChange={(e) => setValues((v) => ({ ...v, email: e.target.value }))}
@@ -62,11 +63,13 @@ export function EmailProofBlock() {
           />
         </Form.Item>
         <Form.Item
+          htmlFor="email-proof-password"
           label={t('Mot de passe actuel')}
           validateStatus={errors.currentPassword ? 'error' : undefined}
           help={errors.currentPassword}
         >
           <Input.Password
+            id="email-proof-password"
             value={values.currentPassword}
             onChange={(e) => setValues((v) => ({ ...v, currentPassword: e.target.value }))}
             autoComplete="current-password"

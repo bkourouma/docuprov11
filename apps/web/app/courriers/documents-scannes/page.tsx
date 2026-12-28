@@ -201,8 +201,15 @@ export default function DocumentsScannesPage() {
           title: t('Fichier'),
           dataIndex: 'fileName',
           key: 'fileName',
-          ellipsis: true,
-          render: (v: string | null) => (v ? <span className="da-mono">{v}</span> : '—'),
+          // Le nom passe à la ligne : d'un seul tenant, il poussait les actions hors écran.
+          render: (v: string | null) =>
+            v ? (
+              <span className="da-mono" style={{ overflowWrap: 'anywhere' }}>
+                {v}
+              </span>
+            ) : (
+              '—'
+            ),
         },
         {
           title: t('Scanné le'),
@@ -321,7 +328,7 @@ export default function DocumentsScannesPage() {
               loading={loading && !firstLoad}
               // Écran de production : densité resserrée.
               size="small"
-              scroll={compact ? undefined : { x: 'max-content' }}
+              scroll={compact ? undefined : { x: 640 }}
               pagination={{
                 current: page,
                 pageSize,

@@ -18,9 +18,6 @@ export interface SearchableCommand {
   always?: boolean;
 }
 
-/** L'accueil reste toujours accessible, comme dans la navigation. */
-const ALWAYS_ALLOWED_KEY = '/dashboards';
-
 /**
  * Forme de comparaison d'un texte : sans accents ni casse, ligatures « œ » / « æ » dépliées,
  * apostrophes typographiques ramenées à « ' », espaces resserrés. « Générer » → « generer ».
@@ -49,7 +46,7 @@ export function matchesQuery(cmd: Pick<SearchableCommand, 'label' | 'keywords'>,
 
 /** Vrai si les droits ouvrent la commande (`allowedKeys` null : pas de filtrage). */
 export function isCommandAllowed(cmd: SearchableCommand, allowedKeys: readonly string[] | null): boolean {
-  if (!allowedKeys || cmd.always || cmd.key === ALWAYS_ALLOWED_KEY) return true;
+  if (!allowedKeys || cmd.always) return true;
   const allowed = new Set(allowedKeys);
   return allowed.has(cmd.key) || (cmd.altKeys?.some((k) => allowed.has(k)) ?? false);
 }
@@ -62,8 +59,8 @@ function labelWordStartsWith(label: string, needle: string): boolean {
 }
 
 /**
- * Commandes ouvertes par les droits et répondant à la requête. Un mot du libellé qui COMMENCE par
- * la saisie passe avant une correspondance au milieu d'un mot ou dans les mots-clés seuls ; à rang
+ * Commandes ouvertes par les droits et répondant à la requête. L'écran dont le libellé est EXACTEMENT
+ * la saisie vient en tête ; puis un mot du libellé qui COMMENCE par la saisie passe avant une correspondance au milieu d'un mot ou dans les mots-clés seuls ; à rang
  * égal, l'ordre d'origine est conservé. Requête vide : ordre d'origine.
  */
 export function filterCommands<T extends SearchableCommand>(
@@ -74,9 +71,10 @@ export function filterCommands<T extends SearchableCommand>(
   const found = all.filter((c) => isCommandAllowed(c, allowedKeys) && matchesQuery(c, query));
   const needle = normalizeSearch(query);
   if (!needle) return found;
-  const starts = found.filter((c) => labelWordStartsWith(c.label, needle));
-  const others = found.filter((c) => !labelWordStartsWith(c.label, needle));
-  return [...starts, ...others];
+  const rank = (c: T) =>
+    normalizeSearch(c.label) === needle ? 0 : labelWordStartsWith(c.label, needle) ? 1 : 2;
+  // Tri stable : à rang égal, l'ordre d'origine est conservé.
+  return [...found].sort((a, b) => rank(a) - rank(b));
 }
 
 /**

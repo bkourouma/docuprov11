@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post, Put, UseGuards } from '@nestjs/common';
-import { emergencyStopSchema, type EmergencyStopInput, type WfBudgetDto } from '@archivage/types';
+import { type EmergencyStopInput, type WfBudgetDto } from '@archivage/types';
 import { ZodValidationPipe } from '../../../common/zod-validation.pipe';
 import type { AuthUser } from '../../auth/auth.types';
 import { CurrentUser } from '../../auth/current-user.decorator';
@@ -7,6 +7,7 @@ import { MenuPermissionGuard } from '../../auth/menu-permission.guard';
 import { RequireMenu } from '../../auth/require-menu.decorator';
 import { WORKFLOWS_MENUS } from '../../workflows/workflows.menus';
 import {
+  emergencyStopBodySchema,
   updateWfBudgetSchema,
   type UpdateWfBudgetInput,
   type WfAgentBudgetOverviewDto,
@@ -49,7 +50,7 @@ export class AgentAdminController {
   @HttpCode(200)
   @RequireMenu(WORKFLOWS_MENUS.admin)
   emergencyStop(
-    @Body(new ZodValidationPipe(emergencyStopSchema)) body: EmergencyStopInput,
+    @Body(new ZodValidationPipe(emergencyStopBodySchema)) body: EmergencyStopInput,
     @CurrentUser() user: AuthUser,
   ): Promise<WfBudgetDto> {
     return this.service.setEmergencyStop(body, user);

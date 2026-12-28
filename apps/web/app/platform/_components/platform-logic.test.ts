@@ -4,7 +4,10 @@ import { ApiError } from '../../lib/api';
 import { createTranslator } from '../../i18n/translate';
 import type { CreateTenantResult, TenantDetail } from '../../lib/platform-api';
 import {
+  distinctIssueLines,
   lastActivityText,
+  adminsCardView,
+  copyText,
   CLOSED_REVEAL,
   EMPTY_IDEMPOTENCY,
   acknowledgeReveal,
@@ -103,7 +106,7 @@ test('refus : champ ou code inconnus restent lisibles ; 400 sans issues = messag
   const unknown = new ApiError(409, { message: 'x', code: 'A', issues: [{ field: 'autre', code: 'CODE_X' }, 12, null] });
   assert.deepEqual(issueLines(unknown, fr), ['autre : CODE_X']);
   const validation = new ApiError(400, { message: ['slug: Identifiant court invalide'] });
-  assert.deepEqual(issueLines(validation, fr), ['slug: Identifiant court invalide']);
+  assert.deepEqual(issueLines(validation, fr), ['Identifiant court invalide']);
   assert.deepEqual(issueLines(new Error('x'), fr), []);
 });
 
@@ -370,4 +373,42 @@ test('liste des tenants : dernière activité = date formatée, « Aucune » si 
   assert.equal(lastActivityText('2026-12-01T10:00:00Z', (v) => `d:${v.slice(0, 10)}`, 'Aucune'), 'd:2026-12-01');
   assert.equal(lastActivityText(null, () => 'x', 'Aucune'), 'Aucune');
   assert.equal(lastActivityText(undefined, () => 'x', 'Aucune'), 'Aucune');
+});
+
+test('carte des administrateurs : un échec de lecture n’est jamais une liste vide', () => {
+  assert.equal(adminsCardView(false, false), 'loading');
+  assert.equal(adminsCardView(true, false), 'failed');
+  assert.equal(adminsCardView(true, true), 'stale');
+  assert.equal(adminsCardView(false, true), 'ready');
+});
+
+test('copie : absence ou refus du presse-papiers signalés', async () => {
+  const written: string[] = [];
+  assert.equal(await copyText('a', { writeText: async (v) => void written.push(v) }), true);
+  assert.deepEqual(written, ['a']);
+  assert.equal(await copyText('a', undefined), false);
+  assert.equal(await copyText('a', { writeText: () => Promise.reject(new Error('refus')) }), false);
+});
+
+test('platformErrorText : invitation déjà en attente (double envoi)', () => {
+  const e = new ApiError(409, { message: 'x', code: 'INVITATION_PENDING' });
+  assert.equal(platformErrorText(e, fr), 'Une invitation est déjà en attente pour cette adresse.');
+  assert.equal(platformErrorText(e, en), 'An invitation is already pending for this address.');
+});
+
+test('détail d’un refus : la ligne qui répète le titre disparaît, les autres restent', () => {
+  const headline = 'Adresse e-mail invalide.';
+  assert.deepEqual(distinctIssueLines(['Adresse e-mail invalide'], headline), []);
+  assert.deepEqual(distinctIssueLines(['Nom : Un tenant porte déjà ce nom.'], 'Un tenant porte déjà ce nom.'), [
+    'Nom : Un tenant porte déjà ce nom.',
+  ]);
+});
+
+test('refus 400 : liste sans le chemin du champ, phrase seule à deux-points entière', () => {
+  const listed = new ApiError(400, { message: ['slug: Identifiant court invalide', '(root): Valeur invalide'] });
+  assert.deepEqual(issueLines(listed, fr), ['Identifiant court invalide', 'Valeur invalide']);
+  const sentence = new ApiError(400, { message: 'attention: le nom est déjà pris' });
+  assert.deepEqual(issueLines(sentence, fr), ['attention: le nom est déjà pris']);
+  const root = new ApiError(400, { message: '(root): Valeur invalide' });
+  assert.deepEqual(issueLines(root, fr), ['Valeur invalide']);
 });

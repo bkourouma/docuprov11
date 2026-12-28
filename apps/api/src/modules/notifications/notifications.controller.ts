@@ -1,9 +1,10 @@
-import { Controller, Get, Param, ParseIntPipe, Patch, Query } from '@nestjs/common';
+import { Controller, Get, Param, Patch, Query } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { NotificationsService } from './notifications.service';
 import { notificationListQuerySchema, type NotificationListQueryDto } from './notifications.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /**
  * Inbox de l'utilisateur courant + badge (comptage non-lus). Protégé par le JwtAuthGuard global :
@@ -33,7 +34,7 @@ export class NotificationsController {
   }
 
   @Patch(':id/read')
-  markRead(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+  markRead(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
     if (user.userGroupId == null) return { updated: 0 };
     return this.service.markRead(id, user.userGroupId, new Date());
   }

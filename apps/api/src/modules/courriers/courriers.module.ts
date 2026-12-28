@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { AiModule } from '../ai/ai.module';
+import { DocumentsService } from '../documents/documents.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
@@ -40,6 +41,8 @@ import { MailInputationSystemTypes } from './system-inputation-types';
     MailsController,
   ],
   providers: [
+    // Règle d'ouverture d'un document de la GED (dépendances globales uniquement).
+    DocumentsService,
     DashboardService,
     DashboardLayoutService,
     MailsService,

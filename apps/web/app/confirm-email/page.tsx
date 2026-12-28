@@ -16,7 +16,7 @@ import {
 export default function ConfirmEmailPage() {
   const { t } = useT();
   const [state, setState] = useState<ConfirmState>({ kind: 'loading' });
-  const [exit, setExit] = useState<'/dashboards' | '/login'>('/login');
+  const [exit, setExit] = useState<'/' | '/login'>('/login');
   const tokenRef = useRef<string | null>(null);
   // Le mode strict exécute l'effet deux fois : le lien ne doit être consommé qu'une fois.
   const once = useRef<ReturnType<typeof createOnceGuard> | null>(null);
@@ -40,7 +40,7 @@ export default function ConfirmEmailPage() {
     });
   }, [confirm]);
 
-  const exitLabel = exit === '/dashboards' ? t('Aller au tableau de bord') : t('Aller à la connexion');
+  const exitLabel = exit === '/' ? t('Aller à l’accueil') : t('Aller à la connexion');
 
   return (
     <PublicShell title={t('Confirmation de l’adresse e-mail')}>
@@ -55,6 +55,7 @@ export default function ConfirmEmailPage() {
         <Result
           status="success"
           title={t('Votre adresse e-mail est confirmée.')}
+          subTitle={t('Pour vous connecter, utilisez désormais cette adresse e-mail à la place de votre identifiant.')}
           extra={
             <Button type="primary" href={exit}>
               {exitLabel}

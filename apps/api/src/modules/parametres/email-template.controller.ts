@@ -22,6 +22,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { EmailTemplateService, type LogoTarget, type UploadedLogo } from './email-template.service';
 import { updateEmailTemplateSchema, type UpdateEmailTemplateDto } from './email-template.dto';
+import { UTF8_FILENAMES } from '../../common/upload-options';
 
 /**
  * Paramétrage de l'identité des e-mails — menu « /admin/parametres/email ».
@@ -84,7 +85,7 @@ export class EmailTemplateController {
   @UseGuards(MenuPermissionGuard)
   @RequireMenu('/admin/parametres/email')
   @Post('logo')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', UTF8_FILENAMES))
   uploadLogo(@UploadedFile() file: UploadedLogo | undefined, @CurrentUser() user: AuthUser) {
     return this.service.uploadLogo(file, user);
   }

@@ -6,7 +6,7 @@ import type { AuthUser } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
-import type { WfInstanceDetail, WfTransitionResult } from './engine/engine.types';
+import type { WfHeldTimer, WfInstanceDetail, WfTransitionResult } from './engine/engine.types';
 import { InstancesService } from './instances.service';
 import {
   bigintIdSchema,
@@ -28,6 +28,7 @@ const idPipe = new ZodValidationPipe(bigintIdSchema);
  *  - lister : menu LANCER ou ADMIN (le périmètre est ensuite borné par le service) ;
  *  - lire le détail : SANS menu, car un assigné qui n'a pas LANCER doit pouvoir consulter l'instance de
  *    sa tâche ; le service répond 404 à quiconque n'est ni lanceur, ni assigné, ni détenteur du menu ADMIN ;
+ *  - minuteries retenues (lister, valider) : menu ADMIN uniquement ;
  *  - annuler / suspendre / reprendre : menu LANCER ou ADMIN, puis lanceur ou détenteur du menu ADMIN
  *    (vérifié par le service). `isAdmin` passe le guard comme pour tout menu mais n'acquiert aucun pouvoir
  *    sur les tâches (boîte).
@@ -62,6 +63,26 @@ export class InstancesController {
   @Get(':id')
   detail(@Param('id', idPipe) id: string, @CurrentUser() user: AuthUser): Promise<WfInstanceDetail> {
     return this.instances.detail(user, id);
+  }
+
+  @Get(':id/held-timers')
+  @RequireMenu(WORKFLOWS_MENUS.admin)
+  heldTimers(
+    @Param('id', idPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<{ items: WfHeldTimer[] }> {
+    return this.instances.listHeldTimers(user, id);
+  }
+
+  @Post(':id/held-timers/:timerId/release')
+  @HttpCode(200)
+  @RequireMenu(WORKFLOWS_MENUS.admin)
+  releaseHeldTimer(
+    @Param('id', idPipe) id: string,
+    @Param('timerId', idPipe) timerId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<{ released: boolean }> {
+    return this.instances.releaseHeldTimer(user, id, timerId);
   }
 
   @Post(':id/cancel')

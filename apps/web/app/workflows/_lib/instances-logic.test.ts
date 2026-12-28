@@ -18,8 +18,10 @@ import {
   orderEvents,
   parseLaunchContext,
   readDecisionSummary,
+  stepNamesOfTasks,
   subjectText,
   validateLaunchForm,
+  localizedExplanation,
 } from './instances-logic';
 
 const ENGINE_TYPES = [
@@ -122,7 +124,7 @@ test('readDecisionSummary : refus d’outil et suspicion d’injection apparaiss
   const lines = readDecisionSummary({ deniedTool: 'envoyer_courrier', denied: 'tool_not_allowed', suspicion_injection: true, argsHash: 'x' });
   assert.deepEqual(lines, [
     'Outil refusé : envoyer_courrier',
-    'Motif du refus : tool_not_allowed',
+    'Motif du refus : outil non autorisé',
     'Suspicion d’injection de consigne signalée',
   ]);
   assert.deepEqual(readDecisionSummary({ suspicion_injection: false }), []);
@@ -265,6 +267,19 @@ test('userLabel, actorLabel, assigneeLabel : « Vous » pour la personne connect
   assert.equal(assigneeLabel({ assigneeUserGroupId: null, assigneeGroupId: 3, assigneeRoleId: null }, 3), 'Groupe n° 3');
 });
 
+test('noms fournis par l’API : utilisateur, groupe et rôle ; repli sur le numéro', () => {
+  const names = { users: { 12: 'Awa Diallo' }, groups: { 2: 'Comptabilité' }, roles: { 5: 'Archiviste' } };
+  const none = { assigneeUserGroupId: null, assigneeGroupId: null, assigneeRoleId: null };
+  assert.equal(userLabel(12, null, undefined, names), 'Awa Diallo');
+  assert.equal(userLabel(12, 12, undefined, names), 'Vous');
+  assert.equal(userLabel(13, null, undefined, names), 'Utilisateur n° 13');
+  assert.equal(assigneeLabel({ ...none, assigneeUserGroupId: 12 }, null, undefined, names), 'Awa Diallo');
+  assert.equal(assigneeLabel({ ...none, assigneeGroupId: 2 }, null, undefined, names), 'Groupe « Comptabilité »');
+  assert.equal(assigneeLabel({ ...none, assigneeRoleId: 5 }, null, undefined, names), 'Rôle « Archiviste »');
+  assert.equal(assigneeLabel({ ...none, assigneeRoleId: 6 }, null, undefined, names), 'Rôle n° 6');
+  assert.equal(describeEvent(ev('instance.started', 1, 12), null, undefined, names).who, 'Awa Diallo');
+});
+
 test('inSentence : « vous » en minuscule dans une phrase, les autres libellés inchangés', () => {
   assert.equal(inSentence(userLabel(12, 12)), 'vous');
   assert.equal(inSentence(userLabel(12, 13)), 'Utilisateur n° 12');
@@ -279,4 +294,31 @@ test('en : acteurs et phrases traduits', () => {
   assert.equal(instEn.inSentence('You', en), 'you');
   assert.equal(instEn.userLabel(12, null, en), 'User #12');
   assert.equal(instEn.subjectText('document', '5', en), 'Document #5');
+});
+
+test('journal : les codes d’origine et de refus sont écrits en clair', () => {
+  assert.deepEqual(readDecisionSummary({ source: 'step_role' }), ['Source : rôle désigné par l’étape']);
+  assert.deepEqual(readDecisionSummary({ denied: 'tool_quota' }), ['Motif du refus : nombre maximal d’appels atteint']);
+  assert.deepEqual(readDecisionSummary({ source: 'inconnu' }), ['Source : inconnu']);
+});
+
+test('journal : nom de l’étape tiré des tâches, et pas de condition « non » sur une voie par défaut', () => {
+  const names = stepNamesOfTasks([{ stepKey: 'saisie', title: 'Saisie de la demande' }, { stepKey: 'sans_nom', title: '' }]);
+  assert.equal(names.get('saisie'), 'Saisie de la demande');
+  assert.equal(names.has('sans_nom'), false);
+  assert.deepEqual(readDecisionSummary({ matchedCondition: false }), []);
+  assert.deepEqual(readDecisionSummary({ matchedCondition: true }), ['Condition satisfaite : oui']);
+});
+
+test('retour à l’humain : phrase du journal traduite d’après le code, complément conservé', () => {
+  const raw = "Le service d'IA n'a pas pu répondre : tâche confiée à son bénéficiaire. Détail.";
+  const out = localizedExplanation(raw, { reason: 'provider_error' }, createTranslatorEn('en').t);
+  assert.equal(out, 'The AI service could not respond: the task goes to its assignee. Détail.');
+  assert.equal(localizedExplanation('Texte libre', { reason: 'provider_error' }), 'Texte libre');
+  assert.equal(localizedExplanation('Texte libre', null), 'Texte libre');
+});
+
+test('retour à l’humain en français : la phrase du journal reste telle quelle', () => {
+  const raw = "Arrêt d'urgence global actif : l'agent n'a pas travaillé, la tâche est confiée à son bénéficiaire.";
+  assert.equal(localizedExplanation(raw, { reason: 'emergency_stop_global' }), raw);
 });

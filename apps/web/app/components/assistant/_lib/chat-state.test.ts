@@ -17,8 +17,7 @@ import {
   shouldLoadList,
   shouldTick,
   type ChatAction,
-  type ChatState,
-} from './chat-state';
+  type ChatState, standaloneBlocked } from './chat-state';
 import type { UiError } from './ui-error';
 
 const run = (s: ChatState, ...actions: ChatAction[]): ChatState => actions.reduce(chatReducer, s);
@@ -493,4 +492,12 @@ test('shouldTick : ouvert ET proposition « proposée » non expirée', () => {
   const applied = chatReducer(s, { type: 'proposalReplaced', proposal: prop('p1', { status: 2 }) });
   assert.equal(shouldTick(applied, true, before), false);
   assert.equal(shouldTick(loadedChat(), true, before), false);
+});
+
+test('panne à l’envoi : un seul bandeau, celui de l’envoi', () => {
+  const failed = run(loadedChat(), { type: 'sendStarted', text: 'q' }, { type: 'sendFailed', error: err('unavailable') });
+  assert.equal(failed.blocked?.kind, 'unavailable');
+  assert.equal(standaloneBlocked(failed), null);
+  const listed = chatReducer(initialChatState, { type: 'listFailed', error: err('unavailable') });
+  assert.equal(standaloneBlocked(listed)?.kind, 'unavailable');
 });

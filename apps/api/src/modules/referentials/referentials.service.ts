@@ -387,7 +387,8 @@ export class ReferentialsService {
     let parentDepth = -1;
     if (newParentId != null) {
       const parent = await this.prisma.dossier.findUnique({ where: { dossierId: newParentId } });
-      if (!parent) throw new BadRequestException('Dossier parent introuvable');
+      // Un parent désactivé vaut un parent absent : le dossier s'afficherait en racine orpheline.
+      if (!parent || parent.isActive === false) throw new BadRequestException('Dossier parent introuvable');
       if (parent.path.startsWith(node.path)) throw new BadRequestException('Déplacement cyclique interdit');
       parentPath = parent.path;
       parentDepth = parent.depth;
@@ -493,11 +494,16 @@ export class ReferentialsService {
 
   async grantTypePermission(input: GrantTypePermissionDto) {
     // Clés étrangères fournies par l'appelant : relues dans le tenant courant avant toute écriture.
+    // « Denied » est l'absence de droit : jamais accordé explicitement (comme `grantPermission`).
+    if (input.permissionLevelId === 1) {
+      throw new BadRequestException('Le niveau « Denied » ne peut pas être accordé explicitement');
+    }
     const type = await this.prisma.documentType.findFirst({
       where: { documentTypeId: input.documentTypeId },
-      select: { documentTypeId: true },
+      select: { documentTypeId: true, isActive: true },
     });
-    if (!type) throw new NotFoundException('Type de document introuvable');
+    // Un type désactivé vaut un type absent.
+    if (!type || type.isActive === false) throw new NotFoundException('Type de document introuvable');
     await this.assertPermissionLevelExists(input.permissionLevelId);
     if (input.roleId != null) {
       const role = await this.prisma.role.findFirst({ where: { roleId: input.roleId }, select: { roleId: true } });
@@ -630,15 +636,17 @@ export class ReferentialsService {
     parentId?: number,
   ): Promise<{ parentPath: string | null; depth: number }> {
     if (parentId == null) return { parentPath: null, depth: 0 };
-    let parent: { path: string; depth: number } | null = null;
+    const select = { path: true, depth: true, isActive: true } as const;
+    let parent: { path: string; depth: number; isActive: boolean } | null = null;
     if (kind === 'classificationPlan') {
-      parent = await this.prisma.classificationPlan.findUnique({ where: { planId: parentId }, select: { path: true, depth: true } });
+      parent = await this.prisma.classificationPlan.findUnique({ where: { planId: parentId }, select });
     } else if (kind === 'location') {
-      parent = await this.prisma.location.findUnique({ where: { locationId: parentId }, select: { path: true, depth: true } });
+      parent = await this.prisma.location.findUnique({ where: { locationId: parentId }, select });
     } else {
-      parent = await this.prisma.dossier.findUnique({ where: { dossierId: parentId }, select: { path: true, depth: true } });
+      parent = await this.prisma.dossier.findUnique({ where: { dossierId: parentId }, select });
     }
-    if (!parent) throw new BadRequestException('Élément parent introuvable');
+    // Parent désactivé = absent : les listes ne renvoient que les actifs (H30).
+    if (!parent || parent.isActive === false) throw new BadRequestException('Élément parent introuvable');
     return { parentPath: parent.path, depth: parent.depth + 1 };
   }
 }

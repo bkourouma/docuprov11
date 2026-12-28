@@ -15,13 +15,25 @@ import {
   orderEvents,
   readDecisionSummary,
   type EventFamilyFilter,
+  localizedExplanation,
 } from '../../_lib/instances-logic';
+import type { WfActorLabels } from '../../../lib/workflows-api';
 
 /**
  * Journal lisible : une ligne = QUI / QUOI / QUAND, plus les détails présents (confiance, valideur, autonomie,
  * modèle, explication, étape). Tout est rendu en texte brut (React échappe) ; aucun JSON n'est affiché.
  */
-export function EventJournal({ events, selfUserGroupId }: { events: WfEventLogDto[]; selfUserGroupId?: number | null }) {
+export function EventJournal({
+  events,
+  selfUserGroupId,
+  stepNames,
+  names,
+}: {
+  events: WfEventLogDto[];
+  selfUserGroupId?: number | null;
+  stepNames?: ReadonlyMap<string, string>;
+  names?: WfActorLabels;
+}) {
   const { t, tn, locale } = useT();
   const [family, setFamily] = useState<EventFamilyFilter>('all');
   const [newestFirst, setNewestFirst] = useState(false);
@@ -58,14 +70,15 @@ export function EventJournal({ events, selfUserGroupId }: { events: WfEventLogDt
       ) : (
         <ol className="wfi-journal" aria-label={t('Journal des événements')}>
           {shown.map((e) => {
-            const d = describeEvent(e, selfUserGroupId, t);
+            const d = describeEvent(e, selfUserGroupId, t, names);
             const confidence = formatConfidence(e.confidence, locale);
-            const explanation = asText(e.explanation);
+            const rawExplanation = asText(e.explanation);
+            const explanation = rawExplanation ? localizedExplanation(rawExplanation, e.decision, t) : null;
             const model = asText(e.model);
             const decisionLines = readDecisionSummary(e.decision, t);
             const isAgent = e.actorKind === 2;
             const details: Array<[string, string]> = [];
-            if (e.stepKey) details.push([t('Étape'), e.stepKey]);
+            if (e.stepKey) details.push([t('Étape'), stepNames?.get(e.stepKey) ?? e.stepKey]);
             if (confidence) details.push([t('Confiance'), confidence]);
             if (e.autonomyLevel !== null && e.autonomyLevel !== undefined) {
               details.push([
@@ -96,10 +109,10 @@ export function EventJournal({ events, selfUserGroupId }: { events: WfEventLogDt
                     <span>
                       {e.validatedAt
                         ? t('Validé par {who} le {date}', {
-                            who: inSentence(userLabel(e.validatedBy, selfUserGroupId, t), t),
+                            who: inSentence(userLabel(e.validatedBy, selfUserGroupId, t, names), t),
                             date: formatDateTime(e.validatedAt, locale),
                           })
-                        : t('Validé par {who}', { who: inSentence(userLabel(e.validatedBy, selfUserGroupId, t), t) })}
+                        : t('Validé par {who}', { who: inSentence(userLabel(e.validatedBy, selfUserGroupId, t, names), t) })}
                     </span>
                   </p>
                 )}

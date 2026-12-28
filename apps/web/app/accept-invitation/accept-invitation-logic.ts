@@ -9,14 +9,16 @@ import {
   passwordIssueMessage,
   type InvitationInspection,
 } from '../lib/account-api';
+import { decideAfterLogin } from '../lib/login-flow';
 import { classifyLogin } from '../lib/tenancy-auth';
+import { entryStep } from '../login/first-login';
 import type { TFunction } from '../i18n/types';
 
 /** Durée d'affichage de l'avis d'arrivée d'un nouveau compte, avant la redirection. */
 export const NEW_ACCOUNT_REDIRECT_DELAY_MS = 8000;
 
-/** Où va la personne une fois la session ouverte. */
-export const AFTER_ACCEPT_PATH = '/dashboards';
+/** Où va la personne une fois la session ouverte : la racine choisit la première page autorisée. */
+export const AFTER_ACCEPT_PATH = '/';
 
 export type InvitationState =
   | { kind: 'loading' }
@@ -88,6 +90,27 @@ export function sessionDecision(raw: unknown): SessionDecision {
   const c = classifyLogin(raw);
   if (c.kind !== 'tenant') return { action: 'login' };
   return { action: 'open', token: c.data.accessToken, canOpenPlatform: c.data.canOpenPlatform === true };
+}
+
+export type JoinedDecision =
+  | SessionDecision
+  /** Mot de passe provisoire : à changer avant de poser la session ; jeton gardé en mémoire. */
+  | { action: 'change-password'; token: string; canOpenPlatform: boolean };
+
+/**
+ * Suite d'un rattachement, d'après la connexion inline puis la bascule vers l'organisation rejointe :
+ * l'une ou l'autre réponse signale un mot de passe provisoire, et la règle d'entrée est celle de la
+ * connexion (`entryStep`).
+ */
+export function joinedDecision(rawLogin: unknown, rawSwitch: unknown): JoinedDecision {
+  const login = decideAfterLogin(rawLogin);
+  const entry = decideAfterLogin(rawSwitch);
+  const session = sessionDecision(rawSwitch);
+  if (session.action !== 'open' || entry.kind !== 'enter') return session;
+  const canOpenPlatform = session.canOpenPlatform || ('canOpenPlatform' in login && login.canOpenPlatform);
+  const provisional = (login.kind === 'enter' || login.kind === 'select') && login.mustChangePwd === true;
+  const step = entryStep(provisional ? { ...entry, mustChangePwd: true } : entry);
+  return { action: step, token: session.token, canOpenPlatform };
 }
 
 /** Jeton à présenter à `accept-authenticated` après la connexion inline (tenant OU sélection). */

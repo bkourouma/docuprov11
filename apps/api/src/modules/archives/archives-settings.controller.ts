@@ -3,8 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Put,
@@ -15,6 +15,7 @@ import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
 import { ZodValidationPipe } from '../../common/zod-validation.pipe';
 import { ArchivesSettingsService } from './archives-settings.service';
 import { ARCHIVES_MENUS } from './archives.menus';
@@ -44,6 +45,7 @@ import {
   type UpdateMetaDataDto,
   type UpdateMetaDataListItemDto,
 } from './archives.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /**
  * Menu « Paramétrage Docu-Archives ».
@@ -56,7 +58,17 @@ import {
 @UseGuards(MenuPermissionGuard)
 @Controller('archives/settings')
 export class ArchivesSettingsController {
-  constructor(private readonly service: ArchivesSettingsService) {}
+  constructor(
+    private readonly service: ArchivesSettingsService,
+    private readonly documents: DocumentsService,
+  ) {}
+
+  /** Même règle que la fiche ; 404 neutre pour un document que l'appelant ne peut pas ouvrir. */
+  private async assertCanOpen(documentId: number, user: AuthUser): Promise<void> {
+    if (!(await this.documents.canAccess(documentId, user))) {
+      throw new NotFoundException('Document introuvable');
+    }
+  }
 
   // ---- §4 Modes de destruction -------------------------------------------
 
@@ -74,7 +86,7 @@ export class ArchivesSettingsController {
   @RequireMenu(ARCHIVES_MENUS.destructionModes)
   @Patch('destruction-modes/:id')
   updateDestructionMode(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(refLabelSchema)) body: RefLabelDto,
   ) {
     return this.service.updateDestructionMode(id, body.label);
@@ -102,7 +114,7 @@ export class ArchivesSettingsController {
   @RequireMenu(ARCHIVES_MENUS.finalFates)
   @Patch('final-fates/:id')
   updateFinalFate(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(refLabelSchema)) body: RefLabelDto,
   ) {
     return this.service.updateFinalFate(id, body.label);
@@ -130,7 +142,7 @@ export class ArchivesSettingsController {
   @RequireMenu(ARCHIVES_MENUS.lendingMotives)
   @Patch('lending-motives/:id')
   updateLendingMotive(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(refLabelSchema)) body: RefLabelDto,
   ) {
     return this.service.updateLendingMotive(id, body.label);
@@ -151,7 +163,7 @@ export class ArchivesSettingsController {
 
   /** Défauts d'archivage d'un type — consommé par le formulaire d'indexation. */
   @Get('document-types/:documentTypeId/defaults')
-  getDefaults(@Param('documentTypeId', ParseIntPipe) documentTypeId: number) {
+  getDefaults(@Param('documentTypeId', ParseIdPipe) documentTypeId: number) {
     return this.service.getDefaultsForDocumentType(documentTypeId);
   }
 
@@ -195,16 +207,21 @@ export class ArchivesSettingsController {
    * la permission demandée est donc celle de l'écran « DUA Expirés », qui pilote l'épuration.
    */
   @Get('document-life-cycles/:documentId')
-  getDocumentLifeCycle(@Param('documentId', ParseIntPipe) documentId: number) {
+  async getDocumentLifeCycle(
+    @Param('documentId', ParseIdPipe) documentId: number,
+    @CurrentUser() user: AuthUser,
+  ) {
+    await this.assertCanOpen(documentId, user);
     return this.service.getDocumentLifeCycle(documentId);
   }
 
   @RequireMenu(ARCHIVES_MENUS.lifeCycles, ARCHIVES_MENUS.duaExpired)
   @Put('document-life-cycles')
-  saveDocumentLifeCycle(
+  async saveDocumentLifeCycle(
     @Body(new ZodValidationPipe(documentLifeCycleSchema)) body: DocumentLifeCycleDto,
     @CurrentUser() user: AuthUser,
   ) {
+    await this.assertCanOpen(body.documentId, user);
     return this.service.saveDocumentLifeCycle(body, user.userGroupId);
   }
 
@@ -224,7 +241,7 @@ export class ArchivesSettingsController {
   @RequireMenu(ARCHIVES_MENUS.metaDatas)
   @Patch('metadatas/:id')
   updateMetaData(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateMetaDataSchema)) body: UpdateMetaDataDto,
   ) {
     return this.service.updateMetaData(id, body);
@@ -240,8 +257,8 @@ export class ArchivesSettingsController {
 
   @Get('metadata-list-items')
   listMetaDataListItems(@Query('metaDataId') metaDataId?: string) {
-    const id = metaDataId ? Number(metaDataId) : undefined;
-    return this.service.listMetaDataListItems(Number.isFinite(id) ? id : undefined);
+    const id = metaDataId ? new ParseIdPipe().transform(metaDataId) : undefined;
+    return this.service.listMetaDataListItems(id);
   }
 
   @RequireMenu(ARCHIVES_MENUS.metaDataListItems)
@@ -255,7 +272,7 @@ export class ArchivesSettingsController {
   @RequireMenu(ARCHIVES_MENUS.metaDataListItems)
   @Patch('metadata-list-items/:id')
   updateMetaDataListItem(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateMetaDataListItemSchema)) body: UpdateMetaDataListItemDto,
   ) {
     return this.service.updateMetaDataListItem(id, body);
@@ -281,7 +298,7 @@ export class ArchivesSettingsController {
 
   /** Champs du formulaire dynamique d'indexation pour un type (usage aval du §7). */
   @Get('metadata-document-types/:documentTypeId/fields')
-  formFields(@Param('documentTypeId', ParseIntPipe) documentTypeId: number) {
+  formFields(@Param('documentTypeId', ParseIdPipe) documentTypeId: number) {
     return this.service.formFieldsForDocumentType(documentTypeId);
   }
 

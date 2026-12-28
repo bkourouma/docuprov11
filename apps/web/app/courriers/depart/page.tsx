@@ -13,6 +13,7 @@ import {
   Select,
   Space,
   Button,
+  Typography,
   Upload,
 } from 'antd';
 import type { Dayjs } from 'dayjs';
@@ -243,7 +244,9 @@ export default function DepartPage() {
                 <Form.Item
                   name="title"
                   label={t('Objet du courrier')}
-                  rules={[{ required: true, message: t("L'objet est obligatoire") }]}
+                  // `whitespace` : un objet fait d'espaces est vide pour le serveur — refusé ici,
+                  // avant tout dépôt du PDF.
+                  rules={[{ required: true, whitespace: true, message: t("L'objet est obligatoire") }]}
                 >
                   <Input autoFocus placeholder={t('Ex. Réponse à la demande de subvention')} />
                 </Form.Item>
@@ -368,7 +371,9 @@ export default function DepartPage() {
                     }}
                   >
                     <Space>
-                      <Button icon={<icons.upload size={16} />}>{t('Parcourir')}</Button>
+                      {/* La zone de dépôt est déjà un bouton : aucun contrôle à l’intérieur. */}
+                      <icons.upload size={16} />
+                      <Typography.Text strong>{t('Parcourir')}</Typography.Text>
                       <span>{t('ou déposez le fichier ici')}</span>
                     </Space>
                   </Upload.Dragger>

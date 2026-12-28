@@ -179,6 +179,10 @@ export class OperatorsService {
     if (!(await bcrypt.compare(dto.currentPassword, account.passwordHash))) {
       throw new BadRequestException(t('Mot de passe actuel incorrect'));
     }
+    // Règle commune à l'écran et à l'API : l'obligation de changer se lève avec un mot de passe différent.
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestException(t('Le nouveau mot de passe doit être différent de l’actuel.'));
+    }
     const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
     await runAsPlatform(() =>
       this.prisma.$transaction(async (tx) => {

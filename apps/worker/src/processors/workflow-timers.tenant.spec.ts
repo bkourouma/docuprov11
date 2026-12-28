@@ -127,6 +127,28 @@ describe('tick des minuteries — cloisonnement par tenant', () => {
     expect(seen).toEqual([1]);
   });
 
+  it('un tenant suspendu pendant le passage, avant son tour, n’est pas traité', async () => {
+    const store = base();
+    store.tenants = [
+      { tenantId: 1, status: 'active' },
+      { tenantId: 2, status: 'active' },
+    ];
+    seedTenant(store, 1);
+    seedTenant(store, 2);
+    const seen: number[] = [];
+    const tick = makeTick(store, {
+      handlers: {
+        0: async () => {
+          seen.push(currentTenantId());
+          store.tenants[1]!.status = 'suspended';
+        },
+      },
+    });
+    expect(await tick()).toMatchObject({ tenants: 1, tenantsSkipped: 1, tenantsFailed: 0, handled: 1 });
+    expect(seen).toEqual([1]);
+    expect(store.timers.find((t) => t.tenantId === 2)).toMatchObject({ status: 0, attempts: 0, lockedBy: null });
+  });
+
   it('l’échec d’un tenant n’arrête pas les autres ; les compteurs sont agrégés', async () => {
     const store = base();
     store.tenants = [
@@ -340,6 +362,146 @@ describe('minuteries échues pendant une suspension', () => {
     const res = await makeTick(store, { handlers: { 0: handler, 3: handler } })();
     expect(res).toMatchObject({ held: 2, handled: 0 });
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  /** Ce que l'api écrit sur la minuterie quand une personne valide. */
+  function release(store: FakeStore, at: Date): void {
+    const timer = store.timers[0]!;
+    timer.payload = {
+      ...(timer.payload as object),
+      heldForValidation: false,
+      validationReleasedAt: at.toISOString(),
+      validationReleasedBy: 900,
+    };
+    timer.attempts = 0;
+  }
+
+  it('minuterie validée : exécutée une seule fois, jamais retenue de nouveau', async () => {
+    const store = base();
+    seedTenant(store, 1, { kind: 2, fireAt: DURING });
+    suspendedThenReactivated(store);
+    const tick = makeTick(store);
+    expect(await tick()).toMatchObject({ held: 1 });
+
+    release(store, NOW);
+    expect(await tick()).toMatchObject({ claimed: 1, expired: 1, held: 0 });
+    expect(store.timers[0]).toMatchObject({ status: 1, attempts: 1 });
+    expect(store.tasks[0]?.status).toBe(4);
+    expect(store.instances[0]?.status).toBe(5);
+    expect(store.events.filter((e) => e.eventType === 'timer.held')).toHaveLength(1);
+    expect(store.events.filter((e) => e.eventType === 'task.expired')).toHaveLength(1);
+
+    expect(await tick()).toMatchObject({ claimed: 0, expired: 0, held: 0 });
+  });
+
+  it('minuteries d’attente et de reprise validées : le gestionnaire est appelé une fois', async () => {
+    for (const kind of [0, 3]) {
+      const store = base();
+      seedTenant(store, 1, { kind, fireAt: DURING });
+      suspendedThenReactivated(store);
+      const handler = jest.fn(async () => undefined);
+      const tick = makeTick(store, { handlers: { 0: handler, 3: handler } });
+      await tick();
+      release(store, NOW);
+      await tick();
+      await tick();
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(store.timers[0]?.status).toBe(1);
+    }
+  });
+
+  it('nouvelle suspension du tenant avant exécution : la validation est à refaire', async () => {
+    const store = base();
+    seedTenant(store, 1, { kind: 2, fireAt: DURING });
+    suspendedThenReactivated(store);
+    const tick = makeTick(store);
+    await tick();
+    // Validée après la première réactivation, puis le tenant est de nouveau suspendu et réactivé.
+    release(store, new Date(REACTIVATED_AT.getTime() + 60_000));
+    store.suspensions.push(
+      { tenantId: 1, action: 'suspend', createdAt: new Date(REACTIVATED_AT.getTime() + 120_000) },
+      { tenantId: 1, action: 'reactivate', createdAt: new Date(REACTIVATED_AT.getTime() + 180_000) },
+    );
+
+    expect(await tick()).toMatchObject({ held: 1, expired: 0 });
+    expect(store.timers[0]?.payload).toMatchObject({ heldForValidation: true });
+    expect(store.timers[0]?.payload).not.toHaveProperty('validationReleasedAt');
+    expect(store.tasks[0]?.status).toBe(0);
+
+    // Seconde validation : exécutée.
+    release(store, NOW);
+    expect(await tick()).toMatchObject({ expired: 1, held: 0 });
+  });
+
+  it('tenant suspendu entre la réclamation et l’effet : minuterie rendue, tentative non comptée, aucun effet', async () => {
+    const store = base();
+    seedTenant(store, 1, { kind: 2 });
+    store.afterClaim = (s) => {
+      s.tenants[0]!.status = 'suspended';
+    };
+    expect(await makeTick(store)()).toMatchObject({ claimed: 1, skipped: 1, expired: 0, held: 0 });
+    expect(store.timers[0]).toMatchObject({ status: 0, attempts: 0, lockedBy: null, lockedUntil: null });
+    expect(store.tasks[0]?.status).toBe(0);
+    expect(store.events).toEqual([]);
+  });
+
+  it('tenant suspendu : une minuterie à bout de tentatives est rendue, pas abandonnée', async () => {
+    const store = base();
+    seedTenant(store, 1, { kind: 2 });
+    store.timers[0]!.attempts = 5;
+    store.afterClaim = (s) => {
+      s.tenants[0]!.status = 'suspended';
+    };
+    expect(await makeTick(store)()).toMatchObject({ skipped: 1, abandoned: 0 });
+    expect(store.timers[0]).toMatchObject({ status: 0, attempts: 5, lockedBy: null });
+  });
+
+  it('suspension et réactivation entre la réclamation et l’effet : reclassée puis retenue au tick suivant', async () => {
+    const store = base();
+    seedTenant(store, 1, { kind: 2, fireAt: DURING });
+    store.afterClaim = (s) => {
+      delete s.afterClaim;
+      suspendedThenReactivated(s);
+    };
+    const tick = makeTick(store);
+    expect(await tick()).toMatchObject({ skipped: 1, expired: 0, held: 0 });
+    expect(await tick()).toMatchObject({ markedOverdue: 1, held: 1, expired: 0 });
+    expect(store.tasks[0]?.status).toBe(0);
+  });
+
+  it('validée, puis suspension et réactivation entre la réclamation et l’effet : à valider de nouveau', async () => {
+    const store = base();
+    seedTenant(store, 1, { kind: 2, fireAt: DURING });
+    suspendedThenReactivated(store);
+    const tick = makeTick(store);
+    await tick();
+    release(store, new Date(REACTIVATED_AT.getTime() + 60_000));
+    store.afterClaim = (s) => {
+      delete s.afterClaim;
+      s.suspensions.push(
+        { tenantId: 1, action: 'suspend', createdAt: new Date(REACTIVATED_AT.getTime() + 120_000) },
+        { tenantId: 1, action: 'reactivate', createdAt: new Date(REACTIVATED_AT.getTime() + 180_000) },
+      );
+    };
+    expect(await tick()).toMatchObject({ skipped: 1, expired: 0 });
+    expect(await tick()).toMatchObject({ held: 1, expired: 0 });
+    expect(store.tasks[0]?.status).toBe(0);
+  });
+
+  it.each([
+    [-1000, false],
+    [0, true],
+    [1000, true],
+    [2000, false],
+  ])('échéance à %i ms de la fin de la suspension (marge d’une seconde) : retenue = %s', async (deltaMs, held) => {
+    const store = base();
+    // Suspension d'une demi-seconde : le premier cas tombe avant son début.
+    store.suspensions.push(
+      { tenantId: 1, action: 'suspend', createdAt: new Date(REACTIVATED_AT.getTime() - 500) },
+      { tenantId: 1, action: 'reactivate', createdAt: REACTIVATED_AT },
+    );
+    seedTenant(store, 1, { kind: 2, fireAt: new Date(REACTIVATED_AT.getTime() + deltaMs) });
+    expect(await makeTick(store)()).toMatchObject(held ? { held: 1, expired: 0 } : { held: 0, expired: 1 });
   });
 
   it('une minuterie échue hors de la période de suspension n’est ni marquée ni retenue', async () => {

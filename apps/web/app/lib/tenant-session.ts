@@ -117,6 +117,43 @@ export function handleForeignTokenChange(ev: TokenStorageEvent, reload: () => vo
   return true;
 }
 
+/**
+ * Page reprise du cache d'historique du navigateur (`pageshow` avec `persisted`) : elle n'a reçu aucun
+ * événement `storage` pendant son sommeil. Si le jeton en place n'est plus celui avec lequel son état a
+ * été bâti (`builtWith`), cet état appartient à la session précédente : purge puis rechargement.
+ *
+ * @returns `true` si la page a été rechargée.
+ */
+export function handleRestoredPage(
+  ev: { persisted: boolean },
+  builtWith: string | null,
+  current: string | null,
+  reload: () => void,
+): boolean {
+  if (!ev.persisted || builtWith === current) return false;
+  purgeTabScopedState();
+  reload();
+  return true;
+}
+
+/**
+ * Câblage de `handleRestoredPage` sur `pageshow` : les deux jetons sont lus AU MOMENT de l'événement.
+ *
+ * @returns le désabonnement.
+ */
+export function watchRestoredPage(
+  target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
+  builtWith: () => string | null,
+  current: () => string | null,
+  reload: () => void,
+): () => void {
+  const onPageShow = (e: Event) => {
+    handleRestoredPage(e as Event & { persisted: boolean }, builtWith(), current(), reload);
+  };
+  target.addEventListener('pageshow', onPageShow);
+  return () => target.removeEventListener('pageshow', onPageShow);
+}
+
 /** Ce que la connexion (ou le changement de tenant) apporte au-delà du jeton. */
 export interface OpenSessionOptions {
   /** Le compte peut aussi ouvrir la console exploitant. */

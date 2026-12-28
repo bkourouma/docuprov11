@@ -218,3 +218,12 @@ test('en : statusSummary, formatPercent et validateStopReason suivent la langue'
   assert.equal(budgetEn.validateStopReason('x'.repeat(5000), true, en).error, 'The reason exceeds 500 characters.');
   assert.equal(budgetEn.periodKindLabel(1, en), 'Daily');
 });
+
+test('parseCapInput : un séparateur de milliers est refusé au lieu d’être lu comme une virgule décimale', () => {
+  for (const [raw, locale] of [['1,000', 'en'], ['12,500.50', 'en'], ['1,000', 'ar'], ['1.000', 'es']] as const) {
+    assert.equal(parseCapInput(raw, undefined, locale).ok, false, `${raw} ${locale}`);
+  }
+  assert.equal(parseCapInput('0,125', undefined, 'en').value, 0.125);
+  assert.equal(parseCapInput('12,5', undefined, 'es').value, 12.5);
+  assert.equal(parseCapInput('1,000', undefined, 'fr').value, 1);
+});

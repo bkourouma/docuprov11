@@ -32,6 +32,7 @@ import {
 } from '@archivage/editor/server';
 import { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../auth/auth.types';
+import { t } from '../../../i18n';
 import { DocVersionsService } from '../../doc-versions/doc-versions.service';
 import { DocumentsService, actorName } from '../../documents/documents.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -283,33 +284,42 @@ export class CollabDocumentsService {
         );
       }
 
-      // La salle est réinitialisée AVANT la restauration : plus aucune connexion ne peut sauvegarder
-      // l'état d'avant restauration après coup (le verrou ci-dessus bloque aussi les sauvegardes REST).
-      // Si la salle ne peut pas être fermée, on s'arrête : rien n'est restauré (réessai possible).
+      // Barrière de chargement posée AVANT `resetRoom` et levée APRÈS la suppression de l'état de
+      // travail : `resetRoom` ferme les connexions en `Reload` et les clients se reconnectent
+      // aussitôt, or le verrou `documentLocks` ne couvre que les routes REST. Une reconnexion attend
+      // donc l'état restauré au lieu de recharger celui d'avant. Levée dans TOUS les cas (`finally`).
+      const releaseRoomLoads = this.collab.holdRoomLoads(id);
       try {
-        await this.collab.resetRoom(id);
-      } catch (e) {
-        this.logger.error(`Salle non réinitialisée (document=${id}) : ${(e as Error).message}`);
-        throw new ConflictException("Restauration impossible : la salle d'édition est indisponible");
-      }
+        // La salle est réinitialisée AVANT la restauration : plus aucune connexion ne peut sauvegarder
+        // l'état d'avant restauration après coup (le verrou ci-dessus bloque aussi les sauvegardes REST).
+        // Si la salle ne peut pas être fermée, on s'arrête : rien n'est restauré (réessai possible).
+        try {
+          await this.collab.resetRoom(id);
+        } catch (e) {
+          this.logger.error(`Salle non réinitialisée (document=${id}) : ${(e as Error).message}`);
+          throw new ConflictException("Restauration impossible : la salle d'édition est indisponible");
+        }
 
-      // Si `restore` jette, la salle (déjà réinitialisée) se recharge à la prochaine ouverture depuis
-      // la version courante, inchangée : les clients reconnectés retrouvent l'état d'avant, qui vient
-      // d'être figé dans la version « Avant restauration ».
-      const row = await this.versions.restore(
-        id,
-        dto.versionId,
-        { changeSummary: dto.changeSummary },
-        user,
-      );
+        // Si `restore` jette, la salle (déjà réinitialisée) se recharge à la prochaine ouverture depuis
+        // la version courante, inchangée : les clients reconnectés retrouvent l'état d'avant, qui vient
+        // d'être figé dans la version « Avant restauration ».
+        const row = await this.versions.restore(
+          id,
+          dto.versionId,
+          { changeSummary: dto.changeSummary },
+          user,
+        );
 
-      // La restauration est acquise : un échec de suppression de l'état de travail ne doit pas la masquer.
-      try {
-        await this.persistence.discardWorkingState(id);
-      } catch (e) {
-        this.logger.error(`État de travail non supprimé (document=${id}) : ${(e as Error).message}`);
+        // La restauration est acquise : un échec de suppression de l'état de travail ne doit pas la masquer.
+        try {
+          await this.persistence.discardWorkingState(id);
+        } catch (e) {
+          this.logger.error(`État de travail non supprimé (document=${id}) : ${(e as Error).message}`);
+        }
+        return row;
+      } finally {
+        releaseRoomLoads();
       }
-      return row;
     });
   }
 
@@ -329,6 +339,13 @@ export class CollabDocumentsService {
         json: yDocToJson(ydoc),
         comments: listComments(ydoc),
         author: actorName(user),
+        labels: {
+          comments: t('Commentaires'),
+          resolved: t('Résolu'),
+          open: t('Ouvert'),
+          resolvedBy: (name, date) =>
+            date ? t('Résolu par {nom} le {date}', { nom: name, date }) : t('Résolu par {nom}', { nom: name }),
+        },
       });
       return { buffer, fileName: `${doc.label}.docx` };
     } finally {
@@ -610,7 +627,7 @@ export class CollabDocumentsService {
   private async convertDocx(buffer: Buffer): Promise<{ html: string; warnings: string[] }> {
     try {
       const { html, warnings } = await importDocxToHtml(buffer);
-      return { html, warnings };
+      return { html, warnings: warnings.map((w) => t(w)) };
     } catch (e) {
       // Détail technique journalisé, jamais renvoyé au client.
       this.logger.warn(`Import DOCX refusé : ${(e as Error).message}`);

@@ -87,12 +87,12 @@ test('toolGrantNotice : liste pour l’administrateur, phrase explicative pour l
   assert.equal(admin?.text, 'Outils non autorisés pour ce workflow : a.b, c.');
   assert.equal(admin?.showLink, true);
   assert.equal(toolGrantNotice({ canAdminister: true, missing: [], issueNotGranted: false }), null);
-  assert.match(toolGrantNotice({ canAdminister: true, missing: [], issueNotGranted: true })?.text ?? '', /AGENT_TOOL_NOT_GRANTED/);
+  assert.match(toolGrantNotice({ canAdminister: true, missing: [], issueNotGranted: true })?.text ?? '', /pas autorisé pour ce workflow/);
 
   const designer = toolGrantNotice({ canAdminister: false, missing: ['a.b'], issueNotGranted: true });
   assert.equal(designer?.text, DESIGNER_TOOL_NOTICE);
   assert.equal(designer?.showLink, false);
-  assert.match(DESIGNER_TOOL_NOTICE, /administrateur doit autoriser cet outil pour ce workflow \(code AGENT_TOOL_NOT_GRANTED\)/);
+  assert.match(DESIGNER_TOOL_NOTICE, /administrateur doit autoriser cet outil pour ce workflow\./);
   // Un concepteur sans problème signalé par le serveur ne voit rien (il ne peut pas connaître les autorisations).
   assert.equal(toolGrantNotice({ canAdminister: false, missing: [], issueNotGranted: false }), null);
 });
@@ -231,7 +231,7 @@ test('AgentGuardrailLinks : modifications non enregistrées => avertissement ; a
   const designer = flat(
     render(createElement(AgentGuardrailLinks, { stepKey: 'a', isLowRisk: true, guardrails: guard({ issueNotGranted: true }) })),
   );
-  assert.match(designer, /Un administrateur doit autoriser cet outil pour ce workflow \(code AGENT_TOOL_NOT_GRANTED\)/);
+  assert.match(designer, /Un administrateur doit autoriser cet outil pour ce workflow\./);
   assert.doesNotMatch(designer, /\/outils/);
 
   const unavailable = flat(render(createElement(AgentGuardrailLinks, { stepKey: 'a', isLowRisk: true, guardrails: guard({ evalInfo: null }) })));

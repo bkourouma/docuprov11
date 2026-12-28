@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   UseGuards,
@@ -23,6 +22,7 @@ import {
   type ReparentNodeBody,
   type UpdateNodeBody,
 } from './organigramme.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /** Organigramme (§14) + assignation rôle ↔ organigramme (§15). */
 @UseGuards(MenuPermissionGuard)
@@ -49,7 +49,7 @@ export class OrganigrammeController {
   @RequireMenu('/admin/courriers/organigrammes')
   @Patch(':id/parent')
   reparent(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(reparentNodeSchema)) body: ReparentNodeBody,
   ) {
     return this.service.reparent(id, body.parentId);
@@ -58,7 +58,7 @@ export class OrganigrammeController {
   @RequireMenu('/admin/courriers/organigrammes')
   @Patch(':id')
   update(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateNodeSchema)) body: UpdateNodeBody,
   ) {
     return this.service.update(id, body);
@@ -66,14 +66,14 @@ export class OrganigrammeController {
 
   @RequireMenu('/admin/courriers/organigrammes')
   @Delete(':id')
-  deactivate(@Param('id', ParseIntPipe) id: number) {
+  deactivate(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivate(id);
   }
 
   @RequireMenu('/admin/courriers/role-organigramme')
   @Patch('roles/:roleId')
   assignRole(
-    @Param('roleId', ParseIntPipe) roleId: number,
+    @Param('roleId', ParseIdPipe) roleId: number,
     @Body(new ZodValidationPipe(assignRoleSchema)) body: AssignRoleBody,
   ) {
     return this.service.assignRole(roleId, body.organigrammeId);

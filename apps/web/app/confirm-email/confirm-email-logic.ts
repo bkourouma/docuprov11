@@ -23,7 +23,10 @@ export function stateFromConfirmationError(e: unknown): ConfirmState {
   return { kind: 'failed' };
 }
 
-/** Destination du lien de sortie : tableau de bord si un jeton de session existe, sinon connexion. */
-export function exitPath(sessionToken: string | null | undefined): '/dashboards' | '/login' {
-  return typeof sessionToken === 'string' && sessionToken !== '' ? '/dashboards' : '/login';
+/**
+ * Destination du lien de sortie : la racine (première page autorisée) si un jeton de session existe,
+ * sinon connexion.
+ */
+export function exitPath(sessionToken: string | null | undefined): '/' | '/login' {
+  return typeof sessionToken === 'string' && sessionToken !== '' ? '/' : '/login';
 }

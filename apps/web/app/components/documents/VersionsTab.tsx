@@ -17,6 +17,7 @@ import type { UploadFile } from 'antd';
 import { GedVersionChangeKind, type GedDocumentVersionRow } from '@archivage/types';
 import { errorMessage } from '../../lib/api';
 import { docVersionsApi } from '../../lib/doc-versions';
+import { editeurApi, usesCollabRestore } from '../../lib/editeur';
 import { EmptyState } from '../EmptyState';
 import { LoadFailure } from '../LoadFailure';
 import { StateTag, TabSkeleton } from './shared';
@@ -124,7 +125,8 @@ export function VersionsTab({
   const restore = async (row: GedDocumentVersionRow) => {
     setRestoringId(row.documentVersionId);
     try {
-      const created = await docVersionsApi.restore(documentId, row.documentVersionId);
+      const api = usesCollabRestore(rows, row) ? editeurApi : docVersionsApi;
+      const created = await api.restore(documentId, row.documentVersionId);
       message.success(
         t('Version {from} restaurée en version {to}', {
           from: row.versionNumber,
@@ -295,7 +297,8 @@ export function VersionsTab({
         okText={t('Créer la version')}
         cancelText={t('Annuler')}
         confirmLoading={submitting}
-        okButtonProps={{ disabled: fileList.length === 0 }}
+        // Avec une icône : pas d’animation de l’icône de chargement, qui sinon peut rester dans le bouton.
+        okButtonProps={{ disabled: fileList.length === 0, icon: <icons.upload size={16} /> }}
         destroyOnHidden
       >
         <Text type="secondary" style={{ display: 'block', marginBottom: space.md }}>

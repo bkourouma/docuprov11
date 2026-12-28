@@ -154,6 +154,7 @@ export function BatchPipeline({
         />
       ) : (
         <Progress
+          aria-label={t('Traitement du lot en cours')}
           percent={percent ?? 100}
           status={status}
           strokeColor={phase === 'failed' ? undefined : 'var(--ant-color-primary)'}

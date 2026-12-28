@@ -155,12 +155,12 @@ suite(title, () => {
       expect(reference).toBeInstanceOf(NotFoundException);
 
       const attempts = [
-        runAsTenant(A, () => roles.getRole(roleB)),
-        runAsTenant(A, () => roles.updateRole(roleB, { name: `${TAG}-renomme` })),
-        runAsTenant(A, () => roles.deleteRole(roleB)),
+        () => runAsTenant(A, () => roles.getRole(roleB)),
+        () => runAsTenant(A, () => roles.updateRole(roleB, { name: `${TAG}-renomme` })),
+        () => runAsTenant(A, () => roles.deleteRole(roleB)),
       ];
       for (const attempt of attempts) {
-        const err = await outcome(attempt);
+        const err = await outcome(attempt());
         expect(err).toBeInstanceOf(NotFoundException);
         expect((err as NotFoundException).getResponse()).toEqual(
           (reference as NotFoundException).getResponse(),

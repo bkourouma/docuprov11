@@ -225,8 +225,8 @@ model DocumentTypePermission {
   roleId                   Int?      @map("role_id")
   userGroupId              Int?      @map("user_group_id")
   /// Période de validité du droit (menu « Sécurité Documentaire », §02 legacy `DateDebut`/`DateFin`).
-  /// `null` = sans limite. Purement déclaratif comme le reste de l'ACL (override D-17) : rien ne
-  /// filtre encore sur ces dates.
+  /// `null` = sans limite de ce côté. Un droit ne compte que pendant sa période,
+  /// pour l'ouverture d'un document, la recherche et le niveau effectif.
   startDate                DateTime? @map("start_date") @db.Timestamptz(0)
   endDate                  DateTime? @map("end_date") @db.Timestamptz(0)
 

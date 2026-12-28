@@ -10,6 +10,7 @@
     "TESSERACT_LANG",
     "TESSERACT_DATA_PATH",
     "PORT",
+    "API_HOST",
     "API_INTERNAL_URL",
     "NEXT_PUBLIC_API_URL"
   ],
@@ -19,6 +20,7 @@
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "dev": {
+      "dependsOn": ["^build"],
       "cache": false,
       "persistent": true
     },

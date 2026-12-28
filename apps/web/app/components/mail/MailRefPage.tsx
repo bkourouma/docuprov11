@@ -11,6 +11,7 @@ import { useNotify } from '../feedback';
 import { ApiError } from '../../lib/api';
 import { icons, type IconName } from '../../theme/icons';
 import { useT } from '../../i18n/LocaleProvider';
+import { actionsColumnPin } from '../table-pin';
 
 export interface RefApi<T> {
   list: () => Promise<T[]>;
@@ -51,7 +52,7 @@ export function MailRefPage<T extends { label: string }>({
   breadcrumb?: Crumb[];
 }) {
   const notify = useNotify();
-  const { t, tn, dir } = useT();
+  const { t, tn } = useT();
   const [rows, setRows] = useState<T[]>([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
@@ -141,9 +142,9 @@ export function MailRefPage<T extends { label: string }>({
       key: 'actions',
       width: 56,
       align: 'center',
-      // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
+      // Épinglée côté fin : le tableau défile horizontalement sur écran étroit, et sans cela il
       // fallait faire défiler toute la ligne pour atteindre l'action.
-      fixed: dir === 'rtl' ? 'left' : 'right',
+      fixed: actionsColumnPin(),
       // La cible tactile (44 px depuis le chantier mobile-first) porterait la ligne bien plus
       // haut avec le padding de la densité consultation : la cellule d'action rend son padding
       // vertical au bouton.

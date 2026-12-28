@@ -148,7 +148,7 @@ export class TenantAdminsService {
     const email = dto.email.trim().toLowerCase();
 
     // L'invitation et sa trace sont validées ensemble ; l'envoi vient après.
-    const prepared = await runAsPlatform(() =>
+    const record = runAsPlatform(() =>
       this.prisma.$transaction(async (tx) => {
         const p = await this.port.prepare(
           {
@@ -176,6 +176,14 @@ export class TenantAdminsService {
         return p;
       }),
     );
+    // Deux envois simultanés (double clic) : l'unicité des invitations en attente tranche.
+    const prepared = await record.catch((error: unknown) => {
+      if ((error as { code?: unknown } | null)?.code !== 'P2002') throw error;
+      throw new ConflictException({
+        code: 'INVITATION_PENDING',
+        message: t('Une invitation est déjà en attente pour cette adresse'),
+      });
+    });
 
     const delivered = await this.safeDeliver(prepared.deliver);
     let contactNotified: boolean | null = null;

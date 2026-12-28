@@ -5,6 +5,7 @@
 import type { IconName } from '../theme/icons';
 import { getTranslator } from '../i18n/translate';
 import type { TFunction } from '../i18n/types';
+import type { Me } from '../lib/auth';
 import { localizeKeywords } from './command-search';
 
 export interface NavItem {
@@ -23,6 +24,11 @@ export interface NavItem {
    * n'est pas dans le catalogue de menus des rôles ; l'API le garde par son contrôle d'administrateur.
    */
   adminOnly?: boolean;
+  /**
+   * Écran ouvert à tout utilisateur connecté qui a un profil (rôle) ou qui est administrateur,
+   * même sans permission de menu pour cette entrée.
+   */
+  allProfiles?: boolean;
 }
 
 export interface NavSection {
@@ -140,6 +146,7 @@ const NAV_SOURCE: NavSection[] = [
         icon: 'validated',
         keywords: ['workflow', 'tâche', 'validation', 'à faire', 'agent', 'docu-flow'],
         altKeys: ['/workflows/lancer', '/workflows/conception', '/workflows/administration'],
+        allProfiles: true,
       },
       {
         key: '/workflows/instances',
@@ -654,8 +661,50 @@ export const NAV: NavSection[] = getNav(FR_T);
 /** Tous les items à plat (palette de commandes, résolution de titre/fil d'Ariane), en français. */
 export const NAV_FLAT: NavItem[] = getNavFlat(FR_T);
 
-/** Clés des écrans réservés à l'administrateur du tenant (hors catalogue de menus des rôles). */
-export const ADMIN_ONLY_KEYS: string[] = NAV_FLAT.filter((i) => i.adminOnly === true).map((i) => i.key);
+/** Ce que la règle de droit lit de l'identité (`/auth/me`). */
+export type NavIdentity = Pick<Me, 'isAdmin' | 'menuKeys' | 'role'>;
+
+/**
+ * Règle de droit UNIQUE d'une entrée de navigation (menu, palette, garde de page). Sans identité ou
+ * sans `menuKeys` (backend pas à jour), rien n'est filtré. L'API reste seule juge des données.
+ */
+export function isNavItemAllowed(item: NavItem, me: NavIdentity | null | undefined): boolean {
+  if (!me?.menuKeys) return true;
+  if (item.adminOnly === true && me.isAdmin) return true;
+  if (item.allProfiles === true && (me.role || me.isAdmin)) return true;
+  const keys = me.menuKeys;
+  return keys.includes(item.key) || (item.altKeys?.some((k) => keys.includes(k)) ?? false);
+}
+
+/** Routes des écrans ouverts à l'utilisateur (palette de commandes) ; `null` : aucun filtrage. */
+export function allowedNavKeys(me: NavIdentity | null | undefined): string[] | null {
+  if (!me?.menuKeys) return null;
+  return NAV_FLAT.filter((i) => isNavItemAllowed(i, me)).map((i) => i.key);
+}
+
+/**
+ * Écrans MASQUÉS : absents de la navigation mais porteurs d'une clé de menu au catalogue
+ * (`HIDDEN_MENU_KEYS`, apps/api/src/modules/roles/menu-catalog.ts) ; ils se refusent comme les autres.
+ */
+export const HIDDEN_ROUTE_KEYS: string[] = [
+  '/admin/courriers/natures',
+  '/admin/courriers/objets',
+  '/admin/courriers/confidentialites',
+  '/admin/geolocalisation',
+];
+
+/**
+ * La page demandée est-elle un écran de menu refusé à l'utilisateur ? Seule la route EXACTE d'une
+ * entrée (ou d'un écran masqué) est jugée (barre oblique finale ignorée) : les fiches, « Mon profil »
+ * et les autres écrans hors menu restent ouverts, l'API les garde. Un écran `allProfiles` n'est jamais
+ * refusé ici : l'API ouvre sa boîte à tout compte, même sans rôle (tâche assignée ou déléguée).
+ */
+export function isRouteDenied(pathname: string, me: NavIdentity | null | undefined): boolean {
+  const path = pathname.replace(/(?<=.)\/+$/, '');
+  const item = NAV_FLAT.find((i) => i.key === path);
+  if (item) return !item.allProfiles && !isNavItemAllowed(item, me);
+  return HIDDEN_ROUTE_KEYS.includes(path) && !!me?.menuKeys && !me.menuKeys.includes(path);
+}
 
 /** Modules du rail, en français. */
 export const MODULES: NavModule[] = getModules(FR_T);

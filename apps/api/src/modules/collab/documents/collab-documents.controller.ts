@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   Post,
   Query,
   StreamableFile,
@@ -42,9 +41,12 @@ import {
   buildContentDisposition,
   type UploadedDocxFile,
 } from './collab-documents.service';
+import { ParseIdPipe } from '../../../common/parse-id.pipe';
+import { UTF8_FILENAMES } from '../../../common/upload-options';
 
 /** Limites multer : un seul fichier, 10 Mo ; au-delà, multer répond 413 avant tout traitement. */
 const DOCX_UPLOAD = FileInterceptor('file', {
+  ...UTF8_FILENAMES,
   limits: { fileSize: MAX_DOCX_UPLOAD_BYTES, files: 1 },
 });
 
@@ -76,7 +78,7 @@ export class CollabDocumentsController {
 
   @Get('documents/:id/session')
   session(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @CurrentUser() user: AuthUser,
   ): Promise<GedCollabSession> {
     return this.service.getSession(id, user);
@@ -84,7 +86,7 @@ export class CollabDocumentsController {
 
   @Post('documents/:id/versions')
   saveVersion(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(saveCollabVersionSchema)) body: SaveCollabVersionDto,
     @CurrentUser() user: AuthUser,
   ): Promise<GedCollabSaveVersionResult> {
@@ -94,7 +96,7 @@ export class CollabDocumentsController {
   @Post('documents/:id/restore')
   @HttpCode(201)
   restore(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(restoreCollabVersionSchema)) body: RestoreCollabVersionDto,
     @CurrentUser() user: AuthUser,
   ): Promise<GedDocumentVersionRow> {
@@ -103,7 +105,7 @@ export class CollabDocumentsController {
 
   @Get('documents/:id/export.docx')
   async exportDocx(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @CurrentUser() user: AuthUser,
   ): Promise<StreamableFile> {
     const { buffer, fileName } = await this.service.exportDocx(id, user);
@@ -117,7 +119,7 @@ export class CollabDocumentsController {
   @Post('documents/:id/import')
   @UseInterceptors(DOCX_UPLOAD)
   importInto(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @UploadedFile() file: UploadedDocxFile | undefined,
     @CurrentUser() user: AuthUser,
   ): Promise<GedCollabImportResult> {
@@ -126,7 +128,7 @@ export class CollabDocumentsController {
 
   @Get('documents/:id/mention-candidates')
   mentionCandidates(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Query(new ZodValidationPipe(mentionCandidatesQuerySchema)) query: MentionCandidatesQueryDto,
     @CurrentUser() user: AuthUser,
   ): Promise<GedCollabMentionCandidate[]> {

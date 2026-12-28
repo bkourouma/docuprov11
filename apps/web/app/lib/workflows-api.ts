@@ -216,6 +216,14 @@ export interface WfInstanceDetail {
   /** Journal chronologique (plus ancien d'abord). */
   events: WfEventLogDto[];
   inboxItems: WfInboxItemDto[];
+  /** Noms affichés des acteurs, groupes et rôles cités ; un identifiant introuvable est absent. */
+  labels?: WfActorLabels;
+}
+
+export interface WfActorLabels {
+  users: Record<number, string>;
+  groups: Record<number, string>;
+  roles: Record<number, string>;
 }
 
 export interface WfInboxEntry {
@@ -235,6 +243,17 @@ export interface WfTransitionResult {
 export interface Paged<T> {
   items: T[];
   total: number;
+}
+
+/** Minuterie retenue en attente d'une validation humaine (menu administration des workflows). */
+export interface WfHeldTimer {
+  timerId: string;
+  kind: 'wait' | 'deadline' | 'resume' | 'reminder';
+  stepKey: string;
+  stepName: string | null;
+  taskTitle: string | null;
+  fireAt: string;
+  heldAt: string | null;
 }
 
 export interface LaunchInstanceInput {
@@ -495,6 +514,10 @@ export const workflowsApi = {
   listInstances: (q: { status?: number; definitionId?: number; mine?: boolean; limit?: number; offset?: number }) =>
     request<Paged<WfInstanceDto>>(`${BASE}/instances${qs(q)}`),
   getInstance: (id: string) => request<WfInstanceDetail>(`${BASE}/instances/${pathId(id)}`),
+  listHeldTimers: (id: string) => request<{ items: WfHeldTimer[] }>(`${BASE}/instances/${pathId(id)}/held-timers`),
+  /** `released: false` : sans effet (déjà traitée ou instance terminée). */
+  releaseHeldTimer: (id: string, timerId: string) =>
+    post<{ released: boolean }>(`${BASE}/instances/${pathId(id)}/held-timers/${pathId(timerId)}/release`),
   cancelInstance: (id: string, reason?: string) =>
     post<WfTransitionResult>(`${BASE}/instances/${pathId(id)}/cancel`, reason ? { reason } : {}),
   suspendInstance: (id: string, reason?: string) =>

@@ -9,6 +9,7 @@ import { LOCALES, LOCALE_NAMES } from '../../i18n/config';
 import { useT } from '../../i18n/LocaleProvider';
 import { updateTenant, type TenantDetail } from '../../lib/platform-api';
 import { ErrorPanel } from './ErrorPanel';
+import { RequiredLabel } from './RequiredLabel';
 import {
   buildUpdateBody,
   identityFormOf,
@@ -74,7 +75,7 @@ export function TenantIdentityCard({ detail, onSaved }: { detail: TenantDetail; 
       extra={!editing && <Button onClick={start}>{t('Modifier')}</Button>}
     >
       {!editing ? (
-        <Descriptions column={{ xs: 1, md: 2 }} size="small" bordered>
+        <Descriptions column={{ xs: 1, md: 2 }} size="small" bordered styles={{ content: { overflowWrap: 'anywhere' } }}>
           <Descriptions.Item label={t('Nom')}>{detail.name}</Descriptions.Item>
           <Descriptions.Item label={t('Identifiant court')}>
             <Typography.Text code>{detail.slug}</Typography.Text>
@@ -84,7 +85,7 @@ export function TenantIdentityCard({ detail, onSaved }: { detail: TenantDetail; 
           </Descriptions.Item>
           <Descriptions.Item label={t('Raison sociale')}>{detail.legalName ?? dash}</Descriptions.Item>
           <Descriptions.Item label={t('Adresse e-mail de contact')}>{detail.contactEmail ?? dash}</Descriptions.Item>
-          <Descriptions.Item label={t('Téléphone')}>{detail.contactPhone ?? dash}</Descriptions.Item>
+          <Descriptions.Item label={t('Téléphone')}>{detail.contactPhone ? <bdi dir="ltr">{detail.contactPhone}</bdi> : dash}</Descriptions.Item>
           <Descriptions.Item label={t('Adresse')}>{detail.address ?? dash}</Descriptions.Item>
           <Descriptions.Item label={t('Pays')}>{detail.country ?? dash}</Descriptions.Item>
           <Descriptions.Item label={t('Langue du tenant')}>
@@ -119,7 +120,7 @@ export function TenantIdentityCard({ detail, onSaved }: { detail: TenantDetail; 
             />
           </FormField>
           <FormField label={t('Téléphone')} optional error={fieldError('contactPhone')}>
-            <Input value={form.contactPhone} maxLength={60} onChange={(e) => set('contactPhone', e.target.value)} />
+            <Input value={form.contactPhone} maxLength={60} onChange={(e) => set('contactPhone', e.target.value)} style={{ direction: 'ltr' }} />
           </FormField>
           <FormField label={t('Adresse')} optional error={fieldError('address')}>
             <Input.TextArea rows={2} value={form.address} maxLength={500} onChange={(e) => set('address', e.target.value)} />
@@ -132,7 +133,7 @@ export function TenantIdentityCard({ detail, onSaved }: { detail: TenantDetail; 
               style={{ maxWidth: 120, direction: 'ltr' }}
             />
           </FormField>
-          <FormField label={t('Langue du tenant')} required>
+          <FormField label={<RequiredLabel>{t('Langue du tenant')}</RequiredLabel>}>
             <Select
               value={form.locale}
               onChange={(value) => set('locale', value)}
@@ -140,7 +141,7 @@ export function TenantIdentityCard({ detail, onSaved }: { detail: TenantDetail; 
               style={{ maxWidth: 240 }}
             />
           </FormField>
-          <FormField label={t('Fuseau horaire')} required error={fieldError('timeZone')}>
+          <FormField label={<RequiredLabel>{t('Fuseau horaire')}</RequiredLabel>} error={fieldError('timeZone')}>
             <Select
               showSearch
               value={form.timeZone}

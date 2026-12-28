@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Col, Row, Space, Table, Tooltip, Typography } from 'antd';
+import { Alert, Button, Col, Row, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import {
   documentsApi,
@@ -9,6 +9,7 @@ import {
   type DocumentIntegrityView,
   type DocumentSealView,
 } from '../../lib/archives';
+import { sealView } from './seal-view';
 import { InfoCard, InfoRow } from '../InfoCard';
 import { useNotify } from '../feedback';
 import { LoadFailure } from '../LoadFailure';
@@ -21,41 +22,6 @@ import { icons } from '../../theme/icons';
 import { fontSize, space } from '../../theme/tokens';
 
 const { Text } = Typography;
-
-/**
- * Verdict d'un coup d'œil : les états du cachet ne se résument pas à « valide / invalide ».
- * L'absence de verdict (non scellé, clé inconnue) reste une marque neutre — colorer un « on ne sait
- * pas » lui donnerait un sens qu'il n'a pas.
- *
- * `integrityOk` entre dans le verdict depuis le 2026-09-15, et c'est une correction de fond.
- * `verifySeal` ne relit JAMAIS le coffre : il compare les empreintes ENREGISTRÉES à celles qui
- * ont été scellées. Un binaire altéré sur le disque laisse donc `contentMatches` à `true`, et le
- * cachet s'affichait « Scellé et intact » — en vert — sur un document dont la vérification venait
- * d'établir qu'il était compromis. Le moteur avait raison (il répond à « les références ont-elles
- * bougé ? »), l'affichage mentait. Constaté en test le 2026-09-15 : trois octets ajoutés à
- * `511.pdf`, bandeau rouge en haut, badge vert en bas.
- *
- * On ne corrige PAS en faisant relire le coffre au cachet : l'onglet serait alors relu à chaque
- * consultation, ce que toute l'architecture de cet écran évite. On corrige le verdict.
- */
-function sealVerdict(
-  seal: DocumentSealView | null,
-  integrityOk: boolean | null | undefined,
-  t: TFunction,
-) {
-  if (!seal?.sealed) return <StateTag tone="neutral">{t('Non scellé')}</StateTag>;
-  if (seal.knownKey === false) return <StateTag tone="neutral">{t('Clé inconnue')}</StateTag>;
-  if (!seal.signatureValid) return <StateTag tone="danger">{t('Cachet invalide')}</StateTag>;
-  // Ordre délibéré : un horodatage retouché est une falsification, à annoncer avant une simple
-  // évolution de contenu — qui, elle, peut être parfaitement légitime.
-  if (seal.timestampMatches === false) return <StateTag tone="danger">{t('Horodatage altéré')}</StateTag>;
-  // Le coffre diverge de ce qui est scellé : le cachet reste authentique, mais il n'atteste plus
-  // le binaire présent. DISTINCT de `contentMatches` ci-dessous — celui-là signale une évolution
-  // des références (nouvelle version réindexée), qui est légitime et se règle en re-scellant.
-  if (integrityOk === false) return <StateTag tone="danger">{t('Contenu du coffre altéré')}</StateTag>;
-  if (!seal.contentMatches) return <StateTag tone="warning">{t('Contenu modifié depuis')}</StateTag>;
-  return <StateTag tone="success">{t('Scellé et intact')}</StateTag>;
-}
 
 /** Teinte et libellé de l'état d'un fichier au dernier passage (libellés traduits à l'appel). */
 function statusTag(
@@ -124,7 +90,8 @@ export function SecurityTab({
     async (silent = false) => {
       if (!silent) setLoading(true);
       setFailed(false);
-      setSealFailed(false);
+      // `sealFailed` n'est pas remis à faux avant la réponse : pendant un nouvel essai, un cachet
+      // non relu s'afficherait « Non scellé ».
       const [integrity, sealState] = await Promise.allSettled([
         documentsApi.integrity(documentId),
         documentsApi.seal(documentId),
@@ -132,7 +99,7 @@ export function SecurityTab({
       if (integrity.status === 'fulfilled') setView(integrity.value);
       else setFailed(true);
       if (sealState.status === 'fulfilled') setSeal(sealState.value);
-      else setSealFailed(true);
+      setSealFailed(sealState.status === 'rejected');
       setLoading(false);
     },
     [documentId],
@@ -201,6 +168,8 @@ export function SecurityTab({
       <StateTag tone="danger">{t('Non conforme')}</StateTag>
     );
 
+  const sealModel = sealView({ seal, integrityOk: view?.integrityOk, sealFailed });
+
   const fileColumns: TableColumnsType<NonNullable<DocumentIntegrityView['files']>[number]> = [
     { title: t('Fichier'), key: 'name', render: (_, r) => r.originalName || r.vaultName },
     {
@@ -216,13 +185,8 @@ export function SecurityTab({
       render: (_, r) => (r.byteLength == null ? '—' : format.fileSize(r.byteLength)),
     },
     {
-      title: (
-        <Tooltip
-          title={t('Code calculé à partir du contenu du fichier : s’il change, le fichier a été modifié.')}
-        >
-          <span tabIndex={0}>{t('Empreinte (SHA-256)')}</span>
-        </Tooltip>
-      ),
+      // Titre sans élément focalisable : AntD le recopie dans une ligne de mesure masquée.
+      title: t('Empreinte (SHA-256)'),
       key: 'hash',
       render: (_, r) =>
         r.hash ? (
@@ -344,6 +308,9 @@ export function SecurityTab({
         scroll={{ x: 'max-content' }}
         pagination={false}
       />
+      <Text type="secondary" style={{ fontSize: fontSize.xs }}>
+        {t('Code calculé à partir du contenu du fichier : s’il change, le fichier a été modifié.')}
+      </Text>
 
       {/* --- Cachet serveur : signature électronique + horodatage --- */}
       <div style={sectionDivider}>
@@ -361,21 +328,23 @@ export function SecurityTab({
             <Text strong style={{ fontSize: fontSize.sm }}>
               {t('Cachet serveur')}
             </Text>
-            {!sealFailed && sealVerdict(seal, view?.integrityOk, t)}
+            {sealModel.verdict && (
+              <StateTag tone={sealModel.verdict.tone}>{t(sealModel.verdict.label)}</StateTag>
+            )}
           </Space>
-          {canSeal ? (
+          {/* Sans lecture du cachet, on ne sait pas s'il faut l'apposer ou le renouveler. */}
+          {sealModel.action === null ? null : canSeal ? (
             <Button
               icon={<icons.lock size={16} />}
               loading={sealing}
-              // Sans lecture du cachet, on ne sait pas s'il faut l'apposer ou le renouveler.
-              disabled={verifying || sealFailed}
+              disabled={verifying}
               onClick={() => void applySeal()}
             >
-              {seal?.sealed ? t('Renouveler le cachet') : t('Apposer le cachet')}
+              {sealModel.action === 'renew' ? t('Renouveler le cachet') : t('Apposer le cachet')}
             </Button>
           ) : (
             <Text type="secondary" style={{ fontSize: fontSize.xs }}>
-              {seal?.sealed
+              {sealModel.action === 'renew'
                 ? t('Niveau Archivistique requis pour renouveler un cachet')
                 : t('Niveau Archivistique requis pour apposer un cachet')}
             </Text>

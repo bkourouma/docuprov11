@@ -142,6 +142,17 @@ describe('TenantAdminsService', () => {
     });
   });
 
+  describe('double envoi', () => {
+    it('unicité violée par un envoi simultané : 409 explicite, aucun e-mail', async () => {
+      const { service, port, prepared } = setup({ totalMembers: 0 });
+      port.prepare.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+      const error = await service.inviteAdmin(1, { email: 'new@acme.org' }, actor).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({ code: 'INVITATION_PENDING' });
+      expect(prepared.deliver).not.toHaveBeenCalled();
+    });
+  });
+
   describe('renvoi et révocation', () => {
     it('renvoie le message et trace', async () => {
       const { service, port, prepared, audit } = setup();
@@ -152,6 +163,13 @@ describe('TenantAdminsService', () => {
       expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'tenant.admin_invite_resend', tenantId: 1 }));
     });
 
+    it('renvoi refusé par le port : le refus est rendu tel quel, sans envoi ni trace', async () => {
+      const { service, port, prepared, audit } = setup();
+      port.resend.mockRejectedValueOnce(new ConflictException({ code: 'INVITATION_REISSUE_REQUIRED' }));
+      await expect(service.resendInvitation(1, 21, actor)).rejects.toBeInstanceOf(ConflictException);
+      expect(prepared.deliver).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
     it('révoque et trace ; le 404 du port est propagé', async () => {
       const { service, port, audit } = setup();
       await service.revokeInvitation(1, 21, actor);

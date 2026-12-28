@@ -103,6 +103,34 @@ describe('MailInputationsService', () => {
     expect(mails.autoValiderOnImputation).toHaveBeenCalledWith(1, user);
   });
 
+  it('create tronque l’échéance à la seconde (le jour choisi est conservé)', async () => {
+    await service.create(
+      {
+        mailId: 1,
+        userGroupId: 7,
+        mailInputationTypeId: 10,
+        deadline: new Date('2026-07-20T23:59:59.999Z'),
+      },
+      user,
+    );
+    expect(prisma.mailInputation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ deadline: new Date('2026-07-20T23:59:59.000Z') }),
+    });
+  });
+
+  it('create et markTreated ignorent un courrier supprimé (404, aucune écriture)', async () => {
+    prisma.mail.findFirst.mockResolvedValue(null);
+    await expect(
+      service.create({ mailId: 1, userGroupId: 7, mailInputationTypeId: 10 }, user),
+    ).rejects.toThrow('Courrier introuvable');
+    await expect(service.markTreated(1, now)).rejects.toThrow('Courrier introuvable');
+    for (const [args] of prisma.mail.findFirst.mock.calls) {
+      expect(args.where).toEqual({ mailId: 1, isDeleted: false });
+    }
+    expect(prisma.mailInputation.create).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('treatOnRead traite les imputations suivi==true et bascule en Traité si toutes traitées', async () => {
     prisma.mailInputation.findMany.mockResolvedValue([
       { mailInputationId: 1, dateTreated: null, type: { suivi: true } },

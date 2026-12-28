@@ -137,3 +137,12 @@ test('validateFieldKey', () => {
   assert.match(validateFieldKey('x'.repeat(101), [])!, /100/);
   assert.match(validateFieldKey('nom', ['nom'])!, /déjà/);
 });
+
+test('choix de décision en objets : lus, puis conservés avec leur libellé à l’enregistrement', () => {
+  const config = { choices: [{ value: 'ok', label: 'Accord' }, { key: 'ko' }, 'autre'] };
+  assert.deepEqual(readChoices(config), ['ok', 'ko', 'autre']);
+  assert.deepEqual(writeChoices(config, ['ok', 'ko', 'autre', 'nouveau']), {
+    choices: [{ value: 'ok', label: 'Accord' }, { key: 'ko' }, 'autre', 'nouveau'],
+  });
+  assert.deepEqual(writeChoices(config, ['ko']), { choices: [{ key: 'ko' }] });
+});

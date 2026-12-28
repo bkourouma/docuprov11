@@ -301,6 +301,6 @@ export function missingGrants(graph: GraphLike | null | undefined, grantedKeys: 
 /** Explication courte de la liste blanche d'outils. */
 export function grantsExplanation(t: TFunction = FR_T): string {
   return t(
-    'Chaque workflow dispose d’une liste blanche d’outils : sans autorisation, un outil n’est pas utilisable par les agents de ce workflow. Si une étape agent utilise un outil non autorisé, la publication est refusée avec le code AGENT_TOOL_NOT_GRANTED : autorisez l’outil ou retirez-le de l’étape. Un outil retiré de la liste après la publication devient indisponible à l’exécution.',
+    'Chaque workflow dispose d’une liste blanche d’outils : sans autorisation, un outil n’est pas utilisable par les agents de ce workflow. Si une étape agent utilise un outil non autorisé, la publication est refusée : autorisez l’outil ou retirez-le de l’étape. Un outil retiré de la liste après la publication devient indisponible à l’exécution.',
   );
 }

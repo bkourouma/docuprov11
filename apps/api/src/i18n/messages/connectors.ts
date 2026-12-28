@@ -1363,4 +1363,305 @@ export default {
     es: 'WhatsApp Business',
     ar: 'WhatsApp Business',
   },
+  // --- Descripteurs des types de source (formulaire et fiche) ---
+  'Lit un dossier du serveur (partage SFTP/SMB monté) sans jamais rien y modifier : les fichiers nouveaux ou modifiés sont repris, ceux qui disparaissent sont signalés.': {
+    en: 'Reads a folder on the server (mounted SFTP/SMB share) without ever changing anything in it: new or modified files are picked up, missing ones are reported.',
+    es: 'Lee una carpeta del servidor (recurso SFTP/SMB montado) sin modificar nunca nada: recoge los archivos nuevos o modificados y señala los que desaparecen.',
+    ar: 'يقرأ مجلدًا على الخادم (مشاركة SFTP/SMB موصولة) دون تعديل أي شيء فيه: تُؤخذ الملفات الجديدة أو المعدلة ويُبلَّغ عن المختفية.',
+  },
+  'Dossier à surveiller': {
+    en: 'Folder to watch',
+    es: 'Carpeta que se va a vigilar',
+    ar: 'المجلد المراد مراقبته',
+  },
+  'Chemin absolu sur le serveur, dans les dossiers autorisés par l\'exploitant.': {
+    en: 'Absolute path on the server, within the folders allowed by the operator.',
+    es: 'Ruta absoluta en el servidor, dentro de las carpetas autorizadas por el operador.',
+    ar: 'مسار مطلق على الخادم، ضمن المجلدات التي يسمح بها المشغّل.',
+  },
+  'Inclure les sous-dossiers': {
+    en: 'Include subfolders',
+    es: 'Incluir las subcarpetas',
+    ar: 'تضمين المجلدات الفرعية',
+  },
+  'Délai de stabilité (secondes)': {
+    en: 'Stability delay (seconds)',
+    es: 'Plazo de estabilidad (segundos)',
+    ar: 'مهلة الاستقرار (بالثواني)',
+  },
+  'Un fichier modifié depuis moins de ce délai est ignoré (copie probablement en cours).': {
+    en: 'A file modified more recently than this delay is skipped (copy probably in progress).',
+    es: 'Un archivo modificado hace menos de este plazo se omite (probablemente se está copiando).',
+    ar: 'يُتجاهل الملف المعدل قبل أقل من هذه المهلة (يرجّح أن النسخ جارٍ).',
+  },
+  'Extensions retenues': {
+    en: 'Accepted extensions',
+    es: 'Extensiones admitidas',
+    ar: 'الامتدادات المقبولة',
+  },
+  'Sous-ensemble des extensions autorisées (ex. .pdf, .docx). Vide = toutes les autorisées.': {
+    en: 'Subset of the allowed extensions (e.g. .pdf, .docx). Empty = all allowed ones.',
+    es: 'Subconjunto de las extensiones autorizadas (p. ej. .pdf, .docx). Vacío = todas las autorizadas.',
+    ar: 'مجموعة جزئية من الامتدادات المسموح بها (مثل ‎.pdf و‎.docx). فارغ = جميع المسموح بها.',
+  },
+  'Reprend les pièces jointes des messages d\'une boîte IMAP dédiée (les corps de messages ne sont pas importés). La boîte n\'est jamais modifiée : messages ni indicateurs.': {
+    en: 'Picks up the attachments of messages in a dedicated IMAP mailbox (message bodies are not imported). The mailbox is never modified: neither messages nor flags.',
+    es: 'Recoge los archivos adjuntos de los mensajes de un buzón IMAP dedicado (no se importan los cuerpos). El buzón nunca se modifica: ni mensajes ni indicadores.',
+    ar: 'يأخذ مرفقات رسائل صندوق IMAP مخصّص (لا تُستورد نصوص الرسائل). لا يُعدَّل الصندوق أبدًا: لا الرسائل ولا العلامات.',
+  },
+  'Serveur IMAP': {
+    en: 'IMAP server',
+    es: 'Servidor IMAP',
+    ar: 'خادم IMAP',
+  },
+  'Port': {
+    en: 'Port',
+    es: 'Puerto',
+    ar: 'المنفذ',
+  },
+  'Connexion chiffrée (TLS direct)': {
+    en: 'Encrypted connection (direct TLS)',
+    es: 'Conexión cifrada (TLS directo)',
+    ar: 'اتصال مشفّر (TLS مباشر)',
+  },
+  'Désactivé = STARTTLS exigé. Le certificat du serveur est toujours vérifié.': {
+    en: 'Off = STARTTLS required. The server certificate is always checked.',
+    es: 'Desactivado = se exige STARTTLS. El certificado del servidor siempre se comprueba.',
+    ar: 'معطّل = يُشترط STARTTLS. يُتحقق دائمًا من شهادة الخادم.',
+  },
+  'Dossier IMAP': {
+    en: 'IMAP folder',
+    es: 'Carpeta IMAP',
+    ar: 'مجلد IMAP',
+  },
+  'Compte': {
+    en: 'Account',
+    es: 'Cuenta',
+    ar: 'الحساب',
+  },
+  'Mot de passe': {
+    en: 'Password',
+    es: 'Contraseña',
+    ar: 'كلمة المرور',
+  },
+  'Reprend les fichiers de Google Drive (Mon Drive ou un drive partagé) en lecture seule. L\'accès s\'autorise par le bouton Google ; rien n\'est jamais modifié ni supprimé dans le Drive. Les Docs, Sheets et Slides sont exportés en PDF ou en format bureautique.': {
+    en: 'Picks up files from Google Drive (My Drive or a shared drive) in read-only mode. Access is authorized with the Google button; nothing is ever modified or deleted in the Drive. Docs, Sheets and Slides are exported as PDF or office format.',
+    es: 'Recoge los archivos de Google Drive (Mi unidad o una unidad compartida) en solo lectura. El acceso se autoriza con el botón de Google; nunca se modifica ni se elimina nada en Drive. Los Documentos, Hojas de cálculo y Presentaciones se exportan a PDF o a formato ofimático.',
+    ar: 'يأخذ الملفات من Google Drive (ملفاتي أو مساحة تخزين مشتركة) للقراءة فقط. يُمنح الوصول عبر زر Google، ولا يُعدَّل أو يُحذف أي شيء في Drive. تُصدَّر المستندات وجداول البيانات والعروض بصيغة PDF أو بصيغة مكتبية.',
+  },
+  'Drive partagé (identifiant)': {
+    en: 'Shared drive (identifier)',
+    es: 'Unidad compartida (identificador)',
+    ar: 'مساحة التخزين المشتركة (المعرّف)',
+  },
+  'Identifiant d\'un drive partagé. Vide = « Mon Drive ».': {
+    en: 'Identifier of a shared drive. Empty = "My Drive".',
+    es: 'Identificador de una unidad compartida. Vacío = «Mi unidad».',
+    ar: 'معرّف مساحة تخزين مشتركة. فارغ = «ملفاتي».',
+  },
+  'Inclure les drives partagés': {
+    en: 'Include shared drives',
+    es: 'Incluir las unidades compartidas',
+    ar: 'تضمين مساحات التخزين المشتركة',
+  },
+  'Sans identifiant de drive partagé : inclut aussi les drives partagés accessibles.': {
+    en: 'Without a shared drive identifier: also includes the accessible shared drives.',
+    es: 'Sin identificador de unidad compartida: incluye también las unidades compartidas accesibles.',
+    ar: 'دون معرّف مساحة مشتركة: تُضمَّن أيضًا المساحات المشتركة المتاحة.',
+  },
+  'Dossier (identifiant)': {
+    en: 'Folder (identifier)',
+    es: 'Carpeta (identificador)',
+    ar: 'المجلد (المعرّف)',
+  },
+  'Restreint la reprise à ce dossier et à ses sous-dossiers (20 niveaux au plus).': {
+    en: 'Restricts the import to this folder and its subfolders (20 levels at most).',
+    es: 'Limita la recogida a esta carpeta y sus subcarpetas (20 niveles como máximo).',
+    ar: 'يقصر الأخذ على هذا المجلد ومجلداته الفرعية (20 مستوى كحد أقصى).',
+  },
+  'Format d\'export des Docs, Sheets et Slides': {
+    en: 'Export format for Docs, Sheets and Slides',
+    es: 'Formato de exportación de Documentos, Hojas de cálculo y Presentaciones',
+    ar: 'صيغة تصدير المستندات وجداول البيانات والعروض',
+  },
+  '« pdf » (défaut) ou « office » (docx, xlsx, pptx). Les dessins sont toujours exportés en PDF.': {
+    en: '"pdf" (default) or "office" (docx, xlsx, pptx). Drawings are always exported as PDF.',
+    es: '«pdf» (predeterminado) u «office» (docx, xlsx, pptx). Los dibujos siempre se exportan a PDF.',
+    ar: '«pdf» (الافتراضي) أو «office» ‏(docx وxlsx وpptx). تُصدَّر الرسومات دائمًا بصيغة PDF.',
+  },
+  'Reprend les fichiers du OneDrive de l\'utilisateur qui a autorisé l\'accès (lecture seule, suivi des modifications et suppressions par Microsoft Graph). Aucun fichier de la source n’est modifié.': {
+    en: 'Picks up the files of the OneDrive of the user who authorized access (read-only, changes and deletions tracked through Microsoft Graph). No source file is modified.',
+    es: 'Recoge los archivos del OneDrive del usuario que autorizó el acceso (solo lectura; cambios y eliminaciones seguidos mediante Microsoft Graph). No se modifica ningún archivo de origen.',
+    ar: 'يأخذ ملفات OneDrive للمستخدم الذي منح الوصول (للقراءة فقط، مع تتبع التعديلات والحذف عبر Microsoft Graph). لا يُعدَّل أي ملف في المصدر.',
+  },
+  'Dossier à reprendre': {
+    en: 'Folder to import',
+    es: 'Carpeta que se va a recoger',
+    ar: 'المجلد المراد أخذه',
+  },
+  'Vide = tout le OneDrive. Le dossier et ses sous-dossiers sont repris.': {
+    en: 'Empty = the whole OneDrive. The folder and its subfolders are imported.',
+    es: 'Vacío = todo el OneDrive. Se recogen la carpeta y sus subcarpetas.',
+    ar: 'فارغ = كامل OneDrive. يُؤخذ المجلد ومجلداته الفرعية.',
+  },
+  'Extensions (restriction)': {
+    en: 'Extensions (restriction)',
+    es: 'Extensiones (restricción)',
+    ar: 'الامتدادات (تقييد)',
+  },
+  'Liste d’extensions (ex. .pdf, .docx). Ne peut que restreindre la liste commune.': {
+    en: 'List of extensions (e.g. .pdf, .docx). Can only narrow the common list.',
+    es: 'Lista de extensiones (p. ej. .pdf, .docx). Solo puede restringir la lista común.',
+    ar: 'قائمة امتدادات (مثل ‎.pdf و‎.docx). يمكنها فقط تضييق القائمة المشتركة.',
+  },
+  'Reprend les fichiers d\'une bibliothèque de documents SharePoint Online (lecture seule, suivi des modifications et suppressions par Microsoft Graph). Aucun fichier de la source n’est modifié.': {
+    en: 'Picks up the files of a SharePoint Online document library (read-only, changes and deletions tracked through Microsoft Graph). No source file is modified.',
+    es: 'Recoge los archivos de una biblioteca de documentos de SharePoint Online (solo lectura; cambios y eliminaciones seguidos mediante Microsoft Graph). No se modifica ningún archivo de origen.',
+    ar: 'يأخذ ملفات مكتبة مستندات في SharePoint Online (للقراءة فقط، مع تتبع التعديلات والحذف عبر Microsoft Graph). لا يُعدَّل أي ملف في المصدر.',
+  },
+  'Domaine SharePoint': {
+    en: 'SharePoint domain',
+    es: 'Dominio de SharePoint',
+    ar: 'نطاق SharePoint',
+  },
+  'Chemin du site': {
+    en: 'Site path',
+    es: 'Ruta del sitio',
+    ar: 'مسار الموقع',
+  },
+  'Bibliothèque de documents': {
+    en: 'Document library',
+    es: 'Biblioteca de documentos',
+    ar: 'مكتبة المستندات',
+  },
+  'Vide = bibliothèque par défaut du site.': {
+    en: 'Empty = default library of the site.',
+    es: 'Vacío = biblioteca predeterminada del sitio.',
+    ar: 'فارغ = المكتبة الافتراضية للموقع.',
+  },
+  'Vide = toute la bibliothèque. Le dossier et ses sous-dossiers sont repris.': {
+    en: 'Empty = the whole library. The folder and its subfolders are imported.',
+    es: 'Vacío = toda la biblioteca. Se recogen la carpeta y sus subcarpetas.',
+    ar: 'فارغ = المكتبة كلها. يُؤخذ المجلد ومجلداته الفرعية.',
+  },
+  'Reprend les pièces jointes des messages d\'une boîte Outlook / Microsoft 365 dédiée (les corps de messages ne sont pas importés). La boîte n\'est jamais modifiée : messages ni indicateurs.': {
+    en: 'Picks up the attachments of messages in a dedicated Outlook / Microsoft 365 mailbox (message bodies are not imported). The mailbox is never modified: neither messages nor flags.',
+    es: 'Recoge los archivos adjuntos de los mensajes de un buzón dedicado de Outlook / Microsoft 365 (no se importan los cuerpos). El buzón nunca se modifica: ni mensajes ni indicadores.',
+    ar: 'يأخذ مرفقات رسائل صندوق Outlook / Microsoft 365 مخصّص (لا تُستورد نصوص الرسائل). لا يُعدَّل الصندوق أبدًا: لا الرسائل ولا العلامات.',
+  },
+  'Adresse de la boîte': {
+    en: 'Mailbox address',
+    es: 'Dirección del buzón',
+    ar: 'عنوان الصندوق',
+  },
+  'Compte qui a autorisé l’accès : il sert de principal pour les droits (rights.principalMap).': {
+    en: 'Account that authorized access: it is used as the principal for rights (rights.principalMap).',
+    es: 'Cuenta que autorizó el acceso: sirve de principal para los permisos (rights.principalMap).',
+    ar: 'الحساب الذي منح الوصول: يُستعمل هوية أساسية للصلاحيات (rights.principalMap).',
+  },
+  'Dossier': {
+    en: 'Folder',
+    es: 'Carpeta',
+    ar: 'مجلد',
+  },
+  'Nom connu (inbox, archive…) ou identifiant de dossier Outlook.': {
+    en: 'Well-known name (inbox, archive…) or Outlook folder identifier.',
+    es: 'Nombre conocido (inbox, archive…) o identificador de carpeta de Outlook.',
+    ar: 'اسم معروف (inbox وarchive…) أو معرّف مجلد Outlook.',
+  },
+  'Reprendre les images incorporées': {
+    en: 'Import embedded images',
+    es: 'Recoger las imágenes incrustadas',
+    ar: 'أخذ الصور المضمّنة',
+  },
+  'Désactivé par défaut. Les images de moins de 10 Ko (logos, signatures) sont toujours écartées.': {
+    en: 'Off by default. Images under 10 KB (logos, signatures) are always discarded.',
+    es: 'Desactivado de forma predeterminada. Las imágenes de menos de 10 KB (logotipos, firmas) siempre se descartan.',
+    ar: 'معطّل افتراضيًا. تُستبعد دائمًا الصور الأصغر من 10 كيلوبايت (الشعارات والتواقيع).',
+  },
+  'Les expéditeurs autorisés envoient des documents (PDF, photos, fichiers bureautiques) au numéro WhatsApp Business de l\'organisation ; ils sont ingérés en copie, avec les droits du groupe de l\'expéditeur.': {
+    en: 'Authorized senders send documents (PDF, photos, office files) to the organization’s WhatsApp Business number; they are ingested as copies, with the rights of the sender’s group.',
+    es: 'Los remitentes autorizados envían documentos (PDF, fotos, archivos ofimáticos) al número de WhatsApp Business de la organización; se incorporan como copia, con los permisos del grupo del remitente.',
+    ar: 'يرسل المرسلون المصرّح لهم وثائق (PDF وصور وملفات مكتبية) إلى رقم WhatsApp Business الخاص بالمنظمة، فتُستوعَب نسخًا بصلاحيات مجموعة المرسل.',
+  },
+  'Identifiant du numéro WhatsApp Business': {
+    en: 'WhatsApp Business number identifier',
+    es: 'Identificador del número de WhatsApp Business',
+    ar: 'معرّف رقم WhatsApp Business',
+  },
+  'Console Meta (developers.facebook.com) > votre application > WhatsApp > Configuration de l’API : « Identifiant du numéro de téléphone » (Phone number ID). Ce n’est pas le numéro lui-même : chiffres seulement.': {
+    en: 'Meta console (developers.facebook.com) > your app > WhatsApp > API Setup: "Phone number ID". This is not the number itself: digits only.',
+    es: 'Consola de Meta (developers.facebook.com) > su aplicación > WhatsApp > Configuración de la API: «Identificador del número de teléfono» (Phone number ID). No es el propio número: solo cifras.',
+    ar: 'وحدة تحكم Meta ‏(developers.facebook.com) > تطبيقك > WhatsApp > إعداد API: ‏«Phone number ID». ليس هو الرقم نفسه: أرقام فقط.',
+  },
+  'Version de l’API Graph': {
+    en: 'Graph API version',
+    es: 'Versión de la API Graph',
+    ar: 'إصدار Graph API',
+  },
+  'Laisser vide pour utiliser v21.0. Format vNN.N, tel qu’affiché dans les exemples d’appels de la console Meta.': {
+    en: 'Leave empty to use v21.0. Format vNN.N, as shown in the sample calls of the Meta console.',
+    es: 'Déjelo vacío para usar v21.0. Formato vNN.N, tal como aparece en los ejemplos de llamadas de la consola de Meta.',
+    ar: 'اتركه فارغًا لاستعمال v21.0. الصيغة vNN.N كما تظهر في أمثلة الاستدعاء بوحدة تحكم Meta.',
+  },
+  'Taille maximale d’un fichier reçu (octets)': {
+    en: 'Maximum size of a received file (bytes)',
+    es: 'Tamaño máximo de un archivo recibido (bytes)',
+    ar: 'الحجم الأقصى للملف المستلم (بالبايت)',
+  },
+  'Laisser vide pour le plafond commun (50 Mio). Une valeur ne peut que l’abaisser.': {
+    en: 'Leave empty for the common limit (50 MiB). A value can only lower it.',
+    es: 'Déjelo vacío para el límite común (50 MiB). Un valor solo puede reducirlo.',
+    ar: 'اتركه فارغًا للحد المشترك (50 ميبيبايت). لا يمكن للقيمة إلا خفضه.',
+  },
+  'Envoyer un accusé de réception': {
+    en: 'Send an acknowledgement',
+    es: 'Enviar un acuse de recibo',
+    ar: 'إرسال إشعار بالاستلام',
+  },
+  'Répond « Document reçu » à l’expéditeur une fois le document enregistré. Activé par défaut.': {
+    en: 'Replies "Document received" to the sender once the document is saved. On by default.',
+    es: 'Responde «Documento recibido» al remitente una vez guardado el documento. Activado de forma predeterminada.',
+    ar: 'يردّ على المرسل «تم استلام الوثيقة» بعد حفظها. مفعّل افتراضيًا.',
+  },
+  'Répondre aux numéros non autorisés': {
+    en: 'Reply to unauthorized numbers',
+    es: 'Responder a los números no autorizados',
+    ar: 'الرد على الأرقام غير المصرّح لها',
+  },
+  'Envoie un message poli de refus aux numéros absents de la liste des expéditeurs. Désactivé par défaut : leurs messages sont ignorés sans réponse.': {
+    en: 'Sends a polite refusal to numbers missing from the sender list. Off by default: their messages are ignored without reply.',
+    es: 'Envía un mensaje cortés de rechazo a los números que no están en la lista de remitentes. Desactivado de forma predeterminada: sus mensajes se ignoran sin respuesta.',
+    ar: 'يرسل رسالة اعتذار مهذبة إلى الأرقام غير المدرجة في قائمة المرسلين. معطّل افتراضيًا: تُتجاهل رسائلهم دون رد.',
+  },
+  'Jeton d’accès permanent': {
+    en: 'Permanent access token',
+    es: 'Token de acceso permanente',
+    ar: 'رمز الوصول الدائم',
+  },
+  'Meta Business Suite > Paramètres de l’entreprise > Utilisateurs > Utilisateurs système : sélectionner l’utilisateur système, « Générer un nouveau jeton » pour l’application, avec les autorisations whatsapp_business_messaging et whatsapp_business_management. Éviter le jeton temporaire de la page « Configuration de l’API » : il expire au bout de 24 heures.': {
+    en: 'Meta Business Suite > Business settings > Users > System users: select the system user, "Generate new token" for the app, with the whatsapp_business_messaging and whatsapp_business_management permissions. Avoid the temporary token of the "API Setup" page: it expires after 24 hours.',
+    es: 'Meta Business Suite > Configuración del negocio > Usuarios > Usuarios del sistema: seleccione el usuario del sistema y «Generar nuevo token» para la aplicación, con los permisos whatsapp_business_messaging y whatsapp_business_management. Evite el token temporal de la página «Configuración de la API»: caduca a las 24 horas.',
+    ar: 'Meta Business Suite > إعدادات النشاط التجاري > المستخدمون > مستخدمو النظام: اختر مستخدم النظام ثم «إنشاء رمز جديد» للتطبيق مع الإذنين whatsapp_business_messaging وwhatsapp_business_management. تجنّب الرمز المؤقت في صفحة «إعداد API»: تنتهي صلاحيته بعد 24 ساعة.',
+  },
+  'Clé secrète de l’application': {
+    en: 'App secret',
+    es: 'Clave secreta de la aplicación',
+    ar: 'المفتاح السري للتطبيق',
+  },
+  'Console Meta > votre application > Paramètres de l’application > Général > « Clé secrète » (bouton Afficher). Sert à vérifier la signature de chaque appel reçu sur le webhook.': {
+    en: 'Meta console > your app > App settings > Basic > "App secret" (Show button). Used to check the signature of every call received on the webhook.',
+    es: 'Consola de Meta > su aplicación > Configuración de la aplicación > Básica > «Clave secreta» (botón Mostrar). Sirve para comprobar la firma de cada llamada recibida en el webhook.',
+    ar: 'وحدة تحكم Meta > تطبيقك > إعدادات التطبيق > عام > «المفتاح السري» (زر إظهار). يُستعمل للتحقق من توقيع كل استدعاء يصل إلى الـ webhook.',
+  },
+  'Jeton de vérification du webhook': {
+    en: 'Webhook verification token',
+    es: 'Token de verificación del webhook',
+    ar: 'رمز التحقق من الـ webhook',
+  },
+  'Valeur de votre choix (8 caractères au moins, sans espace), à recopier à l’identique dans la console Meta > WhatsApp > Configuration > Webhook > « Jeton de vérification ». Doit différer de la clé secrète et du jeton d’accès.': {
+    en: 'A value of your choice (at least 8 characters, no spaces), to be copied identically into the Meta console > WhatsApp > Configuration > Webhook > "Verify token". Must differ from the app secret and the access token.',
+    es: 'Un valor de su elección (8 caracteres como mínimo, sin espacios), que debe copiar de forma idéntica en la consola de Meta > WhatsApp > Configuración > Webhook > «Token de verificación». Debe ser distinto de la clave secreta y del token de acceso.',
+    ar: 'قيمة تختارها (8 أحرف على الأقل دون مسافات) تُنسخ حرفيًا في وحدة تحكم Meta > WhatsApp > Configuration > Webhook > «Verify token». يجب أن تختلف عن المفتاح السري ورمز الوصول.',
+  },
 } satisfies Messages;

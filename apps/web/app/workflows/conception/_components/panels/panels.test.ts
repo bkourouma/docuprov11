@@ -63,7 +63,7 @@ test('TriggersView : affiche nom, événement, état et exécutant', () => {
   assert.match(html, /Facture reçue/);
   assert.match(html, /document\.created/);
   assert.match(html, /Inactif/);
-  assert.match(html, /utilisateur n° 42/);
+  assert.match(html, /Exécuté en tant qu’utilisateur n° 42/);
 });
 
 test('AgentSpecFields : « Autonome » grisé avec son motif tant que non permis', () => {
@@ -135,4 +135,23 @@ test('StepPropertiesPanel et EdgePropertiesPanel : rendu sans erreur, blocs selo
   assert.match(edge, /Propriétés de la transition/);
   assert.match(edge, /Monter/);
   assert.match(edge, /Conditionnelle/);
+});
+
+test('TriggersView : un événement connu est affiché par son libellé, jamais par son code', () => {
+  const trigger = {
+    wfTriggerId: 2,
+    definitionId: 1,
+    name: 'Courrier',
+    eventType: 'mail.arrived',
+    conditions: {},
+    runAsUserGroupId: 7,
+    isActive: true,
+    lastFiredAt: null,
+    createdBy: null,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  } satisfies WfTriggerDto;
+  const html = render(createElement(TriggersView, { triggers: [trigger] }));
+  assert.match(html, /Courrier arrivé \(enregistré\)/);
+  assert.doesNotMatch(html, /mail\.arrived/);
 });

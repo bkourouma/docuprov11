@@ -18,12 +18,14 @@ import {
 } from '../lib/account-api';
 import { openSession, reloadInto } from '../lib/tenant-session';
 import { ApiError } from '../lib/api';
+import { FirstLoginStep } from '../login/FirstLoginStep';
 import {
   AFTER_ACCEPT_PATH,
   NEW_ACCOUNT_REDIRECT_DELAY_MS,
   existingAccountFailure,
   existingLoginStep,
   hasErrors,
+  joinedDecision,
   newAccountFailure,
   sessionDecision,
   stateFromInspection,
@@ -194,21 +196,22 @@ function NewAccountForm({
       </Typography.Paragraph>
       {submitError && <Alert type="error" showIcon message={submitError} style={{ marginBottom: 16 }} />}
       <Form layout="vertical" onFinish={() => void submit()} requiredMark={false} autoComplete="off">
-        <Form.Item label={t('Prénom')} validateStatus={errors.firstName ? 'error' : undefined} help={errors.firstName}>
-          <Input value={values.firstName} onChange={set('firstName')} autoComplete="given-name" maxLength={50} autoFocus />
+        <Form.Item htmlFor="invite-first-name" label={t('Prénom')} validateStatus={errors.firstName ? 'error' : undefined} help={errors.firstName}>
+          <Input id="invite-first-name" value={values.firstName} onChange={set('firstName')} autoComplete="given-name" maxLength={50} autoFocus />
         </Form.Item>
-        <Form.Item label={t('Nom de famille')} validateStatus={errors.lastName ? 'error' : undefined} help={errors.lastName}>
-          <Input value={values.lastName} onChange={set('lastName')} autoComplete="family-name" maxLength={50} />
+        <Form.Item htmlFor="invite-last-name" label={t('Nom de famille')} validateStatus={errors.lastName ? 'error' : undefined} help={errors.lastName}>
+          <Input id="invite-last-name" value={values.lastName} onChange={set('lastName')} autoComplete="family-name" maxLength={50} />
         </Form.Item>
-        <Form.Item label={t('Mot de passe')} validateStatus={errors.password ? 'error' : undefined} help={errors.password}>
-          <Input.Password value={values.password} onChange={set('password')} autoComplete="new-password" />
+        <Form.Item htmlFor="invite-password" label={t('Mot de passe')} validateStatus={errors.password ? 'error' : undefined} help={errors.password}>
+          <Input.Password id="invite-password" value={values.password} onChange={set('password')} autoComplete="new-password" />
         </Form.Item>
         <Form.Item
+          htmlFor="invite-confirmation"
           label={t('Confirmer le mot de passe')}
           validateStatus={errors.confirmation ? 'error' : undefined}
           help={errors.confirmation}
         >
-          <Input.Password value={values.confirmation} onChange={set('confirmation')} autoComplete="new-password" />
+          <Input.Password id="invite-confirmation" value={values.confirmation} onChange={set('confirmation')} autoComplete="new-password" />
         </Form.Item>
         <Button type="primary" htmlType="submit" block loading={busy}>
           {t('Créer mon compte et rejoindre')}
@@ -236,6 +239,14 @@ function ExistingAccountFlow({
   const [alreadyMember, setAlreadyMember] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  // Mot de passe provisoire : aucune session tant qu'il n'est pas changé ; jeton et mot de passe
+  // saisi ne vivent qu'en mémoire.
+  const [pending, setPending] = useState<{ token: string; password: string; canOpenPlatform: boolean } | null>(null);
+
+  const enter = (session: string, canOpenPlatform: boolean) => {
+    openSession(session, { canOpenPlatform });
+    reloadInto(AFTER_ACCEPT_PATH);
+  };
 
   const submit = async () => {
     if (busyRef.current) return;
@@ -248,6 +259,8 @@ function ExistingAccountFlow({
     setBusy(true);
     // Étape en cours : une connexion refusée et un échec d'acceptation n'ont pas les mêmes messages.
     let stage: 'login' | 'accept' = 'login';
+    // Vrai quand le document s'en va : le bouton reste occupé, l'invitation n'est pas renvoyée.
+    let leaving = false;
     try {
       const raw = await loginForInvitation(values.username.trim(), values.password.trim());
       const step = existingLoginStep(raw);
@@ -259,10 +272,18 @@ function ExistingAccountFlow({
       // Jetons gardés en mémoire le temps du parcours seulement : rien n'est posé dans le navigateur avant la fin.
       const joined = await acceptInvitationAuthenticated(step.token, token);
       const switched = await switchTenantWith(step.token, joined.tenant.tenantId);
-      const decision = sessionDecision(switched);
+      const decision = joinedDecision(raw, switched);
+      if (decision.action === 'change-password') {
+        setPending({
+          token: decision.token,
+          password: values.password.trim(),
+          canOpenPlatform: decision.canOpenPlatform,
+        });
+        return;
+      }
       if (decision.action === 'open') {
-        openSession(decision.token, { canOpenPlatform: decision.canOpenPlatform || step.canOpenPlatform });
-        reloadInto(AFTER_ACCEPT_PATH);
+        leaving = true;
+        enter(decision.token, decision.canOpenPlatform);
         return;
       }
       onArrived({ kind: 'login' });
@@ -278,10 +299,23 @@ function ExistingAccountFlow({
         setSubmitError(inlineLoginErrorMessage(e, t, tn));
       }
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      if (!leaving) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
+
+  if (pending) {
+    return (
+      <FirstLoginStep
+        accessToken={pending.token}
+        provisionalPassword={pending.password}
+        onDone={() => enter(pending.token, pending.canOpenPlatform)}
+        onCancel={() => reloadInto('/login')}
+      />
+    );
+  }
 
   return (
     <>
@@ -299,16 +333,18 @@ function ExistingAccountFlow({
         />
       )}
       <Form layout="vertical" onFinish={() => void submit()} requiredMark={false} autoComplete="off">
-        <Form.Item label={t('Nom d’utilisateur')} validateStatus={errors.username ? 'error' : undefined} help={errors.username}>
+        <Form.Item htmlFor="invite-login-username" label={t('Nom d’utilisateur')} validateStatus={errors.username ? 'error' : undefined} help={errors.username}>
           <Input
+            id="invite-login-username"
             value={values.username}
             onChange={(e) => setValues((v) => ({ ...v, username: e.target.value }))}
             autoComplete="username"
             autoFocus
           />
         </Form.Item>
-        <Form.Item label={t('Mot de passe')} validateStatus={errors.password ? 'error' : undefined} help={errors.password}>
+        <Form.Item htmlFor="invite-login-password" label={t('Mot de passe')} validateStatus={errors.password ? 'error' : undefined} help={errors.password}>
           <Input.Password
+            id="invite-login-password"
             value={values.password}
             onChange={(e) => setValues((v) => ({ ...v, password: e.target.value }))}
             autoComplete="current-password"

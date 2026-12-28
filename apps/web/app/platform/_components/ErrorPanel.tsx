@@ -2,7 +2,7 @@
 
 import { Alert } from 'antd';
 import { useT } from '../../i18n/LocaleProvider';
-import { issueLines, platformErrorText } from './platform-logic';
+import { distinctIssueLines, issueLines, platformErrorText } from './platform-logic';
 
 /**
  * Refus d'une action de la console : message traduit par code d'erreur, puis la cause exacte
@@ -10,13 +10,14 @@ import { issueLines, platformErrorText } from './platform-logic';
  */
 export function ErrorPanel({ error, fallback }: { error: unknown; fallback?: string }) {
   const { t } = useT();
-  const lines = issueLines(error, t);
+  const headline = platformErrorText(error, t, fallback ? t(fallback) : undefined);
+  const lines = distinctIssueLines(issueLines(error, t), headline);
   return (
     <Alert
       type="error"
       showIcon
       role="alert"
-      message={platformErrorText(error, t, fallback ? t(fallback) : undefined)}
+      message={headline}
       description={
         lines.length > 0 ? (
           <ul style={{ margin: 0, paddingInlineStart: 20 }}>

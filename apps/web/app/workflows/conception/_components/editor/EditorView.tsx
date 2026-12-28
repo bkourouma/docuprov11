@@ -71,6 +71,7 @@ import {
 } from '../../../_lib/graph-model';
 import { mergeIssues, summarizeIssues, validateLive } from '../../../_lib/graph-issues';
 import { useWorkflowAccess } from '../../../_lib/useWorkflowAccess';
+import { createRerunFlight } from '../../../_lib/single-flight';
 import { AccessDenied } from '../../../instances/_components/AccessDenied';
 import { AccessCheckFailed } from '../../../_components/AccessCheckFailed';
 import { LinkButton } from '../../../../components/LinkButton';
@@ -96,6 +97,8 @@ import '../../../workflows.css';
 import '../panels/panels.css';
 import '../authoring/authoring.css';
 import './editeur.css';
+// La vue liste et les problèmes s'affichent aussi sans le canevas (chargé à la demande) : leurs styles avec l'écran.
+import '../canvas/canvas.css';
 
 // Le canevas (React Flow) mesure le DOM : on ne le rend pas côté serveur.
 const FlowCanvas = dynamic(() => import('../canvas/FlowCanvas').then((m) => m.FlowCanvas), {
@@ -181,6 +184,9 @@ export function EditorView() {
   const [focusTick, setFocusTick] = useState(0);
 
   const propsRef = useRef<HTMLElement | null>(null);
+  // Les chargements lisent la langue ici : en dépendre rechargerait l'écran (saisie perdue) à chaque changement.
+  const tRef = useRef(t);
+  tRef.current = t;
   // Copies « dernière valeur » pour les gestionnaires asynchrones (évite les fermetures périmées).
   const editorRef = useRef<EditorState | null>(null);
   const versionRef = useRef<WfDefinitionVersionDto | null>(null);
@@ -220,7 +226,7 @@ export function EditorView() {
         positions: loadLayout(safeStorage(), def.wfDefinitionId),
         view: initialView,
       });
-      const next = setLiveIssues(base, validateLive(ver.graph, { isLowRisk: def.isLowRisk, t }).issues);
+      const next = setLiveIssues(base, validateLive(ver.graph, { isLowRisk: def.isLowRisk, t: tRef.current }).issues);
       definitionRef.current = def;
       versionRef.current = ver;
       versionsRef.current = list;
@@ -232,7 +238,7 @@ export function EditorView() {
       setLiveFor(next.graph);
       setSaveStatus({ kind: 'idle', text: '' });
     },
-    [t],
+    [],
   );
 
   const loadAll = useCallback(
@@ -244,7 +250,7 @@ export function EditorView() {
         const detail = await workflowsApi.getDefinition(definitionId);
         const number = pickVersionToOpen(detail.versions, requested);
         if (number === null) {
-          throw new WorkflowApiError(404, t('Ce workflow ne contient aucune version.'));
+          throw new WorkflowApiError(404, tRef.current('Ce workflow ne contient aucune version.'));
         }
         const [ver, toolList] = await Promise.all([
           workflowsApi.getVersion(definitionId, number),
@@ -263,11 +269,11 @@ export function EditorView() {
       } catch (e) {
         if (seq !== loadSeq.current) return;
         if (e instanceof WorkflowApiError && e.forbidden) setLoad({ kind: 'forbidden' });
-        else if (e instanceof WorkflowApiError && e.notFound) setLoad({ kind: 'notfound', message: workflowErrorMessage(e, t) });
-        else setLoad({ kind: 'error', message: workflowErrorMessage(e, t) });
+        else if (e instanceof WorkflowApiError && e.notFound) setLoad({ kind: 'notfound', message: workflowErrorMessage(e, tRef.current) });
+        else setLoad({ kind: 'error', message: workflowErrorMessage(e, tRef.current) });
       }
     },
-    [adopt, definitionId, t],
+    [adopt, definitionId],
   );
 
   // Chargement initial : `?version=n` est lu dans l'URL au moment du chargement uniquement.
@@ -526,7 +532,7 @@ export function EditorView() {
   }, [message, update, t]);
 
   // ----- Enregistrement -----
-  const save = useCallback(async (): Promise<boolean> => {
+  const performSave = useCallback(async (): Promise<boolean> => {
     const s = editorRef.current;
     const def = definitionRef.current;
     const ver = versionRef.current;
@@ -589,6 +595,13 @@ export function EditorView() {
       setBusy(null);
     }
   }, [format, message, refreshDetail, refreshEval, refreshGrants, t, update]);
+
+  // Un seul PUT à la fois : Ctrl+S pendant l'appel rejoue l'enregistrement à sa fin si la saisie a changé.
+  const saveFlight = useRef(createRerunFlight());
+  const save = useCallback(
+    () => saveFlight.current(performSave, () => (editorRef.current ? isDirty(editorRef.current) : false)),
+    [performSave],
+  );
 
   const verify = useCallback(async () => {
     const s = editorRef.current;

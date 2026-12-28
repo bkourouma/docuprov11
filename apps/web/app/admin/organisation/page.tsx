@@ -193,6 +193,8 @@ export default function OrganisationPage() {
                 type="tel"
                 dir="ltr"
                 value={values.contactPhone}
+                // antd impose `direction: rtl` sur ses champs en arabe : le style l’emporte sur `dir`.
+                style={{ direction: 'ltr' }}
                 maxLength={60}
                 onChange={(e) => set('contactPhone', e.target.value)}
               />

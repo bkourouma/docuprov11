@@ -20,7 +20,7 @@ import { StateTag } from '../components/documents/shared';
 import { icons } from '../theme/icons';
 import { fontSize, space } from '../theme/tokens';
 import { changeMyPassword, type MyProfile } from '../lib/auth';
-import { getMyProfileWithTenant, type ProfileTenant } from '../lib/account-api';
+import { getMyProfileWithTenant, newPasswordError, type ProfileTenant } from '../lib/account-api';
 import { errorMessage } from '../lib/api';
 import { useT } from '../i18n/LocaleProvider';
 import { LoadFailure } from '../components/LoadFailure';
@@ -31,9 +31,6 @@ import { EmailProofBlock } from './EmailProofBlock';
 import { showEmailProof } from './profil-logic';
 
 const { Text } = Typography;
-
-/** Longueur minimale imposée par le serveur (`MIN_PASSWORD_LENGTH`, `login.dto.ts`). */
-const MIN_PASSWORD = 6;
 
 /** Largeur maximale de la colonne du formulaire — au-delà, la ligne devient trop longue. */
 const FORM_MAX = 460;
@@ -294,8 +291,10 @@ export default function ProfilPage() {
                   rules={[
                     { required: true, message: t('Le nouveau mot de passe est obligatoire') },
                     {
-                      min: MIN_PASSWORD,
-                      message: t('Le mot de passe doit faire au moins {min} caractères', { min: MIN_PASSWORD }),
+                      validator: (_, value: string | undefined) => {
+                        const problem = newPasswordError(value, t);
+                        return problem ? Promise.reject(new Error(problem)) : Promise.resolve();
+                      },
                     },
                   ]}
                 >

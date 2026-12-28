@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   UseGuards,
@@ -31,6 +30,7 @@ import {
   type UpdateInputationTypeBody,
   type UpdateObjetBody,
 } from './mail-referentials.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /**
  * Paramétrage Docu-Courriers (§14/§16/§17/§18/§19 + natures/objets/confidentialités). Lectures
@@ -57,7 +57,7 @@ export class MailReferentialsController {
   @RequireMenu('/admin/courriers/natures')
   @Patch('natures/:id')
   updateNature(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(labelSchema)) body: LabelDto,
   ) {
     return this.service.updateNature(id, body.label);
@@ -65,7 +65,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/natures')
   @Delete('natures/:id')
-  deactivateNature(@Param('id', ParseIntPipe) id: number) {
+  deactivateNature(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateNature(id);
   }
 
@@ -84,7 +84,7 @@ export class MailReferentialsController {
   @RequireMenu('/admin/courriers/objets')
   @Patch('objets/:id')
   updateObjet(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateObjetSchema)) body: UpdateObjetBody,
   ) {
     return this.service.updateObjet(id, body);
@@ -92,7 +92,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/objets')
   @Delete('objets/:id')
-  deactivateObjet(@Param('id', ParseIntPipe) id: number) {
+  deactivateObjet(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateObjet(id);
   }
 
@@ -113,7 +113,7 @@ export class MailReferentialsController {
   @RequireMenu('/admin/courriers/types-imputation')
   @Patch('inputation-types/:id')
   updateInputationType(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateInputationTypeSchema)) body: UpdateInputationTypeBody,
   ) {
     return this.service.updateInputationType(id, body);
@@ -121,7 +121,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/types-imputation')
   @Delete('inputation-types/:id')
-  deactivateInputationType(@Param('id', ParseIntPipe) id: number) {
+  deactivateInputationType(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateInputationType(id);
   }
 
@@ -140,7 +140,7 @@ export class MailReferentialsController {
   @RequireMenu('/admin/courriers/types-depart')
   @Patch('depart-types/:id')
   updateDepartType(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(labelSchema)) body: LabelDto,
   ) {
     return this.service.updateDepartType(id, body.label);
@@ -148,7 +148,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/types-depart')
   @Delete('depart-types/:id')
-  deactivateDepartType(@Param('id', ParseIntPipe) id: number) {
+  deactivateDepartType(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateDepartType(id);
   }
 
@@ -167,7 +167,7 @@ export class MailReferentialsController {
   @RequireMenu('/admin/courriers/confidentialites')
   @Patch('confidentialites/:id')
   updateConfidentialite(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(labelSchema)) body: LabelDto,
   ) {
     return this.service.updateConfidentialite(id, body.label);
@@ -175,7 +175,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/confidentialites')
   @Delete('confidentialites/:id')
-  deactivateConfidentialite(@Param('id', ParseIntPipe) id: number) {
+  deactivateConfidentialite(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateConfidentialite(id);
   }
 
@@ -197,7 +197,7 @@ export class MailReferentialsController {
   @RequireMenu('/admin/courriers/entites-externes', '/admin/courriers/types-entites-externes')
   @Patch('external-entity-types/:id')
   updateExternalEntityType(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(labelSchema)) body: LabelDto,
   ) {
     return this.service.updateExternalEntityType(id, body.label);
@@ -205,7 +205,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/entites-externes', '/admin/courriers/types-entites-externes')
   @Delete('external-entity-types/:id')
-  deactivateExternalEntityType(@Param('id', ParseIntPipe) id: number) {
+  deactivateExternalEntityType(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateExternalEntityType(id);
   }
 
@@ -216,7 +216,7 @@ export class MailReferentialsController {
   }
 
   @Get('external-entities/:id/custom-values')
-  listCustomValues(@Param('id', ParseIntPipe) id: number) {
+  listCustomValues(@Param('id', ParseIdPipe) id: number) {
     return this.service.listCustomValues(id);
   }
 
@@ -236,7 +236,7 @@ export class MailReferentialsController {
   @RequireMenu('/admin/courriers/entites-externes')
   @Patch('external-entities/:id')
   updateExternalEntity(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateExternalEntitySchema)) body: UpdateExternalEntityBody,
   ) {
     return this.service.updateExternalEntity(id, body);
@@ -244,7 +244,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/entites-externes')
   @Delete('external-entities/:id')
-  deactivateExternalEntity(@Param('id', ParseIntPipe) id: number) {
+  deactivateExternalEntity(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateExternalEntity(id);
   }
 
@@ -262,7 +262,7 @@ export class MailReferentialsController {
 
   @RequireMenu('/admin/courriers/entites-externes')
   @Delete('custom-properties/:id')
-  deactivateCustomProperty(@Param('id', ParseIntPipe) id: number) {
+  deactivateCustomProperty(@Param('id', ParseIdPipe) id: number) {
     return this.service.deactivateCustomProperty(id);
   }
 

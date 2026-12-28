@@ -29,7 +29,7 @@ export default function ErrorPage({
               <Button type="primary" onClick={reset}>
                 {t('Réessayer')}
               </Button>
-              <LinkButton href="/dashboards">{t('Retour à l’accueil')}</LinkButton>
+              <LinkButton href="/">{t('Retour à l’accueil')}</LinkButton>
             </Space>
             {error.digest && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>

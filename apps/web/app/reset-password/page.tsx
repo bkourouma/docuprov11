@@ -119,11 +119,13 @@ export default function ResetPasswordPage() {
           {submitError && <Alert type="error" showIcon message={submitError} style={{ marginBottom: 16 }} />}
           <Form layout="vertical" onFinish={() => void submit()} requiredMark={false} autoComplete="off">
             <Form.Item
+              htmlFor="reset-password-new"
               label={t('Nouveau mot de passe')}
               validateStatus={errors.password ? 'error' : undefined}
               help={errors.password}
             >
               <Input.Password
+                id="reset-password-new"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="new-password"
@@ -131,11 +133,13 @@ export default function ResetPasswordPage() {
               />
             </Form.Item>
             <Form.Item
+              htmlFor="reset-password-confirm"
               label={t('Confirmer le nouveau mot de passe')}
               validateStatus={errors.confirmation ? 'error' : undefined}
               help={errors.confirmation}
             >
               <Input.Password
+                id="reset-password-confirm"
                 value={confirmation}
                 onChange={(e) => setConfirmation(e.target.value)}
                 autoComplete="new-password"

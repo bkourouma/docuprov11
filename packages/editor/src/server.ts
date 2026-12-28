@@ -27,5 +27,5 @@ export {
 export { validateYDocStructure } from './structure';
 
 /** JSON Tiptap -> DOCX (bibliothèque `docx`). Titres, listes, gras/italique/souligné, liens, tableaux, citations, code. */
-export { exportDocx } from './docx-export';
+export { exportDocx, type DocxLabels } from './docx-export';
 export type { ExportDocxInput } from './docx-export';

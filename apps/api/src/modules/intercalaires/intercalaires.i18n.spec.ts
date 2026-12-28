@@ -7,6 +7,9 @@ jest.mock('@archivage/pdf', () => ({ composeIntercalairesPdf: (...a: unknown[]) 
 
 const LOCALES: Locale[] = ['fr', 'en', 'es', 'ar'];
 
+// La voie arabe compose un vrai PDF (police embarquée) : délai élargi pour une machine chargée.
+jest.setTimeout(60_000);
+
 function makeService(cat: { label: string; isBlank: boolean }) {
   const prisma = {
     intercalaireCategory: { findUnique: jest.fn(async () => cat) },

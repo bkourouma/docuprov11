@@ -11,6 +11,7 @@ import { bulkMessage, type BulkCreateResult } from '../../lib/archives';
 import { errorMessage } from '../../lib/api';
 import { useT } from '../../i18n/LocaleProvider';
 import { isForbidden } from './forbidden';
+import { selectionLabels } from './selection';
 
 /**
  * Conséquence énoncée dans les confirmations (format « verbe + objet + conséquence ») : elle
@@ -89,7 +90,7 @@ export function BulkRefPage<T>({
   singleEntry?: boolean;
 }) {
   const { message } = App.useApp();
-  const { t, tn, locale, dir } = useT();
+  const { t, tn, locale } = useT();
   /** Échec : message lisible de l'erreur, dans la langue courante. */
   const failureText = (e: unknown, fallback: string): string => errorMessage(e, t(fallback), t);
   const [rows, setRows] = useState<T[]>([]);
@@ -210,10 +211,9 @@ export function BulkRefPage<T>({
       key: 'actions',
       width: 56,
       align: 'center',
-      // Épinglée à droite : le tableau défile horizontalement sur écran étroit, et sans cela il
-      // fallait faire défiler toute la ligne pour atteindre l'action. Sans effet visible en
-      // desktop, où le tableau tient dans sa carte et n'a donc rien à faire défiler.
-      fixed: dir === 'rtl' ? 'left' : 'right',
+      // Épinglée en fin de ligne : sinon il faudrait faire défiler toute la ligne pour atteindre
+      // l'action. `right` = fin de ligne : AntD l'inverse lui-même en écriture de droite à gauche.
+      fixed: 'right',
       render: (_, r) => (
         <Popconfirm
           title={t('Désactiver {label} ?', { label: itemSingular })}
@@ -288,6 +288,7 @@ export function BulkRefPage<T>({
             size="middle"
             scroll={{ x: 'max-content' }}
             rowSelection={{
+              ...selectionLabels<T>(t, labelOf),
               selectedRowKeys: selected,
               onChange: (keys) => setSelected(keys as number[]),
             }}

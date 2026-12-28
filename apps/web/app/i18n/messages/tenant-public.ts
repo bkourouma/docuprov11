@@ -28,10 +28,10 @@ export default {
     es: 'Ir al inicio de sesión',
     ar: 'الانتقال إلى تسجيل الدخول',
   },
-  'Aller au tableau de bord': {
-    en: 'Go to the dashboard',
-    es: 'Ir al panel',
-    ar: 'الانتقال إلى لوحة المتابعة',
+  'Aller à l’accueil': {
+    en: 'Go to home',
+    es: 'Ir al inicio',
+    ar: 'الانتقال إلى الصفحة الرئيسية',
   },
   'L’opération a échoué. Réessayez.': {
     en: 'The operation failed. Try again.',
@@ -192,6 +192,11 @@ export default {
     es: 'Su dirección de correo está confirmada.',
     ar: 'تم تأكيد عنوان بريدك الإلكتروني.',
   },
+  'Pour vous connecter, utilisez désormais cette adresse e-mail à la place de votre identifiant.': {
+    en: 'From now on, sign in with this email address instead of your username.',
+    es: 'A partir de ahora, inicie sesión con esta dirección de correo en lugar de su identificador.',
+    ar: 'لتسجيل الدخول، استخدم من الآن عنوان البريد الإلكتروني هذا بدلاً من اسم المستخدم.',
+  },
 
   // --- Profil : identité et preuve d'adresse ---
   Contact: { en: 'Contact', es: 'Contacto', ar: 'جهة الاتصال' },
@@ -244,5 +249,10 @@ export default {
     en: 'Check your current password and the address entered, then try again.',
     es: 'Compruebe la contraseña actual y la dirección introducida, e inténtelo de nuevo.',
     ar: 'تحقق من كلمة المرور الحالية والعنوان المُدخل، ثم أعد المحاولة.',
+  },
+  'La liste des organisations n’a pas pu être chargée.': {
+    en: 'The list of organizations could not be loaded.',
+    es: 'No se ha podido cargar la lista de organizaciones.',
+    ar: 'تعذّر تحميل قائمة المؤسسات.',
   },
 } satisfies Messages;

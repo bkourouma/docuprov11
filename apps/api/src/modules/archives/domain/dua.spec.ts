@@ -1,9 +1,12 @@
 import {
   addMonths,
+  clampLifespanMonths,
   computeDueDates,
   expiryCutoff,
   isExpired,
+  latestCivilDate,
   lifeCycleStartDate,
+  MAX_LIFESPAN_MONTHS,
   toIsoDate,
 } from './dua';
 
@@ -59,6 +62,25 @@ describe('computeDueDates', () => {
   });
 });
 
+describe('durées hors bornes déjà enregistrées', () => {
+  it('ramène la durée dans [0, MAX_LIFESPAN_MONTHS]', () => {
+    expect(clampLifespanMonths(-2_147_483_648)).toBe(0);
+    expect(clampLifespanMonths(12)).toBe(12);
+    expect(clampLifespanMonths(2_147_483_647)).toBe(MAX_LIFESPAN_MONTHS);
+  });
+
+  it('une durée démesurée donne une échéance lointaine, pas une date invalide', () => {
+    const start = utc('2020-01-01');
+    const dates = computeDueDates(start, {
+      usefulnessLifespan: 2_147_483_647,
+      complianceLifespan: -2_147_483_648,
+    });
+    expect(toIsoDate(dates.usefulnessLifespan)).toBe('3020-01-01');
+    expect(toIsoDate(dates.complianceLifespan)).toBe('2020-01-01');
+    expect(isExpired(dates.usefulnessLifespan, utc('2026-12-26'))).toBe(false);
+  });
+});
+
 describe('isExpired', () => {
   it('est expiré le jour même de l’échéance (comparaison inclusive)', () => {
     expect(isExpired(utc('2026-07-31'), utc('2026-07-31'))).toBe(true);
@@ -76,5 +98,12 @@ describe('expiryCutoff', () => {
 
   it("avec anticipation, la coupure ouvre une fenêtre vers l'avenir", () => {
     expect(toIsoDate(expiryCutoff(new Date('2026-07-31T18:00:00.000Z'), 3))).toBe('2026-10-31');
+  });
+});
+
+describe('latestCivilDate', () => {
+  it('donne la date de UTC+14 : le « aujourd’hui » le plus avancé sur Terre', () => {
+    expect(latestCivilDate(new Date('2026-11-22T09:59:00.000Z'))).toBe('2026-11-22');
+    expect(latestCivilDate(new Date('2026-11-22T10:00:00.000Z'))).toBe('2026-11-23');
   });
 });

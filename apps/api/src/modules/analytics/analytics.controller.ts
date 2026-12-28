@@ -30,6 +30,13 @@ import {
   type AnalyticsTargetsDto,
 } from './analytics.dto';
 
+/**
+ * Écran « Tableaux de bord » : statistiques (`overview`, `targets`, `export`) et agencement sont
+ * réservés aux titulaires de ce menu. Le garde est posé sur la CLASSE : une nouvelle route en
+ * hérite. L'écran `/dashboards` est leur seul consommateur (la page d'accueil n'en lit aucune).
+ */
+@UseGuards(MenuPermissionGuard)
+@RequireMenu(MENU_DASHBOARD_ARCHIVES)
 @Controller('analytics')
 export class AnalyticsController {
   constructor(
@@ -39,11 +46,6 @@ export class AnalyticsController {
 
   // ---------------------------------------------------------------------------
   // Agencement personnalisable (widgets placés par l'utilisateur)
-  //
-  // Le garde est posé MÉTHODE par MÉTHODE, et non sur la classe : `overview`, `targets` et
-  // `export` sont consommés au-delà de l'écran « Tableaux de bord » (page d'accueil comprise), et
-  // les soumettre d'un coup à `@RequireMenu` retirerait l'accès à des utilisateurs qui l'ont
-  // aujourd'hui. Seul l'agencement, propre à cet écran, exige d'y avoir accès.
   // ---------------------------------------------------------------------------
 
   /**
@@ -51,16 +53,12 @@ export class AnalyticsController {
    * de ce qu'il peut encore ajouter.
    */
   @Get('layout')
-  @UseGuards(MenuPermissionGuard)
-  @RequireMenu(MENU_DASHBOARD_ARCHIVES)
   getLayout(@CurrentUser() user: AuthUser): Promise<AgencementResponse> {
     return this.layout.getForUser(user);
   }
 
   /** Enregistre l'agencement. Le service borne les positions et refuse les widgets non autorisés. */
   @Put('layout')
-  @UseGuards(MenuPermissionGuard)
-  @RequireMenu(MENU_DASHBOARD_ARCHIVES)
   saveLayout(
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(agencementSchema)) corps: AgencementDto,
@@ -70,8 +68,6 @@ export class AnalyticsController {
 
   /** Retour à l'agencement livré : supprime le réglage, ne le remplace pas. */
   @Delete('layout')
-  @UseGuards(MenuPermissionGuard)
-  @RequireMenu(MENU_DASHBOARD_ARCHIVES)
   resetLayout(@CurrentUser() user: AuthUser): Promise<AgencementResponse> {
     return this.layout.reset(user);
   }

@@ -2,7 +2,7 @@ import { Alert } from 'antd';
 import type { WfInboxItemDto } from '@archivage/types';
 import { useT } from '../../../i18n/LocaleProvider';
 import { formatConfidence } from '../../_lib/format';
-import { describeSources, prettyJson, proposalText } from '../../_lib/inbox-logic';
+import { agentEnvelope, describeSources, prettyJson, proposalText } from '../../_lib/inbox-logic';
 
 type ProposalItem = Pick<WfInboxItemDto, 'explanation' | 'proposal' | 'sources' | 'confidence'>;
 
@@ -18,6 +18,7 @@ export function AgentProposalPanel({ item }: { item: ProposalItem }) {
   const explanation = typeof item.explanation === 'string' && item.explanation.trim() !== '' ? item.explanation : null;
   const text = proposalText(item.proposal);
   const json = text === null ? prettyJson(item.proposal) : '';
+  const envelope = text === null ? agentEnvelope(item.proposal, t) : null;
   const hasProposal = text !== null || json !== '';
   const sources = describeSources(item.sources, t);
   const confidence = formatConfidence(item.confidence, locale);
@@ -45,7 +46,37 @@ export function AgentProposalPanel({ item }: { item: ProposalItem }) {
           {hasProposal && (
             <div className="wfb-agent-block">
               <h4 className="wfb-sub">{t('Proposition')}</h4>
-              {text !== null ? <p className="wfb-text wfb-proposal">{text}</p> : <pre className="wf-pre">{json}</pre>}
+              {text !== null ? (
+                <p className="wfb-text wfb-proposal">{text}</p>
+              ) : envelope ? (
+                <>
+                  {envelope.suspicion && (
+                    <Alert type="warning" showIcon message={t('Suspicion d’injection de consigne signalée')} />
+                  )}
+                  {envelope.fields.map((f) => (
+                    <p key={f.key} className="wfb-text wfb-proposal">
+                      {f.key && <strong>{f.key} : </strong>}
+                      {f.value}
+                    </p>
+                  ))}
+                  {envelope.actions.length > 0 && (
+                    <>
+                      <h4 className="wfb-sub">{t('Actions proposées')}</h4>
+                      <ul className="wfb-sources">
+                        {envelope.actions.map((a, i) => (
+                          <li key={`${i}-${a}`}>{a}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  <details>
+                    <summary>{t('Détails techniques')}</summary>
+                    <pre className="wf-pre">{json}</pre>
+                  </details>
+                </>
+              ) : (
+                <pre className="wf-pre">{json}</pre>
+              )}
             </div>
           )}
         </>

@@ -12,16 +12,23 @@
 //  - la notification est écrite APRÈS le commit et ne fait jamais échouer le traitement ;
 //  - multi-tenant : un tick traite UN tenant à la fois, dans `runAsTenant` (tick global : chaque tenant actif, un
 //    contexte chacun) ; tout SQL brut filtre `tenant_id` (`sqlTenantFilter`) ; un tenant suspendu n'est jamais traité ;
+//  - la décision d'exécuter est prise DANS la transaction de l'effet, tenant verrouillé (`FOR SHARE`) : une suspension ou
+//    une réactivation est soit déjà visible, soit en attente de la fin de l'effet. Statut ou historique qui ne permettent
+//    plus d'exécuter : la minuterie est rendue sans effet et reclassée au lot ou au tick suivant ;
 //  - minuteries échues PENDANT une suspension : marquées (`overdueDuringSuspension`), responsables notifiés une fois,
-//    effets réversibles exécutés UNE fois, effets irréversibles retenus (`heldForValidation`) jusqu'à validation humaine.
+//    effets réversibles exécutés UNE fois, effets irréversibles retenus (`heldForValidation`) jusqu'à validation humaine ;
+//  - la validation (api) lève la retenue et pose `validationReleasedAt` : la minuterie s'exécute alors normalement ;
+//    une nouvelle suspension du tenant avant exécution annule la validation (elle est à refaire).
 // Journalisation : compteurs et identifiants uniquement, jamais de donnée métier.
 import { hostname } from 'node:os';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { wfEscalationConfigSchema, type WfEscalationConfig } from '@archivage/types';
-import { sqlTenantFilter } from '@archivage/db';
+import { currentTenantId, sqlTenantFilter } from '@archivage/db';
 import { workerTranslator } from '../i18n';
 import {
   adminNotificationRows,
+  dateInWindows,
+  isTenantActive,
   loadSuspensionWindows,
   runTickForTenants,
   type SuspensionWindow,
@@ -66,6 +73,7 @@ export interface ClaimedTimer {
   taskId: bigint | null;
   stepKey: string;
   kind: number;
+  fireAt: Date;
   attempts: number;
   payload: unknown;
 }
@@ -165,6 +173,7 @@ export interface RunDueTimersResult {
   handled: number;
   noop: number;
   lost: number;
+  /** Rendues sans effet : instance ou tenant suspendu entre-temps, ou classement à refaire. */
   skipped: number;
   abandoned: number;
   /** Minuteries échues pendant une suspension et retenues (effet irréversible, validation humaine requise). */
@@ -322,6 +331,7 @@ interface ClaimRow {
   task_id: bigint | number | null;
   step_key: string;
   kind: number;
+  fire_at: Date;
   attempts: number;
   payload: unknown;
 }
@@ -374,7 +384,8 @@ export async function claimDueTimers(
         FOR UPDATE OF t SKIP LOCKED
      )
        AND ${sqlTenantFilter('u')}
-    RETURNING u."wf_timer_id", u."instance_id", u."task_id", u."step_key", u."kind", u."attempts", u."payload"
+    RETURNING u."wf_timer_id", u."instance_id", u."task_id", u."step_key", u."kind", u."fire_at",
+              u."attempts", u."payload"
   `);
   return rows.map((r) => ({
     timerId: toBigInt(r.wf_timer_id),
@@ -382,9 +393,47 @@ export async function claimDueTimers(
     taskId: resolveTaskId(r.task_id, r.payload),
     stepKey: r.step_key,
     kind: Number(r.kind),
+    fireAt: r.fire_at,
     attempts: Number(r.attempts),
     payload: r.payload,
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Garde de suspension (dans la transaction de l'effet)
+// ---------------------------------------------------------------------------
+
+/**
+ * Verrouille le tenant courant jusqu'à la fin de la transaction et dit s'il est actif. `FOR SHARE` s'oppose au
+ * `FOR UPDATE` de la suspension et de la réactivation (api), pas aux autres traitements du tenant.
+ */
+async function lockActiveTenant(tx: WorkflowTx): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ status: string }>>(Prisma.sql`
+    SELECT "status" FROM "tenant" WHERE ${sqlTenantFilter()} FOR SHARE
+  `);
+  return rows[0]?.status === 'active';
+}
+
+/**
+ * Le classement porté par la minuterie tient-il compte de TOUTES les suspensions connues ? Faux si elle est échue
+ * pendant une suspension sans être marquée, ou si sa validation humaine n'est pas postérieure à la dernière suspension.
+ * Mêmes bornes que `markTimersOverdueDuringSuspension` et `revokeReleasesAfterSuspension`, qui la reclasseront.
+ */
+function isClassificationCurrent(timer: ClaimedTimer, windows: readonly SuspensionWindow[]): boolean {
+  if (windows.length === 0) return true;
+  const payload = isRecord(timer.payload) ? timer.payload : {};
+  if (typeof payload.validationReleasedAt === 'string') {
+    return Date.parse(payload.validationReleasedAt) > lastSuspensionEnd(windows).getTime();
+  }
+  return payload.overdueDuringSuspension === true || !dateInWindows(timer.fireAt, windows);
+}
+
+/** Rend une minuterie réclamée : bail levé, tentative non comptée (rien n'a été tenté). */
+async function giveBackTimer(tx: WorkflowTx, timer: ClaimedTimer, workerId: string): Promise<void> {
+  await tx.wfTimer.updateMany({
+    where: { wfTimerId: timer.timerId, status: 0, lockedBy: workerId },
+    data: { lockedBy: null, lockedUntil: null, attempts: { decrement: 1 } },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -429,7 +478,16 @@ async function processInTransaction(
     startedBy: Number(row.started_by),
   };
 
-  // 1 bis. Échue PENDANT une suspension : un effet irréversible n'est jamais exécuté seul (validation humaine).
+  // 1 bis. État du tenant et historique de suspension relus sous verrou : ils ne changent plus avant la fin de l'effet.
+  if (
+    !(await lockActiveTenant(tx)) ||
+    !isClassificationCurrent(timer, await loadSuspensionWindows(tx))
+  ) {
+    await giveBackTimer(tx, timer, workerId);
+    return { outcome: 'skipped', notifications: [] };
+  }
+
+  // 1 ter. Échue PENDANT une suspension : un effet irréversible n'est jamais exécuté seul (validation humaine).
   const overdue = isOverdueMarked(timer.payload);
   if (overdue && (await mustHoldForValidation(tx, timer, instance))) {
     return holdTimer(tx, timer, now, workerId);
@@ -662,11 +720,13 @@ async function holdTimer(
   return { outcome: 'held', notifications: [] };
 }
 
+/** Échue pendant une suspension, ni déjà retenue ni validée par une personne depuis. */
 function isOverdueMarked(payload: unknown): boolean {
   return (
     isRecord(payload) &&
     payload.overdueDuringSuspension === true &&
-    payload.heldForValidation !== true
+    payload.heldForValidation !== true &&
+    typeof payload.validationReleasedAt !== 'string'
   );
 }
 
@@ -883,21 +943,25 @@ function defaultNotify(prisma: PrismaClient): NotifyFn {
 // Boucle
 // ---------------------------------------------------------------------------
 
-/** Abandon d'une minuterie qui a épuisé ses tentatives : annulée + événement `timer.failed`. */
+/** Abandon d'une minuterie qui a épuisé ses tentatives : annulée + événement `timer.failed`. Rendue si le tenant est suspendu. */
 async function abandonTimer(
   prisma: PrismaClient,
   timer: ClaimedTimer,
   now: Date,
   workerId: string,
-): Promise<boolean> {
+): Promise<'abandoned' | 'lost' | 'skipped'> {
   return prisma.$transaction(async (tx) => {
+    if (!(await lockActiveTenant(tx))) {
+      await giveBackTimer(tx, timer, workerId);
+      return 'skipped';
+    }
     const res = await tx.wfTimer.updateMany({
       where: { wfTimerId: timer.timerId, status: 0, lockedBy: workerId },
       data: { status: 2, lockedBy: null, lockedUntil: null },
     });
-    if (res.count !== 1) return false;
+    if (res.count !== 1) return 'lost';
     await logEvent(tx, timer, now, 'timer.failed', { kind: timer.kind, attempts: timer.attempts });
-    return true;
+    return 'abandoned';
   });
 }
 
@@ -943,9 +1007,9 @@ export async function runDueTimers(
     let effect: TimerEffect;
     try {
       if (timer.attempts > maxAttempts) {
-        const done = await abandonTimer(prisma, timer, now, workerId);
-        result[done ? 'abandoned' : 'lost'] += 1;
-        if (done)
+        const outcome = await abandonTimer(prisma, timer, now, workerId);
+        result[outcome] += 1;
+        if (outcome === 'abandoned')
           log.warn(
             { timerId: String(timer.timerId), kind: timer.kind, attempts: timer.attempts },
             'minuterie abandonnée',
@@ -1018,7 +1082,7 @@ export function defaultWorkerId(): string {
 
 /**
  * Marque (une seule fois, atomiquement) les minuteries ACTIVES du tenant courant dont `fire_at` tombe dans une période
- * de suspension terminée : `payload.overdueDuringSuspension = true` + `overdueMarkedAt` (aucun changement de schéma).
+ * de suspension terminée, bornes comprises : `payload.overdueDuringSuspension = true` + `overdueMarkedAt` (aucun changement de schéma).
  * Retourne le nombre de minuteries nouvellement marquées ; déjà marquées, elles ne sont pas recomptées.
  */
 export async function markTimersOverdueDuringSuspension(
@@ -1030,7 +1094,7 @@ export async function markTimersOverdueDuringSuspension(
   const inWindows = Prisma.join(
     windows.map(
       (w) =>
-        Prisma.sql`(t."fire_at" >= ${w.from}::timestamptz AND t."fire_at" < ${w.to}::timestamptz)`,
+        Prisma.sql`(t."fire_at" >= ${w.from}::timestamptz AND t."fire_at" <= ${w.to}::timestamptz)`,
     ),
     ' OR ',
   );
@@ -1053,6 +1117,34 @@ export async function markTimersOverdueDuringSuspension(
   return rows.length;
 }
 
+/** Fin (marge comprise) de la dernière suspension terminée. */
+function lastSuspensionEnd(windows: readonly SuspensionWindow[]): Date {
+  return new Date(Math.max(...windows.map((w) => w.to.getTime())));
+}
+
+/**
+ * Annule les validations antérieures à la fin d'une suspension : une minuterie validée mais pas encore exécutée
+ * quand le tenant est de nouveau suspendu repasse par le classement (et, s'il y a lieu, par la retenue).
+ * Retourne le nombre de validations annulées.
+ */
+export async function revokeReleasesAfterSuspension(
+  prisma: Pick<PrismaClient, '$queryRaw'>,
+  windows: readonly SuspensionWindow[],
+): Promise<number> {
+  if (windows.length === 0) return 0;
+  const lastEnd = lastSuspensionEnd(windows);
+  const rows = await prisma.$queryRaw<Array<{ wf_timer_id: bigint | number }>>(Prisma.sql`
+    UPDATE "wf_timer" AS t
+       SET "payload" = t."payload" - 'validationReleasedAt'::text - 'validationReleasedBy'::text
+     WHERE ${sqlTenantFilter('t')}
+       AND t."status" = 0
+       AND t."payload"->>'validationReleasedAt' IS NOT NULL
+       AND (t."payload"->>'validationReleasedAt')::timestamptz <= ${lastEnd}::timestamptz
+    RETURNING t."wf_timer_id"
+  `);
+  return rows.length;
+}
+
 // ---------------------------------------------------------------------------
 // Processeur (un tick)
 // ---------------------------------------------------------------------------
@@ -1061,7 +1153,7 @@ export async function markTimersOverdueDuringSuspension(
  * Un tick. Donnée du job : `{ tenantId }` -> ce tenant seulement (ignoré s'il n'est plus actif) ; vide -> chaque
  * tenant actif, séquentiellement, dans son propre contexte (un échec n'arrête pas les autres). Pour chaque tenant :
  * marquage des minuteries échues pendant une suspension passée, notification groupée des responsables (une fois),
- * puis lots enchaînés tant qu'un lot est plein (plafonné), compteurs additionnés.
+ * puis un lot ; tant qu'un lot est plein (plafonné) et le tenant actif, on recommence, compteurs additionnés.
  */
 export function createWorkflowTimersProcessor(
   prisma: PrismaClient,
@@ -1074,24 +1166,29 @@ export function createWorkflowTimersProcessor(
   const log = deps.log ?? silentLog;
   const notify = deps.notify ?? defaultNotify(prisma);
 
-  const tickOneTenant = async (): Promise<{ total: RunDueTimersResult; marked: number }> => {
-    const total = EMPTY_RESULT();
-    // Rattrapage de suspension : marquage atomique, puis UNE notification groupée pour ce tenant.
-    const marked = await markTimersOverdueDuringSuspension(
-      prisma,
-      await loadSuspensionWindows(prisma),
-      clock(),
-    );
-    if (marked > 0) {
+  /** Rattrapage de suspension : marquage atomique, puis UNE notification groupée des minuteries nouvellement marquées. */
+  const catchUpSuspensions = async (total: RunDueTimersResult): Promise<number> => {
+    const windows = await loadSuspensionWindows(prisma);
+    const revoked = await revokeReleasesAfterSuspension(prisma, windows);
+    const marked = await markTimersOverdueDuringSuspension(prisma, windows, clock());
+    if (marked + revoked > 0) {
       try {
-        const rows = await adminNotificationRows(prisma, marked);
+        const rows = await adminNotificationRows(prisma, marked + revoked);
         await notify(rows);
         total.notified += rows.length;
       } catch (err) {
         log.warn({ marked, err: errorLabel(err) }, 'notification de rattrapage de suspension non écrite');
       }
     }
+    return marked;
+  };
+
+  const tickOneTenant = async (): Promise<{ total: RunDueTimersResult; marked: number }> => {
+    const total = EMPTY_RESULT();
+    let marked = 0;
     for (let i = 0; i < rounds; i += 1) {
+      if (i > 0 && !(await isTenantActive(prisma, currentTenantId()))) break;
+      marked += await catchUpSuspensions(total);
       const res = await runDueTimers(prisma, {
         now: clock(),
         workerId,

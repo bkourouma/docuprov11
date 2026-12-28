@@ -30,7 +30,7 @@ import {
   type Position,
   type StepEdgeData,
 } from '../../../_lib/graph-model';
-import { describeSelection, edgesNotTouching, mergeDraggedPositions, parseDroppedStepType } from './canvas-logic';
+import { describeSelection, edgesNotTouching, mergeDraggedPositions, parseDroppedStepType, keepMeasured } from './canvas-logic';
 import { stepNodeTypes, type StepFlowNode } from './StepNode';
 import { STEP_DRAG_MIME, type EditorSelection } from './types';
 
@@ -101,6 +101,13 @@ function CanvasInner({
   const screens = Grid.useBreakpoint();
   const { t, tn } = useT();
   const ariaLabelConfig = useMemo(() => ariaLabels(t), [t]);
+  // La mini-carte (écran large) occupe le bas du canevas : « Ajuster la vue » lui laisse sa place pour qu'aucune
+  // étape ne passe dessous. Lu au montage (le canevas n'est pas rendu côté serveur).
+  const [fitViewOptions] = useState(() =>
+    window.matchMedia('(min-width: 768px)').matches
+      ? { padding: { top: '24px', left: '24px', right: '24px', bottom: '176px' } as const }
+      : undefined,
+  );
 
   // Vue dérivée : la page reste la source de vérité, on ne garde aucune copie métier du graphe.
   const flow = useMemo(() => graphToFlow(graph, positions, issues, t, tn), [graph, positions, issues, t, tn]);
@@ -120,7 +127,7 @@ function CanvasInner({
 
   // État local des nœuds : seul moyen d'avoir un glisser fluide sans republier le graphe à chaque pixel.
   const [nodes, setNodes] = useState<StepFlowNode[]>(derivedNodes);
-  useEffect(() => setNodes(derivedNodes), [derivedNodes]);
+  useEffect(() => setNodes((current) => keepMeasured(derivedNodes, current)), [derivedNodes]);
 
   const stepName = useCallback((key: string) => graph.steps.find((s) => s.key === key)?.name, [graph.steps]);
 
@@ -232,11 +239,12 @@ function CanvasInner({
         ariaLabelConfig={ariaLabelConfig}
         aria-describedby="wfc-canvas-help"
         fitView
+        fitViewOptions={fitViewOptions}
         minZoom={0.2}
         maxZoom={2}
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.5} />
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false} fitViewOptions={fitViewOptions} />
         {screens.md && <MiniMap pannable zoomable ariaLabel={t('Mini-carte du workflow')} />}
       </ReactFlow>
     </div>

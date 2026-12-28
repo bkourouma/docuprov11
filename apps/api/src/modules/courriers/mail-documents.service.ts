@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { MailType } from '@archivage/types';
 import { PrismaService } from '../prisma/prisma.service';
+import { DocumentsService } from '../documents/documents.service';
 import type { AuthUser } from '../auth/auth.types';
 
 /**
@@ -9,18 +11,33 @@ import type { AuthUser } from '../auth/auth.types';
  */
 @Injectable()
 export class MailDocumentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly documents: DocumentsService,
+  ) {}
 
-  /** Rattache un document à un courrier (idempotent sur (mailId, documentId)). */
+  /**
+   * Rattache un document à un courrier (idempotent sur (mailId, documentId)). Un lien de décharge ne
+   * se pose que sur un courrier départ, comme à l'intégration de la décharge (§13).
+   */
   async link(mailId: number, documentId: number, decharge: boolean, user: AuthUser) {
     // Courrier et document relus dans le tenant courant : un identifiant hors tenant répond comme
     // un identifiant inexistant.
     const [mail, document] = await Promise.all([
-      this.prisma.mail.findFirst({ where: { mailId }, select: { mailId: true } }),
+      this.prisma.mail.findFirst({
+        where: { mailId, isDeleted: false },
+        select: { mailId: true, mailType: true },
+      }),
       this.prisma.document.findFirst({ where: { documentId }, select: { documentId: true } }),
     ]);
     if (!mail) throw new NotFoundException('Courrier introuvable');
-    if (!document) throw new NotFoundException('Document introuvable');
+    // Même règle et même réponse que la consultation d'un document dans la GED.
+    if (!document || !(await this.documents.canAccess(documentId, user))) {
+      throw new NotFoundException('Document introuvable');
+    }
+    if (decharge && mail.mailType !== MailType.Depart) {
+      throw new BadRequestException('La décharge ne s’intègre que sur un courrier départ');
+    }
     return this.prisma.mailDocument.upsert({
       where: { ux_mail_document: { mailId, documentId } },
       update: { decharge },
@@ -28,9 +45,15 @@ export class MailDocumentsService {
     });
   }
 
-  /** Retire le lien courrier ↔ document (déliaison). */
+  /** Retire le lien courrier ↔ document (déliaison). Courrier (ou supprimé) ou lien absent : 404. */
   async unlink(mailId: number, documentId: number): Promise<{ unlinked: number }> {
+    const mail = await this.prisma.mail.findFirst({
+      where: { mailId, isDeleted: false },
+      select: { mailId: true },
+    });
+    if (!mail) throw new NotFoundException('Courrier introuvable');
     const res = await this.prisma.mailDocument.deleteMany({ where: { mailId, documentId } });
+    if (res.count === 0) throw new NotFoundException('Document introuvable');
     return { unlinked: res.count };
   }
 

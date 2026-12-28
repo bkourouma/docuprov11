@@ -52,28 +52,28 @@ export default {
   '{name} (sombre)': { en: '{name} (dark)', es: '{name} (oscuro)', ar: '{name} (داكن)' },
 
   // --- Typographie ------------------------------------------------------------------------------
-  'Typographie — Open Sans': { en: 'Typography — Open Sans', es: 'Tipografía — Open Sans', ar: 'الخطوط — Open Sans' },
+  'Typographie — Archivo': { en: 'Typography — Archivo', es: 'Tipografía — Archivo', ar: 'الخطوط — Archivo' },
   'Graisses 300 / 400 / 600 / 700 uniquement ; Geist Mono pour les cotes et références.': {
     en: 'Weights 300 / 400 / 600 / 700 only; Geist Mono for reference codes and references.',
     es: 'Solo los pesos 300 / 400 / 600 / 700; Geist Mono para las signaturas y referencias.',
     ar: 'الأوزان 300 / 400 / 600 / 700 فقط؛ وخط Geist Mono للرموز والمراجع.',
   },
-  'Open Sans 300 — top bar': { en: 'Open Sans 300 — top bar', es: 'Open Sans 300 — barra superior', ar: 'Open Sans 300 — الشريط العلوي' },
-  'Open Sans 400 · 14 px — corps, tables, labels': {
-    en: 'Open Sans 400 · 14 px — body, tables, labels',
-    es: 'Open Sans 400 · 14 px — cuerpo, tablas, etiquetas',
-    ar: 'Open Sans 400 · 14 px — النص والجداول والتسميات',
+  'Archivo 300 — top bar': { en: 'Archivo 300 — top bar', es: 'Archivo 300 — barra superior', ar: 'Archivo 300 — الشريط العلوي' },
+  'Archivo 400 · 14 px — corps, tables, labels': {
+    en: 'Archivo 400 · 14 px — body, tables, labels',
+    es: 'Archivo 400 · 14 px — cuerpo, tablas, etiquetas',
+    ar: 'Archivo 400 · 14 px — النص والجداول والتسميات',
   },
-  'Open Sans 400 · 13 px — champs de saisie': {
-    en: 'Open Sans 400 · 13 px — input fields',
-    es: 'Open Sans 400 · 13 px — campos de entrada',
-    ar: 'Open Sans 400 · 13 px — حقول الإدخال',
+  'Archivo 400 · 13 px — champs de saisie': {
+    en: 'Archivo 400 · 13 px — input fields',
+    es: 'Archivo 400 · 13 px — campos de entrada',
+    ar: 'Archivo 400 · 13 px — حقول الإدخال',
   },
-  'OPEN SANS 600 · 12 PX — BOUTONS': { en: 'OPEN SANS 600 · 12 PX — BUTTONS', es: 'OPEN SANS 600 · 12 PX — BOTONES', ar: 'OPEN SANS 600 · 12 PX — الأزرار' },
-  'Open Sans 700 · 16 px — titre de carte': {
-    en: 'Open Sans 700 · 16 px — card title',
-    es: 'Open Sans 700 · 16 px — título de tarjeta',
-    ar: 'Open Sans 700 · 16 px — عنوان البطاقة',
+  'ARCHIVO 600 · 12 PX — BOUTONS': { en: 'ARCHIVO 600 · 12 PX — BUTTONS', es: 'ARCHIVO 600 · 12 PX — BOTONES', ar: 'ARCHIVO 600 · 12 PX — الأزرار' },
+  'Archivo 700 · 16 px — titre de carte': {
+    en: 'Archivo 700 · 16 px — card title',
+    es: 'Archivo 700 · 16 px — título de tarjeta',
+    ar: 'Archivo 700 · 16 px — عنوان البطاقة',
   },
   'Geist Mono — ARR-2026-000814 · N° pièce 042': {
     en: 'Geist Mono — ARR-2026-000814 · Item no. 042',
@@ -87,11 +87,11 @@ export default {
     es: 'Cuadrícula de redondeo (regla de oro §4.2)',
     ar: 'شبكة استدارة الزوايا (القاعدة الذهبية §4.2)',
   },
-  "Champs 8 px · cartes 12 px · boutons 8 px · badges 4 px · modales, dropdowns, popovers, infobulles 12 px · pilules 50 px · avatars cercle. Aucun autre rayon n'existe.":
+  "Champs {field} px · cartes {card} px · boutons {field} px · badges {badge} px · modales, dropdowns, popovers, infobulles {card} px · pilules et avatars arrondis. Aucun autre rayon n'existe.":
     {
-      en: 'Fields 8 px · cards 12 px · buttons 8 px · badges 4 px · modals, dropdowns, popovers, tooltips 12 px · pills 50 px · avatars circle. No other radius exists.',
-      es: 'Campos 8 px · tarjetas 12 px · botones 8 px · insignias 4 px · modales, desplegables, popovers, información sobre herramientas 12 px · píldoras 50 px · avatares circulares. No existe ningún otro radio.',
-      ar: 'الحقول 8 px · البطاقات 12 px · الأزرار 8 px · الشارات 4 px · النوافذ المنبثقة والقوائم المنسدلة والنوافذ العائمة والتلميحات 12 px · الأقراص 50 px · الصور الرمزية دائرية. لا يوجد أي نصف قطر آخر.',
+      en: 'Fields {field} px · cards {card} px · buttons {field} px · badges {badge} px · modals, dropdowns, popovers, tooltips {card} px · rounded pills and avatars. No other radius exists.',
+      es: 'Campos {field} px · tarjetas {card} px · botones {field} px · insignias {badge} px · modales, desplegables, popovers, información sobre herramientas {card} px · píldoras y avatares redondeados. No existe ningún otro radio.',
+      ar: 'الحقول {field} px · البطاقات {card} px · الأزرار {field} px · الشارات {badge} px · النوافذ المنبثقة والقوائم المنسدلة والنوافذ العائمة والتلميحات {card} px · أقراص وصور رمزية مستديرة. لا يوجد أي نصف قطر آخر.',
     },
   'Champ — {value} px': { en: 'Field — {value} px', es: 'Campo — {value} px', ar: 'حقل — {value} px' },
   Saisie: { en: 'Data entry', es: 'Entrada de datos', ar: 'إدخال البيانات' },
@@ -114,7 +114,7 @@ export default {
   Exporter: { en: 'Export', es: 'Exportar', ar: 'تصدير' },
   'Modale — {value} px': { en: 'Modal — {value} px', es: 'Modal — {value} px', ar: 'نافذة منبثقة — {value} px' },
   'Ouvrir la modale': { en: 'Open the modal', es: 'Abrir el modal', ar: 'فتح النافذة المنبثقة' },
-  'Pilule — 50 px': { en: 'Pill — 50 px', es: 'Píldora — 50 px', ar: 'قرص — 50 px' },
+  Pilule: { en: 'Pill', es: 'Píldora', ar: 'قرص' },
   '12 résultats': { en: '12 results', es: '12 resultados', ar: '12 نتيجة' },
   'Avatar — cercle': { en: 'Avatar — circle', es: 'Avatar — círculo', ar: 'صورة رمزية — دائرة' },
   'Modale de démonstration': { en: 'Demonstration modal', es: 'Modal de demostración', ar: 'نافذة منبثقة توضيحية' },
@@ -169,11 +169,11 @@ export default {
 
   // --- Formulaires ------------------------------------------------------------------------------
   'Formulaires (§6.2)': { en: 'Forms (§6.2)', es: 'Formularios (§6.2)', ar: 'النماذج (§6.2)' },
-  "Densité UNIQUE : tous les champs et boutons de l'application sont à 36 px, rayon 8 px, libellés 14 px au-dessus. Le gabarit 46 px n'existe plus nulle part.":
+  "Densité UNIQUE : les champs et boutons courants sont à 36 px, rayon {value} px, libellés 14 px au-dessus.":
     {
-      en: 'SINGLE density: all fields and buttons in the application are 36 px, 8 px radius, 14 px labels above. The 46 px template no longer exists anywhere.',
-      es: 'Densidad ÚNICA: todos los campos y botones de la aplicación miden 36 px, con radio de 8 px y etiquetas de 14 px encima. La plantilla de 46 px ya no existe en ningún sitio.',
-      ar: 'كثافة واحدة فقط: جميع الحقول والأزرار في التطبيق بارتفاع 36 px ونصف قطر 8 px وتسميات 14 px فوقها. لم يعد قالب 46 px موجودًا في أي مكان.',
+      en: 'SINGLE density: standard fields and buttons are 36 px, {value} px radius, 14 px labels above.',
+      es: 'Densidad ÚNICA: los campos y botones habituales miden 36 px, con radio de {value} px y etiquetas de 14 px encima.',
+      ar: 'كثافة واحدة: الحقول والأزرار المعتادة بارتفاع 36 px ونصف قطر {value} px وتسميات 14 px فوقها.',
     },
   'Objet du courrier': { en: 'Mail subject', es: 'Asunto de la correspondencia', ar: 'موضوع المراسلة' },
   'ex. Demande de subvention': { en: 'e.g. Grant application', es: 'p. ej., Solicitud de subvención', ar: 'مثال: طلب منحة' },

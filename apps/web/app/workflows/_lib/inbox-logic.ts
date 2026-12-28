@@ -281,6 +281,30 @@ export function allowedActions(entry: WfInboxEntry): InboxActions {
   return { claim: status === 0, complete: true, reject: true, delegate: true };
 }
 
+/**
+ * Élément à jour d'après le détail de l'instance : un élément clos par quelqu'un d'autre quitte la liste « À traiter »,
+ * le tiroir garde alors sa copie ouverte. Seuls les états définitifs (élément clos, instance terminée) sont repris :
+ * ils ne peuvent pas être plus anciens que la liste.
+ */
+export function withDetailState(
+  entry: WfInboxEntry,
+  detail: {
+    instance: { wfInstanceId: string; status: number };
+    inboxItems: readonly WfInboxEntry['item'][];
+  } | null,
+): WfInboxEntry {
+  if (!detail || detail.instance.wfInstanceId !== entry.item.instanceId) return entry;
+  const fresh = detail.inboxItems.find((i) => i.wfInboxItemId === entry.item.wfInboxItemId);
+  const closed = fresh !== undefined && !OPEN_STATUSES.includes(fresh.status);
+  const ended = [2, 3, 4].includes(detail.instance.status);
+  if (!closed && !ended) return entry;
+  return {
+    ...entry,
+    item: closed ? fresh : entry.item,
+    instanceStatus: ended ? (detail.instance.status as WfInboxEntry['instanceStatus']) : entry.instanceStatus,
+  };
+}
+
 /** Pourquoi aucune action n'est proposée (phrase d'aide) ; null si au moins une action existe. */
 export function noActionReason(entry: WfInboxEntry, t: TFunction = frT): string | null {
   const a = allowedActions(entry);
@@ -590,6 +614,38 @@ export function proposalText(proposal: unknown): string | null {
   if (typeof proposal === 'string') return str(proposal) ? proposal : null;
   if (isRecord(proposal) && typeof proposal.content === 'string' && proposal.content.trim() !== '') return proposal.content;
   return null;
+}
+
+export interface AgentEnvelopeView {
+  /** Valeurs proposées, clé et valeur déjà mises en texte. */
+  fields: Array<{ key: string; value: string }>;
+  /** Aperçus lisibles des actions préparées ou suggérées. */
+  actions: string[];
+  suspicion: boolean;
+}
+
+/**
+ * Proposition au format d'enveloppe d'un agent (`mode` + `result`) : ce qui se lit, sans les codes internes
+ * (mode, motif, niveau d'autonomie). Null pour toute autre forme.
+ */
+export function agentEnvelope(proposal: unknown, t: TFunction): AgentEnvelopeView | null {
+  if (!isRecord(proposal) || typeof proposal.mode !== 'string' || !('result' in proposal)) return null;
+  const text = (v: unknown): string => {
+    if (typeof v === 'boolean') return v ? t('Oui') : t('Non');
+    if (typeof v === 'string' || typeof v === 'number') return String(v);
+    return v === null || v === undefined ? '—' : prettyJson(v);
+  };
+  const result = proposal.result;
+  const fields = isRecord(result)
+    ? Object.entries(result).map(([key, value]) => ({ key, value: text(value) }))
+    : result === null || result === undefined
+      ? []
+      : [{ key: '', value: text(result) }];
+  const actions = [proposal.preparedActions, proposal.suggestedActions]
+    .flatMap((list) => (Array.isArray(list) ? list : []))
+    .map((a: unknown) => (isRecord(a) ? (str(a.preview) ?? str(a.tool)) : null))
+    .filter((a): a is string => a !== null);
+  return { fields, actions, suspicion: proposal.suspicion_injection === true };
 }
 
 /** Texte initial d'une génération : proposition d'agent, à défaut suggestion rangée dans `task.input.suggestion`. */

@@ -41,14 +41,20 @@ export class TenantAiOperatorService {
     const data = this.buildData(dto);
     this.assertResultingState(dto, current);
 
-    const saved = await runAsTenant(tenantId, () =>
-      this.prisma.gedAiSetting.upsert({
-        where: { tenantId },
-        // Valeurs de départ : IA désactivée, masquage actif (défauts de la table).
-        create: { mode: GedAiMode.Desactivee, maskingEnabled: true, ...data },
-        update: data,
-      }),
-    );
+    const upsert = () =>
+      runAsTenant(tenantId, () =>
+        this.prisma.gedAiSetting.upsert({
+          where: { tenantId },
+          // Valeurs de départ : IA désactivée, masquage actif (défauts de la table).
+          create: { mode: GedAiMode.Desactivee, maskingEnabled: true, ...data },
+          update: data,
+        }),
+      );
+    // Premier enregistrement envoyé deux fois (double clic) : la ligne existe au second essai.
+    const saved = await upsert().catch((error: unknown) => {
+      if ((error as { code?: unknown } | null)?.code !== 'P2002') throw error;
+      return upsert();
+    });
 
     const changed = Object.keys(data) as OperatorAiField[];
     const endpoint = saved.endpoint;

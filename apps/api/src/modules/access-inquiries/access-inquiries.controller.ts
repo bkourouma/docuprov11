@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
 import { RequireMenu } from '../auth/require-menu.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -12,6 +12,7 @@ import {
   type CreateAccessInquiryDto,
   type DecideAccessInquiryDto,
 } from './access-inquiries.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 @UseGuards(MenuPermissionGuard)
 @Controller('access-inquiries')
@@ -36,7 +37,7 @@ export class AccessInquiriesController {
   @RequireMenu(SECURITY_MENUS.accessInquiries)
   @Patch(':id/decide')
   decide(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(decideAccessInquirySchema)) body: DecideAccessInquiryDto,
     @CurrentUser() user: AuthUser,
   ) {

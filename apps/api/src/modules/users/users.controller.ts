@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   UseGuards,
@@ -31,6 +30,7 @@ import {
   type ResetPasswordDto,
   type UpdateUserDto,
 } from './users.dto';
+import { ParseIdPipe } from '../../common/parse-id.pipe';
 
 /**
  * Gestion des collaborateurs : accessible au menu « /admin/users » (ou admin) — lecture ET écriture.
@@ -42,8 +42,9 @@ import {
  * (`PATCH /users/confidentialite`) : création, suppression, mot de passe, `isAdmin` et `roleId`
  * restent réservés au menu « Utilisateurs ».
  *
- * Le service reçoit l'acteur : agir sur un administrateur ou changer la qualité d'administrateur
- * exige d'être soi-même administrateur, et nul ne se désactive ni ne se retire cette qualité.
+ * Le service reçoit l'acteur : agir sur un administrateur ou un titulaire du rôle système, changer
+ * la qualité d'administrateur ou attribuer le rôle système exige d'être soi-même administrateur, et
+ * nul ne se désactive ni ne se retire cette qualité.
  */
 @UseGuards(MenuPermissionGuard)
 @RequireMenu('/admin/users')
@@ -69,52 +70,53 @@ export class UsersController {
   /**
    * Affectation en masse du niveau de confidentialité — écran « Confidentialité des utilisateurs ».
    * Déclaré AVANT `@Patch(':id')` : Express essaie les routes dans l'ordre d'enregistrement, et
-   * `:id` (ParseIntPipe) capturerait sinon « confidentialite » en 400.
+   * `:id` (ParseIdPipe) capturerait sinon « confidentialite » en 400.
    */
   @RequireMenu('/admin/users', SECURITY_MENUS.userConfidentiality)
   @Patch('confidentialite')
   setConfidentialite(
+    @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(bulkConfidentialiteSchema)) body: BulkConfidentialiteDto,
   ) {
-    return this.service.setConfidentialite(body.userIds, body.confidentialiteId);
+    return this.service.setConfidentialite(user, body.userIds, body.confidentialiteId);
   }
 
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(updateUserSchema)) body: UpdateUserDto,
   ) {
     return this.service.updateUser(user, id, body);
   }
 
   @Delete(':id')
-  remove(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+  remove(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number) {
     return this.service.deleteUser(user, id);
   }
 
   @Post(':id/disable')
   @HttpCode(200)
-  disable(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+  disable(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number) {
     return this.service.disableUser(user, id);
   }
 
   @Post(':id/enable')
   @HttpCode(200)
-  enable(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+  enable(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number) {
     return this.service.enableUser(user, id);
   }
 
   @Post(':id/close-sessions')
   @HttpCode(200)
-  closeSessions(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+  closeSessions(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number) {
     return this.service.closeSessions(user, id);
   }
 
   @Post(':id/reset-password')
   resetPassword(
     @CurrentUser() user: AuthUser,
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(resetPasswordSchema)) body: ResetPasswordDto,
   ) {
     return this.service.resetPassword(user, id, body.newPassword);
@@ -122,10 +124,11 @@ export class UsersController {
 
   @Post(':id/groups')
   assignGroup(
-    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseIdPipe) id: number,
     @Body(new ZodValidationPipe(assignGroupSchema)) body: AssignGroupDto,
   ) {
-    return this.service.assignGroup(id, body.groupId, body.isDefault ?? false);
+    return this.service.assignGroup(user, id, body.groupId, body.isDefault ?? false);
   }
 
   // Profils : depuis que « Sécurité type document par rôle » vise les rôles (2026-08-06), ce lookup
