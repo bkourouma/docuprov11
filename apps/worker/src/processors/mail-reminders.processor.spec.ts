@@ -1,9 +1,18 @@
 import { runDateButoireReminders, runInputationReminders } from './mail-reminders.processor';
 
-/** Tenant actif unique des specs historiques + ligne de paramétrage e-mail absente. */
+/**
+ * Tenant actif unique + ligne de paramétrage e-mail absente. `$transaction` exécute la fonction avec le même faux client.
+ */
 const oneTenant = () => ({
-  tenant: { findMany: jest.fn().mockResolvedValue([{ tenantId: 1 }]) },
+  tenant: {
+    findMany: jest.fn().mockResolvedValue([{ tenantId: 1 }]),
+    findFirst: jest.fn().mockResolvedValue({ tenantId: 1 }),
+  },
   emailTemplateSetting: { findFirst: jest.fn().mockResolvedValue(null) },
+  $queryRaw: jest.fn().mockResolvedValue([{ status: 'active' }]),
+  $transaction: jest.fn(async function (this: unknown, run: (tx: unknown) => Promise<unknown>) {
+    return run(this);
+  }),
 });
 
 const now = new Date('2026-07-16T13:10:00.000Z');
@@ -177,7 +186,6 @@ describe('runInputationReminders (§03.5)', () => {
       ...oneTenant(),
       mailInputation: { findMany: jest.fn(), updateMany: jest.fn().mockReturnValue('upd') },
       notification: { createMany: jest.fn().mockReturnValue('notif') },
-      $transaction: jest.fn().mockResolvedValue([]),
     };
   });
 
@@ -207,7 +215,7 @@ describe('runInputationReminders (§03.5)', () => {
     });
     // Notifications et horodatage doivent être atomiques : sinon un crash entre les deux
     // re-notifierait en boucle à chaque minute.
-    expect(prisma.$transaction).toHaveBeenCalledWith(['notif', 'upd']);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   it('dédoublonne quand l’agent est aussi le créateur (auto-imputation)', async () => {
@@ -374,7 +382,6 @@ describe('langue du destinataire (app_user.locale)', () => {
       mail: { findMany: jest.fn().mockResolvedValue([]) },
       notification: { createMany: jest.fn().mockReturnValue('notif') },
       appUserGroup: { findMany: jest.fn().mockResolvedValue(actors) },
-      $transaction: jest.fn().mockResolvedValue([]),
     };
     const mailer = fakeMailer();
 

@@ -244,7 +244,8 @@ describe('WorkflowEngine — journal d’audit des agents (transaction simulée)
   function setup(items: Array<Record<string, unknown>> = []) {
     const logged: Array<Record<string, unknown>> = [];
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ row_version: 3 }]),
+      // Verrou de l'instance (version) puis du tenant (état) : la même ligne sert aux deux lectures.
+      $queryRaw: jest.fn().mockResolvedValue([{ row_version: 3, status: 'active' }]),
       wfTask: {
         findUnique: jest.fn(async (args: { select?: unknown }) => (args.select ? { instanceId: 1n } : taskRow)),
         update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...taskRow, ...data })),

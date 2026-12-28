@@ -523,7 +523,9 @@ interface WfTaskExecutor {
 registre refuse un type inconnu, et un double enregistrement pour un même type (aucun remplacement silencieux). L'exécuteur
 d'un type n'est appelé que si le registre le contient à l'entrée de l'étape. La publication d'un graphe qui contient une étape
 `agent` est refusée tant que `has('agent')` est faux (`EXECUTOR_MISSING`). Au démarrage, `rescanExecutors()` relance les
-exécuteurs des tâches ouvertes éligibles. Depuis W2, `WorkflowAgentsModule` enregistre l'exécuteur `agent` à l'initialisation
+exécuteurs des tâches ouvertes éligibles des organisations actives ; celles d'une organisation suspendue sont relancées à
+sa réactivation. L'état de l'organisation est vérifié avant chaque appel d'exécuteur, puis sous verrou dans la transaction
+qui écrit son résultat : organisation suspendue, rien n'est écrit et la tâche reste ouverte. Depuis W2, `WorkflowAgentsModule` enregistre l'exécuteur `agent` à l'initialisation
 (`workflow-agents/executor/agent-executor.ts`) : `EXECUTOR_MISSING` n'échoue plus que si ce module est absent.
 `WfExecutorContext` porte aussi `definitionId`, `definitionVersionId` et `subject`, et l'issue d'un exécuteur peut porter un
 `audit` (`complete`, `propose`) ou une `escalation` (`wait`) journalisés par le moteur dans la même transaction.

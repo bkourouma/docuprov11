@@ -17,6 +17,7 @@ import { AllExceptionsFilter } from '../../all-exceptions.filter';
 import { CommonModule } from '../../common.module';
 import { I18nModule } from '../../../i18n/i18n.module';
 import { AuditModule } from '../../../modules/audit/audit.module';
+import { PlatformAuditModule } from '../../../modules/platform/platform-audit.module';
 import { JwtAuthGuard } from '../../../modules/auth/jwt-auth.guard';
 import type { JwtPayload } from '../../../modules/auth/auth.types';
 import { AuthModule } from '../../../modules/auth/auth.module';
@@ -94,6 +95,7 @@ export async function createCampaignApp(options: CampaignAppOptions): Promise<Ca
       CommonModule,
       I18nModule,
       AuditModule,
+      PlatformAuditModule, // global en production : requis par le cycle de vie des tenants
       AuthModule,
       ...(options.modules ?? []),
     ],

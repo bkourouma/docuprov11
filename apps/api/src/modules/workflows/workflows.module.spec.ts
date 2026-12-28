@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { getTenantContext } from '@archivage/db';
 import { Test } from '@nestjs/testing';
 import type { Provider, Type } from '@nestjs/common';
 import { MenuPermissionGuard } from '../auth/menu-permission.guard';
@@ -10,6 +11,8 @@ import { InboxController } from './inbox.controller';
 import { InstancesController } from './instances.controller';
 import { PrincipalService } from './principal.service';
 import { WORKFLOWS_MENUS } from './workflows.menus';
+import { TenantLifecycleService } from '../tenants/tenant-lifecycle.service';
+import type { TenantLifecycleListener } from '../tenants/tenants.contracts';
 import { WorkflowsModule } from './workflows.module';
 import { WF_ENGINE, WF_EXECUTOR_REGISTRY, WF_TRIGGER_STARTER } from './workflows.tokens';
 import { WorkflowEventsPublisher } from './extension/workflow-events';
@@ -41,6 +44,9 @@ jest.mock('./engine', () => ({
   WorkflowEngine: jest.fn().mockImplementation((_prisma: unknown, deps: unknown) => ({ ...engineMock, deps })),
 }));
 
+/** Cycle de vie des tenants : seul l'abonnement est utilisé par le module. */
+const lifecycle = { registerListener: jest.fn() };
+
 const meta = <T>(key: string): T => Reflect.getMetadata(key, WorkflowsModule) as T;
 
 async function compile(extra: Provider[] = []) {
@@ -56,6 +62,7 @@ async function compile(extra: Provider[] = []) {
       { provide: PrismaService, useValue: {} },
       { provide: NotificationsService, useValue: { create: jest.fn() } },
       { provide: DefinitionsService, useValue: {} },
+      { provide: TenantLifecycleService, useValue: lifecycle },
       WorkflowsModule as unknown as Provider,
       ...extra,
     ],
@@ -69,7 +76,7 @@ describe('WorkflowsModule : câblage', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('déclare imports, contrôleurs et exports attendus', () => {
-    expect(meta<unknown[]>('imports')).toHaveLength(2);
+    expect(meta<unknown[]>('imports')).toHaveLength(3);
     expect(meta<unknown[]>('controllers')).toEqual([DefinitionsController, InstancesController, InboxController]);
     expect(meta<unknown[]>('exports')).toEqual(
       expect.arrayContaining([WF_ENGINE, WF_EXECUTOR_REGISTRY, WF_TRIGGER_STARTER, WorkflowEventsPublisher, PrincipalService]),
@@ -94,6 +101,21 @@ describe('WorkflowsModule : câblage', () => {
     await expect(mod.onApplicationBootstrap()).resolves.toBeUndefined();
     await expect(mod.onApplicationBootstrap()).resolves.toBeUndefined();
     expect(engineMock.rescanExecutors).toHaveBeenCalledTimes(2);
+  });
+
+  it('à la réactivation d’un tenant : reprise des exécuteurs de CE tenant, dans son contexte', async () => {
+    const seen: Array<number | undefined> = [];
+    engineMock.rescanExecutors.mockImplementationOnce(async () => {
+      seen.push(getTenantContext()?.tenantId);
+      return 1;
+    });
+    const ref = await compile();
+    ref.get(WorkflowsModule).onModuleInit();
+    expect(lifecycle.registerListener).toHaveBeenCalledTimes(1);
+    const [listener] = lifecycle.registerListener.mock.calls[0] as [TenantLifecycleListener];
+    expect(listener.onSuspended).toBeUndefined();
+    await listener.onReactivated?.({ tenantId: 7, suspendedAt: null, at: new Date(), actorAccountId: 1 });
+    expect(seen).toEqual([7]);
   });
 
   it('aucun exécuteur de génération sans fournisseur ; enregistré dès qu’un fournisseur est branché', async () => {
