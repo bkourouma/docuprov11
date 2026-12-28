@@ -147,8 +147,9 @@ describe('WorkflowEngine : identifiants relus dans le tenant', () => {
 });
 
 describe('WorkflowEngine.rescanExecutors : un contexte par tenant actif', () => {
-  function rescanFixture(failingTenant?: number) {
+  function rescanFixture(failingTenant?: number, onVisit?: (tenantId: number, statuses: Map<number, string>) => void) {
     const seen: number[] = [];
+    const statuses = new Map([1, 2, 3].map((id) => [id, 'active']));
     const registry = new WfExecutorRegistry();
     registry.register({ taskType: 'agent', execute: jest.fn() } as never);
     const prisma = {
@@ -157,12 +158,16 @@ describe('WorkflowEngine.rescanExecutors : un contexte par tenant actif', () => 
           expect(args.where).toEqual({ status: 'active' });
           return [{ tenantId: 1 }, { tenantId: 2 }, { tenantId: 3 }];
         }),
+        findFirst: jest.fn(async ({ where }: { where: { tenantId: number; status: string } }) =>
+          statuses.get(where.tenantId) === where.status ? { tenantId: where.tenantId } : null,
+        ),
       },
       wfTask: {
         findMany: jest.fn(async () => {
           const { currentTenantId } = await import('@archivage/db');
           const id = currentTenantId();
           seen.push(id);
+          onVisit?.(id, statuses);
           if (id === failingTenant) throw new Error('boom');
           return [];
         }),
@@ -184,6 +189,15 @@ describe('WorkflowEngine.rescanExecutors : un contexte par tenant actif', () => 
     await expect(f.engine.rescanExecutors()).resolves.toBe(0);
     expect(f.seen).toEqual([1, 2, 3]);
     expect(f.errors).toEqual(['rescan']);
+  });
+
+  it('l’état de chaque tenant est relu quand vient son tour : suspendu entre-temps, il est ignoré', async () => {
+    const f = rescanFixture(undefined, (id, statuses) => {
+      if (id === 1) statuses.set(2, 'suspended');
+    });
+    await f.engine.rescanExecutors();
+    expect(f.seen).toEqual([1, 3]);
+    expect(f.errors).toEqual([]);
   });
 
   it('dans un contexte tenant : seul ce tenant est traité', async () => {

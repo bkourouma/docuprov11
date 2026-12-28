@@ -1,8 +1,8 @@
 // Jobs de rappel Docu-Courriers (§03.5) — remplacent les RecurringJob Hangfire du source.
 // Livraison DOUBLE CANAL, comme les notifications d'action côté API : in-app + e-mail.
 import { join } from 'node:path';
-import type { PrismaClient } from '@prisma/client';
-import { runAsPlatform, runAsTenant } from '@archivage/db';
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { runAsTenant } from '@archivage/db';
 import {
   brandFromRow,
   loadInlineLogo,
@@ -20,6 +20,7 @@ import {
   shouldRemindInputation,
 } from '../domain/mail-reminders';
 import { logger } from '../logger';
+import { isTenantActive, listActiveTenantIds, lockActiveTenant } from './workflow-suspension';
 import { formatShortDate, normalizeMailLocale, workerTranslator, type MailLocale } from '../i18n';
 
 export interface ReminderEnv {
@@ -87,18 +88,13 @@ function senderIdentity(brand: BrandConfig): { fromName?: string; replyTo?: stri
   };
 }
 
-/** Tenants actifs (non suspendus) : seuls ceux-là sont balayés. */
-async function listActiveTenantIds(prisma: PrismaClient): Promise<number[]> {
-  const rows = await runAsPlatform(() =>
-    prisma.tenant.findMany({ where: { status: 'active' }, select: { tenantId: true } }),
-  );
-  return rows.map((r) => r.tenantId);
-}
-
 /**
  * Exécute `task` pour chaque tenant actif dans son propre contexte. L'échec d'un tenant est
  * journalisé (identifiant seul, aucun contenu) et n'interrompt pas les autres ; le résultat est la
  * somme des tenants réussis.
+ *
+ * Un passage dure le temps des envois : l'état de chaque tenant est relu quand vient son tour. La
+ * décision de notifier est prise ensuite sous verrou, avec l'écriture (`writeIfTenantActive`).
  */
 async function sweepTenants(
   prisma: PrismaClient,
@@ -108,6 +104,7 @@ async function sweepTenants(
   const total: ReminderResult = { scanned: 0, notified: 0 };
   for (const tenantId of await listActiveTenantIds(prisma)) {
     try {
+      if (!(await isTenantActive(prisma, tenantId))) continue;
       const res = await runAsTenant(tenantId, () => task(tenantId));
       total.scanned += res.scanned;
       total.notified += res.notified;
@@ -119,6 +116,22 @@ async function sweepTenants(
     }
   }
   return total;
+}
+
+/**
+ * Écrit les rappels du tenant courant dans une transaction qui verrouille d'abord son état : une
+ * suspension est soit déjà visible (rien n'est écrit, renvoie `false`), soit en attente de la fin de
+ * l'écriture. Les e-mails ne partent qu'après une écriture validée.
+ */
+async function writeIfTenantActive(
+  prisma: PrismaClient,
+  write: (tx: Prisma.TransactionClient) => Promise<void>,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    if (!(await lockActiveTenant(tx))) return false;
+    await write(tx);
+    return true;
+  });
 }
 
 /** Notification écrite en base, telle qu'on la duplique ensuite par e-mail. */
@@ -372,9 +385,12 @@ async function dateButoireForTenant(
 
   if (rows.length > 0) {
     // L'`alert` ne fait pas partie du modèle Notification : on ne l'écrit pas en base.
-    await prisma.notification.createMany({
-      data: rows.map(({ alert: _alert, ...row }) => ({ ...row, tenantId })),
+    const written = await writeIfTenantActive(prisma, async (tx) => {
+      await tx.notification.createMany({
+        data: rows.map(({ alert: _alert, ...row }) => ({ ...row, tenantId })),
+      });
     });
+    if (!written) return { scanned: mails.length, notified: 0 };
     await dispatchReminderEmails(
       prisma,
       mailer,
@@ -510,13 +526,14 @@ async function inputationForTenant(
   });
 
   // La transaction est construite ET exécutée dans le contexte du tenant (appelant : runAsTenant).
-  await prisma.$transaction([
-    prisma.notification.createMany({ data: rows.map((row) => ({ ...row, tenantId })) }),
-    prisma.mailInputation.updateMany({
+  const written = await writeIfTenantActive(prisma, async (tx) => {
+    await tx.notification.createMany({ data: rows.map((row) => ({ ...row, tenantId })) });
+    await tx.mailInputation.updateMany({
       where: { mailInputationId: { in: due.map((c) => c.mailInputationId) } },
       data: { lastReminderSent: now },
-    }),
-  ]);
+    });
+  });
+  if (!written) return { scanned: candidates.length, notified: 0 };
 
   // APRÈS la transaction : l'horodatage anti-spam doit être acquis avant tout envoi. Sinon un
   // échec e-mail laisserait `lastReminderSent` vide et le job relancerait à la minute suivante.

@@ -59,7 +59,7 @@ import {
   toEffectEngineError,
 } from './effect-applier';
 import { interpolate, t } from '../../../i18n';
-import { inCapturedTenant, listActiveTenantIds } from './tenant-scope';
+import { inCapturedTenant, isTenantActive, listActiveTenantIds, lockActiveTenant } from './tenant-scope';
 import {
   WF_AUTO_CHAIN_LIMIT,
   WF_COMMENT_MAX,
@@ -906,11 +906,13 @@ export class WorkflowEngine implements WorkflowEngineApi {
     if (types.length === 0) return 0;
     // Point d'entrée SANS contexte (démarrage) : un balayage par tenant actif, chacun dans son propre contexte,
     // l'échec d'un tenant n'interrompant pas les autres. Dans un contexte tenant, seul ce tenant est traité.
+    // L'état de chaque tenant est relu quand vient son tour ; un tenant suspendu est repris à sa réactivation.
     const current = getTenantContext();
     if (current) return this.rescanTenant(types);
     let total = 0;
     for (const tenantId of await listActiveTenantIds(this.prisma)) {
       try {
+        if (!(await isTenantActive(this.prisma, tenantId))) continue;
         total += await runAsTenant(tenantId, () => this.rescanTenant(types));
       } catch (err) {
         this.reportBackgroundError(err instanceof Error ? new Error(err.name) : new Error('erreur inconnue'), {
@@ -981,6 +983,9 @@ export class WorkflowEngine implements WorkflowEngineApi {
     const step = findStep(this.parseGraph(task.instance.definitionVersionId, version.graph).steps, task.stepKey);
     if (!step) return;
 
+    // Rien d'automatique pour un tenant suspendu : la tâche reste ouverte, relancée à la réactivation.
+    if (!(await isTenantActive(this.prisma))) return;
+
     let outcome: InternalOutcome;
     try {
       const raw = await executor.execute({
@@ -1006,7 +1011,10 @@ export class WorkflowEngine implements WorkflowEngineApi {
     if (run) this.afterCommit(run, true);
   }
 
-  /** Applique le résultat d'un exécuteur sous verrou ; null si la tâche n'est plus concernée (rien écrit). */
+  /**
+   * Applique le résultat d'un exécuteur sous verrou ; null si la tâche n'est plus concernée ou si le tenant est
+   * suspendu (rien écrit). L'état du tenant, verrouillé, ne change plus avant la fin de la transaction.
+   */
   private async applyExecutorOutcome(
     tx: Tx,
     taskId: bigint,
@@ -1017,6 +1025,7 @@ export class WorkflowEngine implements WorkflowEngineApi {
     const ref = await tx.wfTask.findUnique({ where: { wfTaskId: taskId }, select: { instanceId: true } });
     if (!ref) return null;
     const run = await this.lockRun(tx, ref.instanceId);
+    if (!(await lockActiveTenant(tx))) return null;
     const task = await tx.wfTask.findUnique({ where: { wfTaskId: taskId } });
     if (!task || task.attempt !== attempt || !OPEN_TASK.includes(task.status) || !ACTIVE_INSTANCE.includes(run.status)) {
       return null;

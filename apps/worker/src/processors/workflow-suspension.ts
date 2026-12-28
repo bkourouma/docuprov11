@@ -1,4 +1,5 @@
-// Docu-Flow, socle multi-tenant : briques communes aux planificateurs de workflow (minuteries et balayages).
+// Docu-Flow, socle multi-tenant : briques communes aux planificateurs de workflow (minuteries et balayages) ; l'état
+// d'un tenant (`isTenantActive`, `lockActiveTenant`) sert aussi aux rappels de courrier.
 //
 //  - cadrage d'un tick : un job porte `tenantId` (traité pour CE tenant seulement) ou n'en porte pas (tick global :
 //    chaque tenant ACTIF est traité séquentiellement dans son propre contexte, la liste étant relue à chaque tick et
@@ -7,9 +8,9 @@
 //    l'historique de la plateforme pour repérer ce qui est arrivé à terme PENDANT la suspension ;
 //  - notification groupée des responsables (administrateurs du tenant).
 // Journalisation : identifiants et compteurs uniquement, jamais de donnée métier.
-import { currentTenantId, runAsPlatform, runAsTenant } from '@archivage/db';
+import { currentTenantId, runAsPlatform, runAsTenant, sqlTenantFilter } from '@archivage/db';
 import { createMailTranslator } from '@archivage/mailer';
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { normalizeMailLocale } from '../i18n';
 import { WF_SUSPENSION_MESSAGES, WF_SUSPENSION_NOTICE_KEY } from './workflow-suspension.messages';
 
@@ -60,6 +61,17 @@ export async function isTenantActive(prisma: PrismaClient, tenantId: number): Pr
     prisma.tenant.findFirst({ where: { tenantId, status: 'active' }, select: { tenantId: true } }),
   );
   return row !== null;
+}
+
+/**
+ * Verrouille le tenant courant jusqu'à la fin de la transaction et dit s'il est actif. `FOR SHARE` s'oppose au
+ * `FOR UPDATE` de la suspension et de la réactivation (api), pas aux autres traitements du tenant.
+ */
+export async function lockActiveTenant(tx: Pick<Prisma.TransactionClient, '$queryRaw'>): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ status: string }>>(Prisma.sql`
+    SELECT "status" FROM "tenant" WHERE ${sqlTenantFilter()} FOR SHARE
+  `);
+  return rows[0]?.status === 'active';
 }
 
 export interface TenantTickSummary {

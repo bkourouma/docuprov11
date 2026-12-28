@@ -18,6 +18,8 @@ interface Calls {
   ctx: Array<{ op: string; tenantId: number | undefined }>;
   notifications: Array<{ tenantId: number; recipientUserGroupId: number }>;
   transactions: number;
+  /** Courriers d'imputation horodatés (`lastReminderSent`). */
+  stamped: number;
 }
 
 /**
@@ -31,13 +33,16 @@ function makePrisma(opts: {
   actorsByTenant?: Record<number, unknown[]>;
   brandByTenant?: Record<number, { orgName: string; contactEmail?: string } | null>;
   failTenant?: number;
+  /** Appelé à chaque opération, avec le tenant du contexte : permet de changer l'état d'un tenant en cours de passage. */
+  onOp?: (op: string, tenantId: number | undefined) => void;
 }) {
-  const calls: Calls = { ctx: [], notifications: [], transactions: 0 };
+  const calls: Calls = { ctx: [], notifications: [], transactions: 0, stamped: 0 };
   const note = (op: string) => {
     const tenantId = getTenantContext()?.tenantId;
     calls.ctx.push({ op, tenantId });
     if (opts.failTenant !== undefined && tenantId === opts.failTenant && op !== 'tenant.findMany')
       throw new Error('échec simulé');
+    opts.onOp?.(op, tenantId);
     return tenantId as number;
   };
   const prisma = {
@@ -46,7 +51,17 @@ function makePrisma(opts: {
         note('tenant.findMany');
         return opts.tenants.filter((t) => t.status === args.where.status);
       }),
+      findFirst: jest.fn(async (args: { where: { tenantId: number; status: string } }) => {
+        note('tenant.findFirst');
+        const { tenantId, status } = args.where;
+        return opts.tenants.find((t) => t.tenantId === tenantId && t.status === status) ?? null;
+      }),
     },
+    /** Verrou du tenant courant (`SELECT status ... FOR SHARE`). */
+    $queryRaw: jest.fn(async () => {
+      const tenantId = note('tenant.lock');
+      return opts.tenants.filter((t) => t.tenantId === tenantId).map(({ status }) => ({ status }));
+    }),
     mail: {
       findMany: jest.fn(async () => (opts.mailsByTenant ?? {})[note('mail.findMany')] ?? []),
     },
@@ -56,6 +71,7 @@ function makePrisma(opts: {
       ),
       updateMany: jest.fn(() => {
         note('mailInputation.updateMany');
+        calls.stamped += 1;
         return 'upd';
       }),
     },
@@ -79,10 +95,10 @@ function makePrisma(opts: {
         },
       ),
     },
-    $transaction: jest.fn(async (ops: unknown[]) => {
+    $transaction: jest.fn(async (run: (tx: unknown) => Promise<unknown>): Promise<unknown> => {
       note('$transaction');
       calls.transactions += 1;
-      return ops;
+      return run(prisma);
     }),
   };
   return { prisma, calls };
@@ -257,5 +273,88 @@ describe('rappels de courriers : balayage par tenant', () => {
     const res = await runInputationReminders(prisma as never, now, env);
     expect(res).toEqual({ scanned: 0, notified: 0 });
     expect(calls.ctx).toHaveLength(1);
+  });
+});
+
+describe('rappels de courriers : état du tenant vérifié au moment d’agir', () => {
+  const inputation = (id: number, user: number) => ({
+    mailInputationId: id,
+    deadline: new Date('2026-07-17T10:00:00.000Z'),
+    lastReminderSent: null,
+    userId: user,
+    createdBy: user,
+    mail: { mailId: id, title: `Dossier ${id}` },
+  });
+
+  /** Deux tenants actifs ayant chacun un rappel dû ; `suspendOn` suspend le tenant 2 pendant l'opération indiquée. */
+  function scenario(suspendOn: { op: string; tenantId: number }) {
+    const tenants = [
+      { tenantId: 1, status: 'active' },
+      { tenantId: 2, status: 'active' },
+    ];
+    const fake = makePrisma({
+      tenants,
+      mailsByTenant: { 1: [dueMail(1, 10)], 2: [dueMail(2, 20)] },
+      inputationsByTenant: { 1: [inputation(5, 10)], 2: [inputation(6, 20)] },
+      actorsByTenant: { 1: [actor(10, 'a@a.ci')], 2: [actor(20, 'b@b.ci')] },
+      onOp: (op, tenantId) => {
+        if (op === suspendOn.op && tenantId === suspendOn.tenantId) tenants[1]!.status = 'suspended';
+      },
+    });
+    return { ...fake, mailer: fakeMailer() };
+  }
+
+  const jobs = [
+    {
+      name: 'échéances',
+      read: 'mail.findMany',
+      stamped: 0,
+      run: (f: ReturnType<typeof scenario>) =>
+        runDateButoireReminders(f.prisma as never, now, f.mailer as never, { archivesPath: 'D:/inexistant' }),
+    },
+    {
+      name: 'imputations',
+      read: 'mailInputation.findMany',
+      stamped: 1,
+      run: (f: ReturnType<typeof scenario>) =>
+        runInputationReminders(f.prisma as never, now, env, f.mailer as never, { archivesPath: 'D:/inexistant' }),
+    },
+  ];
+
+  it.each(jobs)('$name : un tenant suspendu avant son tour n’est ni lu ni notifié', async ({ run, read, stamped }) => {
+    const f = scenario({ op: 'notification.createMany', tenantId: 1 });
+
+    expect(await run(f)).toEqual({ scanned: 1, notified: 1 });
+
+    expect(f.calls.ctx.some((c) => c.op === read && c.tenantId === 2)).toBe(false);
+    expect(f.calls.notifications.map((n) => n.tenantId)).toEqual([1]);
+    expect(f.calls.stamped).toBe(stamped);
+    expect(f.mailer.send.mock.calls.map((c) => c[0].to)).toEqual(['a@a.ci']);
+  });
+
+  it.each(jobs)(
+    '$name : un tenant suspendu pendant son propre traitement ne reçoit ni notification ni e-mail',
+    async ({ run, read, stamped }) => {
+      const f = scenario({ op: read, tenantId: 2 });
+
+      expect(await run(f)).toEqual({ scanned: 2, notified: 1 });
+
+      expect(f.calls.notifications.map((n) => n.tenantId)).toEqual([1]);
+      expect(f.calls.stamped).toBe(stamped);
+      expect(f.mailer.send.mock.calls.map((c) => c[0].to)).toEqual(['a@a.ci']);
+    },
+  );
+
+  it('l’état est lu sous verrou, dans la transaction, avant toute écriture', async () => {
+    const f = scenario({ op: 'jamais', tenantId: 0 });
+    await runInputationReminders(f.prisma as never, now, env);
+    const order = f.calls.ctx.filter((c) => c.tenantId === 1).map((c) => c.op);
+    const from = order.indexOf('$transaction');
+    expect(order.slice(from, from + 4)).toEqual([
+      '$transaction',
+      'tenant.lock',
+      'notification.createMany',
+      'mailInputation.updateMany',
+    ]);
   });
 });

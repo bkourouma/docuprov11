@@ -30,6 +30,7 @@ import {
   dateInWindows,
   isTenantActive,
   loadSuspensionWindows,
+  lockActiveTenant,
   runTickForTenants,
   type SuspensionWindow,
 } from './workflow-suspension';
@@ -402,17 +403,6 @@ export async function claimDueTimers(
 // ---------------------------------------------------------------------------
 // Garde de suspension (dans la transaction de l'effet)
 // ---------------------------------------------------------------------------
-
-/**
- * Verrouille le tenant courant jusqu'à la fin de la transaction et dit s'il est actif. `FOR SHARE` s'oppose au
- * `FOR UPDATE` de la suspension et de la réactivation (api), pas aux autres traitements du tenant.
- */
-async function lockActiveTenant(tx: WorkflowTx): Promise<boolean> {
-  const rows = await tx.$queryRaw<Array<{ status: string }>>(Prisma.sql`
-    SELECT "status" FROM "tenant" WHERE ${sqlTenantFilter()} FOR SHARE
-  `);
-  return rows[0]?.status === 'active';
-}
 
 /**
  * Le classement porté par la minuterie tient-il compte de TOUTES les suspensions connues ? Faux si elle est échue

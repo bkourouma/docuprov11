@@ -6,9 +6,12 @@ import {
   type OnApplicationBootstrap,
   type OnModuleInit,
 } from '@nestjs/common';
+import { runAsTenant } from '@archivage/db';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { TenantLifecycleService } from '../tenants/tenant-lifecycle.service';
+import { TenantsModule } from '../tenants/tenants.module';
 import { DefinitionsController } from './definitions.controller';
 import { DefinitionsService } from './definitions.service';
 import { WorkflowEngine, WfExecutorRegistry } from './engine';
@@ -37,7 +40,7 @@ import { WF_EFFECT_APPLIER, WF_ENGINE, WF_EXECUTOR_REGISTRY, WF_TRIGGER_STARTER 
  * d'événements et le registre des contrôleurs d'accès aux objets liés.
  */
 @Module({
-  imports: [AuthModule, NotificationsModule],
+  imports: [AuthModule, NotificationsModule, TenantsModule],
   controllers: [DefinitionsController, InstancesController, InboxController],
   providers: [
     { provide: WF_EXECUTOR_REGISTRY, useValue: new WfExecutorRegistry() },
@@ -94,14 +97,21 @@ export class WorkflowsModule implements OnModuleInit, OnApplicationBootstrap {
   constructor(
     @Inject(WF_ENGINE) private readonly engine: WorkflowEngineApi,
     @Inject(WF_EXECUTOR_REGISTRY) private readonly registry: WfTaskExecutorRegistry,
+    private readonly lifecycle: TenantLifecycleService,
     @Optional() @Inject(WF_GENERATION_SUGGESTER) private readonly suggester?: WfGenerationSuggester,
   ) {}
 
-  /** L'exécuteur de suggestion n'existe que si un fournisseur est branché (aucun en W1). */
+  /** Exécuteur de suggestion (seulement si un fournisseur est branché) et reprise à la réactivation d'un tenant. */
   onModuleInit(): void {
     if (this.suggester && !this.registry.has('generation')) {
       this.registry.register(createGenerationSuggestionExecutor(this.suggester));
     }
+    // Réactivation d'un tenant : ses tâches ouvertes, laissées en attente pendant la suspension, sont relancées.
+    this.lifecycle.registerListener({
+      onReactivated: async ({ tenantId }) => {
+        await runAsTenant(tenantId, () => this.engine.rescanExecutors());
+      },
+    });
   }
 
   /** Reprise après redémarrage : relance les exécuteurs des tâches ouvertes. Ne bloque jamais le démarrage. */
